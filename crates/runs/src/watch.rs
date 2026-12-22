@@ -1937,7 +1937,12 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
         .min()
         .unwrap_or(now);
     let budget = ladder_slots(now - oldest, max_gap).max(1);
-    let spent = looks.iter().filter(|look| look.kind == "change").count();
+    let spent = looks
+        .iter()
+        .filter(|look| look.kind == "change")
+        .map(|look| look.created_at)
+        .collect::<BTreeSet<_>>()
+        .len();
     let mut reasons = Vec::new();
     let mut kind = None;
     if floor && spent < budget {
@@ -2525,14 +2530,17 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     } else {
         Vec::new()
     };
-    let kept_notes = notes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&chat.id)
-        .cloned();
+    let kept_notes = {
+        let notes = notes().lock().unwrap_or_else(PoisonError::into_inner);
+        let kept: BTreeSet<&str> = runs
+            .iter()
+            .filter_map(|run| notes.get(&run.run.id).map(String::as_str))
+            .collect();
+        kept.into_iter().collect::<Vec<_>>().join("\n")
+    };
     let shared = digest::Shared {
         locale: &locale,
-        notes: kept_notes.as_deref(),
+        notes: (!kept_notes.is_empty()).then_some(kept_notes.as_str()),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
     let agent = agents::require(harness)?;
@@ -2570,7 +2578,10 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
 
     let system = digest::system(versus.values().any(|names| !names.is_empty()));
     let fixed = system.len() + DIGEST_PREAMBLE.len();
-    let digest = digest::build(&shared, &digest_runs, digest::room(fixed + MAX_CORRECTION));
+    let room = digest::room(fixed + MAX_CORRECTION);
+    let Some(digest) = digest::build(&shared, &digest_runs, room) else {
+        return RunsDb(&Store::open()?).split_watch_look(id);
+    };
     let digest_text = digest.body.to_string();
     let bindable: Vec<reply::Bindable> = digest.body["runs"]
         .as_array()
@@ -2607,6 +2618,9 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     for attempt in ["look", "retry"] {
         let prompt = format!("{DIGEST_PREAMBLE}{digest_text}{correction}");
         if system.len() + prompt.len() > digest::room(0) {
+            if runs.len() > 1 {
+                return RunsDb(&Store::open()?).split_watch_look(id);
+            }
             failure = Some(format!(
                 "The {attempt} exceeded the watcher's {}-token request budget.",
                 digest::MAX_TOKENS,
@@ -2961,11 +2975,13 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         },
     )?;
     host.engine.notices_queued(woken);
-    if let Some(said) = read.notes {
-        notes()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(chat.id.clone(), said);
+    let mut notes = notes().lock().unwrap_or_else(PoisonError::into_inner);
+    for run in &runs {
+        if !run.live() {
+            notes.remove(&run.run.id);
+        } else if let Some(said) = &read.notes {
+            notes.insert(run.run.id.clone(), said.clone());
+        }
     }
     Ok(())
 }
