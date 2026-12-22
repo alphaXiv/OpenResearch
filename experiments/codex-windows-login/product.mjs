@@ -6,7 +6,7 @@ import { issuer } from './issuer.mjs'
 import { AppServer, codexEnv, configArgs, run, serialOf } from './lib.mjs'
 
 // product.mjs <new orx> <old orx or -> <real codex> <wrapper dir> <base> <other drive or -> <mode>
-const [neu, old, bin, wrapper, base, drive, mode = 'all'] = process.argv.slice(2)
+const [neu, old, bin, wrapper, base, drive, mode = 'all', main] = process.argv.slice(2)
 const windows = process.platform === 'win32'
 const hasOld = old !== '-'
 const rows = []
@@ -80,7 +80,7 @@ async function up(w, binary) {
     const reply = messages.slice(at + 1).findLast(message => message.role === 'assistant')
     if (at < 0 || !reply?.completedAt) return null
     const failure = reply.parts.find(part => part.id === 'turn-recovery')
-    return { ok: !failure && JSON.stringify(reply.parts).includes(`reply to ${text}`), kind: failure?.state?.input?.errorKind, cause: failure?.state?.input?.cause, error: failure?.state?.error?.slice(0, 160) }
+    return { ok: !failure && JSON.stringify(reply.parts).includes(`reply to ${text}`), kind: failure?.state?.input?.errorKind, cause: failure?.state?.input?.cause, error: failure?.state?.error?.slice(0, 160), said: reply.parts.map(part => part.text).join(' ').slice(0, 80) }
   }, 90000)
   o.turn = async (id, text) => { await o.send(id, text); return o.outcome(id, text) }
   o.login = () => new Promise((done, reject) => {
@@ -185,8 +185,8 @@ const cases = {
     check('sign in after sign out: the chat goes on', back.ok, back)
     await o.stop()
     fs.writeFileSync(path.join(w.root, 'expected.json'), JSON.stringify({ own: fs.readFileSync(w.own, 'utf8') }))
-    if (!hasOld) return
-    const older = await up(w, old)
+    if (!main) return
+    const older = await up(w, main)
     const chat = await older.turn(w.chat, 'older-build').catch(error => ({ error: error.message }))
     await older.stop()
     const linked = links(w.auth)

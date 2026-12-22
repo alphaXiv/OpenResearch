@@ -14,5 +14,5 @@ $env:HOME = $work
 git config --global user.name probe
 git config --global user.email probe@example.invalid
 git config --global --add safe.directory '*'
-& "$root\node.exe" "$root\product.mjs" "$root\neu\orx.exe" $Old $Codex "$root\wrap" $work 'X:\' $Mode 2>&1
+& "$root\node.exe" "$root\product.mjs" "$root\neu\orx.exe" $Old $Codex "$root\wrap" $work 'X:\' $Mode "$root\main\orx.exe" 2>&1
 "driver exit code: $LASTEXITCODE"

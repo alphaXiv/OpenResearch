@@ -119,7 +119,7 @@ export async function startBackend() {
       const lastUser = input.findLastIndex(
         item => item.role === 'user' && /PROBE:/.test(textOf(item)),
       )
-      const command = lastUser < 0 ? '' : textOf(input[lastUser]).match(/PROBE:(\S+)/)[1]
+      const command = lastUser < 0 ? '' : [...textOf(input[lastUser]).matchAll(/PROBE:([\w-]+)/g)].at(-1)[1]
       const answered = input
         .slice(lastUser + 1)
         .some(item => /function_call_output|custom_tool_call_output/.test(item.type))
