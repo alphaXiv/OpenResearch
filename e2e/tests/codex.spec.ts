@@ -200,10 +200,18 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   })
   await expect(page.getByTitle('curve.png', { exact: true })).toBeVisible()
   await composer(page).pressSequentially(' Check this loss curve.')
+  const shown = await page.evaluateHandle(() => {
+    const most = { pictures: 0 }
+    const count = () => { most.pictures = Math.max(most.pictures, document.querySelectorAll('img[alt="curve.png"]:not([src^="blob:"])').length) }
+    new MutationObserver(count).observe(document.body, { childList: true, subtree: true })
+    return most
+  })
   await composer(page).press('Enter')
 
   await expect(page.getByText('Queued', { exact: true })).toBeHidden()
-  await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.locator('.msg-steer').getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.locator('.msg-steer-pending')).toBeHidden()
+  expect(await shown.evaluate(({ pictures }) => pictures), 'a steered message is never on screen twice').toBe(1)
   await expect.poll(() => agent.steers().length).toBe(1)
   expect(agent.steers()[0]).toContain('Check this loss curve.')
   expect(agent.steers()[0]).toContain('curve.png')

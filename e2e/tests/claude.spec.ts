@@ -144,6 +144,7 @@ test('a message from a page that has not heard the Claude turn start still steer
 
   const unaware = await context.newPage()
   await unaware.route('**/api/events', (route) => route.abort())
+  await unaware.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
   await unaware.goto(page.url())
   await expect(unaware.getByText('Config loaded.')).toBeVisible()
 
@@ -170,6 +171,7 @@ test('a message from a page that has not heard a Claude question waits for the a
 
   const unaware = await context.newPage()
   await unaware.route('**/api/events', (route) => route.abort())
+  await unaware.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
   await unaware.goto(page.url())
   await expect(unaware.getByText('Config loaded.')).toBeVisible()
 
@@ -465,6 +467,25 @@ test('a Claude turn survives orx up crashing and finishes without a second promp
   await expect(page.getByText('Profiling the loader.', { exact: true })).toHaveCount(1)
   expect(residents(orx)).toHaveLength(1)
   expect(messages(orx, '←', 'user')).toHaveLength(1)
+})
+
+test('a plan Claude proposes after orx up crashed stays in the chat once it is sent back', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-restart-plan')
+  agent.script('Plan the sweep.', [{ hold: 'planning' }, { plan: 'Sweep five learning rates.' }, { say: 'Two learning rates are enough.' }])
+  await send(page, 'Plan the sweep.')
+  await agent.reached('planning')
+
+  await orx.restart('SIGKILL')
+  await page.reload()
+  agent.release('planning')
+  await page.getByRole('button', { name: 'Revise…' }).click()
+  await page.getByPlaceholder('What should change? (optional)').fill('Try fewer rates.')
+  await page.getByRole('button', { name: 'Revise', exact: true }).click()
+  await expect(page.getByText('Two learning rates are enough.')).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: /^Worked for/ }).click()
+  await expect(page.getByText('Plan revision requested')).toBeVisible()
 })
 
 test('a Claude steer the agent has not read survives orx up crashing and is recorded once when read', async ({ page, agent, launchOrx }) => {

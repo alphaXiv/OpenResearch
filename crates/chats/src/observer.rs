@@ -156,8 +156,19 @@ impl TurnObserver for Chats {
         }
     }
 
-    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
+    fn forget_steer(&self, session_id: &str, steer_id: &str) {
         Chats::forget_steer(self, session_id, steer_id)
+    }
+
+    fn steer_consumed(&self, session_id: &str, steer_id: &str) {
+        let _mutation = self.queue_persistence.lock().unwrap();
+        if self.take_pending_steer(session_id, steer_id) {
+            self.emit_queued(session_id);
+        } else if let Err(error) =
+            Store::open().and_then(|store| self.refresh_persisted_queue_locked(session_id, &store))
+        {
+            eprintln!("orx up: could not reload the queue of chat {session_id}: {error:#}");
+        }
     }
 
     fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {

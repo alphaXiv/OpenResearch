@@ -390,7 +390,8 @@ impl ChatsDb<'_> {
             }
             AttachmentScope::All => {}
         }
-        let messages = turns::db::message_parts(self.0, |session| match scope {
+        let snapshot = self.begin_read()?;
+        let messages = turns::db::attachment_message_parts(self.0, |session| match scope {
             AttachmentScope::Chat(id) => Some(store_sql::fragment(session.eq(id.to_owned()))),
             AttachmentScope::Project(id) => Some(store_sql::fragment(
                 session.eq_any(
@@ -401,6 +402,8 @@ impl ChatsDb<'_> {
             )),
             AttachmentScope::All => None,
         })?;
+        let queued = queued.load::<serde_json::Value>(&mut *self.conn())?;
+        snapshot.commit()?;
         let mut names = std::collections::HashSet::new();
         for (role, parts) in messages {
             for part in json_each(&parts) {
@@ -431,7 +434,7 @@ impl ChatsDb<'_> {
                 }
             }
         }
-        for payload in queued.load::<serde_json::Value>(&mut *self.conn())? {
+        for payload in queued {
             for attachment in payload
                 .get("attachments")
                 .map(json_each)

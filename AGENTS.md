@@ -21,12 +21,11 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - **Prefer less code.** Use what exists and delete what your change makes dead.
 - **Say what you tested and what you didn't.**
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
-- **`agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are part of the product:** they are what orx tells its users' agents, not instructions for working on this repo.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
 
 ## Running and checking
 
-`node dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking; `node dev.ts --help` lists the rest. Run `node dev.ts restart` after Rust edits. If `node dev.ts status --json` shows attached clients, don't stop it or overwrite its data.
+`node scripts/dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking; `node scripts/dev.ts --help` lists the rest. Run `node scripts/dev.ts restart` after Rust edits. If `node scripts/dev.ts status --json` shows attached clients, don't stop it or overwrite its data.
 
 Run the checks your change touches:
 

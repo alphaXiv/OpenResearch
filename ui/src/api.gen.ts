@@ -146,6 +146,8 @@ export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; type: "unsubscribe" };
+
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
 export type CodeTreeQuery = { ref?: string | null; sessionId?: string | null };
@@ -825,6 +827,8 @@ export type SendChatReq = { text: string; clientTurnId?: string | null; model?: 
 export type SendMessageResult = { turnId: string; queued: boolean; existing: boolean };
 
 export type SendMode = "steer" | "queue";
+
+export type ServerFrame = { type: "hello" } | { id: number; type: "ready" } | { id: number; type: "down" } | { id: number; event: string; data: unknown; type: "event" };
 
 export type SessionCurrentRun = { id: string; experimentId: string; status: RunStatus; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend?: Record<string, unknown> | null; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: RunOutcome | null; cancelRequested: boolean };
 

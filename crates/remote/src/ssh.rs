@@ -9,6 +9,7 @@ pub use container::{resolve as resolve_container, ContainerRun};
 
 #[cfg(unix)]
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
@@ -226,6 +227,13 @@ fn ssh_options(
     opts
 }
 
+fn mux_supported() -> bool {
+    static NO_MUX: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        cfg!(debug_assertions) && std::env::var_os("ORX_TEST_SSH_NO_MUX").is_some_and(|v| v == "1")
+    });
+    cfg!(unix) && !*NO_MUX
+}
+
 #[cfg(unix)]
 fn multiplexing_opts(target: &SshTarget) -> Vec<String> {
     multiplexing_opts_for(&control_path(target))
@@ -233,6 +241,9 @@ fn multiplexing_opts(target: &SshTarget) -> Vec<String> {
 
 #[cfg(unix)]
 fn multiplexing_opts_for(path: &std::path::Path) -> Vec<String> {
+    if !mux_supported() {
+        return no_mux_opts();
+    }
     vec![
         "-o".into(),
         "ControlMaster=auto".into(),
@@ -243,10 +254,14 @@ fn multiplexing_opts_for(path: &std::path::Path) -> Vec<String> {
     ]
 }
 
-/// Win32-OpenSSH cannot multiplex, and a ControlPath inherited from ssh_config fails the
-/// connection ("getsockname failed: Not a socket"); only explicit opts override it.
 #[cfg(not(unix))]
 fn multiplexing_opts(_target: &SshTarget) -> Vec<String> {
+    no_mux_opts()
+}
+
+/// Win32-OpenSSH cannot multiplex, and a ControlPath inherited from ssh_config fails the
+/// connection ("getsockname failed: Not a socket"); only explicit opts override it.
+fn no_mux_opts() -> Vec<String> {
     vec![
         "-o".into(),
         "ControlMaster=no".into(),
@@ -255,22 +270,32 @@ fn multiplexing_opts(_target: &SshTarget) -> Vec<String> {
     ]
 }
 
-pub(crate) fn forward_args(
+pub(crate) async fn session_args(
     target: &SshTarget,
-    forward: &str,
+    forward: Option<&str>,
     remote_cmd: &str,
 ) -> Result<Vec<String>> {
     prepare_control_dir()?;
+    #[cfg(unix)]
+    if target.extra_opts.is_empty() {
+        prepared::prepare(target, false).await?;
+    }
     let mut args = ssh_opts(target, true);
-    #[cfg(not(unix))]
-    args.insert(0, "-oServerAliveInterval=5".into());
-    args.extend(["-o".into(), "ExitOnForwardFailure=yes".into()]);
+    if let Some(forward) = forward {
+        if !mux_supported() {
+            args.insert(0, "-oServerAliveInterval=5".into());
+        }
+        args.extend([
+            "-o".into(),
+            "ExitOnForwardFailure=yes".into(),
+            "-L".into(),
+            forward.into(),
+        ]);
+    }
     args.extend([
         // No PTY: the remote session bearer is delivered over stdin and must
         // never be echoed by terminal line discipline.
         "-T".into(),
-        "-L".into(),
-        forward.into(),
         "--".into(),
         target.dest.clone(),
         remote_cmd.into(),
@@ -358,7 +383,7 @@ async fn control_master(
     let mut command = system::process::tokio_command("ssh");
     command
         .env("ORX_SSH_PROBE", "1")
-        .args(["-O", operation, "-S"])
+        .args(["-oProxyCommand=false", "-O", operation, "-S"])
         .arg(path)
         .args(options)
         .arg("--")
@@ -432,24 +457,36 @@ async fn retire_unresponsive_master(
     Ok(())
 }
 
-pub(crate) async fn forward_responds(target: &SshTarget) -> Result<bool> {
+pub(crate) async fn master_running(target: &SshTarget) -> Result<Option<bool>> {
     #[cfg(unix)]
-    {
+    if mux_supported() {
         let path = control_path(target);
-        let options = ssh_opts(target, true);
-        if !control_master(target, &path, &options, "check").await? {
-            return Err(anyhow!("The SSH master is no longer running."));
-        }
-        Ok(probe_session(target, &path, &options).await?.is_some())
+        let running = control_master(target, &path, &ssh_opts(target, true), "check").await?;
+        return Ok(Some(running));
     }
     #[cfg(not(unix))]
-    {
-        let _ = target;
-        Ok(true)
+    let _ = target;
+    Ok(None)
+}
+
+pub(crate) async fn forward_responds(target: &SshTarget) -> Result<bool> {
+    let running = master_running(target).await?;
+    if running == Some(false) {
+        return Err(anyhow!("The SSH master is no longer running."));
     }
+    #[cfg(unix)]
+    if running.is_some() {
+        let path = control_path(target);
+        let answer = probe_session(target, &path, &ssh_opts(target, true)).await?;
+        return Ok(answer.is_some());
+    }
+    Ok(true)
 }
 
 pub(crate) async fn close_forward(target: &SshTarget, forward: &str, stalled: bool) -> Result<()> {
+    if !mux_supported() {
+        return Ok(());
+    }
     #[cfg(unix)]
     {
         let path = control_path(target);
@@ -496,72 +533,6 @@ pub async fn ssh_run(target: &SshTarget, remote_cmd: &str, stdin: Option<&str>) 
             .await;
     }
     service::execute(target, remote_cmd, stdin.map(str::as_bytes)).await
-}
-
-pub(crate) async fn direct_run(
-    target: &SshTarget,
-    command: &str,
-    input: Option<&str>,
-) -> Result<String> {
-    direct_run_bytes(target, command, input.map(str::as_bytes)).await
-}
-
-pub(crate) async fn direct_run_bytes(
-    target: &SshTarget,
-    remote_cmd: &str,
-    stdin: Option<&[u8]>,
-) -> Result<String> {
-    prepare_control_dir()?;
-    #[cfg(unix)]
-    if target.extra_opts.is_empty() {
-        prepared::prepare(target, false).await?;
-    }
-    let mut cmd = system::process::tokio_command("ssh");
-    cmd.env("ORX_SSH_PROBE", "1");
-    cmd.args(ssh_opts(target, true))
-        .arg("--")
-        .arg(&target.dest)
-        .arg(remote_cmd)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            anyhow!("`ssh` not found on PATH — the SSH backend needs the OpenSSH client.")
-        } else {
-            anyhow!("Could not run ssh: {e}")
-        }
-    })?;
-    if let Some(input) = stdin {
-        use tokio::io::AsyncWriteExt as _;
-        if let Some(mut pipe) = child.stdin.take() {
-            let _ = pipe.write_all(input).await;
-            drop(pipe);
-        }
-    }
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| anyhow!("ssh wait failed: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let err = err.trim();
-        return Err(anyhow!(
-            "ssh {} failed{}: {}",
-            target.dest,
-            out.status
-                .code()
-                .map(|c| format!(" (exit {c})"))
-                .unwrap_or_default(),
-            if err.is_empty() { "no stderr" } else { err }
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 pub struct SshPreflight {

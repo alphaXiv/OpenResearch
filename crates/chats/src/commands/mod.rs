@@ -1856,11 +1856,18 @@ impl Command for ChatMessagesList {
         // Messages first: these are two connections, so a turn writing between them
         // can only leave the leaf *ahead* of the list, which the client falls back on
         // safely — the other order hides a reply that is already in the list.
-        let messages = crate::list_messages(&id)?;
+        let mut queued = state.chat.queued_items(&id);
+        let messages = loop {
+            let messages = crate::list_messages(&id)?;
+            let still_queued = state.chat.queued_items(&id);
+            if still_queued == queued {
+                break messages;
+            }
+            queued = still_queued;
+        };
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let queued = state.chat.queued_items(&id);
         Ok(ChatMessages {
             messages,
             queued,

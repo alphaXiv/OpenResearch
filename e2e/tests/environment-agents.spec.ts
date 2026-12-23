@@ -1,4 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { FAKE_AGENT } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -210,6 +212,39 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   expect(codex.authMethod).toBe('apiKey')
   const auth = readFileSync(path.join(orx.data, 'agents', 'profiles', codex.profile.id, 'auth.json'), 'utf8')
   expect(JSON.parse(auth)).toEqual({ OPENAI_API_KEY: 'sk-env-openai-9999' })
+})
+
+test('the alphaXiv sign-in a laptop lends names its user to OpenResearch’s free models only until it expires', async ({ page, launchOrx }) => {
+  const endpoint = {
+    id: 'openresearch-e2e',
+    baseURL: 'https://models.openresearch.sh/v1',
+    auth: { kind: 'key', key: 'free' },
+    models: [{ id: 'free', name: 'Free', context: 1000, output: 1000 }],
+  }
+  const openresearch = createServer((_, response) => response.end(JSON.stringify({ featured: [], nudge: null, endpoints: [endpoint] })))
+  await new Promise<void>((resolve) => openresearch.listen(0, '127.0.0.1', resolve))
+  const orx = await launchOrx({
+    env: { OPENRESEARCH_API_URL: `http://127.0.0.1:${(openresearch.address() as AddressInfo).port}` },
+    seed: (root) => {
+      const script = path.join(root, 'fake-opencode.cjs')
+      writeFileSync(script, FAKE_OPENCODE)
+      writeFileSync(path.join(root, 'bin', 'opencode'), `#!/bin/sh\n[ "$1" = serve ] && printf '%s' "$OPENCODE_CONFIG_CONTENT" > '${path.join(root, 'opencode-config.json')}'\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 })
+    },
+  })
+  const optionsUntil = async (expiresAtMs: number) => {
+    const accessToken = `e30.${Buffer.from('{"sub":"researcher"}').toString('base64url')}.e30`
+    writeFileSync(path.join(orx.config, 'alphaxiv-forwarded.json'), JSON.stringify({ apiUrl: orx.url, accessToken, expiresAtMs }))
+    await page.request.get(`${orx.url}/api/harnesses?refresh=1&harness=opencode`)
+    const config = readFileSync(path.join(orx.root, 'opencode-config.json'), 'utf8')
+    return config && JSON.parse(config).provider?.[endpoint.id]?.options
+  }
+  const options = { baseURL: endpoint.baseURL, apiKey: endpoint.auth.key }
+  try {
+    await expect.poll(() => optionsUntil(Date.now() + 3_600_000)).toEqual({ ...options, headers: { 'X-OpenResearch-User': 'researcher' } })
+    await expect.poll(() => optionsUntil(Date.now() - 1)).toEqual(options)
+  } finally {
+    openresearch.close()
+  }
 })
 
 test('A DeepSeek key saved in Environment stays out of DeepSeek, and the key saved for the agent reaches it', async ({ page, agent, launchOrx }) => {
