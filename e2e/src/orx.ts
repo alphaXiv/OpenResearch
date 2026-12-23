@@ -59,7 +59,12 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     writeFileSync(path.join(bin, 'cursor-agent'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
   }
   if (antigravity) {
-    const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo 'agy-e2e Antigravity E2E' ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
+    const resets = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+    const gemini = [{ window: 'weekly', remaining_fraction: 0.57, reset_time: resets(96) }, { window: '5h', remaining_fraction: 0.93, reset_time: resets(3) }]
+    const others = [{ window: 'weekly', remaining_fraction: 1 }, { window: '5h', remaining_fraction: 1 }]
+    const quota = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: gemini }, { name: 'Claude and GPT models', buckets: others }] } } })
+    const usage = `[ -f "$HOME/agy-usage.sh" ] && . "$HOME/agy-usage.sh"; echo '${quota}'`
+    const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo 'agy-e2e Antigravity E2E' ;;\n  usage) ${usage} ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
     writeFileSync(path.join(bin, 'agy'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
   }
   if (opencode) {

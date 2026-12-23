@@ -80,6 +80,12 @@ pub fn gate_save_stop_error(session_id: &str, saved: &serde_json::Value) {
     }
 }
 
+pub fn proposes_plan(part: &transcript::WirePart) -> bool {
+    agents_cursor::proposed_plan(part)
+        .or_else(|| agents_antigravity::proposed_plan(part))
+        .is_some()
+}
+
 pub fn auth_unknown_causes() -> impl Iterator<Item = &'static str> {
     agents_cursor::CursorStatusError::ALL
         .into_iter()

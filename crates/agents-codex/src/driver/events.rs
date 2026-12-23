@@ -135,8 +135,9 @@ pub(super) fn apply_notification(
         // Codex 0.144 emits this before the typed review event; ignoring it avoids duplicate rows.
         "guardianWarning" => {}
         "item/autoApprovalReview/started" | "item/autoApprovalReview/completed" => {
-            if let Some(message) = guardian_review_failure(params) {
-                ctx.sink.write(Write::Error(message));
+            let id = format!("approval-review-{}", ctx.sink.parts().len());
+            if let Some(part) = guardian_review_failure(id, params) {
+                ctx.sink.parts().push(part);
             }
         }
         "turn/completed" => {
@@ -318,7 +319,7 @@ pub(super) fn error_message(error: Option<&Value>) -> String {
         .unwrap_or_else(|| "codex reported an error".to_string())
 }
 
-fn guardian_review_failure(params: &Value) -> Option<String> {
+fn guardian_review_failure(id: String, params: &Value) -> Option<WirePart> {
     let review = params.get("review");
     let status = review
         .and_then(|value| value.get("status"))
@@ -326,23 +327,18 @@ fn guardian_review_failure(params: &Value) -> Option<String> {
     if matches!(status, Some("inProgress") | Some("approved")) {
         return None;
     }
-    if let Some(rationale) = review
+    let rationale = review
         .and_then(|value| value.get("rationale"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-    {
-        return Some(rationale.to_string());
+        .map(str::to_string);
+
+    let mut part = WirePart::tool(id, "approval_review", "error", rationale);
+    if let Some(state) = part.state.as_mut() {
+        state.input = Some(serde_json::json!({ "status": status }));
     }
-    Some(
-        match status {
-            Some("denied") => "Automatic approval review denied.",
-            Some("timedOut") => "Automatic approval review timed out.",
-            Some("aborted") => "Automatic approval review aborted.",
-            _ => "Automatic approval review failed.",
-        }
-        .to_string(),
-    )
+    Some(part)
 }
 
 pub(super) fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {

@@ -4,8 +4,7 @@ The desktop window outlives the server it opened on: an update replaces the serv
 window running the build it started with until the user quits, so a window meets every later
 server, and every later page. Everything here is therefore a contract between builds: it may only
 grow. Add optional fields, routes, messages and arguments; never rename, retype or repurpose one.
-Each side ignores what it does not know. [desktop](../../../arc/desktop.md#keeping-the-window-through-an-update)
-says why the pieces exist; this file says what each build must keep doing.
+Each side ignores what it does not know.
 
 ## The update overlay
 
