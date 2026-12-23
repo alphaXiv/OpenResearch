@@ -9,8 +9,18 @@ is marked lost: nothing watches it any more, and its process may still be
 running on its machine. Check there, and run the experiment again if its result
 is needed.
 
-Use `orx exp wake <expId>` to subscribe this chat to a run launched elsewhere.
-`orx exp wait` remains available for humans, never to keep an agent waiting.
+For a run launched elsewhere, `orx exp wake <expId>` subscribes this chat
+to the result and returns immediately.
+
+## Attention and cancellation
+
+If monitoring or cancellation needs attention, check `orx exp status <expId>`
+and tell the researcher what needs fixing. **Cancellation pending** means
+the request hasn't reached the machine. **Cancelling…** means the machine
+is stopping the run. Both can still incur charges.
+
+`orx exp abandon <runId>` stops tracking an unreachable run. Cancellation
+stays pending. Verify separately that the compute has shut down.
 
 ## Interim results
 

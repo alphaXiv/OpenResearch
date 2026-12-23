@@ -580,7 +580,6 @@ struct Seen {
 }
 
 const INSTRUMENTATION: &str = "instrumentation";
-const RELAUNCH: &str = "You may cancel and relaunch on your own, or ask the user first.";
 
 struct Instrumentation {
     chat: String,
@@ -609,12 +608,9 @@ impl Instrumentation {
         let body = format!(
             "[orx] Run {run} (experiment {experiment}) needs an instrumentation check.\n\
              {problems}\n\
-             Inspect `orx exp view show {run}`, `orx exp view check {run}` and `orx logs {run}`. \
-             Repair the view, plan or patterns on this run with `orx exp view set {experiment}`. \
-             If the missing report requires a code change, weigh the work already done before relaunching. \
-             {RELAUNCH} To restart, cancel an active run with \
-             `orx exp cancel --run {run} --reason 'Fixing run reports'`, then fix and commit the code before the next launch. \
-             This check sends at most one notice per run."
+             If only a setup stage has no total, keep going. If a measurement is missing or misleading, \
+             check `orx logs {run}` and follow `orx-experiment-runs` to repair the view in flight. \
+             Keep healthy runs going. This check sends at most one notice per run."
         );
         let queued = RunsDb(store).insert_run_notice(
             owners,

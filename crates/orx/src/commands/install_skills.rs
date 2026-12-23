@@ -4,6 +4,7 @@ use tokio::fs;
 
 use agents::all;
 use agents::contract::Driver;
+use projects::skills;
 use system::error::{anyhow, Result};
 
 fn installable() -> Vec<agents::AgentRef> {
@@ -76,63 +77,23 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
             );
         }
         if args.full {
-            for path in write_full_skills(harness).await? {
+            let base = harness
+                .skills()
+                .target
+                .and_then(|path| path.parent()?.parent().map(Path::to_path_buf))
+                .ok_or_else(|| anyhow!("{} has no global skills dir", harness.spec().name))?;
+            skills::install(&base)?;
+            for skill in skills::BUNDLED {
                 println!(
                     "\u{2713} Installed {} skill \u{2192} {}",
                     harness.spec().name,
-                    path.display()
+                    base.join(skill.name).join("SKILL.md").display()
                 );
             }
         }
     }
     println!("\nYour agent will auto-load it, or you can invoke it with /orx.");
     Ok(())
-}
-
-fn global_skills_dir(harness: &dyn Driver) -> Option<PathBuf> {
-    Some(harness.skills().target?.parent()?.parent()?.to_path_buf())
-}
-
-async fn write_full_skills(harness: &dyn Driver) -> Result<Vec<PathBuf>> {
-    use projects::skills::SkillSet;
-
-    let base = global_skills_dir(harness)
-        .ok_or_else(|| anyhow!("{} has no global skills dir", harness.spec().name))?;
-    write_skill_set(&base, SkillSet::Full).await
-}
-
-async fn write_skill_set(base: &Path, set: projects::skills::SkillSet) -> Result<Vec<PathBuf>> {
-    use projects::skills::{bundled as skills, RETIRED_SKILL_NAMES};
-
-    for name in RETIRED_SKILL_NAMES {
-        match fs::remove_dir_all(base.join(name)).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let mut written = Vec::new();
-    for skill in skills(set) {
-        let dir = base.join(skill.name);
-        match fs::remove_dir_all(&dir).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        fs::create_dir_all(&dir).await?;
-        let path = dir.join("SKILL.md");
-        fs::write(&path, skill.content).await?;
-        for resource in skill.resources {
-            let resource_path = dir.join(resource.path);
-            let parent = resource_path
-                .parent()
-                .ok_or_else(|| anyhow!("invalid skill resource path {}", resource.path))?;
-            fs::create_dir_all(parent).await?;
-            fs::write(&resource_path, resource.content).await?;
-        }
-        written.push(path);
-    }
-    Ok(written)
 }
 
 fn matches_agent(harness: &dyn Driver, name: &str) -> bool {
