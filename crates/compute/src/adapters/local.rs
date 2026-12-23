@@ -214,6 +214,10 @@ impl Local {
                 crate::TENSORBOARD_LOGDIR.into(),
                 dir.join("tensorboard").to_string_lossy().into_owned(),
             );
+            env.insert(
+                crate::OUTPUT_DIR.into(),
+                dir.join("outputs").to_string_lossy().into_owned(),
+            );
             let trackio_env = crate::trackio::local_run_env(&env);
             env.extend(trackio_env);
             system::shell_env::export_to(|key, value| {

@@ -4,8 +4,10 @@ description: "Launch, size, price and stop runs on any backend. Use before any l
 ---
 
 Launch experiments through `orx exp run`. It submits the experiment branch's
-committed code and returns immediately. Direct jobs through a provider,
-scheduler or shell bypass tracking. Use the worktree for lightweight checks.
+committed code and returns immediately. Save checkpoints and results to
+`$ORX_OUTPUT_DIR`; the source folder is deleted when the run finishes. Direct
+jobs through a provider, scheduler or shell bypass tracking. Use the worktree
+for lightweight checks.
 
 ```sh
 orx exp status <expId>                 # branch, parent, run command, latest run: stage, estimate, measures

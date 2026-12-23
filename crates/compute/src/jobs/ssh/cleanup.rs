@@ -135,20 +135,27 @@ fn host_script(
             |(id, dir)| {
                 format!(
                     "{{ if docker container inspect -- {id} </dev/null >/dev/null 2>&1; then \
-                     ! cerr=$(docker exec {id} rm -rf -- {dir} </dev/null 2>&1); \
+                     ! cerr=$(docker exec {id} bash -c {remove} </dev/null 2>&1); \
                      elif ! command -v docker >/dev/null 2>&1 || docker info </dev/null >/dev/null 2>&1; then false; \
                      else cerr='Docker is unavailable'; fi; }}",
                     id = sh_quote(id),
-                    dir = sh_quote(dir)
+                    remove = sh_quote(&if run.deleted {
+                        format!("rm -rf -- {}", sh_quote(dir))
+                    } else {
+                        format!(
+                            "cd {} 2>/dev/null || exit 0; [ ! -d outputs ] || {{ rm -rf repo && echo dropped; }}",
+                            sh_quote(dir)
+                        )
+                    })
                 )
             },
         );
-        let remove = if !run.deleted {
-            "if [ -d \"$d/tensorboard\" ]; then find \"$d\" -mindepth 1 -maxdepth 1 ! -name tensorboard -exec rm -rf -- {} +; else rm -rf -- \"$d\"; fi"
-        } else {
+        let remove = if run.deleted {
             "rm -rf -- \"$d\""
+        } else {
+            "if [ -d \"$d/outputs\" ] || [ \"$cerr\" = dropped ]; then rm -rf -- \"$d/repo\" \"$d/source.tar\"; fi"
         };
-        let remove = if run.engine {
+        let remove = if run.engine && run.deleted {
             format!("{{ {remove}; }} && {{ r=${{d%/runs/*}}/run-signals; for f in \"$r/{id}.json\" \"$r/{id}.config.json\" \"$r/{id}.lock\" \"$r/{id}.corrupt-\"*.json \"$r/{id}.tmp-\"* \"$r/{id}.config.tmp-\"*; do [ ! -e \"$f\" ] && [ ! -L \"$f\" ] || rm -f -- \"$f\" || exit 1; done; }}",id=run.run_id)
         } else {
             remove.into()
@@ -173,7 +180,7 @@ fn host_script(
             "d={dir}; {liveness}; case \"$p\" in ''|*[!0-9]*) p=;; esac; \
              if [ \"$v\" = busy ] || {{ [ -n \"$p\" ] && host_group_alive \"$p\"; }}; then echo 'BUSY {id}'; \
              elif [ -n \"$v\" ]; then printf 'FAILED {id} %s\\n' \"$v\"; \
-             else cf=; if {container_failed}; then cf=1; fi; \
+             else cf=; cerr=; if {container_failed}; then cf=1; fi; \
              if ! err=$({{ {remove}; }} 2>&1); then printf 'FAILED {id} %s\\n' \"$(printf '%s' \"$err\" | head -n 1)\"; \
              elif [ -n \"$cf\" ]; then printf 'FAILED {id} container: %s\\n' \"$(printf '%s' \"$cerr\" | head -n 1)\"; \
              else echo 'REMOVED {id}'; fi; fi\n",

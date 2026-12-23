@@ -38,7 +38,10 @@ pub async fn launch_spec(
     let package = source.archive()?;
     let working_dir = ray::stage_working_dir(&address, &package.digest, &package.path).await?;
     let submission = ray::JobSubmission {
-        entrypoint: format!("bash -c {}", sh_quote(command)),
+        entrypoint: format!(
+            "bash -c {}",
+            sh_quote(&format!("{} {command}", crate::OUTPUT_DIR_EXPORT))
+        ),
         submission_id: run_id.to_string(),
         resources,
         env: HashMap::new(),

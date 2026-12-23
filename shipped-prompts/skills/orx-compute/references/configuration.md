@@ -12,7 +12,6 @@ orx compute configure ssh --host lab --container research
 orx compute configure ssh --host lab --clear container
 orx compute configure ssh --host lab --remote-root /data/me/orx  # runs + source cache; default ~/.orx
 orx compute configure ssh --host lab --clear remote-root
-orx compute configure ssh --host lab --keep-remote-runs true   # keep every finished run dir on the host
 orx compute test ssh --host lab                     # tests saved container too
 orx compute test ssh --host lab --no-container      # explicitly tests host
 orx compute connect ssh --host lab                 # interactive login/MFA
@@ -21,7 +20,6 @@ orx compute configure slurm --cpus-per-task 8 --mem 64G   # defaults; exp run --
 orx compute configure slurm --clear cpus-per-task --clear mem
 orx compute configure slurm --clear time-limit     # cluster chooses
 orx compute configure slurm --remote-root /scratch/me/orx   # shared FS; --clear remote-root for ~/.orx
-orx compute configure slurm --keep-remote-runs true          # keep every finished run dir on the cluster
 orx compute configure slurm --qos acc_ehpc                   # default; exp run --qos overrides
 orx compute configure slurm --sbatch-arg='--rsc p=1:g=1'     # extra sbatch option on every run; repeat, replaces the list
 orx compute configure slurm --request-one-task false         # leave out #SBATCH --ntasks=1 for clusters that refuse it

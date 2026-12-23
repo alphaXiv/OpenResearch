@@ -11,7 +11,7 @@ use system::error::{anyhow, Result};
 use crate::db::RunsDb;
 use crate::Runs;
 
-const BATCH: usize = 50;
+const BATCH: i64 = 50;
 const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
 type Failures = Vec<(String, String)>;
@@ -29,23 +29,23 @@ struct HostResult {
 }
 
 fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
-    let ssh = system::settings::read()?.ssh()?;
-    let slurm_keeps = compute::jobs::slurm::load_settings()?
-        .unwrap_or_default()
-        .keep_remote_runs;
     let mut hosts: BTreeMap<String, (Vec<RemoteRun>, BTreeSet<SourceCache>)> = BTreeMap::new();
     let mut rejected = Vec::new();
     for entry in RunsDb(store).due_remote_cleanups(BATCH)? {
-        let parsed = RemoteRun::from_backend(&entry.run_id, &entry.backend_json, entry.deleted);
-        let keeps = |run: &RemoteRun| match run.slurm {
-            true => slurm_keeps,
-            false => ssh
-                .hosts
-                .get(&run.host)
-                .is_some_and(|saved| saved.keep_remote_runs),
-        };
-        match parsed {
-            Ok(Some(run)) if entry.deleted || !keeps(&run) => {
+        if matches!(
+            entry.backend_json["handle"]["type"].as_str(),
+            Some("Local" | "Tinker")
+        ) {
+            let outcome = match RunsDb(store).drop_local_source(&entry.run_id) {
+                Ok(true) => Outcome::Removed,
+                Ok(false) => Outcome::Busy,
+                Err(error) => Outcome::Failed(format!("{error:#}")),
+            };
+            rejected.extend(settle(store, entry.run_id, entry.deleted, outcome)?);
+            continue;
+        }
+        match RemoteRun::from_backend(&entry.run_id, &entry.backend_json, entry.deleted) {
+            Ok(Some(run)) => {
                 let (runs, roots) = hosts.entry(run.host.clone()).or_default();
                 roots.insert(run.cache());
                 runs.push(run);
@@ -153,6 +153,27 @@ async fn clean(
     results
 }
 
+fn settle(
+    store: &Store,
+    run_id: String,
+    deleted: bool,
+    outcome: Outcome,
+) -> Result<Option<(String, String)>> {
+    match outcome {
+        Outcome::Removed => RunsDb(store).finish_remote_cleanup(&run_id, deleted)?,
+        Outcome::Busy => RunsDb(store).defer_remote_cleanup(
+            &run_id,
+            deleted,
+            "its process group is still running",
+        )?,
+        Outcome::Failed(error) => {
+            RunsDb(store).defer_remote_cleanup(&run_id, deleted, &error)?;
+            return Ok(Some((run_id, error)));
+        }
+    }
+    Ok(None)
+}
+
 fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
     let mut failures = Vec::new();
     for result in results {
@@ -165,18 +186,7 @@ fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
             )?;
         }
         for (run_id, deleted, outcome) in result.runs {
-            match outcome {
-                Outcome::Removed => RunsDb(store).finish_remote_cleanup(&run_id, deleted)?,
-                Outcome::Busy => RunsDb(store).defer_remote_cleanup(
-                    &run_id,
-                    deleted,
-                    "its process group is still running",
-                )?,
-                Outcome::Failed(error) => {
-                    RunsDb(store).defer_remote_cleanup(&run_id, deleted, &error)?;
-                    failures.push((run_id, error));
-                }
-            }
+            failures.extend(settle(store, run_id, deleted, outcome)?);
         }
     }
     Ok(failures)
@@ -213,7 +223,7 @@ impl Runs {
         let mut report = |failures: Vec<(String, String)>| {
             for (run_id, error) in failures {
                 if reported.insert(run_id.clone()) {
-                    eprintln!("orx up: remote cleanup for run {run_id}: {error}");
+                    eprintln!("orx up: cleanup for run {run_id}: {error}");
                 }
             }
         };

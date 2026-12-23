@@ -66,7 +66,11 @@ pub async fn launch_spec(
         .collect::<String>();
     let spec = k8s::ManifestSpec {
         manifest,
-        script: crate::gated_script("/tmp/orx-source/source.tar", command),
+        script: format!(
+            "{} {}",
+            crate::OUTPUT_DIR_EXPORT,
+            crate::gated_script("/tmp/orx-source/source.tar", command)
+        ),
         run_token,
         env: HashMap::new(),
         timeout_seconds,

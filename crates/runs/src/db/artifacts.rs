@@ -15,11 +15,7 @@ pub const RUN_ARTIFACTS_POLL: Duration = Duration::from_millis(250);
 
 pub const ORPHAN_PASS_BUDGET: Duration = Duration::from_secs(5);
 
-const FULL_RUNS_PER_PROJECT: i64 = 3;
-
 const SIGNAL_TEMP_SETTLE: Duration = Duration::from_secs(60 * 60);
-
-const SLIMMED_RUN_PATHS: [&[&str]; 2] = [&["repo", ".venv"], &["repo", ".cache", "uv"]];
 
 const RUN_ARTIFACTS: [(&str, &str); 25] = [
     ("local-runs", ""),
@@ -63,21 +59,22 @@ pub type RunFilter = Box<
     >,
 >;
 
-fn backend_kind_in(kinds: [&'static str; 2], handles: [&'static str; 2]) -> RunFilter {
+fn handled_by(handles: &'static [&'static str]) -> RunFilter {
     use diesel::sqlite::expression::dsl::json_extract_string;
-    Box::new(
-        json_extract_string(schema::runs::backend_json, "$.kind")
-            .eq_any(kinds)
-            .or(json_extract_string(schema::runs::backend_json, "$.handle.type").eq_any(handles)),
-    )
+    Box::new(json_extract_string(schema::runs::backend_json, "$.handle.type").eq_any(handles))
 }
 
-fn local_runs() -> RunFilter {
-    backend_kind_in(["local_job", "tinker_job"], ["Local", "Tinker"])
+pub fn placed_runs() -> RunFilter {
+    handled_by(&["Ssh", "Slurm", "Local", "Tinker"])
 }
 
 pub fn remote_runs() -> RunFilter {
-    backend_kind_in(["ssh_job", "slurm_job"], ["Ssh", "Slurm"])
+    use diesel::sqlite::expression::dsl::json_extract_string;
+    Box::new(
+        json_extract_string(schema::runs::backend_json, "$.kind")
+            .eq_any(["ssh_job", "slurm_job"])
+            .or(handled_by(&["Ssh", "Slurm"])),
+    )
 }
 
 impl RunsDb<'_> {
@@ -133,51 +130,22 @@ impl RunsDb<'_> {
         Ok(())
     }
 
-    fn slim_finished_runs_locked(
-        self,
-        started: std::time::Instant,
-        pass: &mut OrphanPass,
-    ) -> Result<()> {
-        let runs = runs_past_newest(&mut self.conn(), local_runs())?;
-        let mut remaining = runs.len();
-        for (id, status) in runs {
-            remaining -= 1;
-            if !is_terminal_status(&status) || uuid::Uuid::parse_str(&id).is_err() {
-                continue;
-            }
-            match self.slim_run(&id) {
-                Ok(false) => continue,
-                Ok(true) => {}
-                Err(error) => pass.kept.push((id, error)),
-            }
-            if remaining > 0 && started.elapsed() >= ORPHAN_PASS_BUDGET {
-                pass.more = true;
-                return Ok(());
-            }
+    pub fn drop_local_source(self, id: &str) -> Result<bool> {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Err(anyhow!("Unexpected run id {id}"));
         }
-        Ok(())
-    }
-
-    fn slim_run(self, id: &str) -> Result<bool> {
         let root = self.data_dir().join("local-runs");
-        let mut targets = Vec::new();
-        for parts in SLIMMED_RUN_PATHS {
-            targets.extend(real_path_under(
-                &root,
-                std::iter::once(id).chain(parts.iter().copied()),
-            )?);
-        }
-        if targets.is_empty() {
-            return Ok(false);
-        }
+        let outputs = real_path_under(&root, [id, "outputs"])?;
+        let source = real_path_under(&root, [id, "repo"])?;
+        let (Some(_), Some(source)) = (outputs, source) else {
+            return Ok(true);
+        };
         if compute::jobs::localbox::orphaned_job_is_running(&root.join(id))?
             || crate::locks::held(id)
         {
             return Ok(false);
         }
-        for target in &targets {
-            remove_run_artifact(target)?;
-        }
+        remove_run_artifact(&source)?;
         Ok(true)
     }
 
@@ -406,31 +374,6 @@ impl RunsDb<'_> {
     }
 }
 
-pub fn runs_past_newest(
-    conn: &mut SqliteConnection,
-    filter: RunFilter,
-) -> QueryResult<Vec<(String, String)>> {
-    use schema::runs;
-    let found = runs::table
-        .filter(filter)
-        .order((runs::project_id, runs::created_at.desc(), runs::id.desc()))
-        .select((runs::id, runs::status, runs::project_id))
-        .load::<(String, String, String)>(conn)?;
-    let mut project = None;
-    let mut position = 0;
-    Ok(found
-        .into_iter()
-        .filter_map(|(id, status, project_id)| {
-            if project.as_ref() != Some(&project_id) {
-                project = Some(project_id);
-                position = 0;
-            }
-            position += 1;
-            (position > FULL_RUNS_PER_PROJECT).then_some((id, status))
-        })
-        .collect())
-}
-
 pub fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {
     for run in runs {
         if run.id.is_empty()
@@ -518,10 +461,5 @@ pub fn cleanup_orphaned_run_artifacts(
     if leases.at(db.data_dir()).data_dir_move_claimed()? {
         return Ok(OrphanPass::default());
     }
-    let started = std::time::Instant::now();
-    let mut pass = db.cleanup_run_artifacts_locked(None)?;
-    if !pass.more {
-        db.slim_finished_runs_locked(started, &mut pass)?;
-    }
-    Ok(pass)
+    db.cleanup_run_artifacts_locked(None)
 }

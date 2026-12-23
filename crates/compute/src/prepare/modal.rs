@@ -28,7 +28,11 @@ pub fn launch_spec(
         .clone()
         .unwrap_or_else(|| modal::default_image(resources.gpu.is_some()));
     let spec = modal::ModalJobSpec {
-        script: crate::gated_script("/tmp/orx-source.tar", command),
+        script: format!(
+            "{} {}",
+            crate::OUTPUT_DIR_EXPORT,
+            crate::gated_script("/tmp/orx-source.tar", command)
+        ),
         image,
         gpu: resources.gpu,
         cpu: resources.cpu,

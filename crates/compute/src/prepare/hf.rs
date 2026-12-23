@@ -32,7 +32,11 @@ pub async fn launch_spec(
         command: vec![
             "bash".to_string(),
             "-c".to_string(),
-            crate::snapshot_script("/orx-source/source.tar", command),
+            format!(
+                "{} {}",
+                crate::OUTPUT_DIR_EXPORT,
+                crate::snapshot_script("/orx-source/source.tar", command)
+            ),
         ],
         docker_image: image,
         flavor,

@@ -26,7 +26,11 @@ pub async fn launch_spec(
         .unwrap_or_else(|| vercel::DEFAULT_IMAGE.to_string());
     let spec = vercel::VercelJobSpec {
         name: vercel::sandbox_name(run_id),
-        script: crate::gated_script("/tmp/orx-source.tar", command),
+        script: format!(
+            "{} {}",
+            crate::OUTPUT_DIR_EXPORT,
+            crate::gated_script("/tmp/orx-source.tar", command)
+        ),
         image,
         vcpus,
         env: HashMap::new(),

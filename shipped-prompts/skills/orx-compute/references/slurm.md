@@ -59,10 +59,7 @@ orx exp run <expId> --backend slurm --qos acc_ehpc --constraint 'a100&ib' --excl
 - Run dirs stay on the cluster after the run; OpenResearch keeps each run's
   log on this computer. Remove old dirs under `<root>/engine/runs/` when space
   runs short.
-- Runs from orx 0.2 live in `<root>/runs/`. Each project's three newest
-  SSH and Slurm runs stay whole, older finished ones lose their remote run dir
-  except `tensorboard/`, and idle cached source archives are removed.
-  `orx compute configure slurm --keep-remote-runs true` keeps them all; deleting
-  a project removes them regardless.
+- Runs from orx 0.2 live in `<root>/runs/`. Idle cached source archives are
+  removed; deleting a project removes its run dirs.
 
 See [run monitoring](watching.md).

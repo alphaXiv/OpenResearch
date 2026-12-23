@@ -36,9 +36,8 @@ agents still connect directly to the host.
 - Omitted container selection uses the host's saved target. `--container`
   overrides it; `--no-container` explicitly runs on the host. The flags conflict.
 
-OpenResearch keeps each run's log on this computer and each project's three
-newest SSH and Slurm run dirs on the host. Older finished runs lose their host
-dir except `tensorboard/`; `--keep-remote-runs true` keeps them all.
+OpenResearch keeps each run's log on this computer. The run's dir stays on the
+host, without its source, until the run is deleted.
 
 Keep environment preparation in the project's committed setup/run scripts and
 invoke them through the fixed run command, just as with other backends. For

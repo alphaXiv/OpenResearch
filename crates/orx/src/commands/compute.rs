@@ -242,10 +242,6 @@ pub struct ConfigureArgs {
     /// Absolute remote dir for runs and the source cache (SSH per host, or Slurm); default ~/.orx.
     #[arg(long)]
     remote_root: Option<String>,
-    /// true keeps every finished run's remote dir; false (the default) keeps each project's 3 newest
-    /// SSH/Slurm runs and removes older ones except tensorboard/.
-    #[arg(long)]
-    keep_remote_runs: Option<bool>,
     #[arg(long)]
     default_host: Option<String>,
     #[arg(long)]
@@ -340,13 +336,7 @@ impl ConfigureArgs {
     fn body(self) -> Result<Value> {
         let backend = self.backend.name();
         let allowed: &[&str] = match backend {
-            "ssh" => &[
-                "host",
-                "container",
-                "remoteRoot",
-                "keepRemoteRuns",
-                "defaultHost",
-            ],
+            "ssh" => &["host", "container", "remoteRoot", "defaultHost"],
             "slurm" => &[
                 "host",
                 "partition",
@@ -356,7 +346,6 @@ impl ConfigureArgs {
                 "cpusPerTask",
                 "mem",
                 "remoteRoot",
-                "keepRemoteRuns",
                 "sbatchArgs",
                 "requestOneTask",
             ],
@@ -385,9 +374,6 @@ impl ConfigureArgs {
             if let Some(value) = value {
                 body.insert(key.into(), json!(value));
             }
-        }
-        if let Some(keep) = self.keep_remote_runs {
-            body.insert("keepRemoteRuns".into(), json!(keep));
         }
         if let Some(one_task) = self.request_one_task {
             body.insert("requestOneTask".into(), json!(one_task));
@@ -431,7 +417,6 @@ impl ConfigureArgs {
                 "cpus-per-task" => "cpusPerTask",
                 "default-host" => "defaultHost",
                 "remote-root" => "remoteRoot",
-                "keep-remote-runs" => "keepRemoteRuns",
                 "sbatch-arg" => "sbatchArgs",
                 "request-one-task" => "requestOneTask",
                 other => other,
@@ -451,8 +436,6 @@ impl ConfigureArgs {
                     Value::Null
                 } else if key == "cpusPerTask" {
                     json!(0)
-                } else if key == "keepRemoteRuns" {
-                    json!(false)
                 } else if key == "requestOneTask" {
                     json!(true)
                 } else if key == "sbatchArgs" {
@@ -472,15 +455,15 @@ impl ConfigureArgs {
                 "Supply settings to change; use compute show {backend} to inspect."
             ));
         }
-        let host_setting = ["container", "remoteRoot", "keepRemoteRuns"]
+        let host_setting = ["container", "remoteRoot"]
             .iter()
             .any(|key| body.contains_key(*key));
         if backend == "ssh" && body.contains_key("host") && !host_setting {
-            return Err(anyhow!("--host needs --container, --remote-root, --keep-remote-runs, or a matching --clear; use --default-host to pick a default."));
+            return Err(anyhow!("--host needs --container, --remote-root, or a matching --clear; use --default-host to pick a default."));
         }
         if backend == "ssh" && host_setting && !body.contains_key("host") {
             return Err(anyhow!(
-                "A container, remote root, or keep-remote-runs change requires --host."
+                "A container or remote root change requires --host."
             ));
         }
         Ok(Value::Object(body))

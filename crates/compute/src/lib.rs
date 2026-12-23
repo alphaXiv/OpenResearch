@@ -289,12 +289,16 @@ pub fn snapshot_script(archive_path: &str, command: &str) -> String {
 pub fn checkout_script(repo: &Path, revision: &str, command: &str) -> String {
     let git = system::shell_env::find("git").unwrap_or_else(|| "git".into());
     format!(
-        "set -eo pipefail; mkdir -p repo; {} -C {} {} --format=tar {revision} | tar -xf - -C repo; cd repo; {command}",
+        "set -eo pipefail; mkdir -p repo outputs; {} -C {} {} --format=tar {revision} | tar -xf - -C repo; cd repo; {command}",
         shell_quote(&system::process::bash_path(&git)),
         shell_quote(&system::process::bash_path(repo)),
         ARCHIVE.join(" "),
     )
 }
+
+pub const OUTPUT_DIR: &str = "ORX_OUTPUT_DIR";
+
+pub const OUTPUT_DIR_EXPORT: &str = "mkdir -p outputs; export ORX_OUTPUT_DIR=\"$PWD/outputs\";";
 
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
 
