@@ -470,6 +470,7 @@ pub struct Chats {
     queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
     queue_persistence: std::sync::Mutex<()>,
     usage_rejections: std::sync::Mutex<usage_hold::Rejections>,
+    sign_in_waits: std::sync::Mutex<HashMap<String, bool>>,
     queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
     project_moves_waiting: std::sync::atomic::AtomicBool,
     project_change: project_move::ProjectChangeGuard,
@@ -856,17 +857,21 @@ fn selected_slash_skills(
     harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
-    let has_request = text
-        .split_whitespace()
-        .filter(|token| slash_skill_name(token).is_none())
-        .any(|token| token.chars().any(char::is_alphanumeric));
-    let cx = projects::skills::Context {
-        has_request,
+    let mut cx = projects::skills::Context {
+        has_request: false,
         github_enabled: project.github_enabled(),
         harness,
         worktree,
         project_repo: Some(std::path::Path::new(&project.repo_path)),
     };
+    cx.has_request = text
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphanumeric))
+        .any(|token| {
+            slash_skill_name(token)
+                .is_none_or(|name| projects::skills::instructions(&name, &cx).is_none())
+        });
+
     let mut seen = HashSet::new();
     let mut selected = Vec::new();
     for token in text.split_whitespace() {
@@ -891,7 +896,7 @@ fn selected_slash_skills(
             None => {}
         }
     }
-    (selected, has_request)
+    (selected, cx.has_request)
 }
 
 pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
@@ -1019,6 +1024,7 @@ impl Chats {
             queued: std::sync::Mutex::new(restored_queue),
             queue_persistence: std::sync::Mutex::new(()),
             usage_rejections: Default::default(),
+            sign_in_waits: Default::default(),
             queue_dispatch_suppressed: std::sync::Mutex::new(HashSet::new()),
             project_moves_waiting: std::sync::atomic::AtomicBool::new(true),
             project_change: deps.project_change,
@@ -1228,6 +1234,9 @@ impl Chats {
             }
         };
         self.resume_turns_on_their_own(turns).await;
+        if let Err(error) = self.restore_sign_in_waits().await {
+            eprintln!("orx up: could not restore chats waiting for sign-in: {error:#}");
+        }
         self.resuming_quit_turns
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.resume_persisted_queues();
@@ -2212,6 +2221,7 @@ impl Chats {
                     let should_queue = slot.occupied().is_some()
                         || (paused && !lifts_pause)
                         || (has_queued && !lifts_pause)
+                        || self.waits_for_sign_in(session_id)
                         || limited;
                     if should_queue {
                         if slot.occupied() == Some(Occupied::Switching) {

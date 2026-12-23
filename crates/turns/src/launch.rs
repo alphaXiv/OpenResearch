@@ -150,6 +150,7 @@ impl Turns {
             };
             let usage_outcome = if failure.is_some() { "failed" } else { "done" };
             let mut limited_at = None;
+            let mut signed_out = false;
             let _terminal_won = if let Some((kind, message)) = failure {
                 let action = ctx.delivery_state.recovery_action();
                 let retry_owner = ctx
@@ -177,16 +178,20 @@ impl Turns {
                     })
                     .unwrap_or(false);
                 if changed {
-                    if agents::failure_cause(&kind, &message)
-                        == Some(agents::FailureCause::UsageLimit)
-                    {
-                        limited_at = Some(failed_at);
-                        if ctx.usage_resets.account.is_none() && ctx.usage_resets.model.is_none() {
-                            ctx.usage_resets.account = agents::usage::exhausted_until(
-                                &ctx.harness,
-                                ctx.profile.as_deref(),
-                            );
+                    match agents::failure_cause(&kind, &message) {
+                        Some(agents::FailureCause::UsageLimit) => {
+                            limited_at = Some(failed_at);
+                            if ctx.usage_resets.account.is_none()
+                                && ctx.usage_resets.model.is_none()
+                            {
+                                ctx.usage_resets.account = agents::usage::exhausted_until(
+                                    &ctx.harness,
+                                    ctx.profile.as_deref(),
+                                );
+                            }
                         }
+                        Some(agents::FailureCause::SignIn) => signed_out = true,
+                        _ => {}
                     }
                     ctx.push_turn_failure(&kind, message, action);
                     if let Some(retry) = ctx.exhausted_retry(&retry_owner, &kind) {
@@ -223,6 +228,12 @@ impl Turns {
             }
             let account = (&ctx.harness, ctx.profile.as_deref());
             let model = ctx.model.as_deref();
+            if signed_out {
+                ctx.host
+                    .observer()
+                    .notify(crate::Notice::SignedOut(&ctx.session_id))
+                    .await;
+            }
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
                     ctx.host.observer().usage(
@@ -306,7 +317,7 @@ impl Turns {
         } else {
             (None, None)
         };
-        let held = held_reply(session_id).await;
+        let held = self.held_reply(session_id).await;
         let next = {
             let refreshed = match self.observer().refresh_queue(session_id) {
                 Ok(()) => true,
@@ -383,18 +394,27 @@ impl Turns {
             }
         }
     }
-}
 
-pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::contract::HeldReply>> {
-    for background in agents::builtin_agents()
-        .into_iter()
-        .filter_map(|agent| agent.background())
-    {
-        if let Some(held) = background.held_reply(session_id).await {
-            return Some(held);
+    pub async fn held_reply(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<dyn agents::contract::HeldReply>> {
+        if self
+            .observer()
+            .queue_state(session_id, QueueQuery::WaitingForSignIn)
+        {
+            return None;
         }
+        for background in agents::builtin_agents()
+            .into_iter()
+            .filter_map(|agent| agent.background())
+        {
+            if let Some(held) = background.held_reply(session_id).await {
+                return Some(held);
+            }
+        }
+        None
     }
-    None
 }
 
 pub async fn interrupt_background(session_id: &str) -> bool {

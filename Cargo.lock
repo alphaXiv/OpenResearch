@@ -173,6 +173,7 @@ dependencies = [
  "async-trait",
  "keep",
  "reqwest",
+ "serde",
  "serde_json",
  "system",
  "tokio",

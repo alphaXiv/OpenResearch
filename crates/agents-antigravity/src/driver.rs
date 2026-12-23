@@ -272,7 +272,9 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
         system::now_ms()
     };
     *prompted = true;
-    let results = prompt_session(ctx, &session).await?;
+    let results = prompt_session(ctx, &session).await;
+    ctx.sink.report(Report::PlanLimitsChanged);
+    let results = results?;
     let mut model = None;
     for (index, result) in results.iter().enumerate() {
         if let Some(usage) = turn_usage(result) {
