@@ -11,9 +11,10 @@ import type {
   Run,
   SidebarCard,
 } from "./api";
-import type { UiEventMap, OverleafLiveStatus, SidebarTotals, UpdateStatus, LocalExperiment, HostView, ContextUsage } from "./api.gen";
+import type { OverleafLiveStatus, SidebarTotals, UpdateStatus, LocalExperiment, HostView, ContextUsage } from "./api.gen";
 import type { RunMonitorEvent } from "./runMonitor/types";
 import type { SettingsSection } from "./workspaceState";
+import { openEventFeed } from "./eventSocket";
 
 export interface RunLogEvent {
   generation?: string;
@@ -80,7 +81,7 @@ export interface OrxEventHandlers {
 
 type EntityObservers = Pick<OrxEventHandlers, "onRun" | "onRunLog" | "onReconnect">;
 
-export function createEvents(client: WorkspaceClient) {
+export function createEvents(client: WorkspaceClient, machine: string) {
   const { url } = client;
 
   let pending: string | null = null;
@@ -282,43 +283,24 @@ export function createEvents(client: WorkspaceClient) {
     connectionListeners.forEach((fn) => fn());
   }
 
-  // Chrome and Safari re-try a dropped stream after ~3s, so an outage is only
-  // distinguishable from a blip once a couple of those attempts have failed; the
-  // manual reopen below keeps to that same cadence.
   const OFFLINE_AFTER_MS = 8_000;
-  const REOPEN_AFTER_MS = 3_000;
 
   function useOrxEventStream(handlers: OrxEventHandlers) {
     const ref = useRef(handlers);
     ref.current = handlers;
     const hasOpened = useRef(false);
     useEffect(() => {
-      let source: EventSource | null = null;
-      let stopped = false;
       let offlineTimer: number | undefined;
-      let reopenTimer: number | undefined;
       let needsRepair = false;
 
-      const connect = () => {
-        source?.close();
-        const es = new EventSource(url("/api/events"));
-        source = es;
-        es.onerror = () => {
-          if (stopped) return;
+      const close = openEventFeed({
+        machine,
+        url,
+        onError() {
           needsRepair = true;
           offlineTimer ??= window.setTimeout(() => setConnected(false), OFFLINE_AFTER_MS);
-          // CLOSED is the browser giving up for good, which it does for any
-          // non-SSE response — including the 500 the dev proxy returns while the
-          // backend restarts. Nothing reopens the stream after that but us.
-          if (es.readyState === EventSource.CLOSED && reopenTimer === undefined) {
-            reopenTimer = window.setTimeout(() => {
-              reopenTimer = undefined;
-              connect();
-            }, REOPEN_AFTER_MS);
-          }
-        };
-        es.onopen = () => {
-          if (stopped) return;
+        },
+        onOpen() {
           window.clearTimeout(offlineTimer);
           offlineTimer = undefined;
           setConnected(true);
@@ -332,91 +314,79 @@ export function createEvents(client: WorkspaceClient) {
           }
           hasOpened.current = true;
           needsRepair = true;
-        };
-        const listen = <K extends keyof UiEventMap>(name: K, handle: (data: UiEventMap[K]) => void) => {
-          es.addEventListener(name, (e) => {
-            let data: UiEventMap[K];
-            try {
-              data = JSON.parse(e.data as string) as UiEventMap[K];
-            } catch {
-              return;
-            }
-            handle(data);
-          });
-        };
-        listen("resync.required", () => {
-          ref.current.onReconnect?.();
-          emitChat({ type: "reconnected" });
-          emitProjectActivityEvent();
-        });
-        listen("run.updated", (d) => {
-          emitProjectActivityEvent();
-          ref.current.onRun(d.run as Run);
-        });
-        listen("run.monitor", (d) => {
-          const event = d as RunMonitorEvent;
-          if (event.runId) ref.current.onRunMonitor?.(event);
-        });
-        listen("experiment.updated", (d) => {
-          emitProjectActivityEvent();
-          ref.current.onExperiment?.(d.experiment);
-        });
-        listen("project.updated", (d) => {
-          emitProjectActivityEvent();
-          ref.current.onProject?.(d.project as Project);
-        });
-        listen("files.updated", (d) => ref.current.onArtifacts?.(d.projectId));
-        listen("run.log", (d) => {
-          const event: RunLogEvent = { ...d, generation: d.generation ?? undefined };
-          emitRunLog(event);
-          emitEntity.onRunLog(event);
-        });
-        listen("host.updated", (host) => {
-          if (host.alias) hostListeners.forEach((fn) => fn(host));
-        });
-        listen("chat.runs", () => emitChat({ type: "runsChanged" }));
-        listen("chat.session", (d) => {
-          emitProjectActivityEvent();
-          emitChat({ type: "session", session: d.session as ChatSession });
-        });
-        listen("chat.sidebar", (d) => emitChat({ type: "sidebar", cards: d.cards as SidebarCard[], totals: d.totals }));
-        listen("chat.session.deleted", (d) => {
-          emitProjectActivityEvent();
-          emitChat({ type: "sessionDeleted", sessionId: d.sessionId });
-        });
-        listen("chat.message", (d) => {
-          emitProjectActivityEvent();
-          emitChat({ type: "message", sessionId: d.sessionId, message: d.message as ChatMessage });
-        });
-        listen("chat.busy", (d) => {
-          emitProjectActivityEvent();
-          emitChat({ type: "busy", sessionId: d.sessionId, busy: d.busy });
-        });
-        listen("chat.background", (d) => emitChat({ type: "background", sessionId: d.sessionId }));
-        listen("chat.usage", (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }));
-        listen("chat.queued", (d) => emitChat({ type: "queued", sessionId: d.sessionId, items: d.items }));
-        listen("chat.branch", (d) => emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null }));
-        listen("chat.report", (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report as ChatReport | null }));
-        listen("swarm.updated", (d) => {
-          emitProjectActivityEvent();
-          emitChat({ type: "swarmUpdated", ...d });
-        });
-        listen("harness.auth", (d) => emitHarnessAuth({ harness: d.harness, authState: d.authState }));
-        listen("harness.catalog", () => emitHarnessCatalog());
-        listen("usage.changed", () => ref.current.onUsageChanged?.());
-        listen("datadir.move.progress", (d) => emitDataDirMove({ type: "progress", ...d }));
-        listen("datadir.move.done", (d) => emitDataDirMove({ type: "done", path: d.path, oldPathLeft: d.oldPathLeft ?? undefined }));
-        listen("datadir.move.error", (d) => emitDataDirMove({ type: "error", error: d.error }));
-        listen("update.status", emitUpdateStatus);
-        listen("overleaf.live", (d) => emitOverleaf({ type: "live", key: d.key, status: d.status }));
-        listen("overleaf.pulled", (d) => emitOverleaf({ type: "pulled", key: d.key, paths: d.paths }));
-      };
-      connect();
+        },
+        handlers: {
+          "resync.required": () => {
+            ref.current.onReconnect?.();
+            emitChat({ type: "reconnected" });
+            emitProjectActivityEvent();
+          },
+          "run.updated": (d) => {
+            emitProjectActivityEvent();
+            ref.current.onRun(d.run as Run);
+          },
+          "run.monitor": (d) => {
+            const event = d as RunMonitorEvent;
+            if (event.runId) ref.current.onRunMonitor?.(event);
+          },
+          "experiment.updated": (d) => {
+            emitProjectActivityEvent();
+            ref.current.onExperiment?.(d.experiment);
+          },
+          "project.updated": (d) => {
+            emitProjectActivityEvent();
+            ref.current.onProject?.(d.project as Project);
+          },
+          "files.updated": (d) => ref.current.onArtifacts?.(d.projectId),
+          "run.log": (d) => {
+            const event: RunLogEvent = { ...d, generation: d.generation ?? undefined };
+            emitRunLog(event);
+            emitEntity.onRunLog(event);
+          },
+          "host.updated": (host) => {
+            if (host.alias) hostListeners.forEach((fn) => fn(host));
+          },
+          "chat.runs": () => emitChat({ type: "runsChanged" }),
+          "chat.session": (d) => {
+            emitProjectActivityEvent();
+            emitChat({ type: "session", session: d.session as ChatSession });
+          },
+          "chat.sidebar": (d) => emitChat({ type: "sidebar", cards: d.cards as SidebarCard[], totals: d.totals }),
+          "chat.session.deleted": (d) => {
+            emitProjectActivityEvent();
+            emitChat({ type: "sessionDeleted", sessionId: d.sessionId });
+          },
+          "chat.message": (d) => {
+            emitProjectActivityEvent();
+            emitChat({ type: "message", sessionId: d.sessionId, message: d.message as ChatMessage });
+          },
+          "chat.busy": (d) => {
+            emitProjectActivityEvent();
+            emitChat({ type: "busy", sessionId: d.sessionId, busy: d.busy });
+          },
+          "chat.background": (d) => emitChat({ type: "background", sessionId: d.sessionId }),
+          "chat.usage": (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }),
+          "chat.queued": (d) => emitChat({ type: "queued", sessionId: d.sessionId, items: d.items }),
+          "chat.branch": (d) => emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null }),
+          "chat.report": (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report as ChatReport | null }),
+          "swarm.updated": (d) => {
+            emitProjectActivityEvent();
+            emitChat({ type: "swarmUpdated", ...d });
+          },
+          "harness.auth": (d) => emitHarnessAuth({ harness: d.harness, authState: d.authState }),
+          "harness.catalog": () => emitHarnessCatalog(),
+          "usage.changed": () => ref.current.onUsageChanged?.(),
+          "datadir.move.progress": (d) => emitDataDirMove({ type: "progress", ...d }),
+          "datadir.move.done": (d) => emitDataDirMove({ type: "done", path: d.path, oldPathLeft: d.oldPathLeft ?? undefined }),
+          "datadir.move.error": (d) => emitDataDirMove({ type: "error", error: d.error }),
+          "update.status": emitUpdateStatus,
+          "overleaf.live": (d) => emitOverleaf({ type: "live", key: d.key, status: d.status }),
+          "overleaf.pulled": (d) => emitOverleaf({ type: "pulled", key: d.key, paths: d.paths }),
+        },
+      });
       return () => {
-        stopped = true;
         window.clearTimeout(offlineTimer);
-        window.clearTimeout(reopenTimer);
-        source?.close();
+        close();
       };
     }, []);
   }

@@ -39,6 +39,7 @@ pub(in crate::commands::up) fn router(
             get(project_terminal::project_terminal),
         )
         .route("/api/events", get(event_stream::events))
+        .route("/api/events/ws", get(event_socket::events))
         .route("/api/settings/ssh/connect", get(ssh_connect))
         .route("/_orx/runtime", get(local_runtime))
         .route(
