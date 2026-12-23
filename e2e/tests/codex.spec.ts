@@ -228,6 +228,20 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   await expect(page.locator('[data-work-toggle]')).toHaveCount(2)
 })
 
+test('an action the Codex auto-reviewer denied stays inside the work fold', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-denied')
+  agent.script('Tune the learning rate.', [{ run: 'echo swept' }, { denied: 'Deleting checkpoints was not requested.' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const rationale = page.getByText('Deleting checkpoints was not requested.')
+  await expect(rationale).toBeHidden()
+  await page.getByRole('button', { name: /^Worked for/ }).click()
+  await page.getByRole('button', { name: 'Show error details for Auto reviewer denied an action' }).click()
+  await expect(rationale).toBeVisible()
+})
+
 for (const { title, name, restart } of [
   { title: 'a Codex permission prompt is answered during the turn', name: 'codex-permission', restart: false },
   { title: 'a pending Codex permission prompt survives orx up crashing and finishes on the adopted connection', name: 'codex-permission-restart', restart: true },

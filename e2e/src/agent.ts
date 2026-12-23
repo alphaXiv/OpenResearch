@@ -11,6 +11,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { signOut: true }
   | { background: string }
   | { nativeRetry: string }
+  | { denied: string }
   | { fail: string; wake: string }
   | { subagent: string }
 

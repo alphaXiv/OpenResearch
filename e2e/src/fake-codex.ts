@@ -127,7 +127,8 @@ async function play(turn: Turn, text: string) {
       if ('nativeRetry' in step) {
         notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
         await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
-      } else if ('say' in step) stream(turn, 'agentMessage', step.say)
+      } else if ('denied' in step) notify('item/autoApprovalReview/completed', { threadId: turn.threadId, turnId: turn.id, review: { status: 'denied', rationale: step.denied } })
+      else if ('say' in step) stream(turn, 'agentMessage', step.say)
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
         const id = `plan-${nextId++}`
