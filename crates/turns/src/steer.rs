@@ -183,7 +183,8 @@ impl Turns {
             };
             let mut message = stored_to_wire(&stored);
             message.parts.extend(read.iter().map(|steer| {
-                WirePart::from_steer(format!("steer-{}", uuid::Uuid::new_v4()), steer)
+                let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
+                WirePart::from_steer(id, steer)
             }));
             for steer in retained {
                 message.parts.push(WirePart::tool(

@@ -482,6 +482,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/events/ws",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/events/ws",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
       "path": "/api/experiments/{id}/view",
       "router": "server"
     },

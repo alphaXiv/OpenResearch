@@ -71,6 +71,11 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
   for await (const chunk of source) {
     if (direction === 'requests') {
       readShape()
+      if (chunk.includes('GET /api/events HTTP')) {
+        const streams = path.join(home, 'event-streams')
+        appendFileSync(streams, '+')
+        ;(source as Socket).once('close', () => appendFileSync(streams, '-'))
+      }
       if (shape.holdRequest && chunk.includes(shape.holdRequest)) {
         await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(shape.holdRequest)}`, { signal })
       }
@@ -112,8 +117,9 @@ if (process.send) {
   const pidFile = path.join(home, 'tunnel.pid')
   const control = createServer({ allowHalfOpen: true }, async (socket) => {
     let operation = ''
+    socket.on('error', () => {})
     socket.on('data', (chunk) => { operation += chunk })
-    await once(socket, 'end')
+    if (!await once(socket, 'end').catch(() => null)) return
     if (operation === 'session') {
       readShape()
       while (shape.frozen === true) await once(changes, 'shape')
