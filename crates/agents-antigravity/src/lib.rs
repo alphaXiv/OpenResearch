@@ -29,6 +29,14 @@ impl Account for Antigravity {
         process::agy_candidates()
     }
 
+    async fn read_plan(
+        &self,
+        account: &agents_contract::usage::Reader,
+        _home: Option<PathBuf>,
+    ) -> agents_contract::usage::Read {
+        account::read_plan(&account.bin).await
+    }
+
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(
             HarnessInfo::new(SPEC.id.clone(), SPEC.name.as_ref()),
