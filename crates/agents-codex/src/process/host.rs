@@ -876,21 +876,16 @@ fn guard_settings(command: &std::process::Command) -> Vec<String> {
             .get_envs()
             .find_map(|(key, value)| (key == name).then_some(value?.to_str()?))
     };
-    let Some(index) = value("ORX_GIT_GUARD_REPO").and_then(|_| {
-        value("GIT_CONFIG_COUNT")?
-            .parse::<usize>()
-            .ok()?
-            .checked_sub(1)
-    }) else {
+    if value("ORX_GIT_GUARD_REPO").is_none() || value("GIT_CONFIG_COUNT") != Some("1") {
         return Vec::new();
-    };
+    }
     [
-        "ORX_GIT_GUARD_REPO".to_owned(),
-        "GIT_CONFIG_COUNT".to_owned(),
-        format!("GIT_CONFIG_KEY_{index}"),
-        format!("GIT_CONFIG_VALUE_{index}"),
+        "ORX_GIT_GUARD_REPO",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
     ]
-    .iter()
+    .into_iter()
     .filter_map(|key| {
         Some(format!(
             "shell_environment_policy.set.{key}={}",

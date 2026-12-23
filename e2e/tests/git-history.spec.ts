@@ -30,7 +30,7 @@ const inFolder = (orx: Orx, name: string) => (...args: string[]) =>
   execFileSync('git', args, { cwd: path.join(orx.root, 'home/projects', name), env: { ...orx.env, GIT_EDITOR: 'true' }, encoding: 'utf8' }).trim()
 
 test('an agent cannot remove commits from a branch, in any of the ways Git offers', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx()
+  const orx = await launchOrx({ env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'e2e.inherited', GIT_CONFIG_VALUE_0: 'kept' } })
   await orx.onboard()
   const project = await orx.createProject('rewrites')
   const report = reportIn(orx, 'rewrites.txt')
@@ -65,6 +65,7 @@ test('an agent cannot remove commits from a branch, in any of the ways Git offer
       ...attempt(report),
       ...commands.map((command) => `attempt '${command}'`),
       `git commit --amend -m Rewritten 2>> '${report}.refusal'`,
+      `git config e2e.inherited > '${report}.inherited'`,
       'true',
     ].join('\n') },
     { say: 'The history is as it was.' },
@@ -75,6 +76,7 @@ test('an agent cannot remove commits from a branch, in any of the ways Git offer
 
   expect(outcomes(report)).toEqual(commands.map((command) => [command, expect.not.stringMatching(/^0 /)]))
   expect(outcomes(report)).toEqual(commands.map((command) => [command, expect.stringMatching(/ refused kept$/)]))
+  expect(lines(`${report}.inherited`)).toEqual(['kept'])
   const refusal = readFileSync(`${report}.refusal`, 'utf8')
   expect(refusal).toContain('it would remove commits from work.')
   expect(refusal).toContain('make a new commit')
