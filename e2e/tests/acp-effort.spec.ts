@@ -121,11 +121,15 @@ test('an ACP reviewer inherits the live effort reported during the parent turn',
   await (await orx.createProject('acp-review')).open(page)
   agent.script('Launch the review.', [
     { effort: 'deep' },
-    { delegate: { task: 'Check the baseline result.', title: 'Test review', review: true } },
+    { hold: 'review-effort' },
+    { delegate: { task: 'Check the baseline result.', title: 'Test review', review: true, notify: false } },
     { say: 'Review started.' },
   ])
   agent.script('Check the baseline result.', [{ say: 'Review complete.' }])
   await send(page, 'Launch the review.')
+  await agent.reached('review-effort')
+  await expect(page.getByRole('button', { name: 'Effort: Deep' })).toBeVisible()
+  agent.release('review-effort')
   await expect(page.getByText('Review started.', { exact: true })).toBeVisible()
   await expect.poll(() => requests(orx)).toEqual(['prompt', 'budget=deep', 'prompt'])
 })
