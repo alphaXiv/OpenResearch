@@ -19,7 +19,7 @@ pub use crate::compaction::{Compact, ResumeCompaction};
 pub use crate::ctx::TurnOverrides;
 pub use crate::env::{export_to_chat_shell, AgentEnv, WAIT_MAX_SECONDS};
 pub use crate::interrupt::Stop;
-pub use crate::launch::{held_reply, interrupt_background};
+pub use crate::launch::interrupt_background;
 pub use crate::permissions::Permissions;
 pub use crate::restart::Adopt;
 pub use crate::sink::{record_native_invocation, record_unowned, session_harness};
@@ -233,6 +233,7 @@ pub enum QueueQuery {
     Drains,
     Dispatching,
     Paused,
+    WaitingForSignIn,
 }
 
 pub enum Release<'a> {
@@ -250,6 +251,7 @@ pub enum Notice<'a> {
     DrainQueue(&'a str),
     LeasesLost,
     StoppedByUser(&'a str),
+    SignedOut(&'a str),
 }
 
 pub enum Transcript<'a> {

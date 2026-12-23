@@ -600,10 +600,25 @@ pub fn cleanup_session_transcript_artifacts(session_id: &str) {
     let _ = std::fs::remove_dir_all(shell_hook_dir(session_id));
 }
 
+fn cap_tool_input(input: &mut Value) {
+    match input {
+        Value::String(text) => cap_tool_text(text),
+        Value::Array(items) => items.iter_mut().for_each(cap_tool_input),
+        Value::Object(fields) => fields.values_mut().for_each(cap_tool_input),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
 pub fn cap_tool_parts(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
+        let plan = agents::proposes_plan(part);
         if let Some(state) = part.state.as_mut() {
             preserve_tool_targets(state);
+            if state.status != "running" && !plan {
+                if let Some(input) = state.input.as_mut() {
+                    cap_tool_input(input);
+                }
+            }
             if let Some(output) = state.output.as_mut() {
                 cap_tool_text(output);
             }

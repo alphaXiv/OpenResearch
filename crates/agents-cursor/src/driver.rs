@@ -20,6 +20,7 @@ use agents_shared::prepare_env;
 use agents_shared::Turn;
 use agents_shared::TURN_WATCHDOG;
 use cards::plan_card;
+pub use cards::proposed_plan;
 use events::apply_event;
 use state::TurnState;
 use system::error::{anyhow, Result};
