@@ -6,20 +6,18 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 - **The user's machine owns their research.** Code, experiments, runs, logs and chats never go to openresearch.sh unless the user publishes a project. Anything new that leaves the machine is a product decision: ask first. The e2e suite fails on hosts that `listedEgress` in `e2e/src/outside.ts` doesn't name.
 - **Loopback by default.** `orx up` binds 127.0.0.1 with no login, so it checks the Host of every request and the Origin of every request that changes state. Never weaken either check.
-- **Agents are the user's own tools.** Never edit their agent or SSH configuration; pass what orx adds on the command line or in orx's own files. The two exceptions are the `orx` skill shim in OpenCode's skills folder and removing an OpenCode provider the user asked to remove.
+- **Agents are the user's own tools.** Never edit their agent configuration; pass what orx adds on the command line or in orx's own files. The two exceptions are the `orx` skill shim in OpenCode's skills folder and removing an OpenCode provider the user asked to remove.
 - **Nothing is lost silently.** When orx cannot finish a turn, a queued message or a run, it says why and offers a way forward.
 - **Don't write compatibility code by default.** Change internal code, types and UI freely, and delete the old path. Compatibility matters only where two builds meet:
   - **openresearch.sh and update manifests:** installed apps depend on these, so only add to them.
   - **Unfinished runs and kept agents:** a new build must be able to pick up what the previous one started.
-  - **Anything a `FROZEN.md` covers:** it is a contract between builds. Read it before changing the code beside it.
   - **Laptop and remote:** if CI flags a breaking API change, avoid it or bump `DASHBOARD_PROTOCOL` on purpose.
   - **Settings:** don't rename or repurpose a saved field without a strong reason. If you do, migrate the old value so no user's choice is lost.
   - **The store:** change it with a numbered migration that keeps the user's data.
 
 ## Doing the task
 
-- **Do what was asked, completely, and nothing else.** Keep the diff as small as the task allows. Report related problems you notice instead of fixing them.
-- **Fix the cause.** If the same bug has other instances, list them and ask before widening the change.
+- **Fix the cause.** If the same bug has other instances, list them and ask before widening the change. Report related problems you notice instead of fixing them. If you identify a poorly designed abstraction, a module that is too large, or an interface that is too wide, flag it to the user. Code quality is critical.
 - **Ask before a choice that is costly to undo:** a stored field, a file format, a command agents call, a new dependency.
 - **Prefer less code.** Use what exists, inline one-caller helpers, and delete what your change makes dead.
 - **Claim only what you saw.** Say what you tested and what you didn't.
@@ -29,7 +27,6 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 - **Don't swallow a failure someone could act on.** Show the user what they can fix, naming the path, host or command; log the rest. `ApiError` text reaches the user as is.
 - **Unknown is not absent.** Failing to read or reach something is an error, never "missing", "stopped" or "signed out".
-- **Never repeat a start that may have happened.** Inspect it instead: a second run can cost the user money. Never retry an authentication failure.
 
 ## Running it
 
@@ -76,10 +73,10 @@ node e2e/run.ts <spec>.spec.ts --workers=1
 ## Commits, issues and pull requests
 
 - **Titles** start with `feat:` (a user-facing feature), `fix:` (a bug) or `chore:` (everything else), with no scope, in at most 50 characters. The release notes count them.
-- **Descriptions** say why, what is surprising, and any choice that is costly to undo. Don't list the diff.
+- **Descriptions**: List load-bearing changes.
 - **Credit** each model with `Assisted-by: <model>`, or the harness if you aren't told the model. Never add `Co-authored-by` or "Generated with" lines.
 - **Before starting,** search open PRs and issues for the same work. If someone else is on it, stop and say so.
-- **Visible changes** need screenshots or a short video in the PR, before and after for a fix. Look at each one before attaching it.
+- **Visible changes** need before and after screenshots or a short video in the PR. Look at each one before attaching it.
 - **Never merge.** Hand the PR back once CI is green and every review comment is answered.
 - **Merging a version bump in `Cargo.toml` ships a release.**
 - **Show the user a GitHub comment addressed to a person before posting it,** unless they told you to post. Reply to review bots without asking. Open every comment with a badge naming the model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
