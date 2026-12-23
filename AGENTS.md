@@ -62,7 +62,7 @@ Three `FROZEN.md` files are contracts between builds: `crates/orx-host-proto/` (
 - A run ships the experiment's recorded commit, never the working tree.
 - Record a run before calling its backend. A run ends only on evidence, never on a timer or lost contact.
 - A run's wrapper, not `orx up`, owns its process, so restarting or closing the app must not affect it.
-- Delete remote files or release a machine only after the log is collected. The exception is a rental's bounded grace period: billing must stop even if the laptop is gone.
+- Delete remote files or release a machine only after the log is collected. Rentals are the exception: a cancel, an abandon, a failed setup or an expired grace period releases the machine even if the log is lost, so billing stops.
 - Watcher models get a bounded digest that has passed the credential scan, never a whole log.
 
 **Remote machines**
