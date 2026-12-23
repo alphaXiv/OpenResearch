@@ -182,7 +182,6 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
       const { project } = await api<{ project: { id: string } }>('/api/projects', body)
       return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
     },
-    remotes,
     cli: async (args: string[], executable = binary) => (await promisify(execFile)(executable, args, { env, cwd: home })).stdout,
     stop,
     async close() {

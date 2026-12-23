@@ -54,7 +54,7 @@ A default flavor applies only to its own backend and never leaks onto an explici
 
 A local run keeps its machine from idle sleep while it runs, as a playing video does; closing the lid still sleeps it (`crates/orx-host/src/awake.rs`).
 
-Files on hosts, stored run state and run scripts outlive the build that wrote them, for the life of every queued job and lingering cleanup. `e2e/tests/upgrade.spec.ts` leaves runs of a released `orx` unfinished and has the current build finish, stop and clean them up; `e2e/tests/payload.spec.ts` holds what a run script may rely on. When one fails, keep reading the old form. Three rules no test holds: a new field is optional, a file whose presence decides whether a run may start is never renamed, and local runs on Windows and process identity on macOS keep their formats too.
+Files on hosts, stored run state and run scripts outlive the build that wrote them, for the life of every queued job and lingering cleanup. `e2e/tests/upgrade.spec.ts` leaves runs of a released `orx` unfinished and has the current build finish, stop and clean them up; `e2e/tests/payload.spec.ts` holds what a run script may rely on. When one fails, keep reading the old form. The tests run this build on what an older one left, not the reverse, so three rules rest on review: a new field is optional; a file whose presence decides whether a run may start is never renamed, because an older reader would take its absence for a run that never started; and local runs on Windows and process identity on macOS keep their formats too.
 
 ### Phase and contact
 

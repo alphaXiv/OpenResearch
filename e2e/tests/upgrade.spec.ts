@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 import { startOpenResearch } from '../src/fake-openresearch.ts'
 import type { Orx } from '../src/orx.ts'
 import type { Runs, RunStep } from '../src/run.ts'
-import { expect as baseExpect, test } from '../src/test.ts'
+import { expect as baseExpect, send, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 const BUILT = process.env.ORX_E2E_BINARY!
@@ -13,6 +13,11 @@ const RELEASED = process.env.ORX_E2E_RELEASED_BINARY!
 const lastRelease = { binary: RELEASED, env: { ORX_TELEMETRY_ENV: 'e2e', ORX_NO_UPDATE_CHECK: '1' } }
 const thisBuild = { binary: BUILT, env: { ORX_HOST_BIN_DIR: path.dirname(BUILT), ORX_TEST_SPEEDUP: '4' } }
 const FAKE_SLURM = path.join(import.meta.dirname, '../src/fake-slurm.ts')
+
+const cleanups: (() => void)[] = []
+test.afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
 
 test.skip(process.platform === 'win32', 'runs detach differently on Windows')
 
@@ -75,11 +80,11 @@ for (const { place, where, host } of [
     const running = await launch('Running', [loss(1, 0.5), { hold: hold('running') }, loss(2, 0.25)])
     const closed = await launch('Ended while closed', [{ hold: hold('closed') }, { log: 'nobody watching' }, { exit: 3 }])
     const stopped = await launch('Stopped', [{ hold: hold('stopped') }], 'echo "pid $$"; ')
-    const killed = await launch('Killed', [{ hold: hold('killed') }])
-    const leftover = await launch('Leftover', 'sleep 3600 & echo "pid $!"')
+    const killed = slurm ? undefined : await launch('Killed', [{ hold: hold('killed') }])
+    const leftover = slurm ? undefined : await launch('Leftover', 'sleep 3600 & echo "pid $!"')
     const accepted = host === 'gpu-box' ? await launch('Accepted', [{ hold: hold('accepted') }, { log: 'started again' }]) : undefined
-    await Promise.all(['running', 'closed', 'stopped', 'killed', ...(accepted ? ['accepted'] : [])].map((name) => runs.reached(hold(name))))
-    const scheduler = (...args: string[]) => execFileSync(process.execPath, [FAKE_SLURM, ...args], { env: { ...process.env, HOME: path.join(orx.root, 'remotes', 'cluster') } })
+    await Promise.all(['running', 'closed', 'stopped', ...(killed ? ['killed'] : []), ...(accepted ? ['accepted'] : [])].map((name) => runs.reached(hold(name))))
+    const scheduler = (...args: string[]) => execFileSync(process.execPath, [FAKE_SLURM, ...args], { env: { ...process.env, HOME: path.join(orx.root, 'remotes', 'cluster') }, encoding: 'utf8' })
     const waiting = async (state: string, title: string, work: RunStep[] | string) => {
       scheduler('next', state)
       return launch(title, work)
@@ -89,15 +94,16 @@ for (const { place, where, host } of [
     const queued = slurm ? await waiting('PENDING', 'Queued', [{ log: 'waited its turn' }]) : undefined
     const withdrawn = slurm ? await waiting('PENDING', 'Withdrawn', 'true') : undefined
     await finished.ends('done', 0)
-    await leftover.ends('done', 0)
+    await leftover?.ends('done', 0)
     const payload = pidIn(stopped.id)
-    const lingering = pidIn(leftover.id)
+    const lingering = leftover && pidIn(leftover.id)
+    if (lingering) cleanups.push(() => alive(lingering) && process.kill(lingering))
 
     await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => {
       runs.release(hold('closed'))
       await expect.poll(() => existsSync(path.join(dir(closed.id), 'exit.json'))).toBe(true)
-      rmSync(dir(finished.id), { recursive: true })
-      for (const run of accepted ? [killed, accepted] : [killed]) process.kill(-JSON.parse(readFileSync(path.join(dir(run.id), 'wrapper.json'), 'utf8')).pid, 'SIGKILL')
+      rmSync(dir(finished.id), { recursive: true, force: true })
+      for (const run of [killed, accepted].filter((run) => run !== undefined)) process.kill(-JSON.parse(readFileSync(path.join(dir(run.id), 'wrapper.json'), 'utf8')).pid, 'SIGKILL')
       if (accepted) for (const name of readdirSync(dir(accepted.id))) if (!['launch.json', 'source.tar'].includes(name)) rmSync(path.join(dir(accepted.id), name), { recursive: true })
       if (evicted) {
         const file = path.join(dir(evicted.id), 'slurm-terminal.json')
@@ -118,8 +124,8 @@ for (const { place, where, host } of [
     await orx.cli(['exp', 'cancel', stopped.experiment])
     await stopped.ends('cancelled')
     expect(alive(payload)).toBe(false)
-    if (!slurm) {
-      await killed.ends('lost')
+    if (process.platform === 'linux') await killed?.ends('lost')
+    if (leftover && lingering) {
       expect(alive(lingering)).toBe(true)
       await expect(await page.request.post(`${orx.url}/api/runs/${leftover.id}/cleanup`, { headers: { origin: orx.url } })).toBeOK()
       await expect.poll(() => alive(lingering)).toBe(false)
@@ -133,10 +139,14 @@ for (const { place, where, host } of [
       await evicted.ends('failed')
       await orx.cli(['exp', 'cancel', withdrawn.experiment])
       await withdrawn.ends('cancelled')
+      expect(scheduler('state', withdrawn.id)).toBe('CANCELLED')
       scheduler('start')
       await queued.ends('done', 0)
       await queued.log('waited its turn\n')
     }
+    const next = await launch('Launched by this build', [{ log: 'still works' }])
+    await next.ends('done', 0)
+    await next.log('still works\n')
     if (host) {
       await expect.poll(() => [dir(running.id), path.join(engine, 'run-signals', `${running.id}.json`)].filter(existsSync)).toEqual([])
     }
@@ -169,6 +179,8 @@ test('a run the last release left on a rented box finishes, and its lease is rel
     await orx.cli(['exp', 'cancel', stopped.experiment])
     await stopped.ends('cancelled')
     await expect.poll(() => released('box-2').length).toBeGreaterThan(0)
+    const next = await launch('Launched by this build', [{ log: 'still works' }])
+    await next.ends('done', 0)
     for (const { sandbox, token, body } of api.leases) expect({ token, body }).toEqual({ token: `Bearer lease-${sandbox}`, body: '{}' })
   } finally {
     await api.close()
@@ -203,12 +215,14 @@ test('runs the last release left on Modal are followed and stopped by the sandbo
   await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => writeFileSync(sandbox('sb-1'), 'finished') })
 
   await finishing.ends('done', 0)
+  await finishing.log('hello\n')
   await orx.cli(['exp', 'cancel', stopped.experiment])
   await stopped.ends('cancelled', 137)
   expect(readFileSync(sandbox('sb-2'), 'utf8')).toBe('cancelled\n')
+  await (await launch('Launched by this build', 'true')).job('sb-3')
 })
 
-test('this build and the last release find each other’s server and share SSH connections', async ({ launchOrx }) => {
+test('this build and the last release find each other’s server and share SSH connections', async ({ page, launchOrx }) => {
   const registry = { 'gpu-box:e2e': { host: 'gpu-box', native_id: 'e2e', socket_name: 'e2e-socket', queries: [{ args: ['gpu-box'], output: 'hostname gpu-box' }] } }
   const orx = await launchOrx({
     ...lastRelease,
@@ -220,17 +234,63 @@ test('this build and the last release find each other’s server and share SSH c
   const shared = (name: string) => path.join(orx.root, 'home', '.ssh', name)
   await orx.onboard()
   const project = await orx.createProject('Shared')
+  const runtime = `/tmp/orx-${process.getuid!()}`
+  const published = () => readdirSync(runtime).filter((name) => name.endsWith('.server.json')).filter((name) => {
+    try {
+      return JSON.parse(readFileSync(path.join(runtime, name), 'utf8')).pid === orx.pid()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    }
+  }).length
   const reaches = async (executable: string) => {
-    const pid = orx.pid()
     const answer = await orx.cli(['project', 'view', project.id], executable).catch(({ stderr }: { stderr: string }) => stderr)
     expect(answer).toMatch(/^Shared \(local\)|they must match/m)
-    expect(orx.pid()).toBe(pid)
+    expect(published()).toBe(1)
   }
   await reaches(BUILT)
   await expect.poll(() => existsSync(shared('openresearch_config'))).toBe(true)
   await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => rmSync(shared('openresearch_config')) })
   await reaches(RELEASED)
+  const older = await page.request.get(`${orx.url}/api/v2/runs`)
+  expect([older.status(), (await older.json()).error]).toEqual([409, expect.stringContaining('orx update')])
   await expect.poll(() => existsSync(shared('openresearch_config'))).toBe(true)
   expect(readFileSync(shared('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C"$/m)
   expect(JSON.parse(readFileSync(shared('openresearch_connections.json'), 'utf8'))).toEqual(registry)
+})
+
+test('the last release still runs on an SSH host this build already used', async ({ page, runs, launchOrx }) => {
+  const newer = await launchOrx(thisBuild)
+  const env = { ...lastRelease.env, ORX_E2E_REMOTES: path.join(newer.root, 'remotes') }
+  const older = await launchOrx({ ...lastRelease, env })
+  const where = ['--backend', 'ssh', '--host', 'gpu-box']
+  const first = await (await launcher(page, newer, runs, where))('From this build', [{ hold: 'newer run' }, { log: 'newer' }])
+  await runs.reached('newer run')
+  const second = await (await launcher(page, older, runs, where))('From the last release', [{ log: 'older' }])
+  await second.ends('done', 0)
+  await second.log('older\n')
+  runs.release('newer run')
+  await first.ends('done', 0)
+  await first.log('newer\n')
+})
+
+test('a chat waiting for a run the last release started hears from this build how it ended', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx(lastRelease)
+  await orx.onboard()
+  const project = await orx.createProject('upgrade')
+  agent.script('Start the long run.', [{ run: [
+    'set -e',
+    `id=$(orx create-experiment ${project.id} --title Awaited --run-command '${runs.script([{ hold: 'awaited' }])}' | sed -n 's/^ *id: *//p')`,
+    'orx exp run "$id" --backend local',
+    'orx exp wake "$id"',
+  ].join('\n') }, { say: 'It is running.' }])
+  await project.open(page)
+  await send(page, 'Start the long run.')
+  await expect(page.getByText('It is running.', { exact: true })).toBeVisible()
+  await runs.reached('awaited')
+  await orx.restart('SIGTERM', thisBuild)
+  await page.reload()
+  agent.script('finished with status **done**', [{ say: 'The awaited run is done.' }])
+  runs.release('awaited')
+  await expect(page.getByText('The awaited run is done.', { exact: true })).toBeVisible()
 })

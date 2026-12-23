@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 type Job = { id: string; name: string; state: string; output: string; script: string }
@@ -27,7 +27,10 @@ if (program === 'sbatch') {
   console.log(job.id)
 } else if (program === 'next') {
   writeFileSync(path.join(root, 'next'), args[0])
+} else if (program === 'state') {
+  process.stdout.write(jobs().find(({ name }) => name === args[0])!.state)
 } else if (program === 'start') {
+  rmSync(path.join(root, 'next'))
   for (const job of jobs().filter(({ state }) => state === 'PENDING')) start(job)
 } else if (program === 'scancel') {
   for (const job of jobs().filter(({ name }) => name === option('name'))) save({ ...job, state: 'CANCELLED' })

@@ -17,7 +17,7 @@ Playwright worker ─┬─ browser ──────────────�
 ```
 
 ```sh
-node e2e/run.ts                       # build orx and the dashboard, then run every spec
+node e2e/run.ts                       # build orx and the dashboard, fetch the pinned release, then run every spec
 node e2e/run.ts chat.spec.ts --headed # arguments pass through to Playwright
 pnpm --dir e2e exec playwright install chromium   # once, and after a Playwright upgrade
 pnpm --dir e2e report                 # the last run's traces and logs

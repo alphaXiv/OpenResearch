@@ -38,13 +38,16 @@ async function lastRelease() {
   const name = `openresearch-cli-${target}`
   mkdirSync(path.dirname(binary), { recursive: true })
   const download = mkdtempSync(path.join(path.dirname(binary), 'download-'))
-  const file = path.join(download, `${name}.tar.gz`)
-  await run('curl', ['--fail', '--silent', '--show-error', '--location', '--retry', '5', '--retry-all-errors', '--proto', '=https', '--output', file, `https://github.com/alphaXiv/OpenResearch/releases/download/v${RELEASE}/${name}.tar.gz`])
-  const actual = createHash('sha256').update(readFileSync(file)).digest('hex')
-  if (actual !== sha256) throw new Error(`${name}.tar.gz has SHA-256 ${actual}, expected ${sha256}`)
-  await run('tar', ['-xzf', file, '-C', download])
-  renameSync(path.join(download, name, 'orx'), binary)
-  rmSync(download, { recursive: true })
+  try {
+    const file = path.join(download, `${name}.tar.gz`)
+    await run('curl', ['--fail', '--silent', '--show-error', '--location', '--retry', '5', '--retry-all-errors', '--proto', '=https', '--output', file, `https://github.com/alphaXiv/OpenResearch/releases/download/v${RELEASE}/${name}.tar.gz`])
+    const actual = createHash('sha256').update(readFileSync(file)).digest('hex')
+    if (actual !== sha256) throw new Error(`${name}.tar.gz has SHA-256 ${actual}, expected ${sha256}`)
+    await run('tar', ['-xzf', file, '-C', download])
+    renameSync(path.join(download, name, 'orx'), binary)
+  } finally {
+    rmSync(download, { recursive: true })
+  }
   return binary
 }
 
