@@ -128,7 +128,6 @@ pub fn connect(path: &Path) -> Result<SqliteConnection> {
         std::thread::sleep(delay.min(remaining));
         delay = (delay * 2).min(Duration::from_millis(50));
     }
-    store_sql::synchronous_normal(&mut conn)?;
     Ok(conn)
 }
 
@@ -276,11 +275,19 @@ impl Store {
         let mut conn = self.conn();
         let depth = AnsiTransactionManager::transaction_manager_status_mut(&mut *conn)
             .transaction_depth()?;
-        if depth.is_none() {
-            store_sql::begin_immediate(&mut conn)?;
-        } else {
+        if depth.is_some() {
             AnsiTransactionManager::begin_transaction(&mut *conn)?;
+            return Ok(Transaction {
+                store: self,
+                open: true,
+            });
         }
+        drop(conn);
+        self.begin_outer_immediate()
+    }
+
+    pub fn begin_outer_immediate(&self) -> Result<Transaction<'_>> {
+        store_sql::begin_immediate(&mut self.conn())?;
         Ok(Transaction {
             store: self,
             open: true,

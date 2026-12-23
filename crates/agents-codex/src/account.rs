@@ -180,6 +180,7 @@ async fn account_request(
     codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
+    home: Option<&Path>,
     method: &str,
     params: Value,
 ) -> std::result::Result<Value, AccountError> {
@@ -195,8 +196,11 @@ async fn account_request(
             ))),
         };
     }
-    let home = super::process::home::prepare_login_folder(profile)
-        .map_err(|error| AccountError::Unanswered(format!("{error:#}")))?;
+    let home = match home {
+        Some(home) => Some(home.to_path_buf()),
+        None => super::process::home::prepare_login_folder(None)
+            .map_err(|error| AccountError::Unanswered(format!("{error:#}")))?,
+    };
     match codex_rpc(bin, home.as_deref(), method, params).await {
         Ok(response) => response_result(&response),
         Err(unanswered) => Err(AccountError::Unanswered(unanswered.message("Codex", bin))),
@@ -227,8 +231,9 @@ pub async fn read_plan(
     codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
+    home: Option<&Path>,
 ) -> Read {
-    plan_read(account_request(codex, profile, bin, RATE_LIMITS, Value::Null).await)
+    plan_read(account_request(codex, profile, bin, home, RATE_LIMITS, Value::Null).await)
 }
 
 fn plan_read(answer: std::result::Result<Value, AccountError>) -> Read {
@@ -255,6 +260,7 @@ pub async fn consume_reset(
     codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
+    home: Option<&Path>,
     credit: Option<&str>,
     attempt: &str,
 ) -> std::result::Result<ResetOutcome, AccountError> {
@@ -263,6 +269,7 @@ pub async fn consume_reset(
         codex,
         profile,
         bin,
+        home,
         "account/rateLimitResetCredit/consume",
         params,
     )
@@ -495,7 +502,6 @@ pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: b
 }
 
 fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
-    info.can_set_api_key = true;
     read_auth(home, info);
     info.auth_state = if info.authenticated {
         agents_contract::HarnessAuthState::Ready
@@ -604,7 +610,8 @@ pub(super) fn has_chatgpt_oauth(agent_home: AgentHome, profile: Option<&str>) ->
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
     let home = crate::process::native::codex_home(AgentHome::Personal);
-    let login_folder = super::process::home::check_login_not_shared()
+    let separate_login = super::process::home::login_separate_from_terminal();
+    let login_folder = super::process::home::check_terminal_login_unlinked()
         .and_then(|()| super::process::home::login_folder(None));
     let config_path = home.join("config.toml");
     let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
@@ -631,9 +638,9 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         if !config_unreadable {
             info.auth_provider = Some("openai".to_string());
         }
-        info.can_set_api_key = super::process::home::login_separate_from_terminal();
+        info.auth_env_key = separate_login.then_some("OPENAI_API_KEY");
         match &login_folder {
-            Ok(home) => read_auth(home, &mut info),
+            Ok(folder) => read_auth(folder, &mut info),
             Err(error) => {
                 info.needs_config_repair = true;
                 info.agent_note = Some(format!("{error:#}"));
@@ -693,8 +700,8 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         info.auth_state = if info.authenticated {
             agents_contract::HarnessAuthState::Ready
         } else if custom_provider.is_none()
-            && login_folder.as_ref().map_or(true, |home| {
-                home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none()
+            && login_folder.as_ref().map_or(true, |folder| {
+                folder.join("auth.json").exists() && read_json(folder.join("auth.json")).is_none()
             })
         {
             agents_contract::HarnessAuthState::Unknown
@@ -703,10 +710,10 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         };
     }
     info.agent_ready = info.ready();
-    let how = if login_folder.is_ok_and(|folder| folder == home) {
-        " with `codex login`"
-    } else {
+    let how = if separate_login {
         ""
+    } else {
+        " with `codex login`"
     };
     if info.agent_ready {
         apply_codex_catalog(

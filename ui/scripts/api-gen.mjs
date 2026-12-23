@@ -110,7 +110,8 @@ function removals(shipped) {
     (was.allOf ?? []).forEach((part, index) => {
       if (now.allOf?.[index]) problems.push(...compare(part, now.allOf[index], `${at}&${index}`, dir));
     });
-    if (dir === "out") {
+    const pageIgnoresUnknown = at === "serverFrames";
+    if (dir === "out" && !pageIgnoresUnknown) {
       const previous = variantsOf(was) ?? [was];
       for (const [index, variant] of (variantsOf(now) ?? []).entries()) {
         if (!previous.some((candidate) => tryVariant(candidate, variant, at, dir).length === 0)) {
@@ -172,8 +173,8 @@ function removals(shipped) {
       problems.push(...compare(command[part] ?? true, next[part] ?? true, `${command.name} ${part}`, dir));
     }
   }
-  for (const part of ["events", "errors"]) {
-    if (shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part, "out"));
+  for (const [part, dir] of [["events", "out"], ["errors", "out"], ["serverFrames", "out"], ["clientFrames", "in"]]) {
+    if (shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part, dir));
   }
   return problems;
 }

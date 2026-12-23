@@ -11,10 +11,10 @@ use crate::db::TurnsDb;
 use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::steer::SteerReceiver;
 use crate::targets::{
-    attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
-    TOOL_TARGET_SCAN_BYTES,
+    attach_target_event, cap_tool_parts, settled_output_bytes, tool_state_signature,
+    TOOL_TARGET_INSPECTION_CAP, TOOL_TARGET_SCAN_BYTES,
 };
-use crate::{classify_turn_failure, stored_parts, TurnEvent, Turns};
+use crate::{classify_turn_failure, stored_parts, stored_to_wire, TurnEvent, Turns};
 use agents::contract::{DeliveryState, Resume};
 use agents::transcript::{
     upsert_preserving_children, ContextUsage, MessagePhase, SteerMessage, WireMessage, WirePart,
@@ -91,9 +91,10 @@ pub(crate) struct TurnCtx {
     pub last_flush: Instant,
     pub deferred_flush: bool,
     pub read_steers: Vec<String>,
-    pub last_flushed_tool_states: Vec<(String, String)>,
-    pub last_attempted_tool_states: Vec<(String, String)>,
-    pub last_saved: Option<SavedMessageSnapshot>,
+    last_flushed_tool_states: Vec<(String, String)>,
+    last_attempted_tool_states: Vec<(String, String)>,
+    last_flushed_output_bytes: usize,
+    last_saved_bytes: usize,
     pub target_event_path: Option<PathBuf>,
     pub target_event_offset: u64,
     pub pending_target_events: Vec<(String, String, String, String, String)>,
@@ -101,15 +102,6 @@ pub(crate) struct TurnCtx {
     pub continuation: bool,
     pub resume: Option<Resume>,
     pub checkpointed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SavedMessageSnapshot {
-    pub parts_json: String,
-    pub completed_at: Option<i64>,
-    pub result_native_session_id: Option<String>,
-    pub result_native_message_id: Option<String>,
-    pub native_harness: agents::Harness,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -148,6 +140,7 @@ pub(crate) fn turn_ctx_from_stored(
         session,
         turn,
     })?;
+    let last_saved_bytes = serde_json::to_vec(&assistant.parts)?.len();
 
     Ok(TurnCtx {
         profile: session.profile_id.clone(),
@@ -198,7 +191,8 @@ pub(crate) fn turn_ctx_from_stored(
         read_steers: Vec::new(),
         last_flushed_tool_states: Vec::new(),
         last_attempted_tool_states: Vec::new(),
-        last_saved: None,
+        last_flushed_output_bytes: 0,
+        last_saved_bytes,
         target_event_path: None,
         target_event_offset: 0,
         pending_target_events: Vec::new(),
@@ -472,26 +466,18 @@ impl TurnCtx {
                 self.host.observer().turn_accepted(&self.turn_id);
             }
             if self.assistant.parts.is_empty() {
-                if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
-                    let _ = Turns::upsert_message(
-                        &store,
-                        self.host.owners,
-                        &StoredChatMessage {
-                            id: self.assistant.id.clone(),
-                            session_id: self.session_id.clone(),
-                            role: self.assistant.role.clone(),
-                            parts_json,
-                            created_at: self.assistant.created_at,
-                            completed_at: self.assistant.completed_at,
-                            parent_id: self.assistant.parent_id.clone(),
-                            base_native_session_id: None,
-                            result_native_session_id: None,
-                            result_native_message_id: None,
-                            native_harness: None,
-                        },
+                if let Err(error) = self.host.write_messages(&store, |messages| {
+                    let mut message = Turns::message(&store, &self.assistant.id)?
+                        .as_ref()
+                        .map(stored_to_wire)
+                        .unwrap_or_else(|| self.assistant.clone());
+                    message.parts.retain(|part| part.id != "turn-retry");
+                    messages.save(&self.session_id, message)
+                }) {
+                    eprintln!(
+                        "orx up: could not clear retry status for turn {}: {error:#}",
+                        self.turn_id
                     );
-                    self.host
-                        .emit(TurnEvent::message(&self.assistant, &self.session_id));
                 }
             } else {
                 let _ = self.flush();
@@ -715,7 +701,8 @@ impl TurnCtx {
 
     pub fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
         self.clear_retry_status();
-        let part = WirePart::from_steer(format!("steer-{}", uuid::Uuid::new_v4()), steer);
+        let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
+        let part = WirePart::from_steer(id, steer);
         let pos = index.min(self.assistant.parts.len());
         self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
@@ -771,13 +758,13 @@ impl TurnCtx {
             .push(WirePart::tool(id, "error", "error", Some(message)));
     }
 
-    pub fn flush_interval(&self) -> Duration {
+    fn flush_interval(&self) -> Duration {
         const SMALL_BYTES: usize = 64 * 1024;
         const LARGE_BYTES: usize = 512 * 1024;
         const EXTRA_MAX_MS: usize = 425;
         const LARGE_BYTES_PER_MS: usize = 2 * 1024;
         const MAX_INTERVAL: Duration = Duration::from_secs(5);
-        let bytes = self.saved_bytes();
+        let bytes = self.last_saved_bytes;
         if bytes <= SMALL_BYTES {
             return FLUSH_INTERVAL;
         }
@@ -785,12 +772,6 @@ impl TurnCtx {
             ((bytes - SMALL_BYTES) * EXTRA_MAX_MS / (LARGE_BYTES - SMALL_BYTES)).min(EXTRA_MAX_MS);
         let sized = Duration::from_millis((bytes / LARGE_BYTES_PER_MS) as u64).min(MAX_INTERVAL);
         (FLUSH_INTERVAL + Duration::from_millis(extra as u64)).max(sized)
-    }
-
-    fn saved_bytes(&self) -> usize {
-        self.last_saved
-            .as_ref()
-            .map_or(0, |saved| saved.parts_json.len())
     }
 
     pub fn flush_due(&self) -> Option<Instant> {
@@ -808,7 +789,7 @@ impl TurnCtx {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
             && tool_states != self.last_attempted_tool_states
-            && self.saved_bytes() <= EAGER_FLUSH_BYTES;
+            && self.last_saved_bytes <= EAGER_FLUSH_BYTES;
         if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             if let Err(error) = self.flush_at(keeper, offset, state) {
@@ -829,7 +810,7 @@ impl TurnCtx {
             "ctx": self.ctx_checkpoint(),
             "harness": state,
         });
-        self.flush_with(crate::db::TurnCheckpointWrite::Set {
+        self.save(crate::db::TurnCheckpointWrite::Set {
             turn_id: &self.turn_id.clone(),
             keep_id: keeper.id(),
             offset,
@@ -897,6 +878,7 @@ impl TurnCtx {
         self.target_event_bindings = ctx.target_event_bindings;
         self.continuation = ctx.continuation;
         self.checkpointed = true;
+        self.last_flush = Instant::now() - self.flush_interval();
         self.resume = Some(Resume {
             keep_id: checkpoint.keep_id.clone(),
             offset: checkpoint.offset,
@@ -913,21 +895,12 @@ impl TurnCtx {
         } else {
             crate::db::TurnCheckpointWrite::Keep
         };
-        self.flush_with(checkpoint)?;
+        self.save(checkpoint)?;
         self.checkpointed &= !stale;
         Ok(())
     }
 
-    pub fn flush_with(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
-        self.save(checkpoint)?;
-        let host = self.host.clone();
-        let session_id = self.session_id.clone();
-        self.read_steers
-            .retain(|id| !host.observer().forget_steer(&session_id, id));
-        Ok(())
-    }
-
-    pub fn save(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
+    fn save(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
         self.last_flush = Instant::now();
         self.deferred_flush = false;
         if self
@@ -939,75 +912,49 @@ impl TurnCtx {
         if self.assistant.parts.is_empty() {
             return TurnsDb(&Store::open()?).write_chat_turn_checkpoint(checkpoint);
         }
+
         self.apply_target_events();
         cap_tool_parts(&mut self.assistant.parts);
+
+        let tool_states = tool_state_signature(&self.assistant.parts);
+        let output_bytes = settled_output_bytes(&self.assistant.parts);
         let store = Store::open()?;
-        // A prompt card the harness surfaced mid-turn (opencode's inline
-        // permission/question) may be answered *while the turn is still running*
-        // — `respond` flips its `resolved` flag on the persisted message from a
-        // different task. This in-memory copy still has it `false`, so a naive
-        // rewrite would revert the card to actionable. Carry forward any
-        // already-resolved flag from the store, then persist — under `msg_write`
-        // so the read+write is atomic against a concurrent `mark_prompt_resolved`
-        // (else that reconcile-then-clobber is a lost update). Only pay the lock
-        // when this message actually carries a prompt part.
-        let has_prompt = self.assistant.parts.iter().any(|p| p.prompt.is_some());
+        if self.assistant.completed_at.is_none()
+            && self.read_steers.is_empty()
+            && tool_states == self.last_flushed_tool_states
+            && output_bytes == self.last_flushed_output_bytes
         {
-            let host = self.host.clone();
-            let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
-            let stored = if has_prompt || self.last_saved.is_none() {
-                Turns::message(&store, &self.assistant.id)?
-            } else {
-                None
-            };
-            if has_prompt {
-                self.adopt_resolved_prompts(stored.as_ref());
-            }
-            let parts = serde_json::to_value(&self.assistant.parts)?;
-            let snapshot = SavedMessageSnapshot {
-                parts_json: parts.to_string(),
-                completed_at: self.assistant.completed_at,
-                result_native_session_id: self.native_session_id.clone(),
-                result_native_message_id: self.native_message_id.clone(),
-                native_harness: self.harness.clone(),
-            };
-            let unchanged = if has_prompt || self.last_saved.is_none() {
-                stored.as_ref().is_some_and(|stored| {
-                    stored.parts_json == parts
-                        && stored.completed_at == snapshot.completed_at
-                        && stored.result_native_session_id == snapshot.result_native_session_id
-                        && stored.result_native_message_id == snapshot.result_native_message_id
-                        && stored.native_harness.as_ref() == Some(&snapshot.native_harness)
-                })
-            } else {
-                self.last_saved.as_ref() == Some(&snapshot)
-            };
-            if unchanged {
-                TurnsDb(&store).write_chat_turn_checkpoint(checkpoint)?;
-            } else {
-                let mut wire_assistant = self.assistant.clone();
-                wire_assistant.parent_id = TurnsDb(&store).upsert_chat_message_with_checkpoint(
-                    self.host.owners,
-                    &StoredChatMessage {
-                        id: wire_assistant.id.clone(),
-                        session_id: self.session_id.clone(),
-                        role: wire_assistant.role.clone(),
-                        parts_json: parts,
-                        created_at: wire_assistant.created_at,
-                        completed_at: wire_assistant.completed_at,
-                        parent_id: None,
-                        base_native_session_id: None,
-                        result_native_session_id: self.native_session_id.clone(),
-                        result_native_message_id: self.native_message_id.clone(),
-                        native_harness: Some(self.harness.clone()),
-                    },
-                    checkpoint,
-                )?;
-                self.host
-                    .emit(TurnEvent::message(&wire_assistant, &self.session_id));
-            }
-            self.last_saved = Some(snapshot);
+            store_sql::skip_flush(&mut store.conn())?;
         }
+
+        let has_prompt = self
+            .assistant
+            .parts
+            .iter()
+            .any(|part| part.prompt.is_some());
+        let host = self.host.clone();
+        let bytes = host.write_messages(&store, |messages| {
+            if has_prompt {
+                if let Some(stored) = Turns::message(&store, &self.assistant.id)? {
+                    self.adopt_resolved_prompts(&stored);
+                }
+            }
+
+            TurnsDb(&store).write_chat_turn_checkpoint(checkpoint)?;
+            let mut message = self.assistant.clone();
+            let bytes = messages.upsert_message(&self.session_id, &mut message, Some(self))?;
+            for id in &self.read_steers {
+                host.owners.chats.consume_queued_steer(&store, id)?;
+            }
+            Ok(bytes)
+        })?;
+        if let Some(bytes) = bytes {
+            self.last_saved_bytes = bytes;
+        }
+        for id in self.read_steers.drain(..) {
+            host.observer().steer_consumed(&self.session_id, &id);
+        }
+
         let asking = self.assistant.parts.iter().find_map(|part| {
             part.prompt
                 .as_ref()
@@ -1027,17 +974,15 @@ impl TurnCtx {
             }
             self.asking = asking;
         }
-        self.last_flushed_tool_states = tool_state_signature(&self.assistant.parts);
+        self.last_flushed_tool_states = tool_states;
         self.last_attempted_tool_states = self.last_flushed_tool_states.clone();
+        self.last_flushed_output_bytes = output_bytes;
         Ok(())
     }
 
-    pub fn adopt_resolved_prompts(&mut self, stored: Option<&StoredChatMessage>) {
-        let Some(stored) = stored else {
-            return;
-        };
+    fn adopt_resolved_prompts(&mut self, stored: &StoredChatMessage) {
         let persisted = stored_parts(stored);
-        for part in self.assistant.parts.iter_mut() {
+        for part in &mut self.assistant.parts {
             let Some(prompt) = part.prompt.as_mut() else {
                 continue;
             };
@@ -1048,18 +993,7 @@ impl TurnCtx {
             let Some(stored_prompt) = stored_prompt.filter(|p| p.resolved) else {
                 continue;
             };
-            prompt.resolved = true;
-            if prompt.answers.is_empty()
-                && prompt.approved.is_none()
-                && prompt.note.is_none()
-                && prompt.annotations.is_empty()
-            {
-                prompt.answers = stored_prompt.answers.clone();
-                prompt.approved = stored_prompt.approved;
-                prompt.note = stored_prompt.note.clone();
-                prompt.annotations = stored_prompt.annotations.clone();
-                prompt.answered_by = stored_prompt.answered_by.clone();
-            }
+            prompt.clone_from(stored_prompt);
         }
     }
 }

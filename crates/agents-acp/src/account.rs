@@ -191,7 +191,6 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo, copies: Co
     };
     if logo == "dsh" && matches!(status, Status::Configured | Status::Missing) {
         info.auth_env_key = Some("DEEPSEEK_API_KEY");
-        info.can_set_api_key = true;
     }
     let setup = match logo.as_str() {
         "dsh" => "Configure the selected provider in DeepSeek Harness's Models settings. The default ACP provider needs DEEPSEEK_API_KEY.",

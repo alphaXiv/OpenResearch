@@ -146,6 +146,8 @@ export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; type: "unsubscribe" };
+
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
 export type CodeTreeQuery = { ref?: string | null; sessionId?: string | null };
@@ -342,7 +344,7 @@ export type GpuUse = { index: number; runId: string | null; busy: boolean | null
 
 export type GpusQuery = { backend: string };
 
-export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabel; off?: boolean; hasChats?: boolean; foundProviders?: { id: string; name?: string; baseUrl?: string; npm?: string; env?: string[]; sources: ("auth" | "config" | "env" | "catalog")[]; configPath?: string; removable: boolean; label?: AgentLabel }[]; offProviders?: string[]; name: string; installed: boolean; installBroken: boolean; binPath?: string; managed?: boolean; version?: string; authenticated: boolean; authState: HarnessAuthState; authMethod?: "oauth" | "apiKey" | "thirdParty" | "local"; authProvider?: string; loginEligible?: boolean; canSetApiKey?: boolean; authCheckFailed?: boolean; accountLoading?: boolean; account?: string; accountName?: string; org?: string; plan?: string; agentReady: boolean; agentNote?: string; setupUrl?: string; authEnvKey?: string; needsConnectionAdapter?: boolean; adapterMissing?: boolean; logo?: string; needsConfigRepair?: boolean; supportsSteering: boolean; supportsCompaction: boolean; catalogPending?: boolean; catalogEmpty?: boolean; fullAccessNeedsRootConsent?: boolean; models: HarnessModel[]; defaultModel?: string; options?: HarnessOptions };
+export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabel; off?: boolean; hasChats?: boolean; foundProviders?: { id: string; name?: string; baseUrl?: string; npm?: string; env?: string[]; sources: ("auth" | "config" | "env" | "catalog")[]; configPath?: string; removable: boolean; label?: AgentLabel }[]; offProviders?: string[]; name: string; installed: boolean; installBroken: boolean; binPath?: string; managed?: boolean; version?: string; authenticated: boolean; authState: HarnessAuthState; authMethod?: "oauth" | "apiKey" | "thirdParty" | "local"; authProvider?: string; loginEligible?: boolean; authCheckFailed?: boolean; accountLoading?: boolean; account?: string; accountName?: string; org?: string; plan?: string; agentReady: boolean; agentNote?: string; setupUrl?: string; authEnvKey?: string; needsConnectionAdapter?: boolean; adapterMissing?: boolean; logo?: string; needsConfigRepair?: boolean; supportsSteering: boolean; supportsCompaction: boolean; catalogPending?: boolean; catalogEmpty?: boolean; fullAccessNeedsRootConsent?: boolean; models: HarnessModel[]; defaultModel?: string; options?: HarnessOptions };
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
@@ -825,6 +827,8 @@ export type SendChatReq = { text: string; clientTurnId?: string | null; model?: 
 export type SendMessageResult = { turnId: string; queued: boolean; existing: boolean };
 
 export type SendMode = "steer" | "queue";
+
+export type ServerFrame = { type: "hello" } | { id: number; type: "ready" } | { id: number; type: "down" } | { id: number; event: string; data: unknown; type: "event" };
 
 export type SessionCurrentRun = { id: string; experimentId: string; status: RunStatus; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend?: Record<string, unknown> | null; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: RunOutcome | null; cancelRequested: boolean };
 

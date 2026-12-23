@@ -193,7 +193,7 @@ impl Command for DeleteAgentProfile {
         cx.host.admit(api::Admit::DataDir)?;
         let harness = crate::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
-        if let Ok(env) = crate::profiles::prepare_login_env(&id) {
+        if let Ok(env) = crate::registry::require(&harness)?.prepare_login_env(Some(&id)) {
             let bin = if harness == Harness::ClaudeCode {
                 agents_claude::find_claude()
             } else {

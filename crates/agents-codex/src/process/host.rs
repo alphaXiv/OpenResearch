@@ -256,7 +256,9 @@ impl CodexClient {
             .await?;
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(self.closed(format!("codex app-server closed during {method}"))),
+            Ok(Err(_)) => {
+                Err(self.closed_error(format!("codex app-server closed during {method}")))
+            }
             Err(_) => Err(anyhow!(
                 "codex app-server did not answer {method} within {}s",
                 timeout.as_secs()
@@ -336,7 +338,7 @@ impl CodexClient {
         }
     }
 
-    pub fn closed(&self, detail: impl std::fmt::Display) -> system::error::Error {
+    pub fn closed_error(&self, detail: impl std::fmt::Display) -> system::error::Error {
         if self.login_changed.load(Ordering::Acquire) {
             anyhow!("Codex stopped because its sign-in changed. Send a message to continue.")
         } else {
@@ -383,15 +385,15 @@ impl CodexClient {
         let mut stdin = self.stdin.lock().await;
         let stdin = stdin
             .as_mut()
-            .ok_or_else(|| self.closed("codex app-server stdin: closed to stop Codex"))?;
+            .ok_or_else(|| self.closed_error("codex app-server stdin: closed to stop Codex"))?;
         stdin
             .write_all(format!("{msg}\n").as_bytes())
             .await
-            .map_err(|e| self.closed(format!("codex app-server stdin: {e}")))?;
+            .map_err(|e| self.closed_error(format!("codex app-server stdin: {e}")))?;
         stdin
             .flush()
             .await
-            .map_err(|e| self.closed(format!("codex app-server stdin: {e}")))?;
+            .map_err(|e| self.closed_error(format!("codex app-server stdin: {e}")))?;
         Ok(())
     }
 
@@ -1061,7 +1063,7 @@ impl CodexHost {
             ));
         }
         if state.profile.is_none() && !state.personal {
-            super::home::check_login_not_shared()?;
+            super::home::check_terminal_login_unlinked()?;
         }
         if self.inner.lock().await.contains_key(&adoption.session_id) {
             return Err(anyhow!(
@@ -1305,11 +1307,10 @@ impl CodexHost {
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
-            let other_login = profile.is_none()
-                && client.agent_home() == AgentHome::Personal
+            let uses_terminal_login = client.agent_home() == AgentHome::Personal
                 && super::home::login_separate_from_terminal();
             if client.profile.as_deref() == profile
-                && !other_login
+                && !uses_terminal_login
                 && client.child.try_wait().is_none()
             {
                 return Some(client);
@@ -1412,7 +1413,7 @@ impl CodexHost {
         }
     }
 
-    pub async fn close_first_account(&self) {
+    pub async fn close_first_account_clients(&self) {
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self
             .inner

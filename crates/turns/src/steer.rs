@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
-use serde_json::json;
 use tokio::sync::mpsc;
 
-use crate::db::StoredChatMessage;
-use crate::{stored_to_wire, Release, TurnEvent, Turns};
-use agents::transcript::{SteerMessage, WirePart};
+use crate::{stored_to_wire, Release, Turns};
+use agents::transcript::{SteerMessage, WireMessage, WirePart};
 use agents::{PermissionMode, PlanActivation};
 use store::{Store, StoredChatSession};
 use system::now_ms;
@@ -161,72 +159,57 @@ impl Turns {
             unknown_reason,
         } = stopped;
         let recorded = Store::open().and_then(|store| {
-            let _write = self.msg_write.lock().unwrap();
-            let (stored, existed) = match Turns::message(&store, message_id)? {
-                Some(stored) => (stored, true),
-                None => (
-                    StoredChatMessage {
+            self.write_messages(&store, |messages| {
+                let mut message = Turns::message(&store, message_id)?
+                    .as_ref()
+                    .map(stored_to_wire)
+                    .unwrap_or_else(|| WireMessage {
                         id: message_id.to_string(),
-                        session_id: session_id.to_string(),
                         role: "assistant".into(),
-                        parts_json: json!([]),
+                        parts: Vec::new(),
                         created_at: now_ms(),
                         completed_at: Some(now_ms()),
                         parent_id: None,
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    },
-                    false,
-                ),
-            };
-            let mut message = stored_to_wire(&stored);
-            message.parts.extend(read.iter().map(|steer| {
-                WirePart::from_steer(format!("steer-{}", uuid::Uuid::new_v4()), steer)
-            }));
-            for steer in retained {
-                message.parts.push(WirePart::tool(
-                    format!("steer-retained-{}", uuid::Uuid::new_v4()),
-                    "error",
-                    "error",
-                    Some(format!(
-                        "{agent} kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
-                        steer.display
-                    )),
-                ));
-            }
-            for steer in unknown {
-                let detail = unknown_reason
-                    .as_deref()
-                    .map(|reason| format!(" ({reason})"))
-                    .unwrap_or_default();
-                message.parts.push(WirePart::tool(
-                    format!("steer-unknown-{}", uuid::Uuid::new_v4()),
-                    "error",
-                    "error",
-                    Some(format!(
-                        "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
-                        steer.display
-                    )),
-                ));
-            }
-            let updated = StoredChatMessage {
-                parts_json: serde_json::to_value(&message.parts)?,
-                ..stored
-            };
-            if existed {
-                Turns::upsert_message(&store, self.owners, &updated)?;
-            } else {
-                message.parent_id = Turns::upsert_message_on_branch(&store, self.owners, &updated)?;
-            }
-            Ok(message)
+                    });
+                message.parts.extend(read.iter().map(|steer| {
+                    let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
+                    WirePart::from_steer(id, steer)
+                }));
+                for steer in retained {
+                    message.parts.push(WirePart::tool(
+                        format!("steer-retained-{}", uuid::Uuid::new_v4()),
+                        "error",
+                        "error",
+                        Some(format!(
+                            "{agent} kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
+                            steer.display
+                        )),
+                    ));
+                }
+                for steer in unknown {
+                    let detail = unknown_reason
+                        .as_deref()
+                        .map(|reason| format!(" ({reason})"))
+                        .unwrap_or_default();
+                    message.parts.push(WirePart::tool(
+                        format!("steer-unknown-{}", uuid::Uuid::new_v4()),
+                        "error",
+                        "error",
+                        Some(format!(
+                            "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
+                            steer.display
+                        )),
+                    ));
+                }
+                messages.save(session_id, message)?;
+                for steer in read {
+                    self.owners.chats.consume_queued_steer(&store, &steer.id)?;
+                }
+                Ok(())
+            })
         });
         match recorded {
-            Ok(message) => {
-                self.emit(TurnEvent::message(&message, session_id));
-                true
-            }
+            Ok(()) => true,
             Err(error) => {
                 eprintln!(
                     "orx up: could not show the steers settled before chat {session_id} stopped: {error:#}"

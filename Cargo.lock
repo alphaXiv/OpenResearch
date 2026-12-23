@@ -3223,7 +3223,6 @@ dependencies = [
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
- "orx-test-support",
  "png",
  "portable-pty",
  "projects",
@@ -3244,6 +3243,7 @@ dependencies = [
  "store-sql",
  "system",
  "tao",
+ "tempfile",
  "tokio",
  "tokio-util",
  "toml 0.8.2",
@@ -3326,17 +3326,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
-]
-
-[[package]]
-name = "orx-test-support"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "libc",
- "socket2",
- "tempfile",
- "user-env",
 ]
 
 [[package]]

@@ -7,17 +7,17 @@ use diesel::sql_types::{Bool, Text};
 
 pub fn configure(conn: &mut SqliteConnection, busy_timeout: Duration) -> QueryResult<()> {
     conn.batch_execute(&format!(
-        "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON;",
+        "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON; PRAGMA fullfsync = ON;",
         busy_timeout.as_millis()
     ))
 }
 
 pub fn use_wal(conn: &mut SqliteConnection) -> QueryResult<()> {
-    conn.batch_execute("PRAGMA journal_mode = WAL")
+    conn.batch_execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL")
 }
 
-pub fn synchronous_normal(conn: &mut SqliteConnection) -> QueryResult<()> {
-    conn.batch_execute("PRAGMA synchronous = NORMAL")
+pub fn skip_flush(conn: &mut SqliteConnection) -> QueryResult<()> {
+    conn.batch_execute("PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 16000")
 }
 
 pub fn checkpoint(conn: &mut SqliteConnection) -> QueryResult<()> {

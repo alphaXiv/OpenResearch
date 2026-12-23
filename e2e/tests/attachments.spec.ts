@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { composer, expect, test } from '../src/test.ts'
@@ -289,4 +289,43 @@ test('streaming upload succeeds above the removed 30 MiB ceiling', async ({ page
   const added = listEntries(attachments).filter((entry) => !before.has(entry))
   expect(added).toHaveLength(1)
   expect(statSync(path.join(attachments, added[0]!, 'large.bin')).size).toBe(size)
+})
+
+test('an old upload no chat uses is removed, and images sent before and during a reply stay', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await orx.onboard('', { harness: 'codex' })
+  const project = await orx.createProject('attachment-cleanup')
+  const attachments = path.join(orx.data, 'chat-attachments')
+  agent.script('Read the loss curve.', [{ say: 'The loss is falling. ' }, { hold: 'reading' }, { say: 'Both curves agree.' }])
+  await project.open(page)
+  await composer(page).click()
+  await pasteScreenshot(page)
+  await expect(page.getByTitle('image.png', { exact: true })).toBeVisible()
+  await composer(page).pressSequentially(' Read the loss curve.')
+  await composer(page).press('Enter')
+  await agent.reached('reading')
+
+  await composer(page).click()
+  await pasteScreenshot(page)
+  await expect(page.getByTitle('image.png', { exact: true })).toBeVisible()
+  await composer(page).pressSequentially(' Compare it with this one.')
+  await composer(page).press('Enter')
+  await expect.poll(() => agent.steers().length).toBe(1)
+  agent.release('reading')
+  await expect(page.getByText('Both curves agree.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  const sent = listEntries(attachments)
+  expect(sent).toHaveLength(2)
+  const unused = '0123456789ab'
+  mkdirSync(path.join(attachments, unused))
+  writeFileSync(path.join(attachments, unused, 'unused.png'), 'unused')
+  const twoDaysAgo = Date.now() / 1000 - 2 * 24 * 60 * 60
+  for (const id of [...sent, unused]) {
+    for (const file of readdirSync(path.join(attachments, id))) utimesSync(path.join(attachments, id, file), twoDaysAgo, twoDaysAgo)
+  }
+
+  await orx.restart()
+  await expect.poll(() => listEntries(attachments).includes(unused), { timeout: 30_000 }).toBe(false)
+  expect(listEntries(attachments).sort()).toEqual(sent.sort())
 })

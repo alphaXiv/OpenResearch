@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
@@ -119,7 +121,7 @@ test('Stop ends a Cursor turn and its process', async ({ page, agent, launchOrx 
 test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ cursor: true })
   await openCursor(orx, page, 'cursor-stop-long')
-  agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: 'echo epoch-1-done' }, { hold: 'training' }])
+  agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: `echo epoch-1-done # ${'x'.repeat(20_000)}` }, { hold: 'training' }])
   await send(page, 'Train for ten epochs.')
   await agent.reached('comparing')
   await expect.poll(async () => (await chatState(page)).messages.at(-1)?.parts.map(({ type }) => type), { message: 'orx saves the long reply' }).toEqual(['reasoning'])
@@ -128,7 +130,14 @@ test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, l
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const steps = (await chatState(page)).messages.flatMap(({ parts }) => parts).filter(({ type }) => type === 'tool')
-  expect(steps[0]?.state).toMatchObject({ status: 'completed', output: expect.stringContaining('epoch-1-done') })
+  expect(steps[0]?.state).toMatchObject({
+    status: 'completed',
+    output: expect.stringContaining('epoch-1-done'),
+  })
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true, timeout: 5000 })
+  const [stored] = db.prepare("SELECT json_extract(part.value, '$.state.input.command') AS command FROM chat_messages, json_each(parts_json) AS part WHERE command LIKE 'echo epoch-1-done%'").all()
+  db.close()
+  expect(stored?.command).toMatch(/^echo epoch-1-done # x+\n… \[output truncated\]x+$/)
 })
 
 test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {

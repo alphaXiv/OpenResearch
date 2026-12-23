@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::answer::{ensure_annotation_answer_display, mark_prompt_resolved};
+use crate::answer::ensure_annotation_answer_display;
 use crate::db::TurnsDb;
-use crate::{TurnEvent, Turns};
+use crate::Turns;
 use agents::contract::PermissionDecision;
 use agents::transcript::WirePrompt;
 use store::Store;
@@ -85,15 +85,9 @@ impl Drop for PendingGuard {
         if keep::handing_off() {
             return;
         }
-        if let Ok(Some(msg)) = mark_prompt_resolved(
-            self.host.owners,
-            &self.host.msg_write,
-            &self.session_id,
-            &self.prompt_id,
-            None,
-        ) {
-            self.host.emit(TurnEvent::message(&msg, &self.session_id));
-        }
+        self.host
+            .permissions()
+            .resolve_zombie_prompt(&self.session_id, &self.prompt_id);
     }
 }
 
@@ -513,19 +507,15 @@ impl Permissions<'_> {
             .ok_or_else(|| anyhow!("This request has ended. The agent can ask again."))?;
         let result = save();
         let decision = decide(&result);
-        match mark_prompt_resolved(
-            self.0.owners,
-            &self.0.msg_write,
+        if let Err(error) = self.mark_prompt_resolved(
             session_id,
             &answer.prompt_id,
             result.is_ok().then_some(answer),
         ) {
-            Ok(Some(msg)) => self.0.emit(TurnEvent::message(&msg, session_id)),
-            Ok(None) => {}
-            Err(error) => eprintln!(
+            eprintln!(
                 "orx up: env request {} could not be marked resolved: {error:#}",
                 answer.prompt_id
-            ),
+            );
         }
         let _ = tx.send(decision);
         Ok(result)

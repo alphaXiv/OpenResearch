@@ -5,8 +5,9 @@ pub struct Skill {
     pub empty_request: &'static str,
 }
 
-const LIT_REVIEW_TEMPLATE: &str = include_str!("../../../../agent-skills/orx-lit-review/SKILL.md");
-const SWARM_TEMPLATE: &str = include_str!("../../../../agent-skills/orx-swarm/SKILL.md");
+const LIT_REVIEW_TEMPLATE: &str =
+    include_str!("../../../../shipped-prompts/skills/orx-lit-review/SKILL.md");
+const SWARM_TEMPLATE: &str = include_str!("../../../../shipped-prompts/skills/orx-swarm/SKILL.md");
 
 const REPRODUCE_PAPER_TEMPLATE: &str = r#"Reproduce a research paper claim by claim on the user's compute.
 

@@ -1,10 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, existsSync, readFileSync, copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createServer, type AddressInfo } from 'node:net'
 import { createInterface } from 'node:readline'
 import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
+import type { RemoteSessionInfo } from '../../ui/src/api.gen.ts'
 import type { Outside } from './outside.ts'
 
 const ORX = process.env.ORX_E2E_BINARY!
@@ -16,6 +17,29 @@ const FAKE_OPENCODE = path.join(import.meta.dirname, 'fake-opencode.ts')
 const FAKE_SSH = path.join(import.meta.dirname, 'fake-ssh.ts')
 export const SPEEDUP = 20
 
+type Peer = {
+  reports?: string
+  protocol?: number
+  identity?: 'partial' | 'extra' | 'fails'
+  legacy?: boolean
+  runningAs?: { version: string; build: string; protocol: number }
+  restartTakes?: boolean
+  script?: string
+  binary?: string
+}
+
+export function sshLog(home: string) {
+  const log = path.join(home, 'ssh.log')
+  const events: { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string }[] =
+    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  return {
+    channels: events.filter((e) => e.event === 'channel'),
+    connections: events.filter((e) => e.event === 'connection'),
+    controls: events.filter((e) => e.event === 'control'),
+    records: events.filter((e) => e.event === 'record').map((e) => e.line),
+  }
+}
+
 export type Orx = Awaited<ReturnType<typeof startOrx>>
 export type Project = { id: string; open: (page: Page) => Promise<void> }
 
@@ -26,7 +50,7 @@ export function chatGptLogin(name: string) {
 
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
-  for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name))
+  for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name), constants.COPYFILE_FICLONE)
   return path.join(to, 'orx')
 }
 
@@ -38,7 +62,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, headless, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; headless?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -74,7 +98,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
   if (codex) {
     const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
     const login = `[ "$1" = login ] && [ "$2" = --with-api-key ] && printf '{"OPENAI_API_KEY":"%s"}' "$(cat)" > "$CODEX_HOME/auth.json" && exit 0\n`
-    const signIn = `[ "$1" = login ] && rm -f "$CODEX_HOME/auth.json" && printf '%s' '${chatGptLogin('orx')}' > "$CODEX_HOME/auth.json" && exit 0\n`
+    const signIn = `[ "$1" = login ] && printf '%s' '${chatGptLogin('orx')}' > "$CODEX_HOME/auth.json" && exit 0\n`
     writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}${login}${signIn}exit 1\n`, { mode: 0o755 })
     mkdirSync(path.join(home, '.codex'))
     writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-e2e' }))
@@ -103,18 +127,19 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     ...extra,
   }
 
-  let binary = ownBuild ? copyBuild(ORX, path.join(root, 'builds', '0')) : ORX
+  let binary = ownBuild ? copyBuild(build, path.join(root, 'builds', '0')) : build
   let builds = 0
   let child: ChildProcess | undefined
   let port = 0
   let serves = 0
   const start = async () => {
     if (appWindow && port === 0) port = await freePort()
-    const args = appWindow ? ['up', '--app-window', '--port', String(port)] : ['up', '--no-browser', '--port', String(port)]
+    const args = ['up', appWindow ? '--app-window' : headless ? '--headless' : '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
-    started.stdout!.pipe(output)
+    started.stdout!.pipe(output, { end: false })
+    started.once('close', () => output.end())
     const lines = createInterface({ input: started.stderr! })
     const exited = new Promise<never>((_, reject) =>
       started.once('exit', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving; see ${log}`))),
@@ -144,9 +169,9 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
   await start()
   const url = `http://127.0.0.1:${port}`
 
-  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+  const api = async <T = unknown>(route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> => {
     const response = await fetch(`${url}${route}`, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { 'content-type': 'application/json', origin: url },
       body: body && JSON.stringify(body),
     })
@@ -157,8 +182,11 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
 
   return {
     url,
+    api,
     root,
     log,
+    env,
+    binary: () => binary,
     pid: () => child?.pid,
     serves: () => serves,
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
@@ -199,17 +227,56 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
       await meanwhile?.()
       await start()
     },
-    addRemote(alias: string, { reports, protocol }: { reports?: string; protocol?: number } = {}) {
+    async connect(host: string, keepMatched = false) {
+      await api('/api/remote/hosts', { command: `ssh ${host}`, keepMatched })
+      const { id } = await api<RemoteSessionInfo>('/api/remote/sessions', { host })
+      const base = `/_orx/workspaces/${id}/_orx`
+      const status = async () => (await api<{ session: RemoteSessionInfo }>(`${base}/runtime`)).session
+      return {
+        id,
+        status,
+        async wait(state: RemoteSessionInfo['status']) {
+          await expect.poll(async () => {
+            const info = await status()
+            return info.status === state ? state : `${info.status}: ${info.error}`
+          }, { message: `${host} becomes ${state}`, timeout: 15_000 }).toBe(state)
+          return status()
+        },
+        post: (operation: string, body: object = {}) => api<RemoteSessionInfo>(`${base}/${operation}`, body),
+        preview: () => api<Record<string, number | string>>(`${base}/stop-host`),
+      }
+    },
+    addRemote(alias: string, { reports, protocol, identity, legacy, runningAs, restartTakes = true, script, binary: build = ORX }: Peer = {}) {
       const home = path.join(remotes, alias)
       const bin = path.join(home, '.cargo', 'bin')
-      const orx = copyBuild(ORX, bin)
-      if (reports) {
+      const orx = copyBuild(build, bin)
+      if (reports || identity || legacy || runningAs || script) {
         const real = path.join(home, '.real', 'orx')
         mkdirSync(path.dirname(real), { recursive: true })
         renameSync(orx, real)
-        const protocolAnswer = protocol === undefined ? '' : `[ "$*" = '--no-telemetry version --dashboard-protocol' ] && echo 'ORX_DASHBOARD_PROTOCOL=${protocol}' && exit 0\n`
-        const answers = `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0\n[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0\n${protocolAnswer}`
-        writeFileSync(orx, `#!/bin/sh\n${answers}exec '${real}' "$@"\n`, { mode: 0o755 })
+        copyFileSync(path.join(bin, 'orx-host'), path.join(home, '.real', 'orx-host'))
+        const answers = [
+          '#!/bin/sh',
+          `echo "$*" >> "$HOME/calls"`,
+          `real='${real}'`,
+          script,
+          legacy && `case "$*" in *--identity*|*--require-dashboard-protocol*|*--channel*) echo "$*" >> "$HOME/rejected"; echo "Usage: orx $*" >&2; exit 2;; esac`,
+          identity === 'fails' && `case "$*" in *--identity|--version) exit 1;; esac`,
+          identity === 'partial' && `[ "$*" = '--no-telemetry version --identity' ] && echo 'ORX_VERSION=99.0.0' && echo 'ORX_BUILD_ID=99.0.0' && exit 0`,
+          identity === 'extra' && `[ "$*" = '--no-telemetry version --identity' ] && echo 'ORX_FUTURE=a b *'`,
+          reports && `[ "$*" = '--no-telemetry version --identity' ] && printf 'ORX_VERSION=${reports}\nORX_BUILD_ID=${reports}\nORX_DASHBOARD_PROTOCOL=${protocol ?? 10}\n' && exit 0`,
+          reports && `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0`,
+          reports && `[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0`,
+          protocol && `[ "$*" = '--no-telemetry version --dashboard-protocol' ] && echo 'ORX_DASHBOARD_PROTOCOL=${protocol}' && exit 0`,
+          runningAs && restartTakes && `[ "$2" = restart ] && touch "$HOME/restarted"`,
+          runningAs && `if [ ! -f "$HOME/restarted" ] && { [ "$2" = status ] || [ "$2" = ensure ]; }; then
+  out=$("$real" "$@") || exit $?
+  printf '%s\\n' "$out" | sed -E 's/"version":"[^"]*"/"version":"${runningAs.version}"/;s/"buildId":"[^"]*"/"buildId":"${runningAs.build}"/;s/"dashboardProtocol":[0-9]+/"dashboardProtocol":${runningAs.protocol}/'
+  exit
+fi`,
+          'exec "$real" "$@"',
+        ]
+        writeFileSync(orx, answers.filter(Boolean).join('\n') + '\n', { mode: 0o755 })
       }
       return home
     },
