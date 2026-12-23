@@ -18,7 +18,7 @@ export async function send(page: Page, text: string) {
 }
 
 export type ChatState = {
-  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string } }[] }[]
+  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string }; prompt?: { plan?: string } }[] }[]
   queued: { text: string; dispatchState: string; error?: string }[]
 }
 
