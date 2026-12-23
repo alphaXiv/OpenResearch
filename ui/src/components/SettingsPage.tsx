@@ -524,11 +524,11 @@ export function AgentList({ remote, host, onboarding }: {
       onCancel: "close",
     });
   };
-  const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">) => {
+  const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">, adding = false) => {
     const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
     showCustomDialog({
       component: KeyDialog,
-      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, save },
+      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
       onConfirm: (run) => run(),
       onCancel: "close",
     });
@@ -747,7 +747,7 @@ export function AgentList({ remote, host, onboarding }: {
         {!h.installed && h.needsConnectionAdapter && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.acp_adapter_help({ name: h.name })}</p>}
         {(replaceKey || showCodexKey || (remove && !acp)) && (
           <div className="mt-3 flex items-center gap-2">
-            {showCodexKey && <Button size="small" onClick={() => openCodexKey({ id: h.id, name, icon: h.label?.icon })} aria-haspopup="dialog">{h.authMethod === "apiKey" ? m.settings_replace_key() : m.onboarding_api_key()}</Button>}
+            {showCodexKey && <Button size="small" onClick={() => openCodexKey({ id: h.id, name, icon: h.label?.icon }, h.authMethod !== "apiKey")} aria-haspopup="dialog">{h.authMethod === "apiKey" ? m.settings_replace_key() : m.onboarding_api_key()}</Button>}
             {replaceKey && <Button size="small" onClick={() => openAuth(h)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             {remove && !acp && <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>}
           </div>
