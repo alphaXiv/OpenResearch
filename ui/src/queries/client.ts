@@ -1,5 +1,6 @@
 import { QueryClient, type QueryFilters, type QueryKey, type DataTag } from "@tanstack/react-query";
 
+import { requestOverSocket } from "../eventSocket";
 import { m } from "../paraglide/messages.js";
 
 export class ConnectionLostError extends Error {}
@@ -44,16 +45,25 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
       : path;
   }
 
-  function request(path: string, init: RequestInit = {}) {
+  async function request(path: string, init: RequestInit = {}) {
     lifetime.signal.throwIfAborted();
     const signal = init.signal
       ? AbortSignal.any([init.signal, lifetime.signal])
       : lifetime.signal;
-    // Browsers report a dropped connection as a bare TypeError ("Load failed", "Failed to fetch").
-    return fetch(url(path), { ...init, signal }).catch((error: unknown) => {
+    const target = url(path);
+    const { body = null, keepalive } = init;
+    const toMachine = basePath !== "" && target.startsWith(`${basePath}/`);
+    try {
+      if (toMachine && !keepalive && (body === null || typeof body === "string")) {
+        const response = await requestOverSocket(target, { ...init, body, signal });
+        if (response) return response;
+      }
+      return await fetch(target, { ...init, signal });
+    } catch (error) {
+      // Browsers report a dropped connection as a bare TypeError ("Load failed", "Failed to fetch").
       if (error instanceof TypeError && !signal.aborted) throw new ConnectionLostError(m.request_connection_lost(), { cause: error });
       throw error;
-    });
+    }
   }
 
   function socketUrl(path: string) {

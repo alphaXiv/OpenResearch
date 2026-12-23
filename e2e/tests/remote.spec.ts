@@ -16,8 +16,9 @@ import {
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
-import type { Locator, Page, Route, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
+import { remotePid, watchMachineRequests } from '../src/machines.ts'
 import { freePort, sshLog, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test } from '../src/test.ts'
 
@@ -73,13 +74,6 @@ function configureLink(home: string, shape: LinkShape) {
   const link = path.join(home, 'tunnel-link.json')
   writeFileSync(`${link}.tmp`, JSON.stringify(shape))
   renameSync(`${link}.tmp`, link)
-}
-
-function remotePid(home: string, role: 'host' | 'attach') {
-  const command = role === 'host' ? 'up --no-browser --remote-host --port 0' : 'remote-host attach --expected-instance .*'
-  const pid = Number(execFileSync('pgrep', ['-fx', `${home}/[.]cargo/bin/orx ${command}`], { encoding: 'utf8' }))
-  expect(pid).toBeGreaterThan(1)
-  return pid
 }
 
 function probes(home: string) {
@@ -276,23 +270,17 @@ for (const pauseAttach of [false, true]) {
     const { home, chat } = await openRemoteChat(page, orx, 'gpu-pause')
     const prompt = 'Train for one epoch.'
     agent.script(prompt, [{ say: 'Epoch complete.' }])
-    const posted = Promise.withResolvers<Route>()
-    await page.route(`${chat}/message`, (route) => posted.resolve(route), { times: 1 })
-    await send(page, prompt)
-    const route = await posted.promise
-
     const host = remotePid(home, 'host')
     const attach = remotePid(home, 'attach')
     const tunnel = () => readFileSync(path.join(home, 'tunnel.pid'), 'utf8')
     const original = tunnel()
     const before = probes(home)
-    const response = page.waitForResponse(`${chat}/message`)
     const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
     const errors = page.getByText(/Reconnecting to|Message not sent|Not confirmed/)
     process.kill(host, 'SIGSTOP')
     try {
       if (pauseAttach) process.kill(attach, 'SIGSTOP')
-      await route.continue()
+      await send(page, prompt)
       await expect(sending).toBeVisible()
       await expect.poll(() => probes(home), { message: 'the gateway kept probing past the paced attachment timeout' }).toBeGreaterThanOrEqual(before + 2)
       await expect(sending).toBeVisible()
@@ -301,7 +289,6 @@ for (const pauseAttach of [false, true]) {
       process.kill(host, 'SIGCONT')
       if (pauseAttach) process.kill(attach, 'SIGCONT')
     }
-    expect((await response).ok()).toBe(true)
     await expect(page.getByText('Epoch complete.')).toBeVisible()
     await expect(sending).toBeHidden()
     await expect(errors).toHaveCount(0)
@@ -491,53 +478,51 @@ test('a lost side question survives a reload, and clears on reconnecting if it r
 test('a lost send stays pending until the remote confirms it once', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
+  const requests = watchMachineRequests(page)
   const { home, local, chat } = await openRemoteChat(page, orx, 'gpu-send')
   const prompt = 'Measure validation loss.'
-  const checks = `${chat}/submissions/*`
-  await page.route(`${chat}/message`, (route) => route.abort('connectionfailed'), { times: 1 })
-  await page.route(checks, (route) => route.abort('connectionfailed'))
-  const first = page.waitForRequest(`${chat}/message`)
+  const messages = () => requests.filter(({ path }) => `${orx.url}${path}` === `${chat}/message`)
+  const checks = () => {
+    const { clientTurnId } = JSON.parse(messages().at(-1)!.body!)
+    return requests.filter(({ path }) => path.endsWith(`/submissions/${clientTurnId}`)).map(({ status, content }) => (status === 200 ? JSON.parse(content || 'null') : status))
+  }
+  configureLink(home, { frozen: true })
   await send(page, prompt)
-  let check = `${chat}/submissions/${(await first).postDataJSON().clientTurnId}`
   const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
   await expect(sending).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(new RegExp(`/projects/${local.id}`))
-  const missing = page.waitForResponse(check)
-  await page.route(checks, (route) => route.continue())
-  expect(await (await missing).json()).toEqual({ accepted: false })
+  configureLink(home, { drop: true })
+  await expect.poll(() => messages()[0]!.waiting).toBe(false)
+  configureLink(home, {})
+  await expect.poll(checks, { timeout: 30_000 }).toContainEqual({ accepted: false })
   await page.goForward()
-  await expect(page.getByRole('alert')).toContainText('Not confirmed')
+  await expect(page.getByRole('alert').filter({ hasText: prompt })).toContainText('Not confirmed')
   await expect(composer(page)).not.toContainText(prompt)
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(0)
   await expect(sending).toBeHidden()
 
   agent.script(prompt, [{ hold: 'submitted' }, { say: 'Validation complete.' }])
-  const posted = page.waitForRequest(`${chat}/message`)
   await page.getByRole('button', { name: `Put back ${prompt}` }).click()
   configureLink(home, { frozen: 'responses' })
   await composer(page).press('Enter')
-  check = `${chat}/submissions/${(await posted).postDataJSON().clientTurnId}`
   await agent.reached('submitted')
-  const failed = page.waitForResponse(check)
   configureLink(home, { drop: true })
-  expect((await failed).ok()).toBe(false)
-  expect((await page.waitForResponse(check)).ok()).toBe(false)
+  await expect.poll(() => checks().filter((answer) => answer === 502 || answer === 503).length).toBeGreaterThan(1)
   await expect(sending).toBeVisible()
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
   await expect(page.getByText(prompt, { exact: true })).toHaveCount(1)
   await expect(page.getByText(/Not confirmed/)).toHaveCount(0)
 
-  const confirmed = page.waitForResponse((response) => response.url() === check && response.ok())
   configureLink(home, {})
-  expect(await (await confirmed).json()).toEqual({ accepted: true })
+  await expect.poll(checks).toContainEqual({ accepted: true })
   await expect(sending).toBeHidden()
   agent.release('submitted')
   await expect(page.getByText('Validation complete.')).toBeVisible()
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
   await expect(composer(page)).not.toContainText(prompt)
-  const { messages } = await (await page.request.get(`${chat}/messages`)).json()
-  expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+  const { messages: saved } = await (await page.request.get(`${chat}/messages`)).json()
+  expect(saved.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
 })
 
 test('a remote host is not stopped while its running experiments cannot be counted', async ({ page, launchOrx }) => {
@@ -1243,6 +1228,14 @@ test('a connection comes back on the same login after its settings file is clean
 test('a login that ends under an open chat waits for a click, and signing in brings the chat back with its draft', async ({ page, launchOrx }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx()
+  let reading = Promise.resolve()
+  await page.routeWebSocket('**/api/events/ws', (socket) => {
+    const server = socket.connectToServer()
+    socket.onMessage(async (message) => {
+      if (String(message).includes('/_orx/runtime"')) await reading
+      server.send(message)
+    })
+  })
   const { home, workspace } = await openRemoteChat(page, orx, 'asks', 'fixture-answer')
   await composer(page).fill('A draft worth keeping')
   const terminals = countTerminals(page)
@@ -1293,10 +1286,7 @@ test('a login that ends under an open chat waits for a click, and signing in bri
   await expect(details).toBeVisible({ timeout: 30_000 })
   const opened = terminals.length
   const stale = Promise.withResolvers<void>()
-  await page.route(`${workspace}/_orx/runtime`, async (route) => {
-    await stale.promise
-    await route.continue()
-  })
+  reading = stale.promise
   writeFileSync(faults, JSON.stringify({ prompt: 'Password:' }))
   await orx.api('/api/remote/sessions', { host: 'asks' })
   await expect(machines, 'the list of machines hears of the refusal first').toBeVisible({ timeout: 30_000 })

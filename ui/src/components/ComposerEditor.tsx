@@ -52,6 +52,7 @@ import {
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
 import { m } from "../paraglide/messages.js";
+import { useWorkspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { AttachmentModal } from "./AttachmentModal";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -827,6 +828,7 @@ export function ComposerEditor({
 }
 
 function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attachment: ComposerAttachment }) {
+  const workspace = useWorkspace();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [position, setPosition] = useState<CSSProperties>({});
   useLayoutEffect(() => {
@@ -843,13 +845,13 @@ function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attach
       return;
     }
     let cancelled = false;
-    void readAttachmentText(attachment, 1024).then((text) => {
+    void readAttachmentText(workspace, attachment, 1024).then((text) => {
       if (!cancelled) setExcerpt(text ? text.split("\n").slice(0, 12).join("\n") : null);
     }, () => {
       if (!cancelled) setExcerpt(null);
     });
     return () => { cancelled = true; };
-  }, [skipText, attachment]);
+  }, [skipText, attachment, workspace]);
   const shown = "pointer-events-none fixed z-100 max-w-80 rounded-md border border-border bg-background shadow-dropdown";
   return createPortal(
     picture ? (

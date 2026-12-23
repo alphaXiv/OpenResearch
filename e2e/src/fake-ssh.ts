@@ -201,12 +201,15 @@ async function listen(spec: string) {
       return
     }
     const upstream = connect(Number(remotePort), '127.0.0.1')
-    sockets.add(socket)
+    sockets.add(socket).add(upstream)
     const transfer = [pipeline(socket, shapeTraffic('requests'), upstream), pipeline(upstream, shapeTraffic('responses'), socket)]
     void Promise.all(transfer).catch(() => {
       socket.destroy()
       upstream.destroy()
-    }).finally(() => sockets.delete(socket))
+    }).finally(() => {
+      sockets.delete(socket)
+      sockets.delete(upstream)
+    })
   })
   server.listen(Number(localPort), '127.0.0.1')
   await once(server, 'listening')

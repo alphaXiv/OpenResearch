@@ -1,7 +1,8 @@
 use std::collections::hash_map::Entry;
 use std::future::Future;
 
-use futures::{SinkExt as _, StreamExt as _};
+use axum::body::Body;
+use futures::{SinkExt as _, StreamExt as _, TryStreamExt as _};
 use remote::events::frames::{ClientFrame, ServerFrame};
 use remote::events::relay::relay;
 use remote::gateway::RemoteSession;
@@ -9,30 +10,39 @@ use system::clock::paced;
 use tokio::sync::mpsc::error::SendError;
 use tokio::task::JoinHandle;
 use tokio::time::{interval_at, Instant, MissedTickBehavior};
+use tower::ServiceExt as _;
 
 use super::api_v2::{EventClient, EventClients};
 use super::event_stream::{self, TaggedEvent};
 use super::*;
 
 const LOCAL: &str = "local";
-const CLIENT_FRAME_LIMIT: usize = 64 * 1024;
+const CLIENT_FRAME_LIMIT: usize = 64 * 1024 * 1024;
 
 type Frames = mpsc::Sender<ServerFrame>;
 type Relayed = std::result::Result<(), SendError<ServerFrame>>;
 
-struct Subscription(JoinHandle<Relayed>);
+struct Task(JoinHandle<Relayed>);
 
-impl Drop for Subscription {
+impl Drop for Task {
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 
 pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) -> Response {
+    let workspaces = Router::new()
+        .route(
+            "/_orx/workspaces/{id}/{*path}",
+            axum::routing::any(server::routes::remote_workspace),
+        )
+        .layer(middleware::from_fn(track_active))
+        .with_state(state.clone());
     upgrade(
         state.runs.event_client(),
         ws,
         std::future::pending(),
+        Some(workspaces),
         move |id, machine, frames| {
             let state = state.clone();
             tokio::spawn(async move {
@@ -62,22 +72,29 @@ pub(crate) fn gateway_events(
 ) -> Response {
     let open = session.clone();
     let closed = async move { open.closed().await };
-    upgrade(clients.admit(), ws, closed, move |id, machine, frames| {
-        let session = session.clone();
-        tokio::spawn(async move {
-            if machine == LOCAL {
-                relay(session, id, frames).await
-            } else {
-                frames.send(ServerFrame::Down { id }).await
-            }
-        })
-    })
+    upgrade(
+        clients.admit(),
+        ws,
+        closed,
+        None,
+        move |id, machine, frames| {
+            let session = session.clone();
+            tokio::spawn(async move {
+                if machine == LOCAL {
+                    relay(session, id, frames).await
+                } else {
+                    frames.send(ServerFrame::Down { id }).await
+                }
+            })
+        },
+    )
 }
 
 fn upgrade(
     client: Result<EventClient>,
     ws: WebSocketUpgrade,
     closed: impl Future<Output = ()> + Send + 'static,
+    workspaces: Option<Router>,
     subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed> + Send + Sync + 'static,
 ) -> Response {
     let Ok(client) = client else {
@@ -90,12 +107,16 @@ fn upgrade(
             tokio::select! {
                 biased;
                 () = closed => {}
-                () = serve(socket, subscribe) => {}
+                () = serve(socket, workspaces, subscribe) => {}
             }
         })
 }
 
-async fn serve(socket: WebSocket, subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed>) {
+async fn serve(
+    socket: WebSocket,
+    workspaces: Option<Router>,
+    subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed>,
+) {
     let (mut sink, mut messages) = socket.split();
     let (frames, mut queue) = mpsc::channel::<ServerFrame>(64);
 
@@ -105,12 +126,21 @@ async fn serve(socket: WebSocket, subscribe: impl Fn(u64, String, Frames) -> Joi
         ping.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             let message = tokio::select! {
-                Some(frame) = queue.recv() => match serde_json::to_string(&frame) {
-                    Ok(frame) => Message::Text(frame.into()),
-                    Err(error) => {
-                        eprintln!("orx up: could not encode an event frame: {error}");
-                        continue;
+                Some(frame) = queue.recv() => match frame {
+                    ServerFrame::Content { id, content } => {
+                        let mut message = id.to_be_bytes().to_vec();
+                        for part in content {
+                            message.extend_from_slice(&part);
+                        }
+                        Message::Binary(message.into())
                     }
+                    frame => match serde_json::to_string(&frame) {
+                        Ok(frame) => Message::Text(frame.into()),
+                        Err(error) => {
+                            eprintln!("orx up: could not encode an event frame: {error}");
+                            continue;
+                        }
+                    },
                 },
                 _ = ping.tick() => Message::Ping(axum::body::Bytes::new()),
             };
@@ -121,29 +151,52 @@ async fn serve(socket: WebSocket, subscribe: impl Fn(u64, String, Frames) -> Joi
     };
 
     let read = async {
-        let mut subscriptions = HashMap::<u64, Subscription>::new();
+        let mut tasks = HashMap::<u64, Task>::new();
         while let Some(Ok(message)) = messages.next().await {
             let Message::Text(text) = message else {
                 continue;
             };
             match serde_json::from_str(&text) {
                 Ok(ClientFrame::Hello) => {
-                    if frames.send(ServerFrame::Hello).await.is_err() {
+                    let requests = workspaces.is_some();
+                    if frames.send(ServerFrame::Hello { requests }).await.is_err() {
                         return;
                     }
                 }
-                Ok(ClientFrame::Subscribe { id, machine }) => match subscriptions.entry(id) {
+                Ok(ClientFrame::Subscribe { id, machine }) => match tasks.entry(id) {
                     Entry::Vacant(entry) => {
-                        entry.insert(Subscription(subscribe(id, machine, frames.clone())));
+                        entry.insert(Task(subscribe(id, machine, frames.clone())));
                     }
                     Entry::Occupied(_) => {
                         eprintln!("orx up: ignored a second event subscription {id} on one socket")
                     }
                 },
+                Ok(ClientFrame::Request {
+                    id,
+                    method,
+                    path,
+                    headers,
+                    body,
+                }) => {
+                    let Some(workspaces) = &workspaces else {
+                        continue;
+                    };
+                    let mut request = axum::http::Request::builder()
+                        .method(method.as_str())
+                        .uri(path);
+                    for (name, value) in headers {
+                        request = request.header(name, value);
+                    }
+                    let request = request.body(Body::from(body.unwrap_or_default()));
+
+                    tasks.retain(|_, task| !task.0.is_finished());
+                    let answered = answer(workspaces.clone(), id, request, frames.clone());
+                    tasks.insert(id, Task(tokio::spawn(answered)));
+                }
                 Ok(ClientFrame::Unsubscribe { id }) => {
-                    if let Some(mut subscription) = subscriptions.remove(&id) {
-                        subscription.0.abort();
-                        let _ = (&mut subscription.0).await;
+                    if let Some(mut task) = tasks.remove(&id) {
+                        task.0.abort();
+                        let _ = (&mut task.0).await;
                     }
                 }
                 Ok(ClientFrame::Unknown) => {}
@@ -156,6 +209,42 @@ async fn serve(socket: WebSocket, subscribe: impl Fn(u64, String, Frames) -> Joi
         () = write => {}
         () = read => {}
     }
+}
+
+async fn answer(
+    workspaces: Router,
+    id: u64,
+    request: axum::http::Result<axum::extract::Request>,
+    frames: Frames,
+) -> Relayed {
+    let response = match request {
+        Ok(request) => workspaces.oneshot(request).await.into_response(),
+        Err(error) => bad_request(error.to_string()).into_response(),
+    };
+    let (head, body) = response.into_parts();
+    let mut body = body.into_data_stream();
+    let content = match (&mut body).try_collect().await {
+        Ok(content) => content,
+        Err(error) => {
+            eprintln!("orx up: an answer over the socket broke off: {error}");
+            return frames.send(ServerFrame::Down { id }).await;
+        }
+    };
+
+    let headers = head
+        .headers
+        .iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
+        .collect();
+    let status = head.status.as_u16();
+    frames
+        .send(ServerFrame::Response {
+            id,
+            status,
+            headers,
+        })
+        .await?;
+    frames.send(ServerFrame::Content { id, content }).await
 }
 
 async fn local(state: Server, id: u64, frames: Frames) -> Relayed {
