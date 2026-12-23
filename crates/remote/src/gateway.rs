@@ -5,16 +5,17 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, RequestExt as _, Router};
-use futures::TryStreamExt as _;
+use futures::stream::{try_unfold, TryStreamExt as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Mutex, RwLock};
 use tower::ServiceExt as _;
 
+use crate::events::relay::unless_silent;
 use crate::host::{
     ControlResponse, HostDescriptor, RestartReq, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
     RESTART_REFUSED,
@@ -23,7 +24,7 @@ use crate::ssh::{HostKeyPolicy, SshTarget};
 use crate::BoxFuture;
 use base64::Engine as _;
 use session::{LinkFailure, Record, Refused, Reply, Session, LOGIN_PATH_LIMIT};
-use system::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Error, Result};
 use system::process::sh_quote;
 
 mod session;
@@ -2429,48 +2430,87 @@ pub fn gateway_error(status: StatusCode, error: String) -> Response {
 
 async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Request) -> Response {
     let path = request.uri().path();
-    if path == "/api" || path.starts_with("/api/") {
-        let unavailable = || {
-            gateway_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The remote OpenResearch connection is unavailable.".into(),
-            )
+    if path != "/api" && !path.starts_with("/api/") {
+        let Some(origin) = &session.dev_origin else {
+            return session.laptop.spa(request.uri().clone()).await;
         };
-        let Some(route) = session.upstream.borrow().route.clone() else {
+        let build_id = session.laptop.build_id();
+        return proxy_request(&session.client, build_id, request, origin, None)
+            .await
+            .unwrap_or_else(|error| gateway_error(StatusCode::BAD_GATEWAY, error.to_string()));
+    }
+
+    let unavailable = || {
+        gateway_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The remote OpenResearch connection is unavailable.".into(),
+        )
+    };
+    let upload = matches!(path, "/api/projects/import" | "/api/chat/attachments");
+    let read = matches!(*request.method(), Method::GET | Method::HEAD)
+        && !request.headers().contains_key(header::UPGRADE);
+    let request = if upload {
+        request
+    } else {
+        request.with_limited_body()
+    };
+    let (parts, mut body) = request.into_parts();
+    loop {
+        let upstream = session.upstream.borrow().clone();
+        let Some(route) = &upstream.route else {
             return unavailable();
         };
-        let response = proxy_request(
+        let origin = format!("http://127.0.0.1:{}", route.port);
+        let sent = proxy_request(
             &session.client,
             session.laptop.build_id(),
-            request,
-            &format!("http://127.0.0.1:{}", route.port),
+            Request::from_parts(parts.clone(), std::mem::take(&mut body)),
+            &origin,
             Some(&route.token),
-        )
-        .await;
-        if response.status() == StatusCode::UNAUTHORIZED
-            && (response.headers().contains_key(header::WWW_AUTHENTICATE)
-                || session
-                    .upstream
-                    .borrow()
-                    .route
-                    .as_ref()
-                    .is_none_or(|current| current.token != route.token))
-        {
-            return unavailable();
-        }
-        return response;
+        );
+        let answer = if upload {
+            Ok(sent.await)
+        } else {
+            unless_silent(&session, &upstream, None, sent).await
+        };
+
+        let (status, error) = match answer {
+            Ok(Ok(response)) => {
+                if response.status() == StatusCode::UNAUTHORIZED
+                    && (response.headers().contains_key(header::WWW_AUTHENTICATE)
+                        || session
+                            .upstream
+                            .borrow()
+                            .route
+                            .as_ref()
+                            .is_none_or(|current| current.token != route.token))
+                {
+                    return unavailable();
+                }
+                if upload || response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                    return response;
+                }
+                let (head, body) = response.into_parts();
+                let source = (session, upstream, body.into_data_stream());
+                let body = try_unfold(source, |(session, upstream, mut data)| async move {
+                    let next = unless_silent(&session, &upstream, None, data.try_next()).await??;
+                    Ok::<_, Error>(next.map(|chunk| (chunk, (session, upstream, data))))
+                });
+                return Response::from_parts(head, Body::from_stream(body));
+            }
+            Ok(Err(error)) => (StatusCode::BAD_GATEWAY, error.into()),
+            Err(_) if read => continue,
+            Err(error) => (StatusCode::GATEWAY_TIMEOUT, error),
+        };
+        let host = &session.info.read().await.host;
+        eprintln!("orx: a request to {host} failed: {error:#}");
+        let text = if read {
+            format!("The connection to {host} dropped. Try again.")
+        } else {
+            format!("The connection to {host} dropped before it answered. Check there before you try again.")
+        };
+        return gateway_error(status, text);
     }
-    if let Some(origin) = &session.dev_origin {
-        return proxy_request(
-            &session.client,
-            session.laptop.build_id(),
-            request,
-            origin,
-            None,
-        )
-        .await;
-    }
-    session.laptop.spa(request.uri().clone()).await
 }
 
 async fn proxy_request(
@@ -2479,7 +2519,7 @@ async fn proxy_request(
     mut request: Request,
     origin: &str,
     bearer: Option<&str>,
-) -> Response {
+) -> reqwest::Result<Response> {
     let browser_origin = request
         .headers()
         .get(header::HOST)
@@ -2499,14 +2539,7 @@ async fn proxy_request(
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
-    let (parts, body) = if matches!(
-        path.split('?').next(),
-        Some("/api/projects/import" | "/api/chat/attachments")
-    ) {
-        request.into_parts()
-    } else {
-        request.with_limited_body().into_parts()
-    };
+    let (parts, body) = request.into_parts();
     let mut headers = sanitized_request_headers(parts.headers, origin, bearer, build_id);
     if websocket {
         headers.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
@@ -2516,25 +2549,18 @@ async fn proxy_request(
     if !websocket {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
-    let response = match upstream.send().await {
-        Ok(response) => response,
-        Err(error) => {
-            return gateway_error(
-                StatusCode::BAD_GATEWAY,
-                format!("Remote request failed: {error}"),
-            )
-        }
-    };
-    if websocket {
-        return proxy_websocket(
+    let response = upstream.send().await?;
+    Ok(if websocket {
+        proxy_websocket(
             response,
             downstream_upgrade.expect("upgrade present"),
             &browser_origin,
             origin,
         )
-        .await;
-    }
-    proxy_http_response(response, &browser_origin, origin)
+        .await
+    } else {
+        proxy_http_response(response, &browser_origin, origin)
+    })
 }
 
 fn connection_header_names(headers: &HeaderMap) -> Vec<HeaderName> {

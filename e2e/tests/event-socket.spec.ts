@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { globSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -724,6 +724,74 @@ test('only awake silence cuts a remote’s stream, at the sixtieth second and on
   socket.close()
 })
 
+const masters = ({ home }: Machine) => sshLog(home).connections
+const freeze = (machine: Machine, frozen: LinkShape['frozen'], master = masters(machine).at(-1)!.pid) => shapeLink(machine, { frozen, master })
+const status = async (orx: Orx, { id }: Machine) => (await orx.api<{ status: string }>(`/api/remote/sessions/${id}`)).status
+
+async function reconnected(orx: Orx, machine: Machine, before: number) {
+  await expect.poll(() => masters(machine).length, { timeout: 55_000, intervals: [100] }).toBeGreaterThan(before)
+  await expect.poll(() => status(orx, machine), { timeout: 30_000, intervals: [100] }).toBe('connected')
+}
+
+test('requests left on a frozen connection settle once a new one is up, and what still moves is never cut', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(180_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  await orx.onboard()
+  const remotes = await connect(orx, ['gpu-lost', 'gpu-slow'])
+  const [lost, slow] = remotes as [Machine, Machine]
+  const chat = await startChat(orx, lost, 'Overnight')
+  const other = await startChat(orx, slow, 'Elsewhere')
+  const weights = Buffer.alloc(512 * 1024, 'weights ')
+  writeFileSync(path.join(slow.home, 'projects', 'elsewhere', 'weights.bin'), weights)
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${lost.id}`, [thisComputer(orx), ...remotes], page)
+
+  const ask = (url: string, method = 'GET', body?: string) => {
+    let outcome: unknown = 'waiting'
+    fetch(`${orx.url}${url}`, { method, body, headers: { origin: orx.url, ...(body && { 'content-type': 'application/json' }) } })
+      .then(async (response) => { outcome = [response.status, await response.text()] })
+      .catch(() => { outcome = 'broke off' })
+    return () => outcome
+  }
+  const events = ask(`${lost.prefix}/api/events`)
+  const before = { lost: masters(lost), slow: masters(slow) }
+  const crawl = { bytesPerSecond: 64 * 1024, master: before.slow.at(-1)!.pid }
+  shapeLink(slow, crawl)
+  const download = await fetch(`${orx.url}${slow.prefix}/api/projects/${other.projectId}/file/raw?path=weights.bin`)
+  const received = download.arrayBuffer().then((bytes) => weights.equals(Buffer.from(bytes)), () => 'broke off')
+
+  freeze(lost, 'responses')
+  agent.script('Train for one epoch.', [{ hold: 'admitted' }, { say: 'Epoch complete.' }])
+  await send(page, 'Train for one epoch.')
+  await agent.reached('admitted')
+  const read = ask(`${chat.url}/messages`)
+  const rename = ask(chat.url, 'PATCH', JSON.stringify({ title: 'Renamed' }))
+  const upload = ask(`${lost.prefix}/api/chat/attachments?name=loss.csv`, 'POST', 'step,loss')
+  await expect.poll(() => globSync('.local/share/openresearch/chat-attachments/**/*loss.csv', { cwd: lost.home }), { message: 'only the answer to the upload is missing' }).toHaveLength(1)
+  for (const machine of remotes) freeze(machine, true)
+
+  const settles = async () => {
+    await reconnected(orx, lost, before.lost.length)
+    await expect.poll(() => [read(), rename(), events()], { message: 'the waiting requests settle', timeout: 10_000 }).toEqual([
+      [200, expect.stringContaining('Train for one epoch.')],
+      [504, JSON.stringify({ error: 'The connection to gpu-lost dropped before it answered. Check there before you try again.' })],
+      'broke off',
+    ])
+    agent.release('admitted')
+    await expect(page.getByText('Epoch complete.')).toHaveCount(1)
+    await expect(page.getByRole('feed').getByText('Train for one epoch.', { exact: true })).toHaveCount(1)
+    await expect(page.getByText(/Sending…|Message not sent|Not confirmed/)).toHaveCount(0)
+    expect(upload(), 'a file on its way is left alone').toBe('waiting')
+    shapeLink(lost, {})
+    await expect.poll(upload).toEqual([200, expect.stringContaining('loss.csv')])
+  }
+  const arrives = async () => {
+    await reconnected(orx, slow, before.slow.length)
+    shapeLink(slow, crawl)
+    expect([download.status, await received], 'the download is complete').toEqual([200, true])
+  }
+  await Promise.all([settles(), arrives()])
+})
+
 test('live updates and a busy terminal go on over a machine’s new connection, and one that wakes delivers what it held first', async ({ context, page, agent, launchOrx, sources }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
@@ -744,9 +812,7 @@ test('live updates and a busy terminal go on over a machine’s new connection, 
   typed.write('echo ready-$((40 + 2)); sleep 3; seq 1500000; echo printed-$((40 + 3))\n')
   await expect.poll(typed.output).toContain('ready-42')
 
-  const masters = (machine: Machine) => sshLog(machine.home).connections
   const before = masters(waking!)
-  const freeze = (machine: Machine, frozen: LinkShape['frozen'], master = masters(machine).at(-1)!.pid) => shapeLink(machine, { frozen, master })
   const socket = await openRawSocket(orx.url)
   socket.send({ type: 'hello' })
   const { opened } = upstreams(asked!)
@@ -757,7 +823,6 @@ test('live updates and a busy terminal go on over a machine’s new connection, 
   agent.release(chat.id)
   agent.release(other.id)
 
-  const status = async ({ id }: Machine) => (await orx.api<{ status: string }>(`/api/remote/sessions/${id}`)).status
   const story = (frames: ServerFrame[], { id: sessionId }: Chat) => frames.flatMap((frame) => {
     if (frame.type !== 'event') return [frame.type]
     return isDeepStrictEqual({ event: frame.event, data: frame.data }, { event: 'chat.busy', data: { sessionId, busy: false } }) ? ['finished'] : []
@@ -765,15 +830,14 @@ test('live updates and a busy terminal go on over a machine’s new connection, 
   const moves = expect.poll(() => window.states(dead!.id), { message: 'moves before a minute of silence could cut it', timeout: 55_000 }).toEqual(['ready', 'down', 'ready'])
   const wakes = async () => {
     const told = () => story(window.frames(waking!.id), other)
-    await expect.poll(() => masters(waking!).length, { timeout: 55_000, intervals: [100] }).toBeGreaterThan(before.length)
-    await expect.poll(() => status(waking!), { timeout: 30_000, intervals: [100] }).toBe('connected')
+    await reconnected(orx, waking!, before.length)
     shapeLink(waking!, {})
     await expect.poll(told, { timeout: 10_000 }).toEqual(['ready', 'finished'])
     freeze(waking!, true, before.at(-1)!.pid)
     await expect.poll(told, { message: 'moves once it goes quiet again', timeout: 10_000 }).toEqual(['ready', 'finished', 'down', 'ready'])
   }
   const answers = async () => {
-    await expect.poll(() => status(asked!), { timeout: 55_000, intervals: [100] }).not.toBe('connected')
+    await expect.poll(() => status(orx, asked!), { timeout: 55_000, intervals: [100] }).not.toBe('connected')
     agent.release(third.id)
     shapeLink(asked!, {})
     const told = () => story(socket.received.filter((frame) => 'id' in frame), third)

@@ -345,7 +345,7 @@ test('the gateway distinguishes a current attachment rejected by the host from a
   await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
 })
 
-test('requests on an expired attachment get a gateway 503 before and after reconnecting', async ({ page, agent, launchOrx }) => {
+test('requests on an expired attachment get a gateway 503, and ones whose connection drops name the machine', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
@@ -381,6 +381,15 @@ test('requests on an expired attachment get a gateway 503 before and after recon
   const response = await rotated
   expect(response.status()).toBe(503)
   expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
+
+  const read = hold('dropped-read')
+  await agent.reached('dropped-read')
+  configureLink(home, { holdRequest: 'dropped-write' })
+  const write = page.request.post(`${workspace}/api/settings/ui-state?dropped-write`, { headers, data: { tourCompleted: true } })
+  await agent.reached('dropped-write')
+  configureLink(home, { drop: true })
+  expect([(await read).status(), await (await read).json()]).toEqual([502, { error: 'The connection to gpu-detach dropped. Try again.' }])
+  expect([(await write).status(), await (await write).json()]).toEqual([502, { error: 'The connection to gpu-detach dropped before it answered. Check there before you try again.' }])
 })
 
 test('a delivery check waits for the owner to finish preparing the worktree', async ({ page, agent, project }) => {

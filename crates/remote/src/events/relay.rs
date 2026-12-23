@@ -58,12 +58,12 @@ async fn open(
     let route = upstream.route.as_ref().context("it is not connected")?;
     let request = session.events_request(route);
     let mut connected = session.upstream.subscribe();
-    let response = unless_silent(session, &upstream, async {
-        let response = request.send().await?;
+    let response = unless_silent(session, &upstream, Some(SILENT_TICKS), async {
+        let response = request.send().await;
         let _ = connected.wait_for(|current| current.route.is_some()).await;
-        Ok(response)
+        response
     })
-    .await?;
+    .await??;
 
     let content_type = response
         .headers()
@@ -88,9 +88,11 @@ async fn forward(
     let host = &session.target.dest;
     let mut decoder = Decoder::default();
     loop {
-        let chunk = match unless_silent(session, upstream, response.chunk()).await {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => return Ok(anyhow!("it ended")),
+        let read = unless_silent(session, upstream, Some(SILENT_TICKS), response.chunk()).await;
+        let chunk = match read {
+            Ok(Ok(Some(chunk))) => chunk,
+            Ok(Ok(None)) => return Ok(anyhow!("it ended")),
+            Ok(Err(error)) => return Ok(error.into()),
             Err(error) => return Ok(error),
         };
         for (event, data) in decoder.push(&chunk) {
@@ -104,20 +106,22 @@ async fn forward(
     }
 }
 
-async fn unless_silent<T>(
+pub(crate) async fn unless_silent<T>(
     session: &RemoteSession,
     upstream: &Upstream,
-    read: impl Future<Output = reqwest::Result<T>>,
+    limit: Option<u32>,
+    read: impl Future<Output = T>,
 ) -> Result<T> {
     let second = paced(Duration::from_secs(1));
     let mut tick = interval_at(Instant::now() + second, second);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     tokio::pin!(read);
+    let mut silent = 0;
     let mut replaced = 0;
-    for _ in 0..SILENT_TICKS {
+    while limit != Some(silent) {
         let read = tokio::select! {
             biased;
-            read = &mut read => Some(read?),
+            read = &mut read => Some(read),
             _ = tick.tick() => None,
         };
 
@@ -133,6 +137,7 @@ async fn unless_silent<T>(
         if replaced == REPLACED_TICKS {
             bail!("its SSH connection was replaced");
         }
+        silent += 1;
     }
-    bail!("it sent nothing for a minute")
+    bail!("it sent nothing for {silent} seconds")
 }
