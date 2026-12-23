@@ -1,85 +1,55 @@
 # OpenResearch (orx)
 
-OpenResearch turns the coding agents a researcher already has (Claude Code, Codex, OpenCode and more) into research agents. A researcher chats with an agent inside a project; the agent edits code and runs each idea as an experiment on the laptop, a cluster or a cloud GPU, and the result comes back to the chat. We ship a desktop app, a web UI and the `orx` CLI underneath both.
+OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's own coding agents (Claude Code, Codex, OpenCode and more) run experiments on their laptop, a cluster or cloud GPUs.
 
 ## Rules that must hold
 
-- **The user's machine owns their research.** Code, experiments, runs, logs and chats never go to openresearch.sh unless the user publishes a project. Anything new that leaves the machine is a product decision: ask first. The e2e suite fails on hosts that `listedEgress` in `e2e/src/outside.ts` doesn't name.
-- **Loopback by default.** `orx up` binds 127.0.0.1 with no login, so it checks the Host of every request and the Origin of every request that changes state. Never weaken either check.
-- **Agents are the user's own tools.** Never edit their agent configuration; pass what orx adds on the command line or in orx's own files. The two exceptions are the `orx` skill shim in OpenCode's skills folder and removing an OpenCode provider the user asked to remove.
-- **Nothing is lost silently.** When orx cannot finish a turn, a queued message or a run, it says why and offers a way forward.
-- **Don't write compatibility code by default.** Change internal code, types and UI freely, and delete the old path. Compatibility matters only where two builds meet:
+- **The user's machine owns their research.** Code, experiments, runs, logs and chats never go to openresearch.sh unless the user publishes a project. Anything new that leaves the machine is a product decision: ask first.
+- **`orx up` has no login.** Never bind beyond 127.0.0.1 by default or weaken its Host and Origin checks.
+- **Agents are the user's own tools.** Never edit their agent configuration unless the user asks; pass what orx adds on the command line or in orx's own files.
+- **Don't write compatibility code by default.** Change internal code, types and UI freely. Compatibility matters where two builds meet:
   - **openresearch.sh and update manifests:** installed apps depend on these, so only add to them.
   - **Unfinished runs and kept agents:** a new build must be able to pick up what the previous one started.
-  - **Laptop and remote:** if CI flags a breaking API change, avoid it or bump `DASHBOARD_PROTOCOL` on purpose.
-  - **Settings:** don't rename or repurpose a saved field without a strong reason. If you do, migrate the old value so no user's choice is lost.
-  - **The store:** change it with a numbered migration that keeps the user's data.
+  - **Settings and the store:** migrate saved data so no user loses any.
+- **Don't swallow a failure someone could act on.** `ApiError` text is shown to the user as is.
+- **Unknown is not absent.** Failing to read or reach something is an error, never "missing", "stopped" or "signed out".
 
 ## Doing the task
 
-- **Fix the cause.** If the same bug has other instances, list them and ask before widening the change. Report related problems you notice instead of fixing them. If you identify a poorly designed abstraction, a module that is too large, or an interface that is too wide, flag it to the user. Code quality is critical.
+- Report related problems you notice instead of fixing them. If you identify a poorly designed abstraction, a module that is too large, or an interface that is too wide, flag it to the user. Code quality is critical.
 - **Ask before a choice that is costly to undo:** a stored field, a file format, a command agents call, a new dependency.
 - **Prefer less code.** Use what exists and delete what your change makes dead.
-- **Claim only what you saw.** Say what you tested and what you didn't.
-- **Don't write or edit source comments** unless a human asks. Doc comments on clap types are the exception: they are the `orx --help` text.
+- **Say what you tested and what you didn't.**
+- **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
 - **`agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are part of the product:** they are what orx tells its users' agents, not instructions for working on this repo.
+- **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
 
-## Errors
+## Running and checking
 
-- **Don't swallow a failure someone could act on.** Show the user what they can fix, naming the path, host or command; log the rest. `ApiError` text reaches the user as is.
-- **Unknown is not absent.** Failing to read or reach something is an error, never "missing", "stopped" or "signed out".
+`node dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking; `node dev.ts --help` lists the rest. Run `node dev.ts restart` after Rust edits. If `node dev.ts status --json` shows attached clients, don't stop it or overwrite its data.
 
-## Running it
-
-`node dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking.
+Run the checks your change touches:
 
 ```sh
-node dev.ts [desktop]     # start; `desktop` also opens the app window (macOS only)
-node dev.ts status --json # URLs, readiness, attached clients
-node dev.ts logs api -n 100
-node dev.ts restart       # needed after Rust edits; UI edits hot reload
-node dev.ts --state NAME  # load a saved state; also --onboarding, --copy
-node dev.ts save NAME | stop
+cargo fmt --all && cargo clippy --all-targets --locked -- -D warnings
+pnpm --dir ui build && pnpm --dir ui lint && pnpm --dir ui lint:styles
+pnpm --dir e2e typecheck && node e2e/run.ts <spec>.spec.ts
 ```
 
-If `status --json` shows attached clients, don't stop it or overwrite its data.
-
-## UI
-
-- Follow the skills in `.agents/skills/` (`orx-flows`, `orx-copy`, `orx-look`, `orx-testing`, `orx-accessibility`). `pnpm install` in `ui/` links them for Claude Code; otherwise read them as files.
-- Text goes through Paraglide, with each key in every catalog in `ui/messages/`. Style with theme tokens, never raw colors.
-- Try a visible change in the running app before calling it done. The desktop app doesn't render in Chromium, so say which platforms you didn't check.
-
-## Checks
-
-Run the ones your change touches:
-
-```sh
-cargo fmt --all
-cargo clippy --all-targets --locked -- -D warnings
-pnpm --dir ui typecheck
-pnpm --dir ui lint
-pnpm --dir ui lint:i18n
-pnpm --dir ui lint:styles
-pnpm --dir e2e typecheck
-node e2e/lint.ts
-node e2e/run.ts <spec>.spec.ts --workers=1
-```
-
-- **Tests live in `e2e/`.** Don't add unit tests. Before opening a PR, run the specs that cover what you changed; CI runs the full suite. Read [e2e/README.md](e2e/README.md) before writing one.
-- **Never silence, loosen or skip a lint rule or a test.** Fix the code.
-- **`cargo fmt` is the only formatter.** Don't run Prettier or reformat lines you didn't change.
-- **Never run `docker` or `container:` jobs in `ci.yml`.** Blacksmith shares Docker's cache across the organization, so a job in this public repo can print private repos' images in public logs.
+- **Don't add unit tests.** Tests live in `e2e/`. Run only the specs that cover your change; CI runs the full suite.
+- **Never silence, loosen or skip a lint rule or a test.**
+- **Don't run Prettier** or reformat lines you didn't change.
+- **Never run `docker` or `container:` jobs in `ci.yml`.** Blacksmith's shared Docker cache can print private repos' images in this public repo's logs.
 
 ## Commits, issues and pull requests
 
-- **Titles** start with `feat:` (a user-facing feature), `fix:` (a bug) or `chore:` (everything else), with no scope, in at most 50 characters. The release notes count them.
+- **Titles** start with `feat:` (user-facing), `fix:` or `chore:` (everything else), with no scope, in at most 50 characters.
 - **Descriptions**: List load-bearing changes.
-- **Credit** each model with `Assisted-by: <model>`, or the harness if you aren't told the model. Never add `Co-authored-by` or "Generated with" lines.
+- **Credit** each model with `Assisted-by: <model>`, or the harness if you aren't told the model. Never add `Co-authored-by` for an agent, or "Generated with" lines.
 - **Before starting,** search open PRs and issues for the same work. If someone else is on it, stop and say so.
-- **Visible changes** need before and after screenshots or a short video in the PR. Look at each one before attaching it.
+- **Visible changes** need before and after screenshots or a short video in the PR.
 - **Never merge.** Hand the PR back once CI is green and every review comment is answered.
-- **Merging a version bump in `Cargo.toml` ships a release.**
-- **Show the user a GitHub comment addressed to a person before posting it,** unless they told you to post. Reply to review bots without asking. Open every comment with a badge naming the model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
+- **Do not ship a version bump** unless explicitly instructed to.
+- **Show the user a GitHub comment addressed to a person before posting it,** unless they told you to post. Reply to review bots without asking. Open every comment with a badge naming your model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
 
-If you can reach the ORX team in Linear, work that changes code has an issue there. Without asking, take the matching one or create one assigned to the user, and move it to In Progress before your first edit and In Review when the PR opens. Keep follow-ups in the same issue, put `Fixes <url>` in the PR, and link every issue you mention.
+If you can reach the ORX team in Linear, code changes need an issue there. Without asking, take the matching one or create one assigned to the user, move it to In Progress before your first edit and In Review when the PR opens, and put `Fixes <url>` in the PR. Keep follow-ups in the same issue.
