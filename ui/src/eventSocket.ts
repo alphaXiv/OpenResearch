@@ -14,8 +14,15 @@ export interface EventFeed {
 
 type Outcome = Response | "down" | "closed" | "aborted";
 
+export interface SocketUpload {
+  file: File;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
 interface Answer {
   head?: Extract<ServerFrame, { type: "response" }>;
+  onReady?: () => void;
+  onProgress?: (loaded: number) => void;
   settle: (outcome: Outcome) => void;
 }
 
@@ -41,24 +48,29 @@ export function openEventFeed(feed: EventFeed): () => void {
   };
 }
 
-export async function requestOverSocket(target: string, init: { signal: AbortSignal; body?: string | null } & RequestInit, keep = false): Promise<Response | null> {
+export async function requestOverSocket(target: string, init: { signal: AbortSignal; body?: string | null } & RequestInit, { keep, upload }: { keep?: boolean; upload?: SocketUpload } = {}): Promise<Response | null> {
   if (retryTimer === undefined) connect();
   if (!(await takesRequests)) return null;
 
   const { method, url, headers } = new Request(target, init);
-  const request = { method, path: url.slice(location.origin.length), headers: Object.fromEntries(headers), body: init.body, keep };
+  const request = { method, path: url.slice(location.origin.length), headers: Object.fromEntries(headers), body: init.body, keep, upload: upload && crypto.randomUUID() };
   const read = method === "GET" || method === "HEAD";
-  const response = (await ask(request, init.signal)) ?? (read ? await ask(request, init.signal) : null);
+  const response = (await ask(request, init.signal, upload)) ?? (read ? await ask(request, init.signal) : null);
   if (!response) throw new TypeError("The answer broke off");
   return response;
 }
 
-async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "type" | "id">, signal: AbortSignal): Promise<Response | null> {
+async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "type" | "id">, signal: AbortSignal, upload?: SocketUpload): Promise<Response | null> {
   signal.throwIfAborted();
   const id = ++lastId;
   const answer: Answer = { settle: () => {} };
   const settled = new Promise<Outcome>((resolve) => { answer.settle = resolve; });
   const cancel = () => answer.settle("aborted");
+  if (upload) {
+    const { file, onProgress } = upload;
+    answer.onReady = () => { fetch(`/api/uploads/${request.upload}`, { method: "POST", body: file, signal }).catch(cancel); };
+    answer.onProgress = (loaded) => onProgress?.(loaded, file.size);
+  }
   answers.set(id, answer);
   signal.addEventListener("abort", cancel);
   send({ type: "request", id, ...request });
@@ -135,6 +147,8 @@ function connect() {
     if (answer) {
       if (frame.type === "response") answer.head = frame;
       if (frame.type === "down") answer.settle("down");
+      if (frame.type === "ready") answer.onReady?.();
+      if (frame.type === "progress") answer.onProgress?.(frame.loaded);
       return;
     }
 

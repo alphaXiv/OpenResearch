@@ -222,6 +222,7 @@
   "media_preview_next_image": "Следующее изображение",
   "media_preview_download": "Скачать",
   "media_preview_this_browser_can_t_preview_this_media_format": "Этот браузер не умеет показывать файлы такого формата.",
+  "media_preview_machine_stopped": "{host} перестал отвечать до завершения загрузки файла. Повторите попытку чуть позже.",
   "model_picker_cli_configuration": " · конфигурация CLI",
   "model_picker_default": "· По умолчанию",
   "model_picker_detecting_harnesses": "Поиск агентов…",

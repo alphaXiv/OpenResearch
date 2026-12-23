@@ -8,7 +8,7 @@ import type { BrowserContext, Locator, Page, Request } from '@playwright/test'
 import type { ClientFrame, ServerFrame } from '../../ui/src/api.gen.ts'
 import type { Agent } from '../src/agent.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
-import { png, remotePid, watchMachineRequests } from '../src/machines.ts'
+import { png, remotePid, TINY_WEBM_BASE64, watchMachineRequests } from '../src/machines.ts'
 import { SPEEDUP, sshLog, type Orx } from '../src/orx.ts'
 import { startPageProxy, type PageProxy, type UpgradeFault } from '../src/page-proxy.ts'
 import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
@@ -752,6 +752,12 @@ const masters = ({ home }: Machine) => sshLog(home).connections
 const freeze = (machine: Machine, frozen: LinkShape['frozen'], master = masters(machine).at(-1)!.pid) => shapeLink(machine, { frozen, master })
 const status = async (orx: Orx, { id }: Machine) => (await orx.api<{ status: string }>(`/api/remote/sessions/${id}`)).status
 
+const attachedTo = ({ home }: Machine) => globSync('.local/share/openresearch/chat-attachments/{.*,*/*}', { cwd: home }).flatMap((name) => {
+  const file = path.join(home, name)
+  const stats = statSync(file, { throwIfNoEntry: false })
+  return stats?.isFile() ? [{ file, size: stats.size }] : []
+})
+
 async function reconnected(orx: Orx, machine: Machine, before: number) {
   await expect.poll(() => masters(machine).length, { timeout: 55_000, intervals: [100] }).toBeGreaterThan(before)
   await expect.poll(() => status(orx, machine), { timeout: 30_000, intervals: [100] }).toBe('connected')
@@ -780,8 +786,9 @@ test('requests left on a frozen connection settle once a new one is up, and what
   const before = { lost: masters(lost), slow: masters(slow) }
   const crawl = { bytesPerSecond: 64 * 1024, master: before.slow.at(-1)!.pid }
   shapeLink(slow, crawl)
-  const download = await fetch(`${orx.url}${slow.prefix}/api/projects/${other.projectId}/file/raw?path=weights.bin`)
-  const received = download.arrayBuffer().then((bytes) => weights.equals(Buffer.from(bytes)), () => 'broke off')
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  socket.send({ type: 'request', id: 1, method: 'GET', path: `${slow.prefix}/api/projects/${other.projectId}/file/raw?path=weights.bin`, headers: {} })
 
   freeze(lost, 'responses')
   agent.script('Train for one epoch.', [{ hold: 'admitted' }, { say: 'Epoch complete.' }])
@@ -789,8 +796,10 @@ test('requests left on a frozen connection settle once a new one is up, and what
   await agent.reached('admitted')
   const read = ask(`${chat.url}/messages`)
   const rename = ask(chat.url, 'PATCH', JSON.stringify({ title: 'Renamed' }))
-  const upload = ask(`${lost.prefix}/api/chat/attachments?name=loss.csv`, 'POST', 'step,loss')
-  await expect.poll(() => globSync('.local/share/openresearch/chat-attachments/**/*loss.csv', { cwd: lost.home }), { message: 'only the answer to the upload is missing' }).toHaveLength(1)
+  socket.send({ type: 'request', id: 2, method: 'POST', path: `${lost.prefix}/api/chat/attachments?name=loss.csv`, headers: { 'content-type': 'text/csv' }, upload: 'loss' })
+  await expect.poll(() => socket.states(2)).toEqual(['ready'])
+  await fetch(`${orx.url}/api/uploads/loss`, { method: 'POST', body: 'step,loss', headers: { origin: orx.url } })
+  await expect.poll(() => attachedTo(lost), { message: 'only the answer to the upload is missing' }).toHaveLength(1)
   for (const machine of remotes) freeze(machine, true)
 
   const settles = async () => {
@@ -804,16 +813,206 @@ test('requests left on a frozen connection settle once a new one is up, and what
     await expect(page.getByText('Epoch complete.')).toHaveCount(1)
     await expect(page.getByRole('feed').getByText('Train for one epoch.', { exact: true })).toHaveCount(1)
     await expect(page.getByText(/Sending…|Message not sent|Not confirmed/)).toHaveCount(0)
-    expect(upload(), 'a file on its way is left alone').toBe('waiting')
+    expect(socket.answers.has(2), 'a file on its way is left alone').toBe(false)
     shapeLink(lost, {})
-    await expect.poll(upload).toEqual([200, expect.stringContaining('loss.csv')])
+    await expect.poll(() => socket.answers.get(2)).toContain('loss.csv')
+    expect(attachedTo(lost), 'and is not sent twice').toHaveLength(1)
   }
   const arrives = async () => {
     await reconnected(orx, slow, before.slow.length)
     shapeLink(slow, crawl)
-    expect([download.status, await received], 'the download is complete').toEqual([200, true])
+    await expect.poll(() => socket.answers.get(1) === weights.toString(), { message: 'the file is complete', timeout: 30_000 }).toBe(true)
   }
   await Promise.all([settles(), arrives()])
+  socket.close()
+})
+
+async function pasteFiles(page: Page, files: { name: string; bytes: number }[]) {
+  await composer(page).evaluate((editor, files) => {
+    const data = new DataTransfer()
+    for (const { name, bytes } of files) data.items.add(new File([name.padEnd(bytes, name)], name, { type: 'application/octet-stream' }))
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, files)
+}
+
+test('files on their way to a machine that stops answering arrive whole and once on its next connection', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(180_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-files'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Checkpoints')
+  const opened = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  const files = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ name: `epoch-${n}.bin`, bytes: 16 * 1024 * 1024 }))
+
+  const before = masters(remote)
+  const crawl = { bytesPerSecond: 64 * 1024, master: before.at(-1)!.pid }
+  shapeLink(remote, crawl)
+  await composer(page).click()
+  await page.keyboard.type('Compare these.')
+  await pasteFiles(page, files)
+  await expect.poll(() => attachedTo(remote).filter(({ size }) => size > 0).length, { message: 'every file is partly there' }).toBe(files.length)
+  freeze(remote, true)
+  await answersWithin2s(opened)
+
+  agent.script('Compare these.', [{ say: 'Epoch 7 is best.' }])
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Epoch 7 is best.')).toBeHidden()
+  await reconnected(orx, remote, before.length)
+  shapeLink(remote, { drop: true, master: before.at(-1)!.pid })
+  await expect(page.getByText('Epoch 7 is best.')).toHaveCount(1, { timeout: 30_000 })
+  await expect(page.getByRole('feed').getByText('Compare these.')).toHaveCount(1)
+  for (const { name, bytes } of files) {
+    const [found, ...others] = attachedTo(remote).filter(({ file }) => path.basename(file) === name)
+    expect(others, name).toEqual([])
+    expect(readFileSync(found!.file, 'utf8') === name.padEnd(bytes, name), `${name} is whole`).toBe(true)
+  }
+  await expect.poll(() => attachedTo(remote).length, { message: 'nothing half sent is left' }).toBe(files.length)
+})
+
+test('a reload ends an upload on its way to a machine, and the page asks for the file again', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-reload'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Cut off')
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+
+  const losses = { name: 'losses.bin', bytes: 64 * 1024 * 1024 }
+  shapeLink(remote, { bytesPerSecond: 64 * 1024 })
+  await composer(page).click()
+  await page.keyboard.type('Read the losses.')
+  await pasteFiles(page, [losses])
+  await expect.poll(() => attachedTo(remote), { message: 'the file is partly there' }).toHaveLength(1)
+  await page.reload()
+  await expect(page.getByRole('alert').filter({ hasText: 'Attach again: ' })).toContainText('losses.bin')
+  shapeLink(remote, {})
+  await expect.poll(() => attachedTo(remote), { message: 'the machine keeps no part of it' }).toEqual([])
+
+  await composer(page).click()
+  await page.keyboard.press('End')
+  await pasteFiles(page, [losses])
+  agent.script('Read the losses.', [{ say: 'They fall.' }])
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('They fall.')).toHaveCount(1)
+  expect(attachedTo(remote).map(({ size }) => size)).toEqual([losses.bytes])
+})
+
+test('a file that stops coming is cut after ten seconds awake, and one that still moves or isn’t read never is', async ({ launchOrx }) => {
+  test.setTimeout(180_000)
+  const speedup = 5
+  const second = 1_000 / speedup
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: String(speedup) } })
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-streams'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Streams')
+  const weights = Buffer.alloc(48 * 1024 * 1024, 'weights ')
+  writeFileSync(path.join(remote.home, 'projects', 'streams', 'weights.bin'), weights)
+  const target = `${remote.prefix}/api/projects/${chat.projectId}/file/raw?path=weights.bin`
+  const read = async (range: string, method = 'GET') => {
+    const from = performance.now()
+    const response = await fetch(`${orx.url}${target}`, { method, headers: { range } })
+    const body = await response.text().catch(() => 'broke off')
+    return { status: response.status, body, seconds: (performance.now() - from) / second }
+  }
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+
+  await test.step('silent from the start', async () => {
+    await freezeResponses(orx, remote)
+    const settled: string[] = []
+    void read('bytes=0-7', 'HEAD').then(() => settled.push('HEAD'))
+    socket.send({ type: 'request', id: 1, method: 'GET', path: target, headers: { range: 'bytes=0-7' } })
+    const { status, body, seconds } = await read('bytes=0-7')
+    expect([status, body]).toEqual([504, JSON.stringify({ error: 'gpu-streams isn\'t answering. Try again in a moment.' })])
+    expect(seconds).toBeGreaterThan(9)
+    expect(seconds).toBeLessThan(14)
+    expect([settled, socket.states(1)], 'what holds no connection for a file waits on').toEqual([[], []])
+    shapeLink(remote, {})
+    await expect.poll(() => [settled, socket.answers.get(1)]).toEqual([['HEAD'], 'weights '])
+  })
+
+  await test.step('silent halfway', async () => {
+    shapeLink(remote, { bytesPerSecond: 1024 * 1024 })
+    const reading = read('bytes=0-')
+    await elapsed(3 * second)
+    shapeLink(remote, { frozen: 'responses' })
+    const { status, body, seconds } = await reading
+    expect([status, body]).toEqual([206, 'broke off'])
+    expect(seconds).toBeGreaterThan(12)
+    expect(seconds).toBeLessThan(18)
+    shapeLink(remote, {})
+  })
+
+  await test.step('slow for 40 seconds', async () => {
+    await answering(orx, remote)
+    shapeLink(remote, { bytesPerSecond: 64 * 1024 })
+    const { status, body, seconds } = await read(`bytes=0-${512 * 1024 - 1}`)
+    expect([status, body.length]).toEqual([206, 512 * 1024])
+    expect(seconds).toBeGreaterThan(30)
+    shapeLink(remote, {})
+  })
+
+  await test.step('paused by its reader for 40 seconds', async () => {
+    const paused = await fetch(`${orx.url}${target}`)
+    await elapsed(40 * second)
+    expect(weights.equals(Buffer.from(await paused.arrayBuffer()))).toBe(true)
+  })
+
+  await test.step('silent for 6 seconds before the computer sleeps for 40', async () => {
+    shapeLink(remote, { frozen: 'responses' })
+    const reading = read('bytes=0-7')
+    await elapsed(6 * second)
+    process.kill(orx.pid()!, 'SIGSTOP')
+    try {
+      await elapsed(40 * second)
+      shapeLink(remote, { latencyMs: 2 * second })
+    } finally {
+      process.kill(orx.pid()!, 'SIGCONT')
+    }
+    expect(await reading).toMatchObject({ status: 206, body: 'weights ' })
+  })
+  socket.close()
+})
+
+test('a video its machine stopped sending says so and loads on request, and one the browser can’t play never does', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-video'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Rollouts')
+  const short = Buffer.from(TINY_WEBM_BASE64, 'base64')
+  const padding = Buffer.alloc(4 * 1024 * 1024)
+  padding.writeUInt8(0xec)
+  padding.writeBigUInt64BE((1n << 56n) + BigInt(padding.length - 9), 1)
+  const rollout = Buffer.concat([short.subarray(0, 36), padding, short.subarray(36)])
+  agent.script('Record a rollout.', [...reportFolder('recorded'), { say: 'See <file path="rollout.webm" />, not <file path="broken.webm" />.' }])
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  await send(page, 'Record a rollout.')
+  await agent.reached('recorded')
+  writeFileSync(path.join(folderOf(remote, 'recorded'), 'rollout.webm'), rollout)
+  writeFileSync(path.join(folderOf(remote, 'recorded'), 'broken.webm'), 'not a video')
+  agent.release('recorded')
+
+  const stopped = page.getByRole('status').filter({ hasText: /gpu-video.? stopped answering before the file finished loading\. Try again in a moment\./ })
+  const unplayable = page.getByText('This browser can’t preview this media format')
+  const open = (name: string) => page.getByRole('feed').getByRole('button', { name }).click()
+  await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
+  await open('broken.webm')
+  await expect(unplayable).toBeVisible()
+  await expect(stopped).toHaveCount(0)
+
+  shapeLink(remote, { bytesPerSecond: 1024 * 1024 })
+  await open('rollout.webm')
+  const video = page.locator('video')
+  await expect(video).toBeAttached()
+  shapeLink(remote, { frozen: 'responses' })
+  await expect(stopped).toBeVisible({ timeout: 40_000 })
+  await expect(unplayable).toHaveCount(0)
+
+  shapeLink(remote, {})
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  await expect(stopped).toHaveCount(0)
 })
 
 test('two paused machines never hold up two windows, and what waited for them arrives once they wake', async ({ context, page, agent, launchOrx }) => {

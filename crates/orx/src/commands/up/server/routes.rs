@@ -44,6 +44,7 @@ pub(in crate::commands::up) fn router(
             "/api/pictures/{machine}/{name}/{content}",
             get(pictures::picture),
         )
+        .route("/api/uploads/{token}", post(uploads::receive))
         .route("/api/settings/ssh/connect", get(ssh_connect))
         .route("/_orx/runtime", get(local_runtime))
         .merge(workspaces())

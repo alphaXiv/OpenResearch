@@ -36,6 +36,7 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
             state.clone(),
             pictures::keep,
         ))
+        .layer(middleware::from_fn_with_state(state.clone(), uploads::hold))
         .layer(middleware::from_fn(track_active))
         .with_state(state.clone());
     upgrade(
@@ -178,18 +179,24 @@ async fn serve(
                     headers,
                     body,
                     keep,
+                    upload,
                 }) => {
                     let Some(workspaces) = &workspaces else {
                         continue;
                     };
                     let mut request = axum::http::Request::builder()
                         .method(method.as_str())
-                        .uri(path);
+                        .uri(path)
+                        .extension(remote::gateway::OverSocket);
                     for (name, value) in headers {
                         request = request.header(name, value);
                     }
                     if keep {
                         request = request.extension(pictures::Keep);
+                    }
+                    if let Some(token) = upload {
+                        let frames = frames.clone();
+                        request = request.extension(uploads::Announced { token, id, frames });
                     }
                     let request = request.body(Body::from(body.unwrap_or_default()));
 

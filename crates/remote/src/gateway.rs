@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +13,8 @@ use axum::{Json, RequestExt as _, Router};
 use futures::stream::{try_unfold, TryStreamExt as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::fs::File;
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio::sync::{watch, Mutex, RwLock};
 use tower::ServiceExt as _;
 
@@ -32,6 +35,7 @@ mod session;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const FILE_SILENT_TICKS: u32 = 10;
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -201,6 +205,33 @@ impl RemoteSessionInfo {
         self.needs_user = error
             .downcast_ref::<Refused>()
             .and_then(|refused| refused.needs_user);
+    }
+}
+
+#[derive(Clone)]
+pub struct OverSocket;
+
+#[derive(Clone)]
+pub struct Upload {
+    pub file: Arc<Mutex<File>>,
+    pub sent: watch::Sender<u64>,
+}
+
+impl Upload {
+    fn body(&self) -> Body {
+        Body::from_stream(try_unfold((self.clone(), 0), |(upload, at)| async move {
+            upload.sent.send_replace(at);
+
+            let mut piece = vec![0; 64 * 1024];
+            let mut file = upload.file.lock().await;
+            file.seek(SeekFrom::Start(at)).await?;
+            let length = file.read(&mut piece).await?;
+            drop(file);
+
+            piece.truncate(length);
+            let next = (upload, at + length as u64);
+            Ok::<_, std::io::Error>((length > 0).then_some((piece, next)))
+        }))
     }
 }
 
@@ -2459,10 +2490,14 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             "The remote OpenResearch connection is unavailable.".into(),
         )
     };
-    let upload = matches!(path, "/api/projects/import" | "/api/chat/attachments");
+    let upload = request.extensions().get::<Upload>().cloned();
+    let streams_up = matches!(path, "/api/projects/import" | "/api/chat/attachments");
+    let over_socket = request.extensions().get::<OverSocket>().is_some();
+    let limit = (request.method() == Method::GET && !over_socket && serves_file(path))
+        .then_some(FILE_SILENT_TICKS);
     let read = matches!(*request.method(), Method::GET | Method::HEAD)
         && !request.headers().contains_key(header::UPGRADE);
-    let request = if upload {
+    let request = if streams_up {
         request
     } else {
         request.with_limited_body()
@@ -2474,17 +2509,21 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             return unavailable();
         };
         let origin = format!("http://127.0.0.1:{}", route.port);
+        let body = match &upload {
+            Some(upload) => upload.body(),
+            None => std::mem::take(&mut body),
+        };
         let sent = proxy_request(
             &session.client,
             session.laptop.build_id(),
-            Request::from_parts(parts.clone(), std::mem::take(&mut body)),
+            Request::from_parts(parts.clone(), body),
             &origin,
             Some(&route.token),
         );
-        let answer = if upload {
+        let answer = if streams_up {
             Ok(sent.await)
         } else {
-            unless_silent(&session, &upstream, None, sent).await
+            unless_silent(&session, &upstream, limit, sent).await
         };
 
         let (status, error) = match answer {
@@ -2500,30 +2539,51 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
                 {
                     return unavailable();
                 }
-                if upload || response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                if streams_up || response.status() == StatusCode::SWITCHING_PROTOCOLS {
                     return response;
                 }
                 let (head, body) = response.into_parts();
                 let source = (session, upstream, body.into_data_stream());
-                let body = try_unfold(source, |(session, upstream, mut data)| async move {
-                    let next = unless_silent(&session, &upstream, None, data.try_next()).await??;
+                let body = try_unfold(source, move |(session, upstream, mut data)| async move {
+                    let next = unless_silent(&session, &upstream, limit, data.try_next()).await??;
                     Ok::<_, Error>(next.map(|chunk| (chunk, (session, upstream, data))))
                 });
                 return Response::from_parts(head, Body::from_stream(body));
             }
+            Ok(Err(_))
+                if upload.is_some() && session.upstream.borrow().stalls != upstream.stalls =>
+            {
+                continue
+            }
             Ok(Err(error)) => (StatusCode::BAD_GATEWAY, error.into()),
-            Err(_) if read => continue,
+            Err(_) if read && limit.is_none() => continue,
             Err(error) => (StatusCode::GATEWAY_TIMEOUT, error),
         };
         let host = &session.info.read().await.host;
         eprintln!("orx: a request to {host} failed: {error:#}");
-        let text = if read {
+        let text = if limit.is_some() && status == StatusCode::GATEWAY_TIMEOUT {
+            format!("{host} isn't answering. Try again in a moment.")
+        } else if read || upload.is_some() {
             format!("The connection to {host} dropped. Try again.")
         } else {
             format!("The connection to {host} dropped before it answered. Check there before you try again.")
         };
         return gateway_error(status, text);
     }
+}
+
+fn serves_file(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    matches!(
+        parts[..],
+        ["projects", _, "file", "raw"]
+            | ["projects", _, "files", "file"]
+            | ["projects", _, "view", ..]
+            | ["files", "abs", "raw"]
+            | ["files", "abs", "view", ..]
+            | ["chat", "attachments", _, ..]
+            | ["runs", _, "media"]
+    )
 }
 
 async fn proxy_request(

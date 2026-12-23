@@ -8302,6 +8302,12 @@
               "type": "boolean",
               "default": false
             },
+            "upload": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "type": {
               "type": "string",
               "const": "request"
@@ -17490,6 +17496,30 @@
             "id",
             "event",
             "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "loaded": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "progress"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "loaded"
           ]
         },
         {

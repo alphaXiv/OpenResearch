@@ -1106,16 +1106,21 @@ export function createApi(
   const chatAttachmentUrl = (name: string) =>
     url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
-  const uploadChatAttachment = (
-    file: File,
-    opts: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
-  ): Promise<UploadedAttachment> =>
-    new Promise((resolve, reject) => {
+  type UploadOptions = { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal };
+
+  const uploadChatAttachment = async (file: File, opts: UploadOptions = {}) => {
+    const path = `/api/chat/attachments?name=${encodeURIComponent(file.name)}`;
+    const headers = { "content-type": file.type || "application/octet-stream" };
+    const response = await client.uploadToMachine(path, { method: "POST", headers, signal: opts.signal }, { file, onProgress: opts.onProgress });
+    return response ? json<UploadedAttachment>(response) : postAttachment(path, file, opts);
+  };
+
+  const postAttachment = (path: string, file: File, opts: UploadOptions) =>
+    new Promise<UploadedAttachment>((resolve, reject) => {
       if (opts.signal?.aborted) {
         reject(new DOMException("Upload aborted", "AbortError"));
         return;
       }
-      const target = url(`/api/chat/attachments?name=${encodeURIComponent(file.name)}`);
       const xhr = new XMLHttpRequest();
       const abort = () => xhr.abort();
       opts.signal?.addEventListener("abort", abort, { once: true });
@@ -1124,7 +1129,7 @@ export function createApi(
         opts.signal?.removeEventListener("abort", abort);
         unsubscribe();
       };
-      xhr.open("POST", target);
+      xhr.open("POST", url(path));
       xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.upload.onprogress = (event) => {
         const total = event.lengthComputable && event.total > 0 ? event.total : file.size;

@@ -58,7 +58,7 @@ names an `orx` from before the event socket (a debug build of `6de967b2`), or
 `ORX_E2E_OLD_SOCKET_BINARY` one whose socket takes no requests (`787381b7`), each with its `orx-host`
 beside it and made in its own checkout with its own `ui/dist`, so all builds carry one version and
 read one store. Its journeys about browser connections also run in WebKit, with
-`node e2e/run.ts event-socket.spec.ts --browser=webkit -g "seven machines|first three upgrades|pictures of a machine"`.
+`node e2e/run.ts event-socket.spec.ts --browser=webkit -g "seven machines|first three upgrades|pictures of a machine|files on their way"`.
 
 `lint.ts` rejects the ways a spec hides a race or mocks the app, as alphaXiv's
 `no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline

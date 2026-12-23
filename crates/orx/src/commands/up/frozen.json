@@ -811,6 +811,11 @@
       "router": "server"
     },
     {
+      "method": "POST",
+      "path": "/api/uploads/{token}",
+      "router": "server"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/hello",
       "router": "server",

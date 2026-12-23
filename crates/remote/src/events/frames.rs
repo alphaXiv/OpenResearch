@@ -21,6 +21,7 @@ pub enum ClientFrame {
         body: Option<String>,
         #[serde(default)]
         keep: bool,
+        upload: Option<String>,
     },
     Unsubscribe {
         id: u64,
@@ -48,6 +49,10 @@ pub enum ServerFrame {
         event: String,
         #[schemars(with = "serde_json::Value")]
         data: Box<RawValue>,
+    },
+    Progress {
+        id: u64,
+        loaded: u64,
     },
     Response {
         id: u64,
