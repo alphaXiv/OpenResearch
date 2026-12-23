@@ -1,4 +1,4 @@
-import type { Api, TurnOptions, UploadedAttachment } from "./api";
+import type { AgentSelection, Api, UploadedAttachment } from "./api";
 import type { TextAnnotation } from "./api.gen";
 import type { WorkspaceEvents } from "./workspace";
 import { showAlert } from "./components/ui/Toast";
@@ -321,6 +321,8 @@ export interface ComposerAnnotation extends TextAnnotation {
   range?: Range;
 }
 
+export type ComposerSettings = Partial<AgentSelection> & { planMode?: boolean; pickedFor?: string };
+
 export interface ComposerStash {
   draft: string;
   attachments: ComposerAttachment[];
@@ -328,12 +330,12 @@ export interface ComposerStash {
   picked: string[];
   missing: string[];
   goal: boolean;
-  plan: boolean | null;
+  settings: ComposerSettings;
   newProject: string | null;
 }
 
 export const EMPTY_COMPOSER_STASH: ComposerStash = {
-  draft: "", attachments: [], annotations: [], picked: [], missing: [], goal: false, plan: null, newProject: null,
+  draft: "", attachments: [], annotations: [], picked: [], missing: [], goal: false, settings: {}, newProject: null,
 };
 
 export interface SendAttempt {
@@ -341,14 +343,13 @@ export interface SendAttempt {
   key: string;
   sessionId: string | null;
   stash: ComposerStash;
-  options?: TurnOptions;
   status: "sending" | "unchecked" | "unconfirmed" | "refused";
   reason?: string;
 }
 
 type SavedAttachment = Omit<ComposerAttachment, "file" | "previewUrl"> & { upload?: FinishedUpload };
 type SavedStash = Omit<ComposerStash, "attachments"> & { attachments: SavedAttachment[] };
-type SavedAttempt = Omit<SendAttempt, "stash" | "options"> & { stash: SavedStash };
+type SavedAttempt = Omit<SendAttempt, "stash"> & { stash: SavedStash };
 
 const RECHECK_MS = 5_000;
 
@@ -450,13 +451,16 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
     }
   };
 
+  const hasContent = ({ draft, attachments, annotations, picked, missing, goal, newProject }: ComposerStash) =>
+    Boolean(draft) || goal || newProject !== null || [attachments, annotations, picked, missing].some((list) => list.length);
+
   const saveDraft = (key: string) => {
     const stash = drafts.get(key);
-    save(draftStorage + key, stash && pack(stash));
+    save(draftStorage + key, stash && hasContent(stash) ? pack(stash) : undefined);
   };
 
   const saveAttempts = () =>
-    save(attemptStorage, attempts.length ? attempts.map(({ options: _options, ...attempt }) => ({ ...attempt, stash: pack(attempt.stash) })) : undefined);
+    save(attemptStorage, attempts.length ? attempts.map((attempt) => ({ ...attempt, stash: pack(attempt.stash) })) : undefined);
 
   const notify = () => listeners.forEach((listener) => listener());
 
@@ -469,8 +473,7 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
 
   const edit = (key: string, change: Partial<ComposerStash>) => {
     const stash = { ...stashOf(key), ...change };
-    const { draft, attachments, annotations, picked, missing, goal, newProject } = stash;
-    if (draft || goal || newProject !== null || [attachments, annotations, picked, missing].some((list) => list.length)) drafts.set(key, stash);
+    if (hasContent(stash) || stash.settings.pickedFor) drafts.set(key, stash);
     else drafts.delete(key);
     saveDraft(key);
     notify();
@@ -496,10 +499,17 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
     const attempt = find(id);
     if (!attempt) return false;
     const key = into ?? attempt.key;
-    const { draft, annotations, missing, goal, newProject, picked } = stashOf(key);
+    const { draft, annotations, missing, goal, newProject, picked, settings } = stashOf(key);
     if (draft.trim() || annotations.length || missing.length || goal || newProject !== null) return false;
     settle(id);
-    edit(key, { ...attempt.stash, picked, newProject: attempt.sessionId ? null : attempt.stash.newProject });
+    const { pickedFor, ...own } = attempt.stash.settings;
+    const keepsPicks = settings.pickedFor && (settings.pickedFor !== pickedFor || !Object.keys(own).length);
+    edit(key, {
+      ...attempt.stash,
+      picked,
+      settings: keepsPicks ? settings : attempt.stash.settings,
+      newProject: attempt.sessionId ? null : attempt.stash.newProject,
+    });
     return true;
   };
 
@@ -553,6 +563,9 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
       setAttempts([...attempts, { ...attempt, status: "sending" }]);
     },
     update,
+    leave(key: string) {
+      if (!hasContent(stashOf(key))) edit(key, { settings: {} });
+    },
     settle,
     fail(id: string, status: "refused" | "unconfirmed", reason?: string, returns = status === "refused") {
       if (returns && putBack(id)) return true;

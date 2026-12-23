@@ -150,6 +150,7 @@ import {
   citedAttachments,
   EMPTY_COMPOSER_STASH,
   PendingSendCancelled,
+  type ComposerSettings,
   type ComposerStash,
 } from "../composerStash";
 import type { OpenTranscriptTarget } from "../worklog/ActivityLabel";
@@ -606,7 +607,7 @@ export function ChatPanel({
   const stashKey = embedded
     ? activeId ? `side:${activeId}` : `${projectId}:side:${sideParentSessionId ?? "new"}`
     : activeId ?? `${projectId}:new`;
-  const { draft, attachments, annotations, missing, goal: goalArmed, newProject } = useSyncExternalStore(composers.subscribe, () => composers.stashOf(stashKey));
+  const { draft, attachments, annotations, missing, goal: goalArmed, settings, newProject } = useSyncExternalStore(composers.subscribe, () => composers.stashOf(stashKey));
   const edit = useCallback((change: Partial<ComposerStash>) => composers.edit(stashKey, change), [composers, stashKey]);
   const allAttempts = useSyncExternalStore(composers.subscribe, composers.attempts);
   const attempts = allAttempts.filter((attempt) => attempt.key === stashKey || (activeId !== null && attempt.sessionId === activeId));
@@ -644,6 +645,7 @@ export function ChatPanel({
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const settingsMutationSeq = useRef(0);
   const planMutationSeq = useRef(0);
+  const [permissionOverride, setPermissionOverride] = useState<string | null>(null);
   const [planModeOverride, setPlanModeOverride] = useState<boolean | null>(null);
   const planModeOverrideRef = useRef<boolean | null>(null);
   const queuedPlanOverrideSeen = useRef(false);
@@ -664,10 +666,7 @@ export function ChatPanel({
   const preferredAgentRef = useRef(preferredAgent);
   preferredAgentRef.current = preferredAgent;
   useEffect(() => { if (activeId === null) setSelection(preferredAgentRef.current); }, [activeId]);
-  const [sessionOverride, setSessionOverride] = useState<Partial<ModelSelection>>({});
-  const [recoveryOverrides, setRecoveryOverrides] = useState<
-    Partial<ModelSelection> & { planMode?: boolean }
-  >(EMPTY_RECOVERY_OVERRIDES);
+  const [recoveryOverrides, setRecoveryOverrides] = useState<ComposerSettings>(EMPTY_RECOVERY_OVERRIDES);
   const [recoveringTurnId, setRecoveringTurnId] = useState<string | null>(null);
   const recoveringTurnRef = useRef(false);
   const activeLeafRef = useRef<string | null>(null);
@@ -952,7 +951,10 @@ export function ChatPanel({
   const waitingTarget = !busy && !limitTurn && queueTarget && (limitTimerStopped || limitFor(queueTarget)) ? queueTarget : null;
 
   const savedSelection = selection ?? defaultSelection(harnesses);
-  const retryOptions = attempts.filter((attempt) => attempt.status === "sending").at(-1)?.options;
+  const pickedFor = openSession ? `${openSession.harness}:${openSession.profile ?? ""}` : "new";
+  const picks = () => [composers.stashOf(stashKey), attempts.filter((attempt) => attempt.status === "sending").at(-1)?.stash]
+    .find((stash) => stash?.settings.pickedFor === pickedFor)?.settings;
+  const { planMode: pickedPlanMode, pickedFor: _agent, ...sessionOverride }: ComposerSettings = picks() ?? {};
   const pendingAgent = openSession && sessionOverride.harness !== undefined
     && (sessionOverride.harness !== openSession.harness || (sessionOverride.profile ?? null) !== (openSession.profile ?? null))
     ? sessionOverride as ModelSelection
@@ -961,14 +963,10 @@ export function ChatPanel({
     ? {
       harness: openSession.harness,
       profile: openSession.profile ?? null,
-      model: sessionOverride.model !== undefined ? sessionOverride.model
-        : retryOptions?.model !== undefined ? retryOptions.model : openSession.model,
-      serviceTier: sessionOverride.serviceTier !== undefined ? sessionOverride.serviceTier
-        : retryOptions?.serviceTier !== undefined ? retryOptions.serviceTier : openSession.serviceTier,
-      permissionMode: sessionOverride.permissionMode ?? (retryOptions?.permissionMode !== undefined
-        ? retryOptions.permissionMode : openSession.permissionMode),
-      reasoningLevel: sessionOverride.reasoningLevel ?? (retryOptions?.reasoningLevel !== undefined
-        ? retryOptions.reasoningLevel : openSession.reasoningLevel),
+      model: sessionOverride.model !== undefined ? sessionOverride.model : openSession.model,
+      serviceTier: sessionOverride.serviceTier !== undefined ? sessionOverride.serviceTier : openSession.serviceTier,
+      permissionMode: permissionOverride ?? openSession.permissionMode,
+      reasoningLevel: sessionOverride.reasoningLevel ?? openSession.reasoningLevel,
       ...waitingTarget,
     }
     : savedSelection
@@ -1080,6 +1078,8 @@ export function ChatPanel({
   const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
   useEffect(() => setImageRefusedFor(null), [selectedModel?.id, stashKey]);
 
+  const pick = (change: ComposerSettings, from = openSession ? picks() : { ...composerSelection, planMode: pickedPlanMode }) =>
+    edit({ settings: { ...from, ...change, pickedFor } });
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
     const waitingModel = waitingTarget && next.model
@@ -1091,13 +1091,13 @@ export function ChatPanel({
       setSelection(agent);
       void onPreferredAgentChange(agent).catch(() => {});
       if (busy) {
-        setSessionOverride(agent);
+        pick(agent, {});
         return;
       }
       agentSwitch.runWithOptions(workspace, openSession, { agent }, {
         onSuccessData: () => {
+          edit({ settings: {} });
           if (composerScopeRef.current.activeId !== openSession.id) return;
-          setSessionOverride({});
           setRecoveryOverrides({});
         },
         onError: (error) => {
@@ -1112,57 +1112,49 @@ export function ChatPanel({
     }
     if (!composerSelection) return;
     const merged = { ...composerSelection, ...next };
+    const from = pendingAgent && next.harness && openSession ? openSession : composerSelection;
     const changed: Partial<ModelSelection> = {};
-    if (next.model !== undefined && next.model !== composerSelection.model) changed.model = next.model;
+    if (next.model !== undefined && next.model !== from.model) changed.model = next.model;
     if (
       next.serviceTier !== undefined &&
-      next.serviceTier !== composerSelection.serviceTier
+      next.serviceTier !== from.serviceTier
     )
       changed.serviceTier = next.serviceTier;
     if (
       next.permissionMode !== undefined &&
-      next.permissionMode !== composerSelection.permissionMode
+      next.permissionMode !== from.permissionMode
     )
       changed.permissionMode = next.permissionMode;
     if (
       next.reasoningLevel !== undefined &&
-      next.reasoningLevel !== composerSelection.reasoningLevel
+      next.reasoningLevel !== from.reasoningLevel
     )
       changed.reasoningLevel = next.reasoningLevel;
     setRecoveryOverrides((current) => ({ ...current, ...changed }));
     setSelection(merged);
     void onPreferredAgentChange(merged).catch(() => {});
     if (openSession) {
-      setSessionOverride((cur) => ({ ...cur, ...next }));
-    } else if (next.harness && (next.harness !== composerSelection.harness || (next.profile ?? null) !== (composerSelection.profile ?? null))) {
-      setSessionOverride({});
-    }
+      const { permissionMode: _saved, ...picked } = changed;
+      if (pendingAgent && next.harness) pick(picked, {});
+      else pick(picked);
+    } else pick(merged);
   };
   const setPermissionMode = (id: string) => withFullAccess(id === "bypassPermissions", () => applyPermissionMode(id));
   const applyPermissionMode = (id: string) => {
     if (pendingAgent) {
-      setSessionOverride((current) => ({ ...current, permissionMode: id }));
+      pick({ permissionMode: id });
       return;
     }
     if (id === "plan" && activeHarness?.id === "claude-code") {
       setRecoveryOverrides((current) => ({ ...current, permissionMode: id }));
-      setSessionOverride((current) => ({ ...current, permissionMode: id }));
+      if (!openSession) pick({ permissionMode: id });
     } else {
-      setSessionOverride((current) => {
-        const next = { ...current };
-        delete next.permissionMode;
-        return next;
-      });
       selectModel({ permissionMode: id });
     }
     if (!openSession) return;
+    setPermissionOverride(id);
     const mutation = ++settingsMutationSeq.current;
-    const clearOverride = () =>
-      setSessionOverride((current) => {
-        const next = { ...current };
-        delete next.permissionMode;
-        return next;
-      });
+    const clearOverride = () => setPermissionOverride(null);
     setSettingsError(null);
     void patchSession(openSession, { permissionMode: id })
       .then(() => {
@@ -1197,7 +1189,7 @@ export function ChatPanel({
   const planActive = acpMode ? acpMode.currentValue === "plan" : composerSelection?.harness === "claude-code"
     ? composerSelection.permissionMode === "plan"
     : planActivation === "command"
-      ? planModeOverride ?? retryOptions?.planMode ?? openSession?.planMode ?? false
+      ? planModeOverride ?? pickedPlanMode ?? openSession?.planMode ?? false
       : false;
   useEffect(() => {
     if (planModeOverride === null || openSession?.planMode !== planModeOverride) return;
@@ -1206,7 +1198,11 @@ export function ChatPanel({
   }, [openSession?.planMode, planModeOverride]);
 
   async function setIndependentPlanMode(planMode: boolean) {
-    if (acpMode && openSession) {
+    if (!openSession) {
+      pick({ planMode });
+      return;
+    }
+    if (acpMode) {
       const next = planMode ? "plan" : acpMode.choices.find((choice) => choice.id !== "plan")?.id;
       if (!next) throw new Error(m.chat_toggle_plan_failed());
       await mutSetChatConfiguration.runAsHeadlessPromise(workspace, openSession, acpMode.id, next, {});
@@ -1215,7 +1211,6 @@ export function ChatPanel({
     setRecoveryOverrides((current) => ({ ...current, planMode }));
     planModeOverrideRef.current = planMode;
     setPlanModeOverride(planMode);
-    if (!openSession) return;
     const mutation = ++planMutationSeq.current;
     setSettingsError(null);
     try {
@@ -1239,7 +1234,6 @@ export function ChatPanel({
       setPermissionMode("auto");
       return;
     }
-    if (!openSession) return;
     try {
       await setIndependentPlanMode(false);
     } catch {
@@ -1362,7 +1356,7 @@ export function ChatPanel({
       try {
         sessionId = (await openNewSession(
           composerSelection,
-          effectiveCommandPlanMode(planActivation, undefined, planModeOverrideRef.current),
+          effectiveCommandPlanMode(planActivation, pickedPlanMode, planModeOverrideRef.current),
         )).id;
       } catch (err) {
         setSettingsError(m.chat_goal_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
@@ -1680,7 +1674,7 @@ export function ChatPanel({
     queuedPlanOverrideSeen.current = queuedMode !== undefined;
     planModeOverrideRef.current = queuedMode ?? null;
     setPlanModeOverride(queuedMode ?? null);
-    setSessionOverride({});
+    setPermissionOverride(null);
     setSettingsError(null);
   }, [activeId]);
 
@@ -1746,6 +1740,7 @@ export function ChatPanel({
       if (composers.stashOf(stashKey).draft === composerPrefill) composers.edit(stashKey, { draft: "" });
     };
   }, [composers, stashKey, composerPrefill]);
+  useEffect(() => () => composers.leave(stashKey), [composers, stashKey]);
   const requestNewChatFocus = useComposerFocus(
     composerRef,
     composerFocusNonce,
@@ -1874,15 +1869,12 @@ export function ChatPanel({
     }
     const planRequested = composerCommand?.name === "plan";
     const goalRequested = !answeringKey && (goalCommand || goalArmed);
-    const toggledPlanMode = source.plan ?? !planActive;
     const independentPlanMode = effectiveCommandPlanMode(
       acpMode ? undefined : planActivation,
-      planRequested ? toggledPlanMode : undefined,
+      planRequested || pickedPlanMode,
       planModeOverrideRef.current,
     );
-    const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
-      ? toggledPlanMode ? "plan" : "auto"
-      : undefined;
+    const planPermissionMode = planRequested && activeHarness?.id === "claude-code" ? "plan" : undefined;
     const { text, attachments: pending } = answeringKey
       ? { text: originalText, attachments: [] }
       : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments, composers.uploads.get);
@@ -1903,9 +1895,9 @@ export function ChatPanel({
       setSkillMenuDismissed(false);
       try {
         if (activeHarness?.id === "claude-code") {
-          setPermissionMode(toggledPlanMode ? "plan" : "auto");
+          setPermissionMode(planActive ? "auto" : "plan");
         } else if (planActivation === "command") {
-          await setIndependentPlanMode(toggledPlanMode);
+          await setIndependentPlanMode(!planActive);
         } else {
           throw new Error(m.chat_selected_harness_unavailable());
         }
@@ -1915,27 +1907,18 @@ export function ChatPanel({
       }
       return;
     }
-    if (planRequested && acpMode) {
-      try {
-        await setIndependentPlanMode(toggledPlanMode);
-      } catch {
-        if (inSourceScope()) setSettingsError(m.chat_toggle_plan_failed());
-        return;
-      }
-    }
     const effective = composerSelection
       ? {
         ...composerSelection,
         ...(planPermissionMode ? { permissionMode: planPermissionMode } : {}),
       }
       : null;
-    if (planPermissionMode) setPermissionMode(planPermissionMode);
     let planCommandMutation: number | null = null;
     const previousPlanModeOverride = planModeOverrideRef.current;
     if (planRequested && !acpMode && planActivation === "command") {
       planCommandMutation = ++planMutationSeq.current;
-      planModeOverrideRef.current = toggledPlanMode;
-      setPlanModeOverride(toggledPlanMode);
+      planModeOverrideRef.current = true;
+      setPlanModeOverride(true);
     }
     const clearFailedPlanCommand = () => {
       if (!inSourceScope() || planCommandMutation === null
@@ -1965,7 +1948,6 @@ export function ChatPanel({
     const finishSentMessage = () => {
       composers.settle(clientTurnId);
       if (inSourceScope()) {
-        if (turnOpts.agent) setSessionOverride({});
         setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
         setFullContextSessionId(null);
       }
@@ -2027,20 +2009,10 @@ export function ChatPanel({
       uploadIds,
     };
     try {
-      const live = composers.stashOf(fromKey);
-      composers.begin({
-        id: clientTurnId,
-        key: fromKey,
-        sessionId: sid,
-        stash: {
-          ...source,
-          draft: starter ?? source.draft,
-          attachments: pending,
-          annotations: pendingAnnotations,
-          plan: planRequested ? toggledPlanMode : null,
-        },
-        options: turnOpts,
-      }, live !== source ? live : answeringKey ? { ...source, draft: "" } : EMPTY_COMPOSER_STASH);
+      const stash = { ...source, draft: starter ?? source.draft, attachments: pending, annotations: pendingAnnotations, settings: picks() ?? {} };
+      composers.begin({ id: clientTurnId, key: fromKey, sessionId: sid, stash }, answeringKey ? { ...source, draft: "" } : EMPTY_COMPOSER_STASH);
+      if (answeringKey) edit({ settings: {} });
+      if (planPermissionMode && openSession && !takeover) setPermissionMode(planPermissionMode);
       setAttachError(null);
       setImageRefusedFor(null);
 
@@ -2053,7 +2025,7 @@ export function ChatPanel({
             setLaunch({ projectId, sessionId: null, message: launchMessage });
             const session = await openNewSession(effective, independentPlanMode, launchMessage);
             sid = session.id;
-            composers.update(clientTurnId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid });
+            composers.update(clientTurnId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid, stash: { ...stash, settings: {} } });
           }
           if (!active()) return;
           if (!sid) throw new Error(m.chat_session_not_created());
@@ -2078,12 +2050,12 @@ export function ChatPanel({
         if (showIdle) dispatch({ type: "busy", sessionId: sid, busy: true });
       }
       if (inSourceScope() && (!busySend || showUpload)) pinTranscriptToBottom();
-      if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
 
       const targetSessionId = sid;
       const response = await composers.runPendingSend(targetSessionId, !busySend, async (signal, markSubmitted) => {
         const attachmentRefs = await awaitPendingUploads(signal);
         assertNotCancelled(signal);
+        if (acpMode && planRequested) await setIndependentPlanMode(true);
         return queueSessionMutation(async () => {
           assertNotCancelled(signal);
           if (compactFirst) {
@@ -2159,7 +2131,7 @@ export function ChatPanel({
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
     const created = newProject !== null ? await mutCreateScratchProject.runAsHeadlessPromise(workspace, {}) : null;
-    const session = sideParentSessionId
+    const opened = sideParentSessionId
       ? await mutOpenSideChat.runAsHeadlessPromise(workspace, sideParentSessionId, selection, {})
       : await mutCreateChatSession.runAsHeadlessPromise(workspace, created?.id ?? projectId, selection.harness, {
         profile: selection.profile,
@@ -2170,6 +2142,7 @@ export function ChatPanel({
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
+    const session = sideParentSessionId && planMode ? await patchChatSession(opened.id, { planMode }) : opened;
     const name = newProject?.trim();
     if (created && name) {
       await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
@@ -2187,7 +2160,7 @@ export function ChatPanel({
     if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
       const typed = composers.stashOf(stashKey);
       composers.edit(stashKey, EMPTY_COMPOSER_STASH);
-      composers.edit(`${embedded ? "side:" : ""}${session.id}`, { ...typed, newProject: null });
+      composers.edit(`${embedded ? "side:" : ""}${session.id}`, { ...typed, settings: {}, newProject: null });
       if (launchMessage) flushSync(() => setLaunch((current) => current?.message === launchMessage ? { ...current, sessionId: session.id } : current));
       onActiveSessionChangeRef.current(session.id, { replace: true, projectId: session.projectId, launching: Boolean(launchMessage) });
       composerScopeRef.current = { ...scope, activeId: session.id };
@@ -2222,23 +2195,18 @@ export function ChatPanel({
         && current.mainView === sourceScope.mainView;
     };
     const attemptId = `sh_${crypto.randomUUID()}`;
-    composers.begin({
-      id: attemptId,
-      key: stashKey,
-      sessionId: sid,
-      stash: { ...EMPTY_COMPOSER_STASH, draft, newProject },
-    }, { ...composers.stashOf(stashKey), draft: "", newProject: null });
+    const stash = { ...EMPTY_COMPOSER_STASH, draft, newProject };
+    composers.begin({ id: attemptId, key: stashKey, sessionId: sid, stash: { ...stash, settings: sid ? {} : settings } }, { ...composers.stashOf(stashKey), draft: "", newProject: null, settings: sid ? settings : {} });
     setSkillMenuDismissed(false);
     if (!sid) {
       try {
         const planMode = effectiveCommandPlanMode(
           planActivation,
-          undefined,
+          pickedPlanMode,
           planModeOverrideRef.current,
         );
         sid = (await openNewSession(composerSelection!, planMode)).id;
-        composers.update(attemptId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid });
-        if (inSourceScope()) setSessionOverride({});
+        composers.update(attemptId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid, stash });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         const returned = composers.fail(attemptId, err instanceof RejectedResponseError ? "refused" : "unconfirmed", detail);

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import type { Page, Route } from '@playwright/test'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
@@ -6,6 +7,13 @@ const CHECK = '**/api/chat/sessions/*/submissions/*'
 
 const notConfirmed = (page: Page) => page.getByRole('alert').filter({ hasText: 'Not confirmed' })
 const sideChat = (page: Page) => page.getByRole('region', { name: 'Side chat', exact: true }).getByRole('textbox')
+const modelPicker = (page: Page) => page.getByRole('button', { name: /Agent and model for this chat/ })
+
+async function pickModel(page: Page, model: string) {
+  await modelPicker(page).click()
+  await page.getByRole('textbox', { name: /Search models/i }).fill(model)
+  await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
+}
 
 async function openChat(page: Page, project: { open: (page: Page) => Promise<void> }, agent: { script: (match: string, steps: { say: string }[]) => void }) {
   agent.script('Plan the run.', [{ say: 'Use the baseline.' }])
@@ -252,6 +260,26 @@ test('a message whose chat was still being created comes back only by hand', asy
   await expect(composer(page)).not.toContainText('Load the corpus.')
 })
 
+test('a /plan message whose mode change got no answer comes back as it was typed, and plans when it is sent again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ env: { ORX_E2E_AGENT_MODES: '1' } })
+  await orx.onboard()
+  await openChat(page, await orx.createProject('plan-cut-off'), agent)
+  await page.route('**/api/chat/sessions/*/configuration', async (route) => {
+    await expect(await route.fetch()).toBeOK()
+    await route.abort('connectionfailed')
+  }, { times: 1 })
+  await send(page, '/plan Rewrite training.')
+  await expect(page.getByText(/^Message not sent/)).toBeVisible()
+  await page.reload()
+  await expect(composer(page)).toHaveText('Plan Rewrite training.')
+  await expect(page.getByRole('button', { name: 'Exit plan mode' })).toBeVisible()
+  agent.script('Rewrite training.', [{ say: 'Training is rewritten.' }])
+  await composer(page).press('Enter')
+  await expect(page.getByText('Training is rewritten.')).toBeVisible()
+  const modes = readFileSync(orx.agentLog, 'utf8').matchAll(/"method":"session\/set_mode".*?"modeId":"(\w+)"/g)
+  expect([...modes].at(-1)?.[1]).toBe('plan')
+})
+
 test('text typed while a chat is being created goes with that chat', async ({ page, project, agent }) => {
   await project.open(page)
   const creating = Promise.withResolvers<Route>()
@@ -351,4 +379,54 @@ test('with nowhere to save, messages still send and the page says so once', asyn
   await expect(page.getByText("This window can't save what you type. Send or copy it before you reload.")).toHaveCount(1)
   await expect(composer(page)).toHaveText('Compare both seeds.')
   expect(told(await chatState(page), prompt).sent).toBe(1)
+})
+
+test('a model picked while a takeover is still uploading replaces the takeover’s agent', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, codex: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  await (await orx.createProject('takeover-pick')).open(page)
+  agent.script('Size the sweep.', [{ hold: 'sizing' }, { say: 'Eight seeds.' }])
+  await send(page, 'Size the sweep.')
+  await agent.reached('sizing')
+  const picker = modelPicker(page)
+  await pickModel(page, 'GPT E2E')
+  await expect(picker).toHaveAccessibleName(/GPT E2E/)
+  const uploading = Promise.withResolvers<void>()
+  await page.route('**/api/chat/attachments*', () => uploading.resolve(), { times: 1 })
+  await composer(page).click()
+  await pasteFile(page, 'seeds.csv')
+  await uploading.promise
+  await page.keyboard.type('Take over and finish.')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Stop to switch agent' }).click()
+  await expect(composer(page)).not.toContainText('Take over and finish.')
+  await expect(picker).toHaveAccessibleName(/GPT E2E/)
+  await pickModel(page, 'Sonnet 4.6')
+  await expect(picker).toHaveAccessibleName(/Sonnet 4.6/)
+})
+
+test('a second message sent while the first is still uploading keeps the model picked for both', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  await (await orx.createProject('two-uploading')).open(page)
+  agent.script('Size the sweep.', [{ hold: 'sizing' }, { say: 'Eight seeds.' }])
+  await send(page, 'Size the sweep.')
+  await agent.reached('sizing')
+
+  await pickModel(page, 'Sonnet 4.6')
+  const uploading = Promise.withResolvers<void>()
+  await page.route('**/api/chat/attachments*', () => uploading.resolve(), { times: 1 })
+  await composer(page).click()
+  await pasteFile(page, 'seeds.csv')
+  await uploading.promise
+  await page.keyboard.type('Check seed 3.')
+  await page.keyboard.press('Enter')
+  await expect(composer(page)).not.toContainText('Check seed 3.')
+  await send(page, 'Check seed 4.')
+  await expect(composer(page)).not.toContainText('Check seed 4.')
+  await expect(modelPicker(page)).toHaveAccessibleName(/Sonnet 4.6/)
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Put back Check seed 4.' }).click()
+  await expect(modelPicker(page)).toHaveAccessibleName(/Sonnet 4.6/)
 })
