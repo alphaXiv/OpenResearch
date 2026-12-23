@@ -688,7 +688,7 @@ test('on Windows, orx gives up its link to the Codex sign-in and signs in to its
   await expect(allow).toBeVisible()
   const replaced = await page.request.put(`${orx.url}/api/agent-profiles/codex/key`, { data: { apiKey: 'sk-e2e-second-key' }, headers: { origin: orx.url } })
   expect(replaced.ok()).toBe(true)
-  await expect(page.getByText('Codex stopped because its sign-in changed. Send a message to continue.')).toBeVisible()
+  await expect(page.getByRole('feed', { name: 'Messages' }).getByText('Codex stopped because its sign-in changed. Send a message to continue.')).toBeVisible()
   await expect(allow).toBeHidden()
   agent.script('Keep them.', [{ say: 'Keeping the checkpoints.' }])
   await send(page, 'Keep them.')
