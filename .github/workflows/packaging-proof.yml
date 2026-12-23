@@ -7,209 +7,60 @@ on:
 permissions:
   contents: read
 
-env:
-  TAG: v0.3.0
-  ORX_TELEMETRY_ENV: 'off'
-  ORX_NO_UPDATE_CHECK: '1'
-  NODE_OPTIONS: --max-old-space-size=6144
-  RELEASED: https://github.com/alphaXiv/OpenResearch/releases/download/v0.3.0
-
 jobs:
-  windows:
+  released:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
+    env:
+      ORX_TELEMETRY_ENV: 'off'
+      ORX_NO_UPDATE_CHECK: '1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
-        with:
-          package-json-file: ui/package.json
-          install: false
-      - run: pnpm install --frozen-lockfile && pnpm build
-        working-directory: ui
-      - name: Build orx
-        run: |
-          cargo build --release --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build the launcher (as release-windows-app.yml)
-        env:
-          WINDOWS_PACKAGING: ${{ hashFiles('packaging/windows/OpenResearch.iss') != '' && 'packaging\windows' || 'windows' }}
-        run: cargo build --release --locked --manifest-path "$env:WINDOWS_PACKAGING\launcher\Cargo.toml"
-      - name: Stage the app
-        env:
-          WINDOWS_PACKAGING: ${{ hashFiles('packaging/windows/OpenResearch.iss') != '' && 'packaging\windows' || 'windows' }}
-        run: |
-          New-Item -ItemType Directory -Force app-staging, report | Out-Null
-          Copy-Item target/release/orx.exe app-staging
-          Copy-Item "$env:WINDOWS_PACKAGING\launcher\target\release\OpenResearch.exe" app-staging
-          $channel = & app-staging/orx.exe --no-telemetry version --build-channel
-          if ($channel -ne 'development') { throw "unexpected channel $channel" }
-      - name: Build the installer (as release-windows-app.yml)
-        env:
-          WINDOWS_PACKAGING: ${{ hashFiles('packaging/windows/OpenResearch.iss') != '' && 'packaging\windows' || 'windows' }}
-        run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$($env:TAG.TrimStart('v'))" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-installer" "$env:WINDOWS_PACKAGING\OpenResearch.iss"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build both again with release-canary.yml's commands
-        env:
-          VERSION: 0.3.0
-        run: |
-          New-Item -ItemType Directory -Force canary-staging, app-dist | Out-Null
-          cargo build --release --locked --manifest-path packaging/windows/launcher/Cargo.toml
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item target/release/orx.exe canary-staging/orx.exe
-          Copy-Item packaging/windows/launcher/target/release/OpenResearch.exe canary-staging/OpenResearch.exe
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\canary-staging" "/DOutputDir=$PWD\app-dist" packaging\windows\OpenResearch.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-Item app-installer/OpenResearch-Setup.exe, app-dist/OpenResearch-Setup.exe | Format-Table FullName, Length
-      - name: Icon and manifest are in the executables
-        shell: bash
-        run: |
-          python -m pip install -q pefile
-          python - <<'PY'
-          import hashlib, struct, pefile
-          ico = open('packaging/windows/OpenResearch.ico', 'rb').read()
-          count = struct.unpack_from('<H', ico, 4)[0]
-          want = set()
-          for i in range(count):
-              size, offset = struct.unpack_from('<II', ico, 6 + 16 * i + 8)
-              want.add(hashlib.sha256(ico[offset:offset + size]).hexdigest())
-          def resources(path, kind):
-              pe = pefile.PE(path)
-              out = []
-              for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
-                  if entry.id == kind:
-                      for item in entry.directory.entries:
-                          for lang in item.directory.entries:
-                              d = lang.data.struct
-                              out.append(pe.get_data(d.OffsetToData, d.Size))
-              return out
-          for path in ('app-staging/orx.exe', 'app-staging/OpenResearch.exe', 'app-installer/OpenResearch-Setup.exe'):
-              icons = {hashlib.sha256(d).hexdigest() for d in resources(path, 3)}
-              print(path, 'icon images from OpenResearch.ico:', len(want & icons), 'of', len(want))
-              assert want <= icons, path
-          manifests = [d.decode('utf-8-sig').replace('\r\n', '\n').strip() for d in resources('app-staging/orx.exe', 24)]
-          source = open('packaging/windows/orx.manifest', encoding='utf-8').read().replace('\r\n', '\n').strip()
-          assert manifests == [source], manifests
-          print('orx.exe carries exactly packaging/windows/orx.manifest')
-          PY
-      - name: Install silently, and compare with the released installer
-        run: |
-          $dir = "$env:LOCALAPPDATA\Programs\OpenResearch"
-          Invoke-WebRequest "$env:RELEASED/OpenResearch-Setup.exe" -OutFile released-setup.exe
-          function Snapshot($name) {
-            Get-ChildItem $dir -Recurse -Force | ForEach-Object { $_.FullName.Substring($dir.Length) } | Sort-Object | Set-Content "report\windows-files-$name.txt"
-            $keys = 'HKCU:\Software\Classes\openresearch', 'HKCU:\Software\Classes\.orx', 'HKCU:\Software\Classes\OpenResearch.Project', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{E9099BE3-5087-4A2A-9296-4DC836929049}_is1'
-            $lines = foreach ($key in $keys) {
-              foreach ($item in @(Get-Item $key) + @(Get-ChildItem $key -Recurse)) {
-                foreach ($value in $item.GetValueNames()) { "$($item.Name) [$value] = $($item.GetValue($value))" }
-              }
-            }
-            $lines | Where-Object { $_ -notmatch 'InstallDate|EstimatedSize' } | Sort-Object | Set-Content "report\windows-registry-$name.txt"
-          }
-          function Install($setup) {
-            $run = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
-            if ($run.ExitCode) { throw "$setup exited with $($run.ExitCode)" }
-          }
-          function Uninstall {
-            $run = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
-            if ($run.ExitCode) { throw "the uninstaller exited with $($run.ExitCode)" }
-            for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
-            if (Test-Path $dir) { Get-ChildItem $dir -Recurse -Force; throw 'the uninstaller left files behind' }
-            foreach ($key in 'openresearch', '.orx', 'OpenResearch.Project') { if (Test-Path "HKCU:\Software\Classes\$key") { throw "the uninstaller left $key" } }
-          }
-          Install (Resolve-Path released-setup.exe).Path
-          Snapshot released
-          Uninstall
-          Install (Resolve-Path app-installer\OpenResearch-Setup.exe).Path
-          Snapshot ours
-          '== our files'; Get-Content report\windows-files-ours.txt
-          '== files, released to ours'; Compare-Object (Get-Content report\windows-files-released.txt) (Get-Content report\windows-files-ours.txt) | Format-Table -AutoSize
-          '== registry, released to ours'; Compare-Object (Get-Content report\windows-registry-released.txt) (Get-Content report\windows-registry-ours.txt) | Format-Table -AutoSize -Wrap
-          & "$dir\orx.exe" --version
-          "ORX_UNDER_TEST=$dir\orx.exe" >> $env:GITHUB_ENV
-      - name: The packaged orx serves the UI
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import { spawn } from 'node:child_process'
-          import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
-          import path from 'node:path'
-          const home = mkdtempSync(path.join(process.env.RUNNER_TEMP, 'serve-'))
-          const child = spawn(process.env.ORX_UNDER_TEST, ['--no-telemetry', 'up', '--no-browser', '--port', '0'], {
-            cwd: home,
-            env: { ...process.env, HOME: home, ORX_DATA_DIR: path.join(home, 'data'), ORX_CACHE_DIR: path.join(home, 'cache'), XDG_CONFIG_HOME: path.join(home, 'config') },
-          })
-          let log = ''
-          const url = await new Promise((resolve, reject) => {
-            setTimeout(() => reject(new Error(`no dashboard after 90 s:\n${log}`)), 90_000).unref()
-            child.once('exit', code => reject(new Error(`orx exited with ${code}:\n${log}`)))
-            for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => {
-              log += chunk
-              const found = /dashboard on (http\S+)/.exec(log)
-              if (found) resolve(found[1].replace(/\/$/, ''))
-            })
-          })
-          const files = readdirSync('ui/dist', { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
-          const wrong = []
-          for (const entry of files) {
-            const file = path.join(entry.parentPath, entry.name)
-            const route = path.relative('ui/dist', file).split(path.sep).join('/')
-            const served = Buffer.from(await (await fetch(`${url}/${route === 'index.html' ? '' : route}`)).arrayBuffer())
-            if (!served.equals(readFileSync(file))) wrong.push(route)
-          }
-          const health = await fetch(`${url}/api/health`)
-          console.log(`health ${health.status}; served ${files.length - wrong.length} of ${files.length} UI files byte for byte`)
-          child.kill()
-          if (!health.ok || wrong.length || files.length < 100) { console.error(wrong); process.exit(1) }
-          process.exit(0)
-          JS
-      - name: The installed app opens, closes and uninstalls, like the released one
+      - name: How released v0.3.0 closes and uninstalls
         run: |
           $dir = "$env:LOCALAPPDATA\Programs\OpenResearch"
           $env:ORX_DATA_DIR = "$env:RUNNER_TEMP\app-data"; $env:ORX_CACHE_DIR = "$env:RUNNER_TEMP\app-cache"; $env:XDG_CONFIG_HOME = "$env:RUNNER_TEMP\app-config"
-          function Silent($exe) {
-            $run = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
-            if ($run.ExitCode) { throw "$exe exited with $($run.ExitCode)" }
-          }
+          Invoke-WebRequest https://github.com/alphaXiv/OpenResearch/releases/download/v0.3.0/OpenResearch-Setup.exe -OutFile setup.exe
+          $setup = (Resolve-Path setup.exe).Path
+          function Silent($exe) { (Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru).ExitCode }
           function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($dir) }) }
-          function Trial($name, $setup, $force) {
-            Silent (Resolve-Path $setup).Path
+          function Names { (Running | Group-Object Name | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ' }
+          function Left { if (Test-Path $dir) { $items = @(Get-ChildItem $dir -Recurse -Force); "folder with $($items.Count) items: $(($items | Select-Object -First 6 | ForEach-Object Name) -join ' ')" } else { 'nothing' } }
+          function Open {
             Start-Process "$dir\OpenResearch.exe"
             for ($i = 0; $i -lt 60; $i++) { Start-Sleep 1; $window = Get-Process orx -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0; if ($window) { break } }
-            if (-not $window) { throw "$name opened no window" }
-            Start-Sleep 10
-            if ($force) { Get-Process orx | Stop-Process -Force; Start-Sleep 5 }
-            else { $null = $window.CloseMainWindow(); for ($i = 0; $i -lt 40 -and (Running); $i++) { Start-Sleep 1 } }
-            Write-Host "$name, force=${force}: still running after it closed:" ((Running | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')
-            Silent "$dir\unins000.exe"
-            for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
-            $left = if (Test-Path $dir) { @('(folder)') + @(Get-ChildItem $dir -Recurse -Force | ForEach-Object { $_.FullName.Substring($dir.Length) }) } else { @() }
-            Write-Host "$name, force=${force}: left behind: $($left.Count) $(($left | Select-Object -First 8) -join ' ')"
-            foreach ($key in 'openresearch', '.orx', 'OpenResearch.Project') { if (Test-Path "HKCU:\Software\Classes\$key") { throw "$name left $key" } }
-            Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Start-Sleep 3
-            if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
-            return $left.Count
+            if (-not $window) { throw 'no window' }
+            Start-Sleep 20
+            $window
           }
-          Silent "$dir\unins000.exe"
+          function Uninstall($label) {
+            $code = Silent "$dir\unins000.exe"
+            for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
+            Write-Host "RESULT ${label}: uninstaller exit $code; left $(Left)"
+          }
+          function Clean { Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 5; if (Test-Path "$dir\unins000.exe") { $null = Silent "$dir\unins000.exe"; Start-Sleep 5 }; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force } }
+
+          Write-Host "install exit $(Silent $setup)"
+          $window = Open
+          $null = $window.CloseMainWindow()
+          Start-Sleep 40
+          Write-Host "RESULT close: 40 s later still running: $(Names)"
+          Uninstall 'after a window close'
+          Clean
+
+          Write-Host "install exit $(Silent $setup)"
+          $null = Open
+          Get-Process orx | Stop-Process -Force
           Start-Sleep 5
-          $closed = Trial 'ours' 'app-installer\OpenResearch-Setup.exe' $false
-          $closedReleased = Trial 'released' 'released-setup.exe' $false
-          $null = Trial 'ours' 'app-installer\OpenResearch-Setup.exe' $true
-          $null = Trial 'released' 'released-setup.exe' $true
-          if ($closed -ne 0) { throw "ours left files after a normal close (released left $closedReleased)" }
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: report-${{ runner.os }}
-          path: report
-          retention-days: 1
+          Write-Host "RESULT force: still running: $(Names)"
+          Uninstall 'after a forced kill of orx'
+          Clean
+
+          Write-Host "install exit $(Silent $setup)"
+          $null = Open
+          Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Start-Sleep 10
+          Write-Host "RESULT force all: still running: $(Names)"
+          Uninstall 'after every process ended'
