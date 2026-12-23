@@ -179,14 +179,6 @@ impl Runs {
         crate::monitor::advance(&self.engine, store, run, now)
     }
 
-    pub fn monitor_summary(
-        &self,
-        store: &Store,
-        run: &StoredRun,
-    ) -> Result<Option<Arc<crate::monitor::Projection>>> {
-        crate::monitor::current(&self.engine, store, run)
-    }
-
     pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
         self.engine.cancel_error(run_id)
     }

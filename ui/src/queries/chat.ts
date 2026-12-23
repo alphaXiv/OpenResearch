@@ -1,5 +1,5 @@
 import type { WorkspaceEvents } from "../workspace";
-import type { AgentSelection, Api, ChatReportChoice, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
+import type { AgentSelection, Api, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
 import type { SidebarTotals, RespondReq } from "../api.gen";
 import type { ChatEvent } from "../events";
 import type { WorkspaceClient } from "./client";
@@ -186,18 +186,6 @@ export function createChatQueries(
     staleTime: Infinity,
   });
 
-  const getChatReportQuery = (sessionId: string) => queryOptions({
-    queryKey: workspaceKey("getChatReport", sessionId),
-    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getChatReport(sessionId, signal)),
-    staleTime: Infinity,
-  });
-
-  const listChatReportModelsQuery = (sessionId: string) => queryOptions({
-    queryKey: workspaceKey("listChatReportModels", sessionId),
-    queryFn: ({ signal }) => api.listChatReportModels(sessionId, signal),
-    staleTime: 0,
-  });
-
   const getSessionSwarmQuery = (sessionId: string) => queryOptions({
     queryKey: workspaceKey("getSessionSwarm", sessionId),
     queryFn: ({ signal }) => api.getSessionSwarm(sessionId, signal),
@@ -230,8 +218,6 @@ export function createChatQueries(
     readSidebarChatPage,
     listSidebarChatSessionsQuery,
     listChatShownRunsQuery,
-    getChatReportQuery,
-    listChatReportModelsQuery,
     getSessionSwarmQuery,
     getSwarmQuery,
     listProjectSwarmsQuery,
@@ -737,51 +723,5 @@ export const mutRespondChat = mutations.define({
   },
   key: ({ args: [ws, session] }) => [ws.identity, session.id],
   describe: "send the answer",
-  describeResult: null,
-});
-
-export const mutRefreshChatReport = mutations.define({
-  id: "chat/report/refresh",
-  mutate: (ws: Workspace, sessionId: string) => ws.api.refreshChatReport(sessionId),
-  optimistic({ helpers, args: [ws, sessionId] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatReportQuery(sessionId), (report) => report && { ...report, error: null });
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "update the status",
-  describeResult: null,
-});
-
-export const mutMarkChatReportRead = mutations.define({
-  id: "chat/report/read",
-  mutate: (ws: Workspace, sessionId: string, version: number) => ws.api.markChatReportRead(sessionId, version),
-  optimistic({ helpers, args: [ws, sessionId, version] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatReportQuery(sessionId), (report) => report && { ...report, read: report.version === version });
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "mark the status read",
-  describeResult: null,
-});
-
-export const mutSetChatReportEnabled = mutations.define({
-  id: "chat/report/enabled",
-  mutate: (ws: Workspace, sessionId: string, enabled: boolean) => ws.api.setChatReportEnabled(sessionId, enabled),
-  optimistic({ helpers, args: [ws, sessionId, enabled] }) {
-    const query = ws.queries.getChatReportQuery(sessionId);
-    helpers(ws.queryClient).updateExisting(query, (report) => report && { ...report, enabled });
-    helpers(ws.queryClient).refetchOnSettled(query);
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "change the chat's status",
-  describeResult: null,
-});
-
-export const mutChooseChatReportModel = mutations.define({
-  id: "chat/report/model",
-  mutate: (ws: Workspace, sessionId: string, choice: ChatReportChoice) => ws.api.chooseChatReportModel(sessionId, choice),
-  optimistic({ helpers, args: [ws, sessionId] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatReportQuery(sessionId), (report) => report && { ...report, needsModel: null, writing: true, error: null });
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "choose the status's model",
   describeResult: null,
 });

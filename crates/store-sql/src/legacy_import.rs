@@ -194,14 +194,6 @@ FROM legacy.chat_subscriptions
 WHERE subscriber_session_id IN (SELECT id FROM chat_sessions)
   AND target_session_id IN (SELECT id FROM chat_sessions);
 
-INSERT INTO chat_reports SELECT chat_session_id, enabled, confirmed_at, error, error_at, due_at,
-    turn_due_at, read_version
-FROM legacy.chat_reports WHERE chat_session_id IN (SELECT id FROM chat_sessions);
-INSERT INTO chat_report_versions SELECT id, chat_session_id, written_at, body
-FROM legacy.chat_report_versions WHERE chat_session_id IN (SELECT id FROM chat_sessions);
-INSERT INTO chat_report_notes SELECT id, chat_session_id, note
-FROM legacy.chat_report_notes WHERE chat_session_id IN (SELECT id FROM chat_sessions);
-
 INSERT INTO runs (id, experiment_id, project_id, chat_session_id, status, backend_json, command,
     commit_sha, result_markdown, cancel_requested, cancel_reason, cancel_unconfirmed,
     cancel_accepted_at, contact, spec_digest, submission_attempt, submission_fence, launch_spec,
@@ -330,7 +322,7 @@ INSERT OR REPLACE INTO ui_state (id, onboarding_completed, tour_completed, prefe
     workspace_state_json, nested_delegation,
     run_banner, run_watching, opencode_free_models, opencode_review_model, favorite_models,
     hidden_models, hidden_agents, model_section_order, collapsed_model_sections,
-    model_sightings, seen_nudges, status_for_new_chats, machine_icon, machine_names, created_at)
+    model_sightings, seen_nudges, machine_icon, machine_names, created_at)
 SELECT 1, onboarding_completed, tour_completed,
     CASE WHEN preferred_harness IS NOT NULL THEN jsonb_object('profile', preferred_profile,
         'harness', preferred_harness, 'model', preferred_model,
@@ -339,7 +331,7 @@ SELECT 1, onboarding_completed, tour_completed,
     @json(workspace_state_json), nested_delegation, run_banner, run_watching,
     opencode_free_models, opencode_review_model, @json(favorite_models), @json(hidden_models),
     @json(hidden_agents), @json(model_section_order), @json(collapsed_model_sections),
-    @json(model_sightings), @json(seen_nudges), status_for_new_chats, @json(machine_icon),
+    @json(model_sightings), @json(seen_nudges), @json(machine_icon),
     @json(machine_names), COALESCE(created_at, CAST(unixepoch('subsec') * 1000 AS INTEGER))
 FROM legacy.ui_state WHERE id = 1;
 
@@ -373,9 +365,6 @@ fn records(table: &str, count: i64) -> String {
         "chat_messages" => ("message", "messages"),
         "chat_project_moves" => ("chat move", "chat moves"),
         "chat_queued_messages" => ("queued message", "queued messages"),
-        "chat_report_notes" => ("report note", "report notes"),
-        "chat_report_versions" => ("report version", "report versions"),
-        "chat_reports" => ("report", "reports"),
         "chat_sessions" => ("chat", "chats"),
         "chat_steer_receipts" => ("steering message", "steering messages"),
         "chat_subscriptions" => (

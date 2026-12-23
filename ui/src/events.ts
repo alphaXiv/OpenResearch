@@ -3,7 +3,6 @@ import { useEffect, useRef } from "react";
 
 import type {
   ChatMessage,
-  ChatReport,
   ChatSession,
   HarnessId,
   Project,
@@ -37,7 +36,6 @@ export type ChatEvent =
   | { type: "usage"; sessionId: string; usage: ContextUsage | null }
   | { type: "queued"; sessionId: string; items: QueuedMessage[] }
   | { type: "branch"; sessionId: string; activeLeafId: string | null }
-  | { type: "report"; sessionId: string; report: ChatReport | null }
   | { type: "swarmUpdated"; swarmId: string; sessionId: string; projectId: string; status: string }
   | { type: "reconnected" };
 
@@ -368,7 +366,6 @@ export function createEvents(client: WorkspaceClient, machine: string) {
           "chat.usage": (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }),
           "chat.queued": (d) => emitChat({ type: "queued", sessionId: d.sessionId, items: d.items }),
           "chat.branch": (d) => emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null }),
-          "chat.report": (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report as ChatReport | null }),
           "swarm.updated": (d) => {
             emitProjectActivityEvent();
             emitChat({ type: "swarmUpdated", ...d });

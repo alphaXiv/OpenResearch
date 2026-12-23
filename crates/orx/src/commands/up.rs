@@ -829,7 +829,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     state.turns.stop_admitting();
     drop(stop_monitoring);
-    state.chat.stop().await;
     for (name, task) in [
         ("run monitor", monitor),
         ("watcher", watcher),

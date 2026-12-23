@@ -33,5 +33,4 @@ four questions yourself from the same evidence.
 
 The reviewer advises and you decide. Stop only on a review that covers your latest
 results, unless the researcher must unblock you. One failed round is not a reason
-to stop. Set a harder goal with `orx research start "<new goal>"`. When the plan
-changes, record why with `orx milestone "<move: why>"`.
+to stop. Set a harder goal with `orx research start "<new goal>"`.

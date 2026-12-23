@@ -138,8 +138,7 @@ impl Api {
         super::require_caller_settings(&args, &super::absolute_config_dir())
             .await
             .map_err(warned)?;
-        let chat = args.chat_session_id.clone();
-        let swarm_slot = match &chat {
+        let swarm_slot = match &args.chat_session_id {
             Some(chat) => chats::wire::admit_swarm_run(chat).await.map_err(warned)?,
             None => None,
         };
@@ -148,11 +147,6 @@ impl Api {
             .launch(args, Box::new((admission, swarm_slot)))
             .await
             .map_err(warned)?;
-        if let Some(chat) = chat {
-            if let Err(error) = chats::wire::report_after_launch(&self.store(), &chat) {
-                eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
-            }
-        }
         Ok((id, backend, warnings))
     }
 
