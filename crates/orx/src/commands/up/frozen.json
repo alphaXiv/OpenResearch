@@ -701,6 +701,11 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/api/pictures/{machine}/{name}/{content}",
+      "router": "server"
+    },
+    {
       "method": "POST",
       "path": "/api/projects/import",
       "router": "server"

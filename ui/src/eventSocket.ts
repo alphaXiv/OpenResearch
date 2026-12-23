@@ -41,12 +41,12 @@ export function openEventFeed(feed: EventFeed): () => void {
   };
 }
 
-export async function requestOverSocket(target: string, init: { signal: AbortSignal; body?: string | null } & RequestInit): Promise<Response | null> {
+export async function requestOverSocket(target: string, init: { signal: AbortSignal; body?: string | null } & RequestInit, keep = false): Promise<Response | null> {
   if (retryTimer === undefined) connect();
   if (!(await takesRequests)) return null;
 
   const { method, url, headers } = new Request(target, init);
-  const request = { method, path: url.slice(location.origin.length), headers: Object.fromEntries(headers), body: init.body };
+  const request = { method, path: url.slice(location.origin.length), headers: Object.fromEntries(headers), body: init.body, keep };
   const read = method === "GET" || method === "HEAD";
   const response = (await ask(request, init.signal)) ?? (read ? await ask(request, init.signal) : null);
   if (!response) throw new TypeError("The answer broke off");

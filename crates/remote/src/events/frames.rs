@@ -19,6 +19,8 @@ pub enum ClientFrame {
         path: String,
         headers: BTreeMap<String, String>,
         body: Option<String>,
+        #[serde(default)]
+        keep: bool,
     },
     Unsubscribe {
         id: u64,

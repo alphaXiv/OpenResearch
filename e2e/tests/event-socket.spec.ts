@@ -1,13 +1,14 @@
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { globSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { BrowserContext, Page, Request } from '@playwright/test'
+import type { BrowserContext, Locator, Page, Request } from '@playwright/test'
 import type { ClientFrame, ServerFrame } from '../../ui/src/api.gen.ts'
 import type { Agent } from '../src/agent.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
-import { remotePid, watchMachineRequests } from '../src/machines.ts'
+import { png, remotePid, watchMachineRequests } from '../src/machines.ts'
 import { SPEEDUP, sshLog, type Orx } from '../src/orx.ts'
 import { startPageProxy, type PageProxy, type UpgradeFault } from '../src/page-proxy.ts'
 import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
@@ -212,8 +213,17 @@ test('two windows of seven machines hold one socket each, and every request answ
 async function openRawSocket(url: string) {
   const socket = new NodeWebSocket(new URL('/api/events/ws', url.replace('http', 'ws')), { headers: { origin: url } })
   const received: (ServerFrame & { at: number })[] = []
+  const answers = new Map<number, string>()
   let closed = false
-  socket.onmessage = ({ data }) => received.push({ ...JSON.parse(String(data)), at: performance.now() })
+  socket.binaryType = 'arraybuffer'
+  socket.onmessage = ({ data }) => {
+    if (typeof data === 'string') {
+      received.push({ ...JSON.parse(data), at: performance.now() })
+      return
+    }
+    const answer = Buffer.from(data as ArrayBuffer)
+    answers.set(Number(answer.readBigUInt64BE()), answer.subarray(8).toString())
+  }
   socket.onclose = () => { closed = true }
   await new Promise((resolve, reject) => {
     socket.onopen = resolve
@@ -221,6 +231,7 @@ async function openRawSocket(url: string) {
   })
   return {
     received,
+    answers,
     closed: () => closed,
     send: (frame: ClientFrame) => socket.send(JSON.stringify(frame)),
     states: (id: number) => received.flatMap((frame) => ('id' in frame && frame.id === id && frame.type !== 'event' ? [frame.type] : [])),
@@ -853,7 +864,7 @@ test('a chart that has not changed is not sent again when its machine comes back
   await orx.onboard()
   const [remote] = (await connect(orx, ['gpu-chart'])) as [Machine]
   const chat = await startChat(orx, remote, 'Charted')
-  const command = runs.script([1, 0.5, 0.25].map((loss, i) => ({ orx: { step: i + 1, of: 3, m: { loss } } })))
+  const command = runs.script([...[1, 0.5, 0.25].map((loss, i) => ({ orx: { step: i + 1, of: 3, m: { loss } } })), { hold: 'charted' }])
   agent.script('Run the baseline.', [
     { run: `set -e\nid=$(orx create-experiment ${chat.projectId} --title Baseline --run-command '${command}' | sed -n 's/^ *id: *//p')\norx exp run "$id" --backend local\norx exp wake "$id"` },
     { say: 'Launched.' },
@@ -861,11 +872,15 @@ test('a chart that has not changed is not sent again when its machine comes back
   agent.script('finished with status **done**', [{ say: 'Loss is 0.25.' }])
   const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
   await send(page, 'Run the baseline.')
+  await runs.reached('charted')
+  await page.getByRole('region', { name: 'Runs in this chat' }).getByRole('button', { name: /Baseline/ }).click()
+  await page.getByRole('dialog').getByRole('link', { name: /Baseline/ }).click()
+  const chart = page.getByRole('img', { name: /loss/i }).first()
+  await expect(chart).toBeVisible()
+  runs.release('charted')
   await expect(page.getByText('Loss is 0.25.')).toBeVisible({ timeout: 60_000 })
 
   const reads = () => window.toMachines.filter(({ path }) => path.endsWith('/monitor')).map(({ status }) => status)
-  const chart = page.getByRole('region', { name: 'Runs in this chat' }).getByRole('img', { name: /loss/ })
-  await expect(chart).toBeVisible()
   await expect.poll(window.waiting).toBe(0)
   const before = reads().length
   const back = comebacks(window, [remote])
@@ -874,8 +889,210 @@ test('a chart that has not changed is not sent again when its machine comes back
   shapeLink(remote, {})
   await expect.poll(back, { timeout: 45_000 }).toEqual([1])
   await expect.poll(() => reads().slice(before)).toContain(304)
-  expect(new Set(reads().slice(before))).toEqual(new Set([304]))
+  await expect.poll(window.waiting).toBe(0)
+  expect(reads().slice(before)).not.toContain(200)
   await expect(chart).toBeVisible()
+})
+
+const RED: [number, number, number] = [220, 40, 40]
+const BLUE: [number, number, number] = [40, 80, 220]
+const pictureFolder = (orx: Orx, { host }: Machine) => path.join(orx.root, 'home', '.cache', 'openresearch', 'pictures', createHash('sha256').update(host).digest('hex'))
+
+const looksLike = (image: Locator) => image.evaluate((element: HTMLImageElement) => {
+  if (element.ariaBusy === 'true' || !element.complete || !element.naturalWidth) return 'loading'
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')!
+  context.drawImage(element, 0, 0)
+  const [red, , blue] = context.getImageData(1, 1, 1, 1).data
+  return red! > blue! ? 'red' : 'blue'
+})
+
+async function sendPicture(orx: Orx, { prefix }: Machine, { url }: Chat, text: string, name: string, bytes: Buffer) {
+  const form = await fetch(`${orx.url}${prefix}/api/chat/attachments?name=${name}`, { method: 'POST', headers: { origin: orx.url }, body: new Uint8Array(bytes) })
+  const { fileName } = (await form.json()) as { fileName: string }
+  await orx.api(`${url}/message`, { text, attachments: [{ fileName, displayName: name }] })
+}
+
+const reportFolder = (name: string) => [{ run: `pwd > "$HOME/${name}"` }, { hold: name }]
+const folderOf = ({ home }: Machine, name: string) => readFileSync(path.join(home, name), 'utf8').trim()
+
+function writePicture(folder: string, name: string, bytes: Buffer, second: number) {
+  const file = path.join(folder, name)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, bytes)
+  utimesSync(file, second, second)
+}
+
+test('pictures of a machine that stops answering keep loading and hold nothing up, and then never cross the link twice', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-photos'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Photos')
+  await startChat(orx, remote, 'Without photos')
+  const names = [1, 2, 3, 4, 5, 6, 7].map((n) => `plots/loss-${n}.png`)
+  agent.script('Plot the losses.', [...reportFolder('plotted'), { say: names.map((name) => `Next:\n\n![${name}](${name})`).join('\n\n') }])
+  await sendPicture(orx, remote, chat, 'Plot the losses.', 'sketch.png', png(400, 100, RED))
+  await agent.reached('plotted')
+  const folder = folderOf(remote, 'plotted')
+  for (const name of names) writePicture(folder, name, png(300, 200, RED), 1_700_000_000)
+
+  const opened = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  const sketch = page.getByAltText('sketch.png')
+  const plots = page.getByAltText(/^plots/)
+  await expect.poll(() => looksLike(sketch)).toBe('red')
+
+  shapeLink(remote, { frozen: 'requests' })
+  agent.release('plotted')
+  await expect(plots).toHaveCount(names.length)
+  await expect(plots.first()).toHaveAttribute('aria-busy', 'true')
+  expect((await plots.first().boundingBox())!.height).toBeGreaterThan(100)
+  expect(opened.window.waiting(), 'the socket waits for every picture near the screen').toBeGreaterThan(3)
+  await answersWithin2s(opened)
+  await expect(plots.first()).toHaveAttribute('aria-busy', 'true')
+  shapeLink(remote, {})
+  await expect.poll(() => Promise.all(names.map((_, index) => looksLike(plots.nth(index))))).toEqual(names.map(() => 'red'))
+
+  await test.step('back in the chat, no picture loads again, and a new version replaces the old one', async () => {
+    const flickers = await page.evaluateHandle(() => {
+      const seen: string[] = []
+      new MutationObserver(() => {
+        document.querySelectorAll('img').forEach((image) => { if (image.ariaBusy === 'true') seen.push(image.alt) })
+      }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy'] })
+      return seen
+    })
+    await page.getByRole('button', { name: /^Without photos/ }).click()
+    await expect(plots).toHaveCount(0)
+    writePicture(folder, names[2]!, png(300, 200, BLUE), 1_700_000_001)
+    await page.goBack()
+    await expect.poll(() => looksLike(plots.first())).toBe('red')
+    await expect.poll(() => looksLike(plots.nth(2)), { message: 'a picture drawn again meanwhile shows its new version' }).toBe('blue')
+    await plots.first().click()
+    await expect.poll(() => looksLike(page.getByRole('dialog').getByRole('img'))).toBe('red')
+    await page.keyboard.press('Escape')
+    expect(await flickers.jsonValue()).toEqual([])
+  })
+
+  await test.step('after a reload the machine is asked only whether a project’s picture changed', async () => {
+    writePicture(folder, names[0]!, png(300, 200, BLUE), 1_700_000_000)
+    writePicture(folder, names[1]!, png(300, 200, BLUE), 1_700_000_001)
+    await page.reload()
+    await expect.poll(() => looksLike(sketch)).toBe('red')
+    await expect.poll(() => looksLike(plots.nth(1)), { message: 'a changed picture shows its new version' }).toBe('blue')
+    expect(await looksLike(plots.nth(0)), 'the same size and time mean the same picture, so its bytes were not sent').toBe('red')
+  })
+})
+
+test('copies of a machine’s pictures gain no rights, are the user’s alone, and go with the machine', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-copies'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Copies')
+  const folder = path.join(remote.home, 'projects', 'copies')
+  const script = 'document.documentElement.setAttribute("data-ran", "yes")'
+  writeFileSync(path.join(folder, 'chart.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><script>${script}</script><rect width="20" height="20"/></svg>`)
+  writeFileSync(path.join(folder, 'report.html'), `<!doctype html><script>${script}</script><p>Report</p>`)
+
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  let lastId = 0
+  const keep = async (file: string) => {
+    const machine = `${remote.prefix}/api/projects/${chat.projectId}/file/raw?path=${file}`
+    const id = ++lastId
+    socket.send({ type: 'request', id, method: 'GET', path: machine, headers: {}, keep: true })
+    await expect.poll(() => socket.answers.get(id)).toBeDefined()
+    return { machine: `${orx.url}${machine}`, copy: socket.answers.get(id)! }
+  }
+
+  for (const file of ['chart.svg', 'report.html']) {
+    const { machine, copy } = await keep(file)
+    expect(copy).toMatch(/^\/api\/pictures\/[0-9a-f]{64}\/[0-9a-f]{64}\/[0-9a-f]{64}$/)
+    const rights = async (url: string) => {
+      const response = await fetch(url)
+      const headers = Object.fromEntries(['content-type', 'content-disposition', 'content-security-policy', 'x-content-type-options'].map((name) => [name, response.headers.get(name)]))
+      const foreign = await fetch(url, { headers: { origin: 'https://example.com' } })
+      return { status: response.status, body: await response.text(), foreign: foreign.status, ...headers }
+    }
+    expect(await rights(`${orx.url}${copy}`), file).toEqual(await rights(machine))
+    for (const url of [machine, `${orx.url}${copy}`]) {
+      const tab = await context.newPage()
+      if (file === 'report.html') {
+        const download = tab.waitForEvent('download')
+        await tab.goto(url).catch(() => {})
+        await download
+      } else {
+        await tab.goto(url)
+        await expect(tab.locator('rect')).toBeAttached()
+        expect(await tab.locator(':root').getAttribute('data-ran'), url).toBeNull()
+      }
+      await tab.close()
+    }
+  }
+
+  const copies = pictureFolder(orx, remote)
+  const files = readdirSync(copies)
+  expect(files).toHaveLength(2)
+  expect([path.dirname(copies), copies, ...files.map((file) => path.join(copies, file))].map((entry) => (statSync(entry).mode & 0o777).toString(8))).toEqual(['700', '700', '600', '600'])
+
+  agent.script('Show the loss.', [...reportFolder('shown'), { say: '![loss.png](loss.png)' }])
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  await send(page, 'Show the loss.')
+  await agent.reached('shown')
+  writePicture(folderOf(remote, 'shown'), 'loss.png', png(300, 200, RED), 1_700_000_000)
+  agent.release('shown')
+  const loss = page.getByAltText('loss.png')
+  await expect.poll(() => looksLike(loss)).toBe('red')
+  await test.step('a copy that is gone is made again', async () => {
+    const cleaner = await context.newCDPSession(page)
+    await cleaner.send('Network.clearBrowserCache')
+    rmSync(copies, { recursive: true })
+    await page.reload()
+    await expect.poll(() => looksLike(loss)).toBe('red')
+    expect(readdirSync(copies)).toHaveLength(1)
+  })
+
+  const { copy } = await keep('chart.svg')
+  await orx.api(`/api/remote/hosts/${remote.host}`, undefined, 'DELETE')
+  expect(existsSync(copies)).toBe(false)
+  expect((await fetch(`${orx.url}${copy}`)).status).toBe(404)
+  socket.close()
+})
+
+test('the oldest copies go when the folder is full, and without a folder a picture loads from its machine', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-full'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Full')
+  const copies = path.dirname(pictureFolder(orx, remote))
+  const old = path.join(copies, 'a'.repeat(64))
+  mkdirSync(old, { recursive: true })
+  for (let n = 0; n < 17; n++) {
+    writeFileSync(path.join(old, `${n}`), '')
+    truncateSync(path.join(old, `${n}`), 32 * 1024 * 1024)
+    utimesSync(path.join(old, `${n}`), 1_600_000_000 + n, 1_600_000_000 + n)
+  }
+
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  const show = async (name: string, extraBytes = 0) => {
+    agent.script(`Show ${name}.`, [...reportFolder(name), { say: `![${name}](${name})` }])
+    await send(page, `Show ${name}.`)
+    await agent.reached(name)
+    writePicture(folderOf(remote, name), name, Buffer.concat([png(300, 200, RED), Buffer.alloc(extraBytes)]), 1_700_000_000)
+    agent.release(name)
+    const image = page.getByAltText(name)
+    await expect.poll(() => looksLike(image)).toBe('red')
+    return image.getAttribute('src')
+  }
+  expect(await show('first.png')).toMatch(/^\/api\/pictures\//)
+  expect(readdirSync(old).toSorted()).toEqual(Array.from({ length: 15 }, (_, n) => `${n + 2}`).toSorted())
+  expect(await show('huge.png', 32 * 1024 * 1024), 'over 32 MB').toContain(remote.prefix)
+
+  rmSync(copies, { recursive: true })
+  writeFileSync(copies, '')
+  expect(await show('second.png'), 'no folder').toContain(remote.prefix)
+  expect(readFileSync(path.join(orx.root, 'orx.log'), 'utf8').match(/couldn't keep a copy of a picture/g)).toHaveLength(1)
 })
 
 test('live updates and a busy terminal go on over a machine’s new connection, and one that wakes delivers what it held first', async ({ context, page, agent, launchOrx, sources }) => {

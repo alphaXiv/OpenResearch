@@ -7,6 +7,7 @@ import { useWorkspace } from "../../../workspace";
 import { backendName } from "../../BackendLogos";
 import { ImageMenu } from "../../ImageMenu";
 import { ImageModal } from "../../ImageModal";
+import { Picture } from "../../Picture";
 import { Button } from "../../ui";
 
 function Thumbnail({ item, url }: { item: MediaItem; url: string }) {
@@ -37,7 +38,7 @@ function Thumbnail({ item, url }: { item: MediaItem; url: string }) {
         className="aspect-square h-auto w-full overflow-hidden rounded-sm bg-panel p-0"
         onClick={() => setExpanded(true)}
       >
-        <img src={url} alt={name} loading="lazy" className="size-full object-cover" onError={missing} />
+        <Picture src={url} alt={name} loading="lazy" className="size-full object-cover" onError={missing} />
       </Button></ImageMenu>
       {expanded && <ImageModal key={url} src={url} alt={name} name={name} onError={missing} onClose={() => {
         setExpanded(false);

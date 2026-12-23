@@ -40,12 +40,13 @@ pub(in crate::commands::up) fn router(
         )
         .route("/api/events", get(event_stream::events))
         .route("/api/events/ws", get(event_socket::events))
+        .route(
+            "/api/pictures/{machine}/{name}/{content}",
+            get(pictures::picture),
+        )
         .route("/api/settings/ssh/connect", get(ssh_connect))
         .route("/_orx/runtime", get(local_runtime))
-        .route(
-            "/_orx/workspaces/{id}/{*path}",
-            axum::routing::any(remote_workspace),
-        )
+        .merge(workspaces())
         .route(
             "/api/settings/openresearch/login",
             get(sign_in::openresearch_login),
@@ -159,7 +160,14 @@ pub(in crate::commands::up) async fn headless_hand_off(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(in crate::commands::up) async fn remote_workspace(
+pub(in crate::commands::up) fn workspaces() -> Router<Server> {
+    Router::new().route(
+        "/_orx/workspaces/{id}/{*path}",
+        axum::routing::any(remote_workspace),
+    )
+}
+
+async fn remote_workspace(
     State(state): State<Server>,
     Path((id, _)): Path<(String, String)>,
     request: axum::extract::Request,

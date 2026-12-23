@@ -52,9 +52,8 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
       : lifetime.signal;
     const target = url(path);
     const { body = null, keepalive } = init;
-    const toMachine = basePath !== "" && target.startsWith(`${basePath}/`);
     try {
-      if (toMachine && !keepalive && (body === null || typeof body === "string")) {
+      if (isOnMachine(target) && !keepalive && (body === null || typeof body === "string")) {
         const response = await requestOverSocket(target, { ...init, body, signal });
         if (response) return response;
       }
@@ -64,6 +63,16 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
       if (error instanceof TypeError && !signal.aborted) throw new ConnectionLostError(m.request_connection_lost(), { cause: error });
       throw error;
     }
+  }
+
+  const isOnMachine = (target: string) => basePath !== "" && target.startsWith(`${basePath}/`);
+
+  async function pictureAddress(src: string, signal: AbortSignal) {
+    const response = await requestOverSocket(src, { signal: AbortSignal.any([signal, lifetime.signal]) }, true);
+    if (!response) return src;
+    const answer = await response.text();
+    if ([502, 503, 504].includes(response.status)) throw new ConnectionLostError(answer);
+    return response.ok ? answer + new URL(src, location.href).hash : null;
   }
 
   function socketUrl(path: string) {
@@ -103,6 +112,8 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
     deletedSessionIds,
     url,
     request,
+    isOnMachine,
+    pictureAddress,
     socketUrl,
     cancelAndRemove,
     setScopedQueryData,

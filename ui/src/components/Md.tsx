@@ -28,6 +28,7 @@ import { ImageCarousel, ImageCarouselContext } from "./ImageCarousel";
 import { FileChip, FileReference, FileScopeContext, type OpenFile } from "./FileReference";
 import { ImageModal } from "./ImageModal";
 import { ImageMenu } from "./ImageMenu";
+import { Picture } from "./Picture";
 import { fileNameOf } from "../download";
 import { CITED_ID } from "../agentMessages";
 import { CitedRef } from "./ChatLinks";
@@ -71,7 +72,7 @@ export function MarkdownImage({ sources, downloadName, alt = "", ...props }: Img
   const changeExpanded = carousel?.setExpanded ?? setExpanded;
   const displayedSrc = sources.at(attempt);
   return <>
-    <ImageMenu src={displayedSrc ?? ""} name={downloadName}><img {...props} src={displayedSrc} alt={alt} role="button" tabIndex={0} aria-haspopup="dialog"
+    <ImageMenu src={displayedSrc ?? ""} name={downloadName}><Picture {...props} src={displayedSrc} alt={alt} role="button" tabIndex={0} aria-haspopup="dialog"
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); changeExpanded(true); }}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {

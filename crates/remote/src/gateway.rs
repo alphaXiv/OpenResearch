@@ -617,14 +617,19 @@ impl RemoteSessionManager {
     pub async fn forget(&self, host: &str) -> Result<()> {
         let session = {
             let mut registry = self.registry.lock().await;
-            let Some(id) = registry.by_host.remove(host) else {
-                return Ok(());
-            };
-            registry.by_id.remove(&id)
+            let id = registry.by_host.remove(host);
+            id.and_then(|id| registry.by_id.remove(&id))
         };
-        match session {
+        let closed = match session {
             Some(session) => close_session(&session).await,
             None => Ok(()),
+        };
+
+        match tokio::fs::remove_dir_all(pictures().join(machine_key(host))).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("Couldn't delete the copied pictures of {host}"))
+            }
+            _ => closed,
         }
     }
 
@@ -639,6 +644,14 @@ impl RemoteSessionManager {
             }
         }
     }
+}
+
+pub fn pictures() -> std::path::PathBuf {
+    system::paths::cache_root().join("pictures")
+}
+
+pub fn machine_key(host: &str) -> String {
+    format!("{:x}", Sha256::digest(host))
 }
 
 async fn close_session(session: &Arc<RemoteSession>) -> Result<()> {

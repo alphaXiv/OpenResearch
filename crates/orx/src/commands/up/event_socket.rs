@@ -31,11 +31,11 @@ impl Drop for Task {
 }
 
 pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) -> Response {
-    let workspaces = Router::new()
-        .route(
-            "/_orx/workspaces/{id}/{*path}",
-            axum::routing::any(server::routes::remote_workspace),
-        )
+    let workspaces = server::routes::workspaces()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            pictures::keep,
+        ))
         .layer(middleware::from_fn(track_active))
         .with_state(state.clone());
     upgrade(
@@ -177,6 +177,7 @@ async fn serve(
                     path,
                     headers,
                     body,
+                    keep,
                 }) => {
                     let Some(workspaces) = &workspaces else {
                         continue;
@@ -186,6 +187,9 @@ async fn serve(
                         .uri(path);
                     for (name, value) in headers {
                         request = request.header(name, value);
+                    }
+                    if keep {
+                        request = request.extension(pictures::Keep);
                     }
                     let request = request.body(Body::from(body.unwrap_or_default()));
 

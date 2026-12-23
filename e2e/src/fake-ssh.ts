@@ -62,7 +62,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'responses'; holdRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
+export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()

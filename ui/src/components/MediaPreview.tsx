@@ -6,6 +6,7 @@ import type { FilePresentation } from "../api.gen";
 import { ImageMenu } from "./ImageMenu";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
+import { Picture } from "./Picture";
 import { Spinner } from "./ui";
 
 // PDF.js is large, so it loads with the first PDF rather than the dashboard. A
@@ -69,7 +70,7 @@ export function MediaPreview({
   if (kind === "image") {
     preview = (
       <div className="fpreview-image flex min-h-0 flex-1 items-start justify-center overflow-auto p-6 [&_img]:max-w-full [&_img]:h-auto [&_img]:border [&_img]:border-border [&_img]:rounded-sm">
-        <ImageMenu src={url} name={name}><img ref={image} src={url} alt={name} onError={() => setFailed(true)} /></ImageMenu>
+        <ImageMenu src={url} name={name}><Picture ref={image} src={url} alt={name} onError={() => setFailed(true)} /></ImageMenu>
       </div>
     );
   } else if (kind === "audio") {

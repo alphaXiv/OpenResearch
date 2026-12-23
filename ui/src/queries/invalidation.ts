@@ -44,6 +44,7 @@ export function createInvalidation(client: WorkspaceClient) {
   let repairing: Promise<void> | undefined;
   let repairAgain = false;
   function repairLiveQueries() {
+    void queryClient.invalidateQueries(familyFilters(["picture"]));
     repairAgain = true;
     repairing ??= (async () => {
       const scope = workspaceScope();

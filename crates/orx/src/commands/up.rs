@@ -61,6 +61,7 @@ pub(crate) mod lit_sources;
 mod network;
 mod onboarding;
 pub(crate) mod openresearch_settings;
+mod pictures;
 mod project_terminal;
 pub(crate) mod pty;
 mod publish;

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { crc32, deflateSync } from 'node:zlib'
 import { expect, type Page } from '@playwright/test'
 import type { ClientFrame, ServerFrame } from '../../ui/src/api.gen.ts'
 
@@ -7,6 +8,23 @@ export function remotePid(home: string, role: 'host' | 'attach') {
   const pid = Number(execFileSync('pgrep', ['-fx', `${home}/[.]cargo/bin/orx ${command}`], { encoding: 'utf8' }))
   expect(pid).toBeGreaterThan(1)
   return pid
+}
+
+export function png(width: number, height: number, [red, green, blue]: [number, number, number]) {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)]
+    length.writeUInt32BE(data.length)
+    sum.writeUInt32BE(crc32(body))
+    return Buffer.concat([length, body, sum])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2], 8)
+  const row = Buffer.concat([Buffer.alloc(1), Buffer.alloc(width * 3, Buffer.from([red, green, blue]))])
+  const pixels = Buffer.concat(Array.from({ length: height }, () => row))
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels, { level: 0 })), chunk('IEND', Buffer.alloc(0))])
 }
 
 type MachineRequest = { id: number; method: string; path: string; body?: string | null; status?: number; content: string; waiting: boolean }

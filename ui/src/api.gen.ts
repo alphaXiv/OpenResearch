@@ -148,7 +148,7 @@ export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
-export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; type: "request" } | { id: number; type: "unsubscribe" };
 
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 

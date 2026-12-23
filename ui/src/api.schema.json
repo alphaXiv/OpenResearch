@@ -8298,6 +8298,10 @@
                 "null"
               ]
             },
+            "keep": {
+              "type": "boolean",
+              "default": false
+            },
             "type": {
               "type": "string",
               "const": "request"

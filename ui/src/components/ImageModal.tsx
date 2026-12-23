@@ -5,6 +5,7 @@ import { imageWheelZoom } from "../imageZoom";
 import { m } from "../paraglide/messages.js";
 import { ImageCarouselContext } from "./ImageCarousel";
 import { ImageMenu } from "./ImageMenu";
+import { Picture } from "./Picture";
 import { Button, Dialog, DialogContent, IconButton, IconButtonLink, Tooltip } from "./ui";
 
 export function ImageModal({ src, alt, name, onClose, onError }: {
@@ -46,9 +47,9 @@ export function ImageModal({ src, alt, name, onClose, onError }: {
       <div ref={setViewport} className="absolute inset-x-4 sm:inset-x-12 top-16 bottom-32 overflow-auto overscroll-contain"
         onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <div className="flex min-h-full min-w-full w-max pointer-events-none">
-          <ImageMenu src={src} name={name}><img ref={image} src={src} alt={alt} onError={onError} onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+          <ImageMenu src={src} name={name}><Picture ref={image} src={src} alt={alt} onError={onError} onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
             style={size.width ? { width: size.width * fit * zoom, height: size.height * fit * zoom } : undefined}
-            className={`pointer-events-auto block m-auto shrink-0 max-w-none rounded-lg shadow-modal ${size.width && bounds.width ? "visible" : "invisible"}`} /></ImageMenu>
+            className={`pointer-events-auto block m-auto shrink-0 max-w-none rounded-lg shadow-modal ${size.width && bounds.width ? "visible" : "invisible aria-busy:visible"}`} /></ImageMenu>
         </div>
       </div>
       <div className="absolute top-5 right-5 flex gap-2">
