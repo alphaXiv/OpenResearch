@@ -47,9 +47,6 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
 - **Arrange through the API, act in the browser.** `orx.onboard()` and `orx.createProject()`
   set up what the test is not about, through the routes the dashboard calls; the journey itself
   clicks and types.
-- **Start from a released `orx` to test what outlives a build.** `run.ts` downloads the release it
-  pins, and `upgrade.spec.ts` starts on it, leaves work unfinished and restarts into this build.
-  A format first written by a later release needs that release here too.
 - **Nothing leaves the machine unlisted.** A test fails on any request off the machine that
   `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: list it in
   [arc/storage.md](../arc/storage.md) first; a new host for a listed kind goes in `listedEgress` alone.
@@ -60,6 +57,25 @@ payload strings), no `mkfifo`, no `route.fulfill`, no ad-hoc `.shots` / `ORX_E2E
 no `toPass` retries, no `networkidle`, no `force: true`, no serial mode, no unconditional skip.
 Wait for state; when the product itself waits on a timer, give that one assertion a timeout and
 say which timer.
+
+## Older builds
+
+`releases.json` maps each compatibility test to the last release that needs it, `current` while this
+build still writes the format. `upgrade.spec.ts` starts on every release named there, leaves work
+unfinished and restarts into this build. It also compares the files and keys both builds store for a
+run; when they differ it says which row to add.
+
+```sh
+node e2e/compat.ts                  # each test, what it protects, the last version that needs it
+node e2e/compat.ts --oldest 0.4.0   # the tests and code to delete once 0.4.0 is the oldest supported
+```
+
+No test runs an older build on what this one stored, so three rules rest on review:
+
+- A new field is optional.
+- A file whose presence decides whether a run may start is never renamed: an older reader would take
+  its absence for a run that never started.
+- Local runs on Windows and process identity on macOS keep their formats too.
 
 ## Why not the desktop window
 

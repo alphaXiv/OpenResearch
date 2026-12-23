@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
+import { problems as formatProblems } from './compat.ts'
 
 const MESSAGES = {
   toPass: 'toPass() retries actions until one lands. Wait for the state that makes the action valid.',
@@ -24,7 +25,7 @@ const onDescribe = (node: ts.PropertyAccessExpression) => {
   return (ts.isPropertyAccessExpression(object) && object.name.text === 'describe') || (ts.isIdentifier(object) && object.text === 'describe')
 }
 
-const problems: string[] = []
+const problems: string[] = [...formatProblems]
 
 function lint(file: string) {
   const source = readFileSync(file, 'utf8')

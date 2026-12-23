@@ -1,0 +1,83 @@
+[
+  {
+    "protects": "The 0.2.x database, and a 0.2.x command told to update",
+    "until": "0.2.32",
+    "tests": ["import.spec.ts"],
+    "code": ["src/store_import.rs", "src/store_import/legacy_upgrade.rs", "crates/store-sql/src/legacy_import.rs"]
+  },
+  {
+    "protects": "Lines and environment a run script relies on",
+    "until": "current",
+    "tests": ["payload.spec.ts"],
+    "code": []
+  },
+  {
+    "protects": "Unfinished runs, their stored handles, server discovery and shared SSH connections",
+    "until": "current",
+    "tests": ["upgrade.spec.ts"],
+    "code": [],
+    "release": {
+      "version": "0.3.0",
+      "sha256": {
+        "x86_64-unknown-linux-musl": "7ea255d16e8c4422b64112fffb2d3f6153b5ae0137c83c8c96e4eadda322b794",
+        "aarch64-unknown-linux-musl": "5e75d46773ec35fdf37d90ea34061e39c1d2106318118fb1a2950acceeb88fee",
+        "x86_64-apple-darwin": "d3434cab9bae281f4031e3be3b2b2212adc7b93f8390a751b3dc2c618a9b8e77",
+        "aarch64-apple-darwin": "a2c4305525bf5462824137d186b75992ca838ad2689019b5f63179df516ffad1"
+      }
+    },
+    "shape": {
+      "an SSH host": [
+        "handle .host .root .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "source.tar",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "a Slurm cluster": [
+        "handle .host .job .root .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "job.sbatch",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "slurm.job",
+        "slurm.out",
+        "source.tar",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock"
+      ],
+      "this computer": [
+        "handle .dir .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "a rented box": [
+        "handle .descriptor .descriptor.jobId .descriptor.kind .descriptor.namespace .descriptor.sourceDigest .descriptor.sourcePath .descriptor.sourceSize .descriptor.sshHost .descriptor.sshPort .descriptor.sshUser .descriptor.timeoutSecs .type"
+      ],
+      "Modal": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ]
+    }
+  }
+]
