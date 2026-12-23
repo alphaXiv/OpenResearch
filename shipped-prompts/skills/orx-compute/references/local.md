@@ -16,8 +16,6 @@ orx exp run <expId> --backend local
 - Runs live under `<orx data dir>/local-runs/<runId>/`. Cancellation terminates
   the process group.
 - Finished runs older than each project's three newest local runs lose
-  `repo/.venv`, `repo/.cache/uv` and source files identical to the run's commit
-  (`git show <commit>:<path>` still has them); logs, TensorBoard files, and
-  everything the run created or changed stay.
+  `repo/.venv` and `repo/.cache/uv`; logs, TensorBoard files, and other outputs stay.
 
 See [run monitoring](watching.md).

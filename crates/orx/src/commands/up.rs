@@ -1212,7 +1212,7 @@ async fn reclaim_orphaned_run_artifacts(
                         more = pass.more;
                         for (run_id, error) in pass.kept {
                             if reported.insert(run_id.clone()) {
-                                eprintln!("orx up: keeping run artifacts for {run_id}: {error:#}");
+                                eprintln!("orx up: keeping run artifacts for {run_id}: {error}");
                             }
                         }
                     }

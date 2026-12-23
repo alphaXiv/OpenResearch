@@ -58,6 +58,8 @@ pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<(
     Ok(())
 }
 
+pub const SOURCE_DELIVERIES: &str = "source-deliveries";
+
 pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
 
 static LABELS: std::sync::LazyLock<HashMap<String, String>> = std::sync::LazyLock::new(|| {
@@ -131,7 +133,7 @@ impl Source {
 
 impl SourceArchive {
     fn create(repo: &Path, revision: &str, format: &str) -> Result<Self> {
-        let dir = system::paths::data_dir().join("source-snapshots");
+        let dir = system::paths::data_dir().join(SOURCE_DELIVERIES);
         prepare_snapshot_dir(&dir)?;
 
         let staged = dir.join(format!(".{}.{format}", uuid::Uuid::new_v4()));
@@ -161,8 +163,9 @@ impl SourceArchive {
         let path = if recorded_path.is_file() {
             recorded_path
         } else {
+            let folder = recorded_path.parent().and_then(Path::file_name);
             system::paths::data_dir()
-                .join("source-snapshots")
+                .join(folder.unwrap_or(SOURCE_DELIVERIES.as_ref()))
                 .join(format!("{digest}.tar"))
         };
         if !path.is_file() {
@@ -189,35 +192,6 @@ impl SourceArchive {
 
 // Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
 const ARCHIVE: [&str; 5] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive"];
-
-pub fn archive_digest(repo: &Path, revision: &str) -> Result<String> {
-    use sha2::{Digest as _, Sha256};
-    let mut child = system::git::command()
-        .current_dir(repo)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args(ARCHIVE)
-        .args(["--format=tar", revision])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| anyhow!("Could not run git archive: {e}"))?;
-    let mut tar = child.stdout.take().expect("piped stdout");
-    let hashed = std::thread::spawn(move || {
-        let mut hasher = Sha256::new();
-        std::io::copy(&mut tar, &mut hasher).map(|_| format!("{:x}", hasher.finalize()))
-    });
-    let output = child.wait_with_output()?;
-    let digest = hashed
-        .join()
-        .map_err(|_| anyhow!("Reading git archive stopped"))??;
-    if !output.status.success() {
-        return Err(anyhow!(
-            "git archive failed for {revision}: {}",
-            system::git::failure_detail(&output)
-        ));
-    }
-    Ok(digest)
-}
 
 fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Result<()> {
     let mut options = std::fs::OpenOptions::new();

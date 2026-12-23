@@ -58,14 +58,7 @@ fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
         }
     }
     for (host, root) in remote::transport::due_source_sweeps(store)? {
-        let (_, roots) = hosts.entry(host).or_default();
-        if root
-            .as_deref()
-            .is_some_and(|root| root.ends_with("/engine"))
-        {
-            roots.insert((root.clone(), true));
-        }
-        roots.insert((root, false));
+        hosts.entry(host).or_default().1.insert((root, false));
     }
     let batches = hosts
         .into_iter()
@@ -163,7 +156,7 @@ async fn clean(
 fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
     let mut failures = Vec::new();
     for result in results {
-        for (root, _) in &result.roots {
+        for (root, _) in result.roots.iter().filter(|(_, engine)| !engine) {
             remote::transport::settle_source_sweep(
                 store,
                 &result.host,
