@@ -108,7 +108,8 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
-    started.stdout!.pipe(output)
+    started.stdout!.pipe(output, { end: false })
+    started.once('close', () => output.end())
     const lines = createInterface({ input: started.stderr! })
     const exited = new Promise<never>((_, reject) =>
       started.once('exit', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving; see ${log}`))),
@@ -154,6 +155,8 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     api,
     root,
     log,
+    env,
+    binary: () => binary,
     pid: () => child?.pid,
     serves: () => serves,
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),

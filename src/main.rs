@@ -1634,8 +1634,15 @@ fn command_name(command: &Command) -> &'static str {
 
 async fn dispatch(command: Command) -> system::error::Result<()> {
     let uses_lock = command_uses_lifecycle_lock(&command);
-    if matches!(&command, Command::Up(args) if args.remote.is_none()) {
-        local::storage::prepare().await?;
+    if let Command::Up(args) = &command {
+        if args.app_window {
+            if let Err(error) = commands::up::relay_stderr() {
+                eprintln!("orx up: could not relay stderr to the app window: {error}");
+            }
+        }
+        if args.remote.is_none() {
+            local::storage::prepare().await?;
+        }
     }
     let lifecycle_lock = uses_lock
         .then(system::lock::open_lifecycle_lock)

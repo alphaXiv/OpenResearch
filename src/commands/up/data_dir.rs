@@ -287,9 +287,20 @@ async fn move_data_dir(
     };
 
     let busy = state.turns.busy().await;
-    let active_runs = tokio::task::spawn_blocking(active_run_count)
+    let counted = tokio::task::spawn_blocking(crate::commands::remote_host::active_run_count)
         .await
-        .unwrap_or(0);
+        .map_err(system::error::Error::from)
+        .and_then(|count| count);
+    let active_runs = match counted {
+        Ok(count) => count,
+        Err(error) => {
+            release_move_claim(&move_token);
+            release(&state);
+            return Err(ApiError::from(error.context(
+                "Could not check for running experiments, so the data folder was not moved",
+            )));
+        }
+    };
     let active_operations = state.lifecycle.projects.operation_count();
     if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
         release_move_claim(&move_token);
@@ -436,10 +447,4 @@ async fn move_data_dir(
     });
 
     Ok(MoveStarted { started: true })
-}
-
-fn active_run_count() -> usize {
-    Store::open()
-        .and_then(|s| runs::count_active_runs(&s, compute::jobs::localbox::orphaned_job_is_running))
-        .unwrap_or(0)
 }

@@ -28,7 +28,6 @@ use remote::host::{
     ControlRequest, ControlResponse, StopPreview, StopRequest, ATTACHED_MARKER, HOST_MARKER,
     HOST_NOT_RESPONDING,
 };
-#[cfg(unix)]
 use store::Store;
 use system::error::{anyhow, Context, Result};
 pub(crate) use system::paths::canonical_data_dir;
@@ -50,6 +49,7 @@ pub(crate) static HAND_OFF: tokio::sync::Notify = tokio::sync::Notify::const_new
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(unix)]
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const COLD_START_TIMEOUT: Duration = Duration::from_secs(4 * 60);
 #[cfg(unix)]
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(20);
 #[cfg(unix)]
@@ -109,6 +109,8 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
             == 0
 }
 
+const LOCK_PROBE_RETRIES: u8 = 10;
+
 pub(crate) struct DashboardLock {
     release: Option<std::sync::mpsc::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -125,21 +127,42 @@ impl Drop for DashboardLock {
 
 impl DashboardLock {
     pub(crate) fn acquire(data_dir: &Path) -> Result<Self> {
-        let path = shared_path(data_dir, "lock")?;
+        let mut paths = vec![local_lock_path(data_dir)?, shared_path(data_dir, "lock")?];
+        paths.dedup();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             let result = (|| -> Result<()> {
-                let mut lock = open_lock(&path).map_err(|error| {
-                    anyhow!("Could not open dashboard lock {}: {error}", path.display())
-                })?;
-                let _guard = lock.try_write().map_err(|error| {
-                    if is_lock_conflict(&error) {
-                        anyhow!("Another OpenResearch dashboard is already using this database.")
-                    } else {
-                        lock_error(&path, error)
+                let mut locks = paths
+                    .iter()
+                    .map(|path| {
+                        open_lock(path).map_err(|error| {
+                            anyhow!("Could not open dashboard lock {}: {error}", path.display())
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+
+                let mut probes_met = 0;
+                let _guards = loop {
+                    let claimed = locks
+                        .iter_mut()
+                        .zip(&paths)
+                        .map(|(lock, path)| lock.try_write().map_err(|error| (path, error)))
+                        .collect::<std::result::Result<Vec<_>, _>>();
+                    match claimed {
+                        Ok(guards) => break guards,
+                        Err((path, error)) if !is_lock_conflict(&error) => {
+                            return Err(lock_error(path, error))
+                        }
+                        Err(_) if probes_met == LOCK_PROBE_RETRIES => {
+                            return Err(anyhow!(
+                                "Another OpenResearch dashboard is already using this database."
+                            ))
+                        }
+                        Err(_) => probes_met += 1,
                     }
-                })?;
+                    std::thread::sleep(Duration::from_millis(20));
+                };
                 ready_tx.send(Ok(())).ok();
                 let _ = release_rx.recv();
                 Ok(())
@@ -446,7 +469,11 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                 write_response(reader.get_mut(), &ControlResponse::Stopping { descriptor }).await?;
                 return Ok(());
             }
-            let preview = stop_preview(&chat, &turns, &auth).await;
+            let active_runs = active_run_count().unwrap_or_else(|error| {
+                eprintln!("orx up: could not count running experiments, so at least one is assumed: {error:#}");
+                1
+            });
+            let preview = stop_preview(&chat, &turns, &auth, active_runs).await;
             write_response(
                 reader.get_mut(),
                 &ControlResponse::Status {
@@ -545,7 +572,24 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                 .await?;
                 return Ok(());
             }
-            let preview = stop_preview(&chat, &turns, &auth).await;
+            let active_runs = match active_run_count() {
+                Ok(count) => count,
+                Err(error) => {
+                    write_response(
+                        reader.get_mut(),
+                        &ControlResponse::Error {
+                            error: format!(
+                                "Could not check for running experiments on this machine, so \
+                                 OpenResearch was not stopped. Try again. The error was: \
+                                 {error:#}"
+                            ),
+                        },
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
+            let preview = stop_preview(&chat, &turns, &auth, active_runs).await;
             if expected_instance_id != descriptor.instance_id || expected_preview != preview {
                 write_response(
                     reader.get_mut(),
@@ -686,18 +730,24 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
     Ok(())
 }
 
+pub(crate) fn active_run_count() -> Result<usize> {
+    // Read-only: opening for writing queues behind every chat writer, past the control timeout.
+    let store = Store::open_read_only(system::paths::data_dir())?;
+    runs::count_active_runs(&store, compute::jobs::localbox::orphaned_job_is_running)
+}
+
 #[cfg(unix)]
-async fn stop_preview(chat: &Chats, turns: &Arc<Turns>, auth: &RemoteAuth) -> StopPreview {
+async fn stop_preview(
+    chat: &Chats,
+    turns: &Arc<Turns>,
+    auth: &RemoteAuth,
+    active_run_count: usize,
+) -> StopPreview {
     StopPreview {
         active_turn_count: turns.busy().await.len(),
         queued_message_count: chat.queued_count(),
         pending_permission_count: turns.permissions().pending_permission_count(),
-        // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-        active_run_count: Store::open_read_only(system::paths::data_dir())
-            .and_then(|store| {
-                runs::count_active_runs(&store, compute::jobs::localbox::orphaned_job_is_running)
-            })
-            .unwrap_or(0),
+        active_run_count,
         attachment_count: auth.attachment_count(),
     }
 }
@@ -728,7 +778,7 @@ pub(crate) async fn run(args: RemoteHostArgs) -> Result<()> {
 #[cfg(unix)]
 async fn ensure(expected_instance: Option<String>) -> Result<()> {
     let data_dir = canonical_data_dir()?;
-    let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + COLD_START_TIMEOUT;
     loop {
         let descriptor = read_descriptor(&descriptor_path(&data_dir)?);
         if !descriptor.as_ref().is_some_and(|descriptor| {
@@ -746,58 +796,55 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
         }
         tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
     }
-    match live_descriptor(&data_dir).await? {
-        LiveHost::Running(descriptor) => {
-            verify_expected(&descriptor, expected_instance.as_deref())?;
+    if expected_instance.is_some() {
+        let expected = await_start(&data_dir, deadline, || async {
+            match live_descriptor(&data_dir).await? {
+                LiveHost::Running(descriptor) => {
+                    verify_expected(&descriptor, expected_instance.as_deref())?;
+                    Ok(Some(descriptor))
+                }
+                LiveHost::Stopping(descriptor) => {
+                    verify_expected(&descriptor, expected_instance.as_deref())?;
+                    Err(anyhow!(
+                        "The expected OpenResearch host is stopping. Retry after it exits."
+                    ))
+                }
+                LiveHost::Missing => {
+                    if published_server(&data_dir).is_some_and(|server| server.headless) {
+                        ensure_server_lock_free(&data_dir)?;
+                    }
+                    Ok(None)
+                }
+            }
+        })
+        .await?;
+        if let Some(descriptor) = expected {
             return print_descriptor(&descriptor);
         }
-        LiveHost::Stopping(descriptor) if expected_instance.is_some() => {
-            verify_expected(&descriptor, expected_instance.as_deref())?;
-            return Err(anyhow!(
-                "The expected OpenResearch host is stopping. Retry after it exits."
-            ));
-        }
-        LiveHost::Stopping(_) | LiveHost::Missing => {}
-    }
-    if expected_instance.is_some() {
         ensure_server_lock_free(&data_dir)?;
         return Err(anyhow!(
             "The expected OpenResearch host is no longer running. Start a new host explicitly."
         ));
     }
+    if let LiveHost::Running(descriptor) = live_descriptor(&data_dir).await? {
+        return print_descriptor(&descriptor);
+    }
 
-    let started = ensure_started(
-        data_dir.clone(),
-        START_TIMEOUT,
-        ServerMode::Persistent,
-        vec![
-            "up".into(),
-            "--no-browser".into(),
-            "--remote-host".into(),
-            "--port".into(),
-            "0".into(),
-        ],
-        move || {
-            let data_dir = data_dir.clone();
-            async move {
-                match live_descriptor(&data_dir).await? {
-                    LiveHost::Running(descriptor) => Ok(Some(descriptor)),
-                    LiveHost::Stopping(_) => {
-                        wait_for_server_lock_free(&data_dir).await?;
-                        Ok(None)
-                    }
-                    LiveHost::Missing => {
-                        if let Some(server) = ServerDescriptor::live(&data_dir).await? {
-                            if server.headless && request_headless_hand_off(&server).await? {
-                                wait_for_server_lock_free(&data_dir).await?;
-                            }
-                        }
-                        Ok(None)
-                    }
-                }
+    let started = ensure_started(&data_dir, deadline, ServerMode::Persistent, || async {
+        match live_descriptor(&data_dir).await? {
+            LiveHost::Running(descriptor) => Ok(Some(descriptor)),
+            LiveHost::Stopping(_) => {
+                wait_for_server_lock_free(&data_dir, deadline).await?;
+                Ok(None)
             }
-        },
-    )
+            LiveHost::Missing => {
+                if let Some(server) = ServerDescriptor::live(&data_dir).await? {
+                    hand_off_headless(&data_dir, &server, deadline).await?;
+                }
+                Ok(None)
+            }
+        }
+    })
     .await?;
     print_descriptor(&started)
 }
@@ -1026,19 +1073,22 @@ async fn live_descriptor(data_dir: &Path) -> Result<LiveHost> {
 
 #[cfg(unix)]
 fn server_lock_is_held(data_dir: &Path) -> Result<bool> {
-    let path = shared_path(data_dir, "lock")?;
-    let lock = open_lock(&path)?;
+    lock_is_held(&shared_path(data_dir, "lock")?)
+}
+
+fn lock_is_held(path: &Path) -> Result<bool> {
+    let lock = open_lock(path)?;
     let result = match lock.try_read() {
         Ok(_) => Ok(false),
         Err(error) if is_lock_conflict(&error) => Ok(true),
-        Err(error) => Err(lock_error(&path, error)),
+        Err(error) => Err(lock_error(path, error)),
     };
     result
 }
 
 #[cfg(unix)]
-async fn wait_for_server_lock_free(data_dir: &Path) -> Result<()> {
-    tokio::time::timeout(START_TIMEOUT, async {
+async fn wait_for_server_lock_free(data_dir: &Path, deadline: tokio::time::Instant) -> Result<()> {
+    tokio::time::timeout_at(deadline, async {
         loop {
             if !server_lock_is_held(data_dir)? {
                 return Ok(());
@@ -1156,55 +1206,49 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
 
 #[derive(Clone, Copy)]
 enum ServerMode {
-    #[cfg(unix)]
     Persistent,
     Headless,
 }
 
+impl ServerMode {
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Persistent => &["up", "--no-browser", "--remote-host", "--port", "0"],
+            Self::Headless => &["up", "--headless", "--port", "0"],
+        }
+    }
+}
+
 enum Readiness {
     #[cfg(unix)]
-    Pipe(std::io::PipeReader),
+    Pipe(tokio::net::unix::pipe::Receiver),
     #[cfg(windows)]
     Named(tokio::net::windows::named_pipe::NamedPipeServer),
 }
 
 impl Readiness {
     async fn wait(self) -> std::io::Result<()> {
-        let byte = match self {
+        let mut byte = [0];
+        match self {
             #[cfg(unix)]
-            Self::Pipe(mut reader) => tokio::task::spawn_blocking(move || {
-                let mut byte = [0];
-                std::io::Read::read_exact(&mut reader, &mut byte)?;
-                Ok::<_, std::io::Error>(byte)
-            })
-            .await
-            .map_err(std::io::Error::other)??,
+            Self::Pipe(mut reader) => reader.read_exact(&mut byte).await?,
             #[cfg(windows)]
             Self::Named(mut server) => {
                 server.connect().await?;
-                let mut byte = [0];
-                server.read_exact(&mut byte).await?;
-                byte
+                server.read_exact(&mut byte).await?
             }
         };
-        if byte != [1] {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Incorrect readiness signal",
-            ));
-        }
         Ok(())
     }
 }
 
 fn spawn_detached_host(
     data_dir: &Path,
-    args: &[String],
     mode: ServerMode,
     extra_env: Option<(&str, &str)>,
-) -> Result<(std::process::Child, PathBuf, Option<Readiness>)> {
+) -> Result<(std::process::Child, Option<Readiness>)> {
     #[cfg(unix)]
-    if args.iter().any(|arg| arg == "--remote-host") {
+    if matches!(mode, ServerMode::Persistent) {
         ensure_server_lock_free(data_dir)?;
     }
     #[cfg(unix)]
@@ -1239,7 +1283,7 @@ fn spawn_detached_host(
         command.arg("server");
     }
     command
-        .args(args)
+        .args(mode.args())
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));
@@ -1320,10 +1364,15 @@ fn spawn_detached_host(
     match spawned {
         Ok(child) => {
             #[cfg(unix)]
-            let readiness = readiness.map(|(reader, _)| Readiness::Pipe(reader));
+            let readiness = readiness
+                .map(|(reader, _)| {
+                    tokio::net::unix::pipe::Receiver::from_owned_fd(reader.into())
+                        .map(Readiness::Pipe)
+                })
+                .transpose()?;
             #[cfg(windows)]
             let readiness = readiness.map(|(server, _)| Readiness::Named(server));
-            return Ok((child, log_path, readiness));
+            return Ok((child, readiness));
         }
         Err(error) if matches!(mode, ServerMode::Headless) => return Err(error.into()),
         Err(_) => {}
@@ -1341,13 +1390,26 @@ fn spawn_detached_host(
         fallback.env(key, value);
     }
     let child = fallback
-        .args(args)
+        .args(mode.args())
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()
         .map_err(|error| anyhow!("Could not start the persistent OpenResearch host: {error}"))?;
-    Ok((child, log_path, None))
+    Ok((child, None))
+}
+
+#[cfg(unix)]
+pub(crate) async fn hand_off_headless(
+    data_dir: &Path,
+    server: &ServerDescriptor,
+    deadline: tokio::time::Instant,
+) -> Result<bool> {
+    let handed_off = server.headless && request_headless_hand_off(server).await?;
+    if handed_off {
+        wait_for_server_lock_free(data_dir, deadline).await?;
+    }
+    Ok(handed_off)
 }
 
 #[cfg(unix)]
@@ -1387,12 +1449,12 @@ async fn request_headless_hand_off(server: &ServerDescriptor) -> Result<bool> {
 }
 
 #[cfg(unix)]
-fn live_server_pid(data_dir: &Path) -> Option<u32> {
+fn published_server(data_dir: &Path) -> Option<ServerDescriptor> {
     let path = runtime_path(data_dir, "server.json").ok()?;
     let descriptor: ServerDescriptor = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     runs::process::identity(descriptor.pid)
         .is_some_and(|identity| identity.starttime == descriptor.starttime)
-        .then_some(descriptor.pid)
+        .then_some(descriptor)
 }
 
 #[cfg(unix)]
@@ -1407,16 +1469,8 @@ pub(crate) fn mark_restarting(data_dir: &Path) -> Result<()> {
 
 #[cfg(unix)]
 pub(crate) fn spawn_persistent_hand_off(data_dir: &Path, instance_id: &str) -> Result<()> {
-    let args = vec![
-        "up".into(),
-        "--no-browser".into(),
-        "--remote-host".into(),
-        "--port".into(),
-        "0".into(),
-    ];
     let _ = spawn_detached_host(
         data_dir,
-        &args,
         ServerMode::Persistent,
         Some(("ORX_REMOTE_INSTANCE", instance_id)),
     )?;
@@ -1453,6 +1507,7 @@ pub(crate) fn recorded_remote_port(data_dir: &Path) -> Option<u16> {
 pub(crate) enum TakeoverOutcome {
     HandedOff { instance_id: String },
     Exited,
+    WindowClosed,
     NewerHost { build: String },
     Refused(String),
 }
@@ -1461,6 +1516,7 @@ pub(crate) enum TakeoverOutcome {
 pub(crate) async fn hand_off_remote_host(
     data_dir: &Path,
     server: &ServerDescriptor,
+    window: &mut tokio::task::JoinHandle<()>,
 ) -> Result<TakeoverOutcome> {
     let descriptor = {
         let mut attempts = 0_u8;
@@ -1479,15 +1535,23 @@ pub(crate) async fn hand_off_remote_host(
                 ControlResponse::Status { descriptor, .. } => break descriptor,
                 ControlResponse::Stopping { descriptor } if attempts < 2 => {
                     attempts += 1;
-                    if descriptor
+                    let restarting = descriptor
                         .restarting_until
-                        .is_some_and(|until| until > unix_seconds())
-                    {
-                        wait_for_restarted_host(data_dir, &descriptor.instance_id).await?;
-                        continue;
+                        .is_some_and(|until| until > unix_seconds());
+                    let settled = async {
+                        if restarting {
+                            return wait_for_restarted_host(data_dir, &descriptor.instance_id)
+                                .await;
+                        }
+                        let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+                        wait_for_server_lock_free(data_dir, deadline).await
+                    };
+                    tokio::select! {
+                        settled = settled => settled?,
+                        _ = &mut *window => return Ok(TakeoverOutcome::WindowClosed),
                     }
-                    wait_for_server_lock_free(data_dir).await?;
-                    if matches!(live_descriptor(data_dir).await?, LiveHost::Missing) {
+                    if !restarting && matches!(live_descriptor(data_dir).await?, LiveHost::Missing)
+                    {
                         return Ok(TakeoverOutcome::Exited);
                     }
                 }
@@ -1530,9 +1594,13 @@ pub(crate) async fn hand_off_remote_host(
         version: env!("CARGO_PKG_VERSION").into(),
         build_id: Some(account::updates::current_build_id().into()),
     };
+    if window.is_finished() {
+        return Ok(TakeoverOutcome::WindowClosed);
+    }
     match control_exchange(data_dir, &hand_off_request(descriptor.instance_id.clone())).await {
         Ok(ControlResponse::HandingOff { descriptor }) => {
-            wait_for_server_lock_free(data_dir).await?;
+            wait_for_server_lock_free(data_dir, tokio::time::Instant::now() + START_TIMEOUT)
+                .await?;
             return Ok(TakeoverOutcome::HandedOff {
                 instance_id: descriptor.instance_id,
             });
@@ -1546,6 +1614,9 @@ pub(crate) async fn hand_off_remote_host(
             )));
         }
         Ok(_) | Err(_) => {}
+    }
+    if window.is_finished() {
+        return Ok(TakeoverOutcome::WindowClosed);
     }
     if let Ok(binary) = current_launch_binary() {
         match control_exchange(
@@ -1565,10 +1636,18 @@ pub(crate) async fn hand_off_remote_host(
             Ok(ControlResponse::Stopping {
                 descriptor: restarting,
             }) => {
-                wait_for_restarted_host(data_dir, &restarting.instance_id).await?;
+                tokio::select! {
+                    biased;
+                    _ = &mut *window => return Ok(TakeoverOutcome::WindowClosed),
+                    restarted = wait_for_restarted_host(data_dir, &restarting.instance_id) => restarted?,
+                }
                 match control_exchange(data_dir, &hand_off_request(restarting.instance_id)).await? {
                     ControlResponse::HandingOff { descriptor } => {
-                        wait_for_server_lock_free(data_dir).await?;
+                        wait_for_server_lock_free(
+                            data_dir,
+                            tokio::time::Instant::now() + START_TIMEOUT,
+                        )
+                        .await?;
                         return Ok(TakeoverOutcome::HandedOff {
                             instance_id: descriptor.instance_id,
                         });
@@ -1621,6 +1700,7 @@ pub(crate) async fn hand_off_remote_host(
             && ServerDescriptor::live(data_dir)
                 .await?
                 .is_some_and(|live| live.pid == server.pid)
+            && !window.is_finished()
         {
             let _ = mark_restarting(data_dir);
             if let Ok(ControlResponse::Accepted) = control_exchange(
@@ -1633,7 +1713,8 @@ pub(crate) async fn hand_off_remote_host(
             )
             .await
             {
-                wait_for_server_lock_free(data_dir).await?;
+                wait_for_server_lock_free(data_dir, tokio::time::Instant::now() + START_TIMEOUT)
+                    .await?;
                 return Ok(TakeoverOutcome::HandedOff {
                     instance_id: latest_descriptor.instance_id,
                 });
@@ -1650,31 +1731,35 @@ pub(crate) async fn hand_off_remote_host(
 
 #[cfg(unix)]
 async fn wait_for_restarted_host(data_dir: &Path, expected_instance: &str) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + START_TIMEOUT;
-    loop {
-        let restarting = read_descriptor(&descriptor_path(data_dir)?).is_some_and(|descriptor| {
+    let deadline = tokio::time::Instant::now() + COLD_START_TIMEOUT;
+    let path = descriptor_path(data_dir)?;
+    let restarting = || {
+        read_descriptor(&path).is_some_and(|descriptor| {
             descriptor.instance_id == expected_instance
                 && descriptor
                     .restarting_until
                     .is_some_and(|until| until > unix_seconds())
-        });
-        if !restarting {
-            if let LiveHost::Running(descriptor) = live_descriptor(data_dir).await? {
-                if descriptor.instance_id == expected_instance {
-                    return Ok(());
-                }
-                return Err(anyhow!(
-                    "A different OpenResearch host started during hand-off."
-                ));
-            }
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(anyhow!(
-                "Timed out waiting for the previous OpenResearch host to restart for hand-off."
-            ));
-        }
+        })
+    };
+    while restarting() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
     }
+
+    await_start(data_dir, deadline, || async {
+        match live_descriptor(data_dir).await? {
+            LiveHost::Running(descriptor) if descriptor.instance_id == expected_instance => {
+                Ok(Some(()))
+            }
+            LiveHost::Running(_) => Err(anyhow!(
+                "A different OpenResearch host started during hand-off."
+            )),
+            _ => Ok(None),
+        }
+    })
+    .await?
+    .ok_or_else(|| {
+        anyhow!("The previous OpenResearch host did not start again for the hand-off. Start OpenResearch again.")
+    })
 }
 
 fn open_runtime_log(path: &Path) -> Result<File> {
@@ -1693,27 +1778,23 @@ fn open_runtime_log(path: &Path) -> Result<File> {
 
 #[cfg(unix)]
 fn ensure_server_lock_free(data_dir: &Path) -> Result<()> {
-    let path = shared_path(data_dir, "lock")?;
-    let mut lock = open_lock(&path)?;
-    lock.try_write().map(|_| ()).map_err(|error| {
-        if !is_lock_conflict(&error) {
-            return lock_error(&path, error);
-        }
-        let host = descriptor_path(data_dir)
-            .ok()
-            .and_then(|path| read_descriptor(&path))
-            .map(|descriptor| descriptor.hostname)
-            .unwrap_or_else(|| "the remote machine".into());
-        if let Some(pid) = live_server_pid(data_dir) {
-            return anyhow!(
-                "Another OpenResearch dashboard (PID {pid}) is using this database on {host}. \
-                 Stop it (`kill {pid}`) or update it before starting a persistent host."
-            );
-        }
-        anyhow!(
-            "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
-        )
-    })
+    if !server_lock_is_held(data_dir)? {
+        return Ok(());
+    }
+    let host = descriptor_path(data_dir)
+        .ok()
+        .and_then(|path| read_descriptor(&path))
+        .map(|descriptor| descriptor.hostname)
+        .unwrap_or_else(|| "the remote machine".into());
+    if let Some(ServerDescriptor { pid, .. }) = published_server(data_dir) {
+        return Err(anyhow!(
+            "Another OpenResearch dashboard (PID {pid}) is using this database on {host}. \
+             Stop it (`kill {pid}`) or update it before starting a persistent host."
+        ));
+    }
+    Err(anyhow!(
+        "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
+    ))
 }
 
 fn is_lock_conflict(error: &std::io::Error) -> bool {
@@ -1798,6 +1879,14 @@ pub(crate) fn runtime_path(data_dir: &Path, extension: &str) -> Result<PathBuf> 
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     Ok(root.join(format!("{name}.{extension}")))
+}
+
+fn local_lock_path(data_dir: &Path) -> Result<PathBuf> {
+    if cfg!(unix) {
+        runtime_path(data_dir, "lock")
+    } else {
+        shared_path(data_dir, "lock")
+    }
 }
 
 fn shared_path(data_dir: &Path, extension: &str) -> Result<PathBuf> {
@@ -1995,6 +2084,33 @@ impl ServerDescriptor {
         Ok(())
     }
 
+    pub(crate) async fn keep_published(
+        self,
+        data_dir: PathBuf,
+        mut stop: tokio::sync::watch::Receiver<()>,
+    ) {
+        if cfg!(windows) {
+            return;
+        }
+        while tokio::time::timeout(
+            system::clock::paced(Duration::from_secs(60)),
+            stop.changed(),
+        )
+        .await
+        .is_err()
+        {
+            let restored = runtime_path(&data_dir, "server.json").and_then(|path| {
+                if path.try_exists()? {
+                    return Ok(());
+                }
+                self.publish(&data_dir)
+            });
+            if let Err(error) = restored {
+                eprintln!("orx up: commands can't find this server: {error:#}");
+            }
+        }
+    }
+
     pub(crate) fn withdraw(data_dir: &Path, instance: &str) -> Result<()> {
         let path = runtime_path(data_dir, "server.json")?;
         let bytes = match std::fs::read(&path) {
@@ -2152,111 +2268,124 @@ impl ServerDescriptor {
     }
 }
 
-async fn ensure_started<T, F, Fut>(
-    data_dir: PathBuf,
-    timeout: Duration,
+async fn pause_for_start(deadline: tokio::time::Instant) -> Result<()> {
+    if tokio::time::Instant::now() >= deadline {
+        return Err(anyhow!(
+            "Another OpenResearch process is still starting. Wait a minute, then try again. If it keeps failing, quit OpenResearch first."
+        ));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    Ok(())
+}
+
+pub(crate) async fn await_start<T, Fut>(
+    data_dir: &Path,
+    deadline: tokio::time::Instant,
+    inspect: impl Fn() -> Fut,
+) -> Result<Option<T>>
+where
+    Fut: std::future::Future<Output = Result<Option<T>>>,
+{
+    let local_lock = local_lock_path(data_dir)?;
+    loop {
+        if let Some(running) = inspect().await? {
+            return Ok(Some(running));
+        }
+        if !lock_is_held(&local_lock)? {
+            return Ok(None);
+        }
+        pause_for_start(deadline).await?;
+    }
+}
+
+async fn ensure_started<T, Fut>(
+    data_dir: &Path,
+    deadline: tokio::time::Instant,
     mode: ServerMode,
-    args: Vec<String>,
-    mut inspect: F,
+    inspect: impl Fn() -> Fut,
 ) -> Result<T>
 where
-    T: Send + 'static,
-    F: FnMut() -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = Result<Option<T>>> + Send,
+    Fut: std::future::Future<Output = Result<Option<T>>>,
 {
-    let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let mut lock = open_lock(&shared_path(&data_dir, "start.lock")?)?;
-        let _guard = lock.write()?;
-        runtime.block_on(async {
-            if let Some(descriptor) = inspect().await? {
-                return Ok(descriptor);
-            }
-            let (mut child, log, readiness) = spawn_detached_host(&data_dir, &args, mode, None)?;
-            if let Some(readiness) = readiness {
-                match tokio::time::timeout(timeout, readiness.wait()).await {
-                    Ok(Ok(())) => {
-                        return inspect()
-                            .await?
-                            .ok_or_else(|| anyhow!("Server published an invalid descriptor"));
-                    }
-                    result => {
-                        let eof = matches!(
-                            &result,
-                            Ok(Err(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof
-                        );
-                        let status = if eof {
-                            Some(child.wait()?)
-                        } else {
-                            child.try_wait()?
-                        };
-                        if let Some(status) = status {
-                            use std::io::{Read as _, Seek as _};
-                            let mut end = Vec::new();
-                            let said = File::open(&log)
-                                .and_then(|mut file| {
-                                    let size = file.metadata()?.len();
-                                    file.seek(std::io::SeekFrom::Start(size.saturating_sub(8192)))?;
-                                    file.read_to_end(&mut end)
-                                })
-                                .map(|_| {
-                                    String::from_utf8_lossy(&end)
-                                        .lines()
-                                        .rev()
-                                        .find(|line| !line.trim().is_empty())
-                                        .map_or_else(String::new, |line| {
-                                            format!(" Its last message was: {line}")
-                                        })
-                                })
-                                .unwrap_or_else(|error| {
-                                    format!(" The log could not be read: {error}")
-                                });
-                            return Err(anyhow!(
-                                "OpenResearch server exited ({status}). See {}.{said}",
-                                log.display()
-                            ));
-                        }
+    let path = shared_path(data_dir, "start.lock")?;
+    let mut lock = open_lock(&path)?;
+    let _guard = loop {
+        match lock.try_write() {
+            Ok(guard) => break guard,
+            Err(error) if is_lock_conflict(&error) => {}
+            Err(error) => return Err(lock_error(&path, error)),
+        }
+        #[cfg(unix)]
+        if server_lock_is_held(data_dir)?
+            && !lock_is_held(&local_lock_path(data_dir)?)?
+            && published_server(data_dir).is_none()
+        {
+            return Err(anyhow!(
+                "{} is in use, but no OpenResearch on this computer answers. If you just started one, try again in a minute. If another computer shares the folder, stop OpenResearch there first.",
+                data_dir.display()
+            ));
+        }
+        pause_for_start(deadline).await?;
+    };
+    if let Some(running) = await_start(data_dir, deadline, &inspect).await? {
+        return Ok(running);
+    }
 
-                        return match result {
-                            Ok(Err(error)) => Err(anyhow!(
-                                "OpenResearch server readiness failed ({error}), but the server (pid {}) is still running. Try again in a moment; see {}.",
-                                child.id(),
-                                log.display()
-                            )),
-                            _ => Err(anyhow!(
-                                "OpenResearch server (pid {}) is still starting after {} seconds; it may be preparing its data. Try again in a moment; see {}.",
-                                child.id(),
-                                timeout.as_secs(),
-                                log.display()
-                            )),
-                        };
-                    }
-                }
-            }
-            tokio::time::timeout(timeout, async {
-                loop {
-                    if let Some(descriptor) = inspect().await? {
-                        return Ok(descriptor);
-                    }
-                    if let Some(status) = child.try_wait()? {
-                        return Err(anyhow!(
-                            "The persistent OpenResearch host exited ({status}). See {}.",
-                            log.display()
-                        ));
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            })
-            .await
-            .map_err(|_| {
-                anyhow!(
-                    "Timed out starting the persistent OpenResearch host. See {}.",
-                    log.display()
-                )
-            })?
-        })
-    })
-    .await?
+    let log = runtime_path(data_dir, "log")?;
+    let logged_before = log.metadata().map_or(0, |log| log.len());
+    let (mut child, readiness) = spawn_detached_host(data_dir, mode, None)?;
+    let signal = async {
+        match readiness {
+            Some(readiness) => readiness.wait().await,
+            None => Ok(()),
+        }
+    };
+    tokio::pin!(signal);
+    let mut signalled = false;
+    loop {
+        if let Some(running) = inspect().await? {
+            return Ok(running);
+        }
+        if let Some(status) = child.try_wait()? {
+            return Err(anyhow!(
+                "OpenResearch server exited ({status}). See {}.{}",
+                log.display(),
+                last_message(&log, logged_before)
+            ));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow!(
+                "OpenResearch (pid {}) is still starting. Wait a minute, then try again. Its log is {}.",
+                child.id(),
+                log.display()
+            ));
+        }
+        tokio::select! {
+            _ = &mut signal, if !signalled => signalled = true,
+            () = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
+    }
+}
+
+fn last_message(log: &Path, logged_before: u64) -> String {
+    use std::io::{Read as _, Seek as _};
+
+    let mut end = Vec::new();
+    let read = File::open(log).and_then(|mut file| {
+        let size = file.metadata()?.len();
+        file.seek(std::io::SeekFrom::Start(
+            logged_before.max(size.saturating_sub(8192)),
+        ))?;
+        file.read_to_end(&mut end)
+    });
+    if let Err(error) = read {
+        return format!(" The log could not be read: {error}");
+    }
+    String::from_utf8_lossy(&end)
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map_or_else(String::new, |line| format!(" Its last message was: {line}"))
 }
 
 pub(crate) async fn discover() -> Result<ServerDescriptor> {
@@ -2275,25 +2404,33 @@ async fn discover_at(data_dir: PathBuf) -> Result<ServerDescriptor> {
     if let Some(descriptor) = ServerDescriptor::live(&data_dir).await? {
         return Ok(descriptor);
     }
-    if let Some(descriptor) = ServerDescriptor::relaunched(&data_dir).await? {
-        return Ok(descriptor);
-    }
-    ensure_started(
-        data_dir.clone(),
-        Duration::from_secs(10),
-        ServerMode::Headless,
-        vec![
-            "up".into(),
-            "--headless".into(),
-            "--port".into(),
-            "0".into(),
-        ],
-        move || {
-            let data_dir = data_dir.clone();
-            async move { ServerDescriptor::live(&data_dir).await }
-        },
-    )
+    with_start_notice(async {
+        if let Some(descriptor) = ServerDescriptor::relaunched(&data_dir).await? {
+            return Ok(descriptor);
+        }
+        let mode = if super::up::kept_agents_call_remote_host()? {
+            ServerMode::Persistent
+        } else {
+            ServerMode::Headless
+        };
+        ensure_started(
+            &data_dir,
+            tokio::time::Instant::now() + Duration::from_secs(60),
+            mode,
+            || ServerDescriptor::live(&data_dir),
+        )
+        .await
+    })
     .await
+}
+
+pub(crate) async fn with_start_notice<T>(start: impl std::future::Future<Output = T>) -> T {
+    tokio::pin!(start);
+    if let Ok(started) = tokio::time::timeout(Duration::from_secs(2), &mut start).await {
+        return started;
+    }
+    eprintln!("Starting OpenResearch… The first start after an update can take a minute.");
+    start.await
 }
 
 pub(crate) fn hello_proof(token: &str, instance: &str, nonce: &str) -> String {

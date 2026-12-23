@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -12,6 +12,7 @@ import {
 import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page, Route } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import type { Orx } from '../src/orx.ts'
@@ -459,6 +460,35 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await expect(composer(page)).not.toContainText(prompt)
   const { messages } = await (await page.request.get(`${chat}/messages`)).json()
   expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+})
+
+test('a remote host is not stopped while its running experiments cannot be counted', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home } = await openRemoteChat(page, orx, 'count-box')
+  const host = remotePid(home, 'host')
+  const store = new DatabaseSync(path.join(home, '.local', 'share', 'openresearch', 'store.db'))
+  const dialog = page.getByRole('dialog', { name: /^Disconnect from / })
+  const stopHost = async () => {
+    await page.getByRole('button', { name: /^Machines/ }).click()
+    await page.getByRole('button', { name: /^Actions for \W?count-box\W?$/ }).click()
+    await page.getByRole('menuitem', { name: 'Disconnect…' }).click()
+    await dialog.getByRole('checkbox', { name: 'Also stop OpenResearch on the remote host' }).check()
+    await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click()
+  }
+
+  store.exec("INSERT INTO __diesel_schema_migrations (version) VALUES ('9999')")
+  await stopHost()
+  await expect(dialog).toContainText('Leave 1 submitted experiment running.')
+  await expect(dialog.getByRole('alert')).toContainText('Could not check for running experiments on this machine, so OpenResearch was not stopped.')
+  expect(remotePid(home, 'host'), 'the host keeps running').toBe(host)
+
+  store.exec("DELETE FROM __diesel_schema_migrations WHERE version = '9999'")
+  store.close()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await stopHost()
+  await expect(dialog).toBeHidden()
+  await expect.poll(() => spawnSync('kill', ['-0', String(host)]).status, { message: 'the host exits' }).not.toBe(0)
 })
 
 test('a remote that fails to connect offers a chat on this computer to debug it', async ({ page, launchOrx }) => {
