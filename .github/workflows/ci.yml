@@ -254,6 +254,7 @@ jobs:
             sudo rm -f /etc/apt/apt.conf.d/docker-clean
             printf 'APT::Keep-Downloaded-Packages "true";\n' | sudo tee /etc/apt/apt.conf.d/99keep-cache > /dev/null
             pnpm --dir e2e exec playwright install-deps chromium
+            sudo apt-get install -y zsh busybox
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
       - name: Install Playwright chromium
         run: |
@@ -279,8 +280,10 @@ jobs:
           CARGO_INCREMENTAL: '1'
         run: node e2e/run.ts
       - name: Generated API client is current
+        env:
+          BASELINE: ${{ github.event.pull_request.base.sha || 'refs/heads/main' }}
         run: |
-          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git fetch --no-tags --depth=1 origin "+${BASELINE}:refs/remotes/origin/main"
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
           node ui/scripts/api-gen.mjs --check

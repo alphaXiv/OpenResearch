@@ -1,30 +1,37 @@
 use super::*;
+use serde_json::value::RawValue;
+use system::clock::paced;
+
+pub(super) const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 pub(super) async fn events(State(state): State<Server>) -> Response {
     let Ok(client) = state.runs.event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let (tx, rx) = mpsc::channel::<UiEvent>(16);
+    let stream =
+        futures::stream::unfold((subscribe(&state), client), |(mut rx, client)| async move {
+            loop {
+                let event = rx.recv().await?;
+                if let Some(TaggedEvent { event, data }) = tagged(&event) {
+                    let event = Event::default().event(event).data(data.get());
+                    return Some((Ok::<_, Infallible>(event), (rx, client)));
+                }
+            }
+        });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(paced(KEEP_ALIVE)))
+        .into_response()
+}
+
+pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<UiEvent> {
+    let (tx, rx) = mpsc::channel(16);
     // Subscribed before the snapshot, so no run change between them is lost.
     let engine = state.runs.runs.clone();
     let runs = Some(engine.events());
-    let chat = tx.clone();
-    tokio::spawn(async move {
-        event_loop(tx, engine, runs).await;
-        drop(client);
-    });
-    tokio::spawn(forward_chat_events(state.events.subscribe(), chat));
-    let stream = futures::stream::unfold(rx, |mut rx| async move {
-        loop {
-            let event = rx.recv().await?;
-            if let Some(event) = sse_event(&event) {
-                return Some((Ok::<_, Infallible>(event), rx));
-            }
-        }
-    });
-    Sse::new(stream)
-        .keep_alive(KeepAlive::default())
-        .into_response()
+    let chat = state.events.subscribe();
+    tokio::spawn(forward_chat_events(chat, tx.clone()));
+    tokio::spawn(event_loop(tx, engine, runs));
+    rx
 }
 
 async fn forward_chat_events(
@@ -123,6 +130,12 @@ async fn event_loop(
                 }
                 continue;
             }
+            Some(Ok(RunEvent::Spend)) => {
+                if tx.send(UiEvent::UsageChanged {}).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             Some(Ok(RunEvent::Notices { .. } | RunEvent::FlagReview { .. })) => continue,
             Some(Err(RecvError::Closed)) => {
                 runs = None;
@@ -177,15 +190,13 @@ async fn event_loop(
 
 #[derive(Deserialize)]
 pub(super) struct TaggedEvent {
-    event: String,
-    data: Value,
+    pub(super) event: String,
+    pub(super) data: Box<RawValue>,
 }
 
-fn sse_event(event: &UiEvent) -> Option<Event> {
-    match serde_json::to_value(event).and_then(serde_json::from_value::<TaggedEvent>) {
-        Ok(TaggedEvent { event, data }) => {
-            Some(Event::default().event(event).data(data.to_string()))
-        }
+pub(super) fn tagged(event: &UiEvent) -> Option<TaggedEvent> {
+    match serde_json::to_string(event).and_then(|event| serde_json::from_str(&event)) {
+        Ok(tagged) => Some(tagged),
         Err(error) => {
             eprintln!("orx up: could not encode a dashboard event: {error}");
             None
@@ -290,9 +301,12 @@ fn run_events(
                 run: engine.api_run(store, &run)?,
             }]);
         }
-        Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
-            return Ok(Vec::new())
-        }
+        Some(
+            RunEvent::Grew { .. }
+            | RunEvent::Notices { .. }
+            | RunEvent::FlagReview { .. }
+            | RunEvent::Spend,
+        ) => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
     if event.is_none() {

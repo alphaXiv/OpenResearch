@@ -90,6 +90,7 @@ pub trait ChatTables: Send + Sync {
         session_or_native_id: &str,
     ) -> Result<Option<String>>;
     fn touch_chat_session(&self, store: &Store, id: &str, at: i64) -> Result<()>;
+    fn consume_queued_steer(&self, store: &Store, id: &str) -> Result<()>;
     fn steer_receipt_exists(
         &self,
         store: &Store,

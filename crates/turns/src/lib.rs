@@ -19,7 +19,7 @@ pub use crate::compaction::{Compact, ResumeCompaction};
 pub use crate::ctx::TurnOverrides;
 pub use crate::env::{export_to_chat_shell, AgentEnv, WAIT_MAX_SECONDS};
 pub use crate::interrupt::Stop;
-pub use crate::launch::{held_reply, interrupt_background};
+pub use crate::launch::interrupt_background;
 pub use crate::permissions::Permissions;
 pub use crate::restart::Adopt;
 pub use crate::sink::{record_native_invocation, record_unowned, session_harness};
@@ -27,7 +27,7 @@ pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,
 };
-pub use crate::steer::{LiveSteer, Steering, TurnSettings};
+pub use crate::steer::{LiveSteer, Steering};
 
 pub mod transcript {
     pub use crate::answer::{first_unresolved_permission_id, unresolved_prompt};
@@ -233,6 +233,7 @@ pub enum QueueQuery {
     Drains,
     Dispatching,
     Paused,
+    WaitingForSignIn,
 }
 
 pub enum Release<'a> {
@@ -250,6 +251,7 @@ pub enum Notice<'a> {
     DrainQueue(&'a str),
     LeasesLost,
     StoppedByUser(&'a str),
+    SignedOut(&'a str),
 }
 
 pub enum Transcript<'a> {
@@ -283,7 +285,8 @@ pub trait TurnObserver: Send + Sync {
     fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)
         -> Result<Vec<SteerMessage>>;
     fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>);
-    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool;
+    fn forget_steer(&self, session_id: &str, steer_id: &str);
+    fn steer_consumed(&self, session_id: &str, steer_id: &str);
     fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool;
     fn session_events(
         self: Arc<Self>,

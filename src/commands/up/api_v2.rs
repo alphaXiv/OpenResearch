@@ -37,7 +37,29 @@ pub(crate) struct Api {
     data_dir: PathBuf,
     admit: Admit,
     turns: Arc<turns::Turns>,
-    clients: AtomicUsize,
+    event_clients: EventClients,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct EventClients(Arc<AtomicUsize>);
+
+pub(crate) struct EventClient(EventClients);
+
+impl EventClients {
+    pub(crate) fn admit(&self) -> Result<EventClient> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let client = EventClient(self.clone());
+        if super::IDLE_EXIT.load(Ordering::SeqCst) {
+            return Err(anyhow!("Run engine is shutting down"));
+        }
+        Ok(client)
+    }
+}
+
+impl Drop for EventClient {
+    fn drop(&mut self) {
+        self.0 .0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Api {
@@ -48,6 +70,7 @@ impl Api {
         admit: Admit,
         turns: Arc<turns::Turns>,
         data_dir: PathBuf,
+        event_clients: EventClients,
     ) -> Result<Self> {
         Ok(Self {
             instance,
@@ -57,7 +80,7 @@ impl Api {
             data_dir,
             admit,
             turns,
-            clients: AtomicUsize::new(0),
+            event_clients,
         })
     }
 
@@ -212,12 +235,8 @@ impl Api {
         let working = self.turns.busy().await;
         Ok(
             ::runs::Runs::has_pending_work(crate::OWNERS, &self.store(), &working)?
-                || self.sse_clients() != 0,
+                || self.event_clients.0.load(Ordering::SeqCst) != 0,
         )
-    }
-
-    pub fn sse_clients(&self) -> usize {
-        self.clients.load(Ordering::SeqCst)
     }
 }
 
@@ -269,16 +288,8 @@ async fn run_image(
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
 impl Api {
-    pub(crate) fn event_client(self: &Arc<Self>) -> Result<impl Send> {
-        self.clients.fetch_add(1, Ordering::SeqCst);
-        let subscription = Subscription {
-            api: self.clone(),
-            _log: None,
-        };
-        if super::IDLE_EXIT.load(Ordering::SeqCst) {
-            return Err(anyhow!("Run engine is shutting down"));
-        }
-        Ok(subscription)
+    pub(super) fn event_client(&self) -> Result<EventClient> {
+        self.event_clients.admit()
     }
 }
 
@@ -716,12 +727,8 @@ async fn monitor(
 
 struct Subscription {
     api: Arc<Api>,
+    _client: EventClient,
     _log: Option<Box<dyn Send>>,
-}
-impl Drop for Subscription {
-    fn drop(&mut self) {
-        self.api.clients.fetch_sub(1, Ordering::SeqCst);
-    }
 }
 
 async fn events(
@@ -770,11 +777,11 @@ async fn events(
     } else {
         None
     };
-    api.clients.fetch_add(1, Ordering::SeqCst);
-    let subscription = Subscription { api, _log: log };
-    if super::IDLE_EXIT.load(Ordering::SeqCst) {
-        return Err(anyhow!("Run engine is shutting down").into());
-    }
+    let subscription = Subscription {
+        _client: api.event_client()?,
+        api,
+        _log: log,
+    };
     let stream = futures::stream::unfold(
         (subscription, receiver, filter, initial, false, completed),
         |(subscription, mut receiver, filter, initial, done, completed)| async move {
@@ -839,7 +846,8 @@ async fn events(
                         | RunEvent::Host { .. }
                         | RunEvent::Monitor { .. }
                         | RunEvent::FlagReview { .. }
-                        | RunEvent::LogCollection { .. },
+                        | RunEvent::LogCollection { .. }
+                        | RunEvent::Spend,
                     ) => continue,
                     Err(broadcast::error::RecvError::Closed) => return None,
                     Err(broadcast::error::RecvError::Lagged(_)) => {

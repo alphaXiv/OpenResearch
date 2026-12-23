@@ -14,11 +14,15 @@ use remote::gateway::{
 };
 use remote::BoxFuture;
 
+use crate::commands::up::api_v2::EventClients;
+use crate::commands::up::event_socket;
 use crate::{browser, UpArgs};
 use system::error::{anyhow, Result};
 
+#[derive(Default)]
 pub(crate) struct Orx {
     pub(crate) runs: Option<Arc<::runs::Runs>>,
+    pub(crate) event_clients: EventClients,
 }
 
 impl remote::gateway::Laptop for Orx {
@@ -119,8 +123,13 @@ impl remote::gateway::Laptop for Orx {
             .with_state(session)
     }
 
-    fn guard_gateway(&self, router: Router) -> Router {
-        router
+    fn gateway_router(&self, workspace: Router, session: Arc<RemoteSession>) -> Router {
+        let clients = self.event_clients.clone();
+        workspace
+            .route(
+                "/api/events/ws",
+                get(|ws| async move { event_socket::gateway_events(&clients, session, ws) }),
+            )
             .layer(middleware::from_fn(crate::commands::up::track_active))
             .layer(middleware::from_fn(gateway_loopback_guard))
     }
@@ -308,7 +317,7 @@ fn private_address(address: std::net::IpAddr) -> bool {
 }
 
 pub async fn run(host: &str, args: UpArgs) -> Result<()> {
-    let manager = RemoteSessionManager::new(Arc::new(Orx { runs: None }));
+    let manager = RemoteSessionManager::new(Arc::new(Orx::default()));
     eprintln!("orx up --remote: preparing {host}…");
     let (_, session) = manager
         .create(
@@ -343,7 +352,7 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
             }
             RemoteSessionStatus::NeedsLocalUpdate => {
                 return Err(anyhow!(laptop_outdated(
-                    &Orx { runs: None },
+                    &Orx::default(),
                     host,
                     current.build_id.as_deref(),
                     current.version.as_deref().unwrap_or("unknown"),

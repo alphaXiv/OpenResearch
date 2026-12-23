@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
+import type { WireMessage } from '../../ui/src/api.gen.ts'
 import type { Orx } from '../src/orx.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
@@ -176,6 +179,170 @@ test('an OpenCode permission prompt is answered during the turn', async ({ page,
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeHidden()
   await expect(stop(page)).toBeHidden()
   expect(replies(orx).map(({ body }) => body)).toEqual([{ decision: 'once' }])
+})
+
+function liveMessages(page: Page) {
+  const revisions: WireMessage[] = []
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).pathname !== '/api/events/ws') return
+    socket.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(payload.toString())
+      if (frame.type === 'event' && frame.event === 'chat.message') revisions.push(frame.data.message)
+    })
+  })
+  return revisions
+}
+
+test('the page never sees an OpenCode reply marked complete when Stop rolls back that write', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ opencode: true })
+  const live = liveMessages(page)
+  await openOpenCode(orx, page, 'opencode-answer')
+  await manual(page)
+  agent.script('Clean the cache.', [{ permission: 'rm -r cache' }, { hold: 'approved' }, { say: 'Removed the cache.' }, { hold: 'removed' }])
+  await send(page, 'Clean the cache.')
+  const allow = page.getByRole('button', { name: 'Allow', exact: true })
+  await allow.click()
+  await agent.reached('approved')
+  await expect(allow).toBeHidden()
+  const id = live.find((message) => message.parts.some((part) => part.prompt))!.id
+  const revisions = () => live.filter((message) => message.id === id)
+  agent.release('approved')
+  await agent.reached('removed')
+  await expect(page.getByText('Removed the cache.')).toBeVisible()
+  await expect(allow).toBeHidden()
+  const parts = revisions().at(-1)!.parts
+  expect(parts.find((part) => part.prompt)?.prompt).toMatchObject({ resolved: true, approved: true })
+  expect(parts.map((part) => part.text)).toContain('Removed the cache.')
+
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  try {
+    db.exec(`
+      CREATE TABLE reject_seal (id TEXT REFERENCES chat_messages(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER reject_seal AFTER UPDATE OF completed_at ON chat_messages
+      WHEN NEW.completed_at IS NOT NULL BEGIN
+        INSERT INTO reject_seal VALUES ('missing');
+      END;
+    `)
+    await stop(page).click()
+    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+    expect(db.prepare(`
+      SELECT completed_at, json_extract(part.value, '$.prompt.approved') AS approved
+      FROM chat_messages AS m, json_each(m.parts_json) AS part
+      WHERE m.id = ? AND json_extract(part.value, '$.type') = 'prompt'
+    `).get(id)).toEqual({ completed_at: null, approved: 1 })
+    expect(revisions().filter((message) => message.completedAt !== null)).toEqual([])
+    await expect.poll(() => readFileSync(orx.log, 'utf8')).toContain(`could not seal stopped message ${id}`)
+  } finally {
+    db.close()
+  }
+  await page.reload()
+  await expect(page.getByText('Removed the cache.')).toBeVisible()
+  await expect(allow).toBeHidden()
+})
+
+test('a held OpenCode writer publishes the stored completion when its older reply flushes last', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ opencode: true })
+  const live = liveMessages(page)
+  await openOpenCode(orx, page, 'opencode-writers')
+  agent.script('Compare the scores.', [{ say: 'Reading scores.' }, { hold: 'reading' }, { say: 'Found two scores.' }, { hold: 'found' }])
+  await send(page, 'Compare the scores.')
+  await agent.reached('reading')
+  await expect(page.getByText('Reading scores.')).toBeVisible()
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    const sealed = db.prepare(`
+      UPDATE chat_messages SET completed_at = created_at + 1 WHERE id = ?
+      RETURNING id, parent_id AS parentId, completed_at AS completedAt
+    `).get(live.at(-1)!.id)!
+    agent.release('reading')
+    await agent.reached('found')
+    db.exec('COMMIT')
+    await expect(page.getByText('Found two scores.')).toBeVisible()
+    const stored = db.prepare(`
+      SELECT id, parent_id AS parentId, completed_at AS completedAt, json(parts_json) AS parts
+      FROM chat_messages WHERE id = ?
+    `).get(sealed.id)!
+    expect(stored).toMatchObject(sealed)
+    expect(live.at(-1)).toMatchObject({ ...stored, parts: JSON.parse(String(stored.parts)) })
+  } finally {
+    db.close()
+  }
+  agent.release('found')
+  await expect(stop(page)).toBeHidden()
+})
+
+test('restarting keeps a failed OpenCode reply available to continue without rewriting it', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ opencode: true })
+  await openOpenCode(orx, page, 'opencode-failed')
+  agent.script('Load the checkpoint.', [{ say: 'Loading the checkpoint.' }, { exit: 1 }])
+  await send(page, 'Load the checkpoint.')
+  const recover = page.getByRole('feed').getByRole('button', { name: 'Continue', exact: true })
+  await expect(recover).toBeVisible()
+  await expect(stop(page)).toBeHidden()
+
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  try {
+    db.exec(`
+      CREATE TABLE rewrites (id TEXT);
+      CREATE TRIGGER count_rewrites AFTER UPDATE ON chat_messages
+      WHEN NEW.id IN (SELECT assistant_message_id FROM chat_turns WHERE state = 'failed')
+      BEGIN
+        INSERT INTO rewrites VALUES (NEW.id);
+      END;
+    `)
+    await orx.restart()
+    await page.reload()
+    await expect(recover).toBeVisible()
+    expect(db.prepare('SELECT id FROM rewrites').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})
+
+test('a read OpenCode steer commits with its receipt and is never sent again after a crash', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ opencode: true })
+  await openOpenCode(orx, page, 'opencode-read-steer')
+  agent.onSteer({ hold: 'inbox' })
+  await steerWhileRunning(page, agent)
+  await agent.reached('inbox')
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  try {
+    const row = db.prepare('SELECT session_id, client_turn_id FROM chat_queued_messages').get()!
+    db.exec(`
+      CREATE TABLE required_receipt (
+        session_id TEXT, client_turn_id TEXT,
+        FOREIGN KEY (session_id, client_turn_id) REFERENCES chat_steer_receipts
+        DEFERRABLE INITIALLY DEFERRED
+      );
+      CREATE TRIGGER require_receipt AFTER UPDATE OF parts_json ON chat_messages
+      WHEN EXISTS (SELECT 1 FROM json_each(NEW.parts_json) WHERE json_extract(value, '$.type') = 'steer')
+      BEGIN
+        INSERT INTO required_receipt SELECT session_id, client_turn_id FROM chat_queued_messages WHERE session_id = NEW.session_id;
+      END;
+    `)
+    agent.release('inbox')
+    await expect(page.getByRole('feed').getByText('Skip rates above 1e-3.', { exact: true })).toBeVisible()
+    expect(db.prepare(`
+      SELECT json_extract(part.value, '$.text') AS text, r.delivered, q.id AS queued
+      FROM chat_messages AS m, json_each(m.parts_json) AS part
+      JOIN chat_steer_receipts AS r ON r.session_id = m.session_id AND r.client_turn_id = ?
+      LEFT JOIN chat_queued_messages AS q ON q.session_id = r.session_id AND q.client_turn_id = r.client_turn_id
+      WHERE m.session_id = ? AND json_extract(part.value, '$.type') = 'steer'
+    `).all(row.client_turn_id, row.session_id)).toEqual([{ text: 'Skip rates above 1e-3.', delivered: 1, queued: null }])
+  } finally {
+    db.close()
+  }
+  await orx.restart('SIGKILL')
+  await page.reload()
+  await expect(page.getByText('Sweeping the learning rate.')).toBeVisible()
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(stop(page)).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+  expect(promptsWith(orx, 'Skip rates above 1e-3.')).toHaveLength(1)
 })
 
 test('an OpenCode turn and a steer in its inbox survive orx up crashing, and the steer is recorded once', async ({ page, agent, launchOrx }) => {

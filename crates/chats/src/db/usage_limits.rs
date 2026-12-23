@@ -114,25 +114,29 @@ impl ChatsDb<'_> {
     }
 
     pub fn pause_chat(self, session_id: &str) -> Result<()> {
-        diesel::update(chat_sessions::table.filter(chat_sessions::id.eq(session_id)))
-            .set(chat_sessions::paused_at.eq(now_ms()))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.change_research(session_id, "user_paused", || {
+            diesel::update(chat_sessions::table.filter(chat_sessions::id.eq(session_id)))
+                .set(chat_sessions::paused_at.eq(now_ms()))
+                .execute(&mut *self.conn())?;
+            Ok(())
+        })
     }
 
     pub fn unpause_chat(self, session_id: &str, paused_at: Option<i64>) -> Result<bool> {
         let paused = chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))
             .filter(chat_sessions::paused_at.is_not_null());
-        let changed = match paused_at {
-            Some(at) => diesel::update(paused.filter(chat_sessions::paused_at.eq(at)))
-                .set(chat_sessions::paused_at.eq(None::<i64>))
-                .execute(&mut *self.conn())?,
-            None => diesel::update(paused)
-                .set(chat_sessions::paused_at.eq(None::<i64>))
-                .execute(&mut *self.conn())?,
-        };
-        Ok(changed > 0)
+        self.change_research(session_id, "resume", || {
+            let changed = match paused_at {
+                Some(at) => diesel::update(paused.filter(chat_sessions::paused_at.eq(at)))
+                    .set(chat_sessions::paused_at.eq(None::<i64>))
+                    .execute(&mut *self.conn())?,
+                None => diesel::update(paused)
+                    .set(chat_sessions::paused_at.eq(None::<i64>))
+                    .execute(&mut *self.conn())?,
+            };
+            Ok(changed > 0)
+        })
     }
 
     pub fn chat_paused_at(self, session_id: &str) -> Result<Option<i64>> {

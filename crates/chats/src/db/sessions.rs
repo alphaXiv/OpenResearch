@@ -363,7 +363,10 @@ impl ChatsDb<'_> {
         let attachments = self
             .chat_attachment_names_where(AttachmentScope::Chat(id))
             .unwrap_or_default();
-        diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
+        self.change_research(id, "deleted", || {
+            diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
+            Ok(())
+        })?;
         tx.commit()?;
         leases
             .at(self.data_dir())
@@ -387,7 +390,8 @@ impl ChatsDb<'_> {
             }
             AttachmentScope::All => {}
         }
-        let messages = turns::db::message_parts(self.0, |session| match scope {
+        let snapshot = self.begin_read()?;
+        let messages = turns::db::attachment_message_parts(self.0, |session| match scope {
             AttachmentScope::Chat(id) => Some(store_sql::fragment(session.eq(id.to_owned()))),
             AttachmentScope::Project(id) => Some(store_sql::fragment(
                 session.eq_any(
@@ -398,6 +402,8 @@ impl ChatsDb<'_> {
             )),
             AttachmentScope::All => None,
         })?;
+        let queued = queued.load::<serde_json::Value>(&mut *self.conn())?;
+        snapshot.commit()?;
         let mut names = std::collections::HashSet::new();
         for (role, parts) in messages {
             for part in json_each(&parts) {
@@ -428,7 +434,7 @@ impl ChatsDb<'_> {
                 }
             }
         }
-        for payload in queued.load::<serde_json::Value>(&mut *self.conn())? {
+        for payload in queued {
             for attachment in payload
                 .get("attachments")
                 .map(json_each)
@@ -574,7 +580,10 @@ impl ChatsDb<'_> {
     }
 
     pub fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {
-        self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
+        let cause = if archived { "archived" } else { "resume" };
+        self.change_research(id, cause, || {
+            self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
+        })
     }
 
     pub fn touch_chat_session(self, id: &str) -> Result<()> {

@@ -3,12 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::compaction::fail_running_compaction;
-use crate::db::StoredChatMessage;
 use crate::db::TurnsDb;
 use crate::slot::TurnState;
 use crate::steer::StoppedSteers;
 use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
-use crate::{sink, stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
+use crate::{sink, stored_to_wire, QueueQuery, Release, Turns};
 use agents::transcript::{SteerMessage, WireMessage, WirePart};
 use store::Store;
 use system::error::Result;
@@ -80,7 +79,7 @@ impl Turns {
         let takeover = matches!(mode, StopMode::TakeOver(_));
         let user = mode == StopMode::User || takeover;
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
-        let active = {
+        let mut active = {
             let mut turns = self.slots.lock().await;
             if let StopMode::TakeOver(turn_id) = &mode {
                 let running = match turns.get(session_id) {
@@ -129,43 +128,41 @@ impl Turns {
                 TurnState::Cancelling => return Ok(false),
             }
         };
-        if let Some(active) = active.as_ref() {
-            if let Ok(store) = Store::open() {
-                if cancel {
+        if let Some(active) = active.as_mut() {
+            if cancel {
+                if let Ok(store) = Store::open() {
                     let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
                 }
-                if let Ok(Some(stored)) = Turns::message(&store, &active.message_id) {
-                    let mut assistant = stored_to_wire(&stored);
-                    assistant.completed_at = Some(now_ms());
-                    assistant.parts.retain(|part| part.id != "turn-retry");
-                    fail_running_compaction(&mut assistant.parts);
-                    if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
-                        let _ = Turns::upsert_message(
-                            &store,
-                            self.owners,
-                            &StoredChatMessage {
-                                id: assistant.id.clone(),
-                                session_id: session_id.to_string(),
-                                role: assistant.role.clone(),
-                                parts_json,
-                                created_at: assistant.created_at,
-                                completed_at: assistant.completed_at,
-                                parent_id: assistant.parent_id.clone(),
-                                base_native_session_id: None,
-                                result_native_session_id: None,
-                                result_native_message_id: None,
-                                native_harness: None,
-                            },
-                        );
-                    }
-                    self.emit(TurnEvent::message(&assistant, session_id));
-                }
             }
-            active.handle.abort();
+            let saving = !matches!(mode, StopMode::LeaseLost(_))
+                && active.stop.take().is_some_and(|stop| stop.send(()).is_ok());
+            if !saving {
+                active.handle.abort();
+            }
         }
         let host = self.clone();
         let session_id = session_id.to_string();
         let settlement = tokio::spawn(async move {
+            if let Some(active) = active.as_mut() {
+                let _ = (&mut active.handle).await;
+                if let Err(error) = Store::open().and_then(|store| {
+                    host.write_messages(&store, |messages| {
+                        if let Some(stored) = Turns::message(&store, &active.message_id)? {
+                            let mut assistant = stored_to_wire(&stored);
+                            assistant.completed_at = Some(now_ms());
+                            assistant.parts.retain(|part| part.id != "turn-retry");
+                            fail_running_compaction(&mut assistant.parts);
+                            messages.save(&session_id, assistant)?;
+                        }
+                        Ok(())
+                    })
+                }) {
+                    eprintln!(
+                        "orx up: could not seal stopped message {}: {error:#}",
+                        active.message_id
+                    );
+                }
+            }
             host.cancel_pending_permissions(&session_id);
             let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
@@ -223,7 +220,6 @@ impl Turns {
                     .flatten()
             };
             if let Some(active) = active {
-                let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
                     if let Err(error) = Store::open()
                         .and_then(|store| TurnsDb(&store).fail_chat_turn_for_quit(&active.turn_id))
@@ -241,19 +237,20 @@ impl Turns {
                     )
                 });
                 account::telemetry::retry_outbox(host.owners);
-                let mut message =
-                    reconcile_target_file(host.owners, &session_id, &active.message_id);
+                if let Err(error) = reconcile_target_file(&host, &session_id, &active.message_id) {
+                    eprintln!(
+                        "orx up: could not settle tool targets in chat {session_id}: {error:#}"
+                    );
+                }
                 if let Some(reconcile) = interrupted_items {
-                    message = sink::reconcile_interrupted(
-                        host.owners,
+                    if let Err(error) = sink::reconcile_interrupted(
+                        &host,
                         &session_id,
                         &active.message_id,
                         reconcile,
-                    )
-                    .or(message);
-                }
-                if let Some(message) = message {
-                    host.emit(TurnEvent::message(&message, &session_id));
+                    ) {
+                        eprintln!("orx up: could not save interrupted output in chat {session_id}: {error:#}");
+                    }
                 }
                 let recorded_notices = if !stopped.read.is_empty()
                     || !stopped.retained.is_empty()
@@ -264,7 +261,11 @@ impl Turns {
                     true
                 };
                 for steer in &stopped.read {
-                    host.observer().forget_steer(&session_id, &steer.id);
+                    if recorded_notices {
+                        host.observer().steer_consumed(&session_id, &steer.id);
+                    } else {
+                        host.observer().forget_steer(&session_id, &steer.id);
+                    }
                 }
                 if recorded_notices {
                     for steer in stopped.retained.iter().chain(&stopped.unknown) {
@@ -333,7 +334,7 @@ impl Turns {
     }
 
     fn record_interruption(&self, session_id: &str) {
-        let mut msg = WireMessage {
+        let msg = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             role: "assistant".into(),
             parts: vec![WirePart::tool(
@@ -351,30 +352,10 @@ impl Turns {
         // Broadcasting one that did not persist is not harmless though — with no
         // parent a live client reads it as a new branch root and blanks the
         // transcript down to the marker.
-        let persisted = match (Store::open(), serde_json::to_value(&msg.parts)) {
-            (Ok(store), Ok(json)) => Turns::upsert_message_on_branch(
-                &store,
-                self.owners,
-                &StoredChatMessage {
-                    id: msg.id.clone(),
-                    session_id: session_id.to_string(),
-                    role: "assistant".into(),
-                    parts_json: json,
-                    created_at: msg.created_at,
-                    completed_at: msg.completed_at,
-                    parent_id: None,
-                    base_native_session_id: None,
-                    result_native_session_id: None,
-                    result_native_message_id: None,
-                    native_harness: None,
-                },
-            )
-            .ok(),
-            _ => None,
-        };
-        if let Some(parent) = persisted {
-            msg.parent_id = parent;
-            self.emit(TurnEvent::message(&msg, session_id));
+        if let Err(error) = Store::open().and_then(|store| {
+            self.write_messages(&store, |messages| messages.save(session_id, msg))
+        }) {
+            eprintln!("orx up: could not record interruption in chat {session_id}: {error:#}");
         }
     }
 }

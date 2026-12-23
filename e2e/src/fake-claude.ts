@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { SteerFault, Step } from './agent.ts'
@@ -20,12 +21,17 @@ const settings = option('--settings')
 const overrides = settings && JSON.parse(settings)
 const apiKey = overrides?.env?.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY
 const endpoint = overrides?.env?.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL
+const signedOut = path.join(homedir(), '.claude-signed-out')
 if (args.includes('auth') && args.includes('status')) {
+  if (existsSync(signedOut)) {
+    console.log(JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }))
+    process.exit(1)
+  }
   console.log(JSON.stringify({ loggedIn: true, authMethod: apiKey ? 'api_key' : 'claude.ai', apiProvider: 'firstParty', subscriptionType: apiKey ? null : 'max' }))
   process.exit(0)
 }
 
-const model = option('--model') ?? 'claude-e2e'
+let model = option('--model') ?? 'claude-e2e'
 const resumed = option('--resume')
 const sessionId = resumed && !args.includes('--fork-session') ? resumed : crypto.randomUUID()
 const usage = { input_tokens: 1200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 300 }
@@ -124,10 +130,42 @@ async function permission(name: string, input: object) {
   else toolResult(id, decision.updatedInput?.answers ? JSON.stringify(decision.updatedInput.answers) : 'approved', false)
 }
 
+function init() {
+  emit({ type: 'system', subtype: 'init', session_id: sessionId, apiKeySource: apiKey ? 'ANTHROPIC_API_KEY' : 'none', cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
+}
+
+function result(last: string) {
+  emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    session_id: sessionId,
+    result: last,
+    num_turns: 1,
+    duration_ms: 10,
+    usage,
+    modelUsage: { [model]: { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, contextWindow: 200000, costUSD: 0.01 } },
+    permission_denials: [],
+  })
+}
+
+async function background(name: string) {
+  const task = { task_id: `task_${nextId++}`, task_type: 'local_bash', description: name }
+  const system = (event: object) => emit({ type: 'system', session_id: sessionId, ...event })
+  system({ subtype: 'background_tasks_changed', tasks: [task] })
+  system({ subtype: 'task_started', ...task, is_backgrounded: true })
+  await fetch(`${control}/hold/${encodeURIComponent(name)}`, { method: 'POST' })
+  system({ subtype: 'task_notification', task_id: task.task_id, status: 'completed' })
+  system({ subtype: 'background_tasks_changed', tasks: [] })
+  init()
+  stream('text', `Finished: ${name}.`)
+  result(`Finished: ${name}.`)
+}
+
 async function turn(uuid: string, text: string) {
   busy = true
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  emit({ type: 'system', subtype: 'init', session_id: sessionId, apiKeySource: apiKey ? 'ANTHROPIC_API_KEY' : 'none', cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
+  init()
   emit({ type: 'user', uuid, session_id: sessionId, isReplay: true, message: { role: 'user', content: [{ type: 'text', text }] } })
   remember(text)
   const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
@@ -160,29 +198,31 @@ async function turn(uuid: string, text: string) {
       await fetch(`${control}/hold/${encodeURIComponent(step.wake)}`, { method: 'POST' })
       return turn(crypto.randomUUID(), step.wake)
     }
-    if ('say' in step) {
+    if ('signOut' in step) {
+      writeFileSync(signedOut, '')
+      const text = 'Failed to authenticate: OAuth token revoked. Log in again.'
+      emit({
+        type: 'assistant', session_id: sessionId, error: 'authentication_failed', api_error: 'token_revoked', api_error_status: 401,
+        message: { id: `msg_${nextId++}`, type: 'message', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] },
+      })
+      busy = false
+      emit({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, session_id: sessionId, result: text })
+      return
+    }
+    if ('background' in step) void background(step.background)
+    else if ('say' in step) {
       stream('text', step.say)
       last = step.say
     } else if ('think' in step) stream('thinking', step.think)
     else if ('run' in step) await bash(step.run)
     else if ('permission' in step) await permission('Bash', { command: step.permission })
+    else if ('plan' in step) await permission('ExitPlanMode', { plan: step.plan })
     else if ('question' in step) await permission('AskUserQuestion', { questions: [{ question: step.question, header: 'Question', options: step.options.map((label) => ({ label })), multiSelect: false }] })
     else if ('hold' in step) await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST' })
     else if ('exit' in step) process.exit(step.exit)
   }
   busy = false
-  emit({
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    session_id: sessionId,
-    result: last,
-    num_turns: 1,
-    duration_ms: 10,
-    usage,
-    modelUsage: { [model]: { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, contextWindow: 200000, costUSD: 0.01 } },
-    permission_denials: [],
-  })
+  result(last)
 }
 
 async function steer(uuid: string, text: string) {
@@ -202,7 +242,7 @@ const models = {
   ],
 }
 
-function answer(request: { request_id: string; request: { subtype: string } }) {
+function answer(request: { request_id: string; request: { subtype: string; model?: string } }) {
   const success = (response: object) => emit({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response } })
   switch (request.request.subtype) {
     case 'list_models':
@@ -216,6 +256,11 @@ function answer(request: { request_id: string; request: { subtype: string } }) {
     }
     case 'get_context_usage':
       return success({ isAutoCompactEnabled: true, autoCompactThreshold: 180000 })
+    case 'set_model':
+      if (existsSync(path.join(homedir(), 'refuse-model'))) return emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: 'Model not available' } })
+      model = request.request.model ?? 'claude-e2e'
+      return success({ model })
+    case 'apply_flag_settings':
     case 'stop_task':
       return success({})
     default:

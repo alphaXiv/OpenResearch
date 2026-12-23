@@ -178,7 +178,10 @@ export type Swarm = StoredSwarm;
 export type SwarmMember = SwarmMemberRow;
 export type SwarmQuestion = StoredSwarmQuestion;
 export type SwarmPost = StoredSwarmPost;
-export type SwarmSpend = SwarmSpendView;
+export type SwarmSpend = Omit<SwarmSpendView, "computeUnpriced" | "computeRunning"> & {
+  computeUnpriced?: number;
+  computeRunning?: boolean;
+};
 export type SystemProcessSample = ProcessSample;
 export type ComputeGpus = GpuReport;
 export type ComputeMachine = GpuMachine;
@@ -196,7 +199,10 @@ export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
 };
 export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
 export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView>>;
-export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
+export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns" | "spend"> & {
+  shownRuns: ChatShownRun[];
+  spend: SwarmSpend;
+};
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";

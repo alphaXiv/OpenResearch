@@ -1,5 +1,10 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::time::Duration;
+
+#[cfg(unix)]
+use anyhow::Context;
 
 pub use user_env::shell_env::*;
 
@@ -29,6 +34,60 @@ pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
     #[cfg(not(unix))]
     cmd.env_remove("ORX_SSH_CONTROL_DIR");
 }
+
+#[cfg(target_os = "macos")]
+const DESKTOP_SSH_AGENT: &str = r#"exec launchctl print "gui/$(id -u)""#;
+#[cfg(all(unix, not(target_os = "macos")))]
+const DESKTOP_SSH_AGENT: &str = "exec systemctl --user show-environment";
+
+#[cfg(unix)]
+pub async fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
+    const KEY: &str = "SSH_AUTH_SOCK";
+    let chosen = command.get_envs().any(|(key, _)| key == KEY);
+    let inherited = var(KEY).is_some_and(|socket| std::path::Path::new(&socket).exists());
+    if chosen || inherited {
+        return;
+    }
+
+    let lookup = async {
+        let answer = crate::process::tokio_command("/bin/sh")
+            .args(["-c", DESKTOP_SSH_AGENT])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let answer = tokio::time::timeout(Duration::from_secs(5), answer)
+            .await
+            .context("no answer after 5 seconds")??;
+        let stderr = String::from_utf8_lossy(&answer.stderr);
+        anyhow::ensure!(
+            answer.status.success(),
+            "{}: {}",
+            answer.status,
+            stderr.trim()
+        );
+        anyhow::Ok(String::from_utf8_lossy(&answer.stdout).into_owned())
+    };
+    let answer = match lookup.await {
+        Ok(answer) => answer,
+        Err(error) => {
+            eprintln!(
+                "orx: `{DESKTOP_SSH_AGENT}` could not find the desktop's SSH agent: {error:#}"
+            );
+            return;
+        }
+    };
+
+    let socket = answer.lines().find_map(|line| {
+        let value = line.trim().strip_prefix(KEY)?;
+        value.strip_prefix(" => ").or(value.strip_prefix('='))
+    });
+    if let Some(socket) = socket {
+        command.env(KEY, socket);
+    }
+}
+
+#[cfg(windows)]
+pub async fn offer_desktop_ssh_agent(_: &mut std::process::Command) {}
 
 pub use crate::invocation::{follow_up, no_run_command, orx};
 pub use crate::session::{

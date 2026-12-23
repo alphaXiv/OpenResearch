@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
@@ -78,6 +78,23 @@ test('an Antigravity steer reaches the running turn once', async ({ page, agent,
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   expect(agent.steers()).toHaveLength(1)
   expect(steerPrompts(orx)).toHaveLength(1)
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+})
+
+test('an Antigravity message steers after permissions change mid-turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-steer-permissions')
+  agent.script('Tune the learning rate.', [{ hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { checked: false }).filter({ hasNotText: /^Plan/ }).last().click()
+  await send(page, 'Skip rates above 1e-3.')
+  await expect.poll(() => agent.steers().length).toBe(1)
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
   const state = await chatState(page)
   expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
   expect(state.queued).toEqual([])
@@ -189,6 +206,18 @@ test('Stop leaves a notice for an Antigravity steer the agent has not answered, 
   expect(steerPrompts(orx).filter((prompt) => promptText(prompt).includes('Skip rates above 1e-3.'))).toHaveLength(1)
 })
 
+test('a long Antigravity plan is shown whole for approval', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'antigravity-long-plan')
+  const plan = Array.from({ length: 800 }, (_, n) => `Step ${n}: train variant ${n} and record its loss.`).join('\n\n')
+  agent.script('Plan the sweep.', [{ plan }, { say: 'The sweep is planned.' }])
+  await send(page, '/plan Plan the sweep.')
+  await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeVisible()
+  await expect(page.getByText('Step 400: train variant 400 and record its loss.', { exact: true })).toBeAttached()
+  const plans = (await chatState(page)).messages.flatMap(({ parts }) => parts).flatMap(({ prompt }) => prompt?.plan ?? [])
+  expect(plans).toEqual([plan])
+})
+
 test('Stop closes a pending Antigravity permission card without allowing it', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
   await openAntigravity(orx, page, 'agy-stop-permission')
@@ -206,4 +235,30 @@ test('Stop closes a pending Antigravity permission card without allowing it', as
   await expect(allow).toBeHidden()
   await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
   expect(agentLog(orx).filter(({ direction, message }) => direction === '←' && message.result?.outcome?.outcome === 'selected')).toEqual([])
+})
+
+test('Antigravity shows each model group’s plan usage, and why it cannot when it cannot', async ({ page, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  const override = path.join(orx.root, 'home', 'agy-usage.sh')
+  const fails = (message: string, code: number) => writeFileSync(override, `echo 'Error: ${message}' >&2; exit ${code}\n`)
+  fails('unexpected argument "usage".', 2)
+  await orx.onboard('', { harness: 'antigravity' })
+  await expect(await page.request.post(orx.url + '/api/settings/ui-state', { headers: { origin: orx.url }, data: { hiddenAgents: ['claude-code'] } })).toBeOK()
+  await (await orx.createProject('agy-usage')).open(page)
+  await page.getByRole('button', { name: /^Usage on/ }).click()
+  const usage = page.getByRole('dialog', { name: /^Usage on/ })
+  await expect(usage.getByText("Google Antigravity 1.0.0-e2e can't report usage.")).toBeVisible()
+
+  fails('retrieving quota summary: connection refused', 1)
+  await usage.getByRole('button', { name: 'Refresh usage' }).click()
+  await expect(usage.getByText("Couldn't read usage.")).toBeVisible()
+
+  rmSync(override)
+  await usage.getByRole('button', { name: 'Try again' }).click()
+  await expect(usage.getByText(/^(Gemini|Claude and GPT|5-hour|Weekly)$/)).toHaveText(['Gemini', '5-hour', 'Weekly', 'Claude and GPT', '5-hour', 'Weekly'])
+  await expect(usage.getByText(/% left$/)).toHaveText(['93% left', '57% left', '100% left', '100% left'])
+
+  fails('Please sign in to view account usage. Launch the CLI without arguments to sign in.', 1)
+  await usage.getByRole('button', { name: 'Refresh usage' }).click()
+  await expect(usage.getByText('Google Antigravity', { exact: true })).toBeHidden()
 })

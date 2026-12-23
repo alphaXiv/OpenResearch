@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -12,9 +12,10 @@ import {
 import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page, Route } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
-import type { Orx } from '../src/orx.ts'
+import { sshLog, type Orx } from '../src/orx.ts'
 import { composer, expect, send, test } from '../src/test.ts'
 
 async function freePort() {
@@ -325,6 +326,8 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   writeFileSync(hook, `#!/bin/sh\nexec '${process.execPath}' -e 'fetch("${agent.url}/hold/checkout")'\n`, { mode: 0o755 })
   agent.script('Prepare the data', [{ say: 'Ready to train.' }])
   await page.route('**/api/events', (route) => route.abort())
+  let silent = true
+  await page.routeWebSocket('**/api/events/ws', (socket) => void (silent ? socket.close() : socket.connectToServer()))
   await project.open(page)
   const posted = page.waitForRequest('**/api/chat/sessions/*/message')
   await send(page, 'Prepare the data with /preprocess@project')
@@ -344,6 +347,7 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   await expect(sending).toBeHidden()
   await expect(page.getByRole('feed').getByText('Prepare the data')).toBeVisible()
   await page.unroute('**/api/events')
+  silent = false
   await page.reload()
   await expect(page.getByText('Ready to train.')).toBeVisible()
 })
@@ -375,9 +379,11 @@ test('retrying a side question after late delivery reuses its turn ID and reache
   await expect(page.getByText('Use the baseline.')).toBeVisible()
 
   const endpoint = '**/api/chat/sessions/*/message'
+  const checks = '**/api/chat/sessions/*/submissions/*'
   await page.route(endpoint, (route) => route.abort('connectionfailed'), { times: 1 })
+  await page.route(checks, (route) => route.continue())
   const first = page.waitForRequest(endpoint)
-  const check = page.waitForResponse('**/api/chat/sessions/*/submissions/*')
+  const check = page.waitForResponse(checks)
   const question = 'Which batch size?'
   await send(page, `/side ${question}`)
   const request = await first
@@ -421,7 +427,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.goBack()
   await expect(page).toHaveURL(new RegExp(`/projects/${local.id}`))
   const missing = page.waitForResponse(check)
-  await page.unroute(checks)
+  await page.route(checks, (route) => route.continue())
   expect(await (await missing).json()).toEqual({ accepted: false })
   await page.goForward()
   await expect(composer(page)).toHaveText(prompt)
@@ -454,6 +460,35 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await expect(composer(page)).not.toContainText(prompt)
   const { messages } = await (await page.request.get(`${chat}/messages`)).json()
   expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+})
+
+test('a remote host is not stopped while its running experiments cannot be counted', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home } = await openRemoteChat(page, orx, 'count-box')
+  const host = remotePid(home, 'host')
+  const store = new DatabaseSync(path.join(home, '.local', 'share', 'openresearch', 'store.db'), { timeout: 5000 })
+  const dialog = page.getByRole('dialog', { name: /^Disconnect from / })
+  const stopHost = async () => {
+    await page.getByRole('button', { name: /^Machines/ }).click()
+    await page.getByRole('button', { name: /^Actions for \W?count-box\W?$/ }).click()
+    await page.getByRole('menuitem', { name: 'Disconnect…' }).click()
+    await dialog.getByRole('checkbox', { name: 'Also stop OpenResearch on the remote host' }).check()
+    await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click()
+  }
+
+  store.exec("INSERT INTO __diesel_schema_migrations (version) VALUES ('9999')")
+  await stopHost()
+  await expect(dialog).toContainText('Leave 1 submitted experiment running.')
+  await expect(dialog.getByRole('alert')).toContainText('Could not check for running experiments on this machine, so OpenResearch was not stopped.')
+  expect(remotePid(home, 'host'), 'the host keeps running').toBe(host)
+
+  store.exec("DELETE FROM __diesel_schema_migrations WHERE version = '9999'")
+  store.close()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await stopHost()
+  await expect(dialog).toBeHidden()
+  await expect.poll(() => spawnSync('kill', ['-0', String(host)]).status, { message: 'the host exits' }).not.toBe(0)
 })
 
 test('a remote that fails to connect offers a chat on this computer to debug it', async ({ page, launchOrx }) => {
@@ -685,7 +720,7 @@ test('a compatible remote desktop app connects without background self-updates o
   const bundleOrx = path.join(macOsDir, 'orx')
   writeFileSync(
     bundleOrx,
-    `#!/bin/sh\nif [ "$*" = --version ]; then echo 'orx 0.1.0'; exit 0; fi\nif [ "$*" = '--no-telemetry version --build-id' ]; then echo '0.1.0'; exit 0; fi\nif [ "$1" = update ]; then echo called >> '${updateLog}'; exit 1; fi\nexec '${realOrx}' "$@"\n`,
+    `#!/bin/sh\nif [ "$*" = '--no-telemetry version --identity' ]; then exit 2; fi\nif [ "$*" = --version ]; then echo 'orx 0.1.0'; exit 0; fi\nif [ "$*" = '--no-telemetry version --build-id' ]; then echo '0.1.0'; exit 0; fi\nif [ "$1" = update ]; then echo called >> '${updateLog}'; exit 1; fi\nexec '${realOrx}' "$@"\n`,
     { mode: 0o755 },
   )
   await project.open(page)
@@ -703,3 +738,254 @@ test('a compatible remote desktop app connects without background self-updates o
   expect(settings.updateChannel).toBe('stable')
   expect(() => readFileSync(updateLog, 'utf8')).toThrow()
 })
+
+for (const mode of ['mux', 'prepared', 'plain']) {
+  test(`SSH prepare uses two channels and reconnect uses one (${mode})`, async ({ launchOrx }) => {
+    test.setTimeout(60_000)
+    const mux = mode === 'mux'
+    const orx = await launchOrx({ env: mux ? {} : { ORX_TEST_SSH_NO_MUX: '1' } })
+    const home = orx.addRemote('two', { identity: 'extra' })
+    if (!mux) writeFileSync(path.join(home, 'win32'), '')
+    const config = path.join(orx.root, 'home', '.ssh')
+    mkdirSync(config, { recursive: true })
+    writeFileSync(path.join(config, 'config'), 'Host two\n  RequestTTY force\n')
+    const session = await orx.connect(mode === 'plain' ? 'two:2222' : 'two')
+    await session.wait('connected')
+    const first = sshLog(home)
+    expect(first.connections).toHaveLength(mux ? 1 : 2)
+    expect(first.channels).toHaveLength(2)
+    expect(first.channels[0].forward).toBeUndefined()
+    expect(first.channels[1].forward).toBeTruthy()
+    expect(first.controls).toEqual([])
+    expect(readFileSync(path.join(home, 'logins'), 'utf8')).toBe('login\n')
+    expect(readFileSync(path.join(home, 'calls'), 'utf8').match(/--identity/g)).toHaveLength(1)
+
+    process.kill(first.channels[1].pid, 'SIGKILL')
+    await expect.poll(() => sshLog(home).channels.length).toBe(3)
+    await session.wait('connected')
+    const reconnect = sshLog(home)
+    expect(reconnect.connections).toHaveLength(mux ? 1 : 3)
+    expect(reconnect.channels[2].forward).toBeTruthy()
+    expect(reconnect.records.slice(first.records.length)).toEqual([expect.stringMatching(/remote-host ensure --expected-instance/), expect.stringMatching(/^X .*remote-host attach --expected-instance/)])
+    expect(readFileSync(path.join(home, 'logins'), 'utf8')).toBe('login\n')
+    await session.preview()
+    expect(sshLog(home).channels).toHaveLength(4)
+    await session.post('disconnect')
+    if (mux) {
+      await session.post('reconnect')
+      await session.wait('connected')
+      const warm = sshLog(home)
+      expect(warm.channels).toHaveLength(6)
+      expect(warm.connections).toHaveLength(1)
+      expect(warm.controls.map(({ operation }) => operation)).toEqual(['cancel', 'check', 'cancel'])
+      expect(warm.records.slice(-7).filter((line) => line.includes('remote-host ensure'))).toHaveLength(1)
+    } else {
+      expect(sshLog(home).controls).toEqual([])
+      for (const channel of sshLog(home).channels) expect(channel.controlPath).toBe('none')
+    }
+    for (const channel of sshLog(home).channels) {
+      expect(channel.args).toContain('-T')
+      expect(channel.args.includes('ExitOnForwardFailure=yes')).toBe(Boolean(channel.forward))
+    }
+  })
+}
+
+test('a busy port in the user’s own SSH forwards never stops a reconnect', async ({ launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx()
+  const home = orx.addRemote('forwards')
+  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ busyForward: 'Address already in use' }))
+  const session = await orx.connect('forwards')
+  await session.wait('connected')
+  expect(sshLog(home).connections).toHaveLength(1)
+
+  process.kill(Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')), 'SIGKILL')
+  await expect.poll(() => sshLog(home).channels.length, { timeout: 30_000 }).toBe(4)
+  await session.wait('connected')
+  const cold = sshLog(home)
+  expect(cold.connections).toHaveLength(2)
+  expect(cold.channels.slice(2).map(({ forward }) => Boolean(forward))).toEqual([false, true])
+
+  process.kill(cold.channels[3].pid, 'SIGKILL')
+  await expect.poll(() => sshLog(home).channels.length).toBe(5)
+  await session.wait('connected')
+  expect(sshLog(home).connections).toHaveLength(2)
+  expect(sshLog(home).channels[4].forward).toBeTruthy()
+})
+
+for (const [name, fault, detail] of [
+  ['a busy port', { busyForward: 'Address already in use' }, 'bind [127.0.0.1]:8888: Address already in use'],
+  ['a busy port ssh says nothing about', { busyForward: 'Address already in use', quiet: true }, 'no stderr'],
+  ['a refusal ssh says nothing about', { refuse: true, forwardOnly: true, quiet: true }, 'no stderr'],
+] as const) {
+  test(`without connection sharing, ${name} ends the first attach after one login`, async ({ launchOrx }) => {
+    test.setTimeout(60_000)
+    const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
+    const home = orx.addRemote('unshared')
+    writeFileSync(path.join(home, 'faults.json'), JSON.stringify(fault))
+    const session = await orx.connect('unshared')
+    expect((await session.wait('disconnected')).error).toContain(`SSH closed before the remote dashboard became ready: ${detail}`)
+    expect(sshLog(home).connections, 'one to prepare and one to attach').toHaveLength(2)
+  })
+}
+
+test('a port that keeps the first attach from opening shows what ssh said and no login terminal', async ({ page, launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
+  await orx.onboard()
+  const home = orx.addRemote('taken')
+  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ busyForward: 'Address already in use\nproxy: ssh tunnel to the jump host failed' }))
+  await (await orx.createProject('Local')).open(page)
+  let terminals = 0
+  page.on('websocket', (socket) => {
+    if (socket.url().includes('/_orx/ssh/connect')) terminals++
+  })
+
+  const dialog = await addRemote(page, 'taken')
+  await expect(dialog.getByText('SSH closed before the remote dashboard became ready: bind [127.0.0.1]:8888: Address already in use')).toBeVisible({ timeout: 45_000 })
+  await expect(dialog.getByRole('button', { name: 'Reconnect' })).toBeVisible()
+  expect(terminals).toBe(0)
+  expect(sshLog(home).connections).toHaveLength(2)
+})
+
+const MASTER_DIES = { beforeForward: `pid=$(sed -n 's/.*"event":"connection","pid":\\([0-9]*\\).*/\\1/p' ssh.log | tail -n 1); kill -9 $pid; while kill -0 $pid; do :; done` }
+
+for (const [when, env, fault] of [
+  ['without connection sharing', { ORX_TEST_SSH_NO_MUX: '1' }, {}],
+  ['after the shared connection went away', {}, MASTER_DIES],
+] as const) {
+  test(`${when}, a login refused at the first attach opens the login terminal`, async ({ page, launchOrx }) => {
+    test.setTimeout(60_000)
+    const orx = await launchOrx({ env })
+    await orx.onboard()
+    const home = orx.addRemote('refused')
+    writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ ...fault, refuse: true, forwardOnly: true }))
+    await (await orx.createProject('Local')).open(page)
+
+    const dialog = await addRemote(page, 'refused')
+    await expect(dialog.getByRole('group', { name: /^SSH connection terminal for/ })).toBeVisible({ timeout: 45_000 })
+  })
+}
+
+test('a login refused without a word after the shared connection went away is not tried again', async ({ launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx()
+  const home = orx.addRemote('expired')
+  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ ...MASTER_DIES, refuse: true, forwardOnly: true, quiet: true }))
+  const session = await orx.connect('expired')
+  expect((await session.wait('disconnected')).error).toBe('SSH closed before the remote dashboard became ready: no stderr')
+  expect(sshLog(home).connections, 'the shared connection and the refused one').toHaveLength(2)
+})
+
+test('a refused login stays refused when a busy port is what ssh says last', async ({ launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
+  const home = orx.addRemote('masked')
+  const session = await orx.connect('masked')
+  await session.wait('connected')
+
+  const refuse = `proxy: connecting\rclo@jump: Permission denied (publickey).\r\n${'x'.repeat(20480)}\nbind [127.0.0.1]:8888: Permission denied\n`
+  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ refuse }))
+  process.kill(sshLog(home).channels[1].pid, 'SIGKILL')
+  expect((await session.wait('disconnected')).error).toContain('Permission denied')
+  expect(sshLog(home).connections, 'one refused login on top of the first two').toHaveLength(3)
+})
+
+test('without connection sharing, a reconnect waits for a port Windows calls “Permission denied”', async ({ launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
+  const home = orx.addRemote('waits')
+  const session = await orx.connect('waits')
+  await session.wait('connected')
+
+  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ busyForward: 'Permission denied' }))
+  process.kill(sshLog(home).channels[1].pid, 'SIGKILL')
+  await expect.poll(() => sshLog(home).connections.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(4)
+  expect((await session.status()).status).toBe('reconnecting')
+  writeFileSync(path.join(home, 'faults.json'), '{}')
+  await session.wait('connected')
+})
+
+test('asking about a shared connection that is going away never logs in', async ({ launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx()
+  const home = orx.addRemote('leaving')
+  const session = await orx.connect('leaving')
+  await session.wait('connected')
+
+  configureLink(home, { leavingMaster: Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')) })
+  process.kill(sshLog(home).channels[1].pid, 'SIGKILL')
+  await expect.poll(() => sshLog(home).channels.length).toBe(4)
+  await session.wait('connected')
+  expect(sshLog(home).controls.map(({ operation }) => operation).join()).toContain('cancel,check')
+  expect(sshLog(home).connections, 'the first login and one for the new shared connection').toHaveLength(2)
+})
+
+for (const identity of ['partial', 'extra', 'fails'] as const) {
+  test(`SSH identity reply is ${identity}`, async ({ launchOrx }) => {
+    test.setTimeout(30_000)
+    const orx = await launchOrx()
+    const home = orx.addRemote('identity', { identity, reports: '99.0.0' })
+    const session = await orx.connect('identity')
+    await session.wait(identity === 'fails' ? 'needsInstall' : 'connected')
+    const calls = readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n').filter((line) => line.includes('version'))
+    expect(calls).toEqual(identity === 'extra' ? ['--no-telemetry version --identity'] : [
+      '--no-telemetry version --identity', '--version', '--no-telemetry version --build-id', '--no-telemetry version --dashboard-protocol',
+    ])
+  })
+}
+
+for (const auth of ['otp', 'password']) {
+  test(`traced ${auth} login and a noisy refusal each stop after one attempt`, async ({ page, launchOrx }, info) => {
+    test.setTimeout(240_000)
+    test.skip(auth === 'password' && process.platform === 'darwin', 'saved passwords use the native Keychain on macOS')
+    const directory = info.outputPath('host')
+    mkdirSync(directory, { recursive: true })
+    const root = path.resolve(import.meta.dirname, '../..')
+    const target = process.env.CARGO_TARGET_DIR ?? path.join(root, 'target')
+    execFileSync('cargo', ['build', '--locked', '-p', 'orx-host', '--profile', 'host'], { cwd: root })
+    const os = process.platform === 'darwin' ? 'darwin' : 'linux'
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
+    copyFileSync(path.resolve(root, target, 'host/orx-host'), path.join(directory, `orx-host-${os}-${arch}`))
+    const orx = await launchOrx({ env: { ORX_HOST_BIN_DIR: directory } })
+    await orx.onboard()
+    const host = `traced-${auth}`
+    const home = orx.addRemote(host, { script: `if [ "$2" = ensure ] && [ ! -f "$HOME/allow" ]; then echo 'host failed' >&2; exit 1; fi` })
+    const prompt = auth === 'otp' ? 'One-time code:' : 'Password:'
+    writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ trace: true, prompt }))
+    if (auth === 'password') {
+      writeFileSync(path.join(orx.root, 'bin/secret-tool'), `#!/bin/sh\n[ "$1" = lookup ] && echo '{"Password:":"fixture-answer"}'\n`, { mode: 0o755 })
+    }
+    await (await orx.createProject('Local')).open(page)
+    let terminals = 0
+    page.on('websocket', (socket) => {
+      if (socket.url().includes('/_orx/ssh/connect')) terminals++
+    })
+    const dialog = await addRemote(page, host)
+    if (auth === 'otp') {
+      await expect(dialog.getByText(prompt, { exact: false })).toBeVisible({ timeout: 30_000 })
+      await dialog.locator('.xterm-helper-textarea').focus()
+      await page.keyboard.type('fixture-answer')
+      await page.keyboard.press('Enter')
+    }
+    await expect(dialog.getByText(`ssh ${host} failed (exit 1): host failed`, { exact: true })).toBeVisible({ timeout: 45_000 })
+    await expect(dialog.getByRole('button', { name: 'Reconnect' })).toBeVisible()
+    expect(terminals).toBe(1)
+    expect(sshLog(home).records.filter((r) => r.includes('remote-host ensure'))).toHaveLength(2)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    writeFileSync(path.join(home, 'allow'), '')
+    writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ trace: true, prompt, refuse: true, forwardOnly: true }))
+    const { sessions: [{ id }] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+    const base = `${orx.url}/_orx/workspaces/${id}/_orx`
+    const before = sshLog(home).channels.length
+    await expect(await page.request.post(`${base}/reconnect`, { headers: { origin: orx.url } })).toBeOK()
+    await expect.poll(async () => {
+      const { session } = await (await page.request.get(`${base}/runtime`)).json()
+      return session.status === 'disconnected' && session.error
+    }, { timeout: 20_000 }).toBe(`ssh ${host} failed (exit 255): Permission denied`)
+    expect(sshLog(home).channels).toHaveLength(before + 2)
+    expect(existsSync(path.join(home, 'tunnel.pid'))).toBe(false)
+    expect(readFileSync(path.join(home, 'ssh.log'), 'utf8').match(/"event":"interactive"/g)).toHaveLength(1)
+  })
+}

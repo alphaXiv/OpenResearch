@@ -12,7 +12,7 @@ import { autoDir, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
 import { mutAddComputeHost, mutAddRemoteHost } from "../queries/settings";
-import { DebugWithAgent, RemoteSetupBody, RuntimeContext, usable } from "../RemoteRuntime";
+import { DebugWithAgent, RemoteSetupBody, RuntimeContext, sessionPollMs, usable } from "../RemoteRuntime";
 
 import { StepBar } from "./AddAgentDialog";
 import { ProgressBar } from "./ProgressBar";
@@ -99,7 +99,8 @@ function ScopedRemoteWorkspace({
   const scoped = useMemo(() => ({ ...target, dialogs }), [target, dialogs]);
   const runtimeQuery = useQuery({
     ...target.queries.getRuntimeQuery(),
-    refetchInterval: pollRuntime ? 2_000 : false,
+    refetchInterval: ({ state: { status, data } }) =>
+      pollRuntime && (status === "error" ? 2_000 : sessionPollMs(data?.kind === "ssh" ? data.session : session)),
     refetchIntervalInBackground: pollRuntime,
   });
   const liveSession = runtimeQuery.data?.kind === "ssh" ? runtimeQuery.data.session : session;

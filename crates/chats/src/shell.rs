@@ -322,6 +322,7 @@ impl Chats {
                 spawn.env(key, value);
             }
         }
+        system::shell_env::offer_desktop_ssh_agent(spawn.as_std_mut()).await;
         if let Some(path) = system::process::path_with_toolchain(
             system::shell_env::child_path().or_else(system::shell_env::search_path),
         ) {
@@ -427,6 +428,7 @@ impl Chats {
             state.output = (!output.is_empty()).then_some(output);
         }
         let store = Store::open()?;
+        let tx = store.begin_immediate()?;
         let session = store.get_chat_session(session_id)?;
         let (Some(session), false) = (session, self.turns.state().deleting(session_id)) else {
             return Err(anyhow!("chat session is gone"));
@@ -434,32 +436,36 @@ impl Chats {
         if session.archived {
             ChatsDb(&store).set_chat_session_archived(session_id, false)?;
         }
-        let mut message = WireMessage {
+        let message = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             role: "user".into(),
             parts: vec![part],
             created_at: now_ms(),
             completed_at: None,
-            parent_id: None,
+            parent_id: session.active_leaf_id,
         };
-        message.parent_id = turns::Turns::upsert_message_on_branch(
+        turns::Turns::set_branch(
             &store,
             owners,
-            &StoredChatMessage {
+            session_id,
+            &[StoredChatMessage {
                 id: message.id.clone(),
                 session_id: session_id.to_string(),
                 role: "user".into(),
                 parts_json: serde_json::to_value(&message.parts)?,
                 created_at: message.created_at,
                 completed_at: message.completed_at,
-                parent_id: None,
+                parent_id: message.parent_id.clone(),
                 base_native_session_id: None,
                 result_native_session_id: None,
                 result_native_message_id: None,
                 native_harness: None,
-            },
+            }],
+            Some(&message.id),
+            None,
         )?;
         ChatsDb(&store).touch_chat_session(session_id)?;
+        tx.commit()?;
         self.emit(TurnEvent::message(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)

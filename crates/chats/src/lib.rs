@@ -82,7 +82,7 @@ use crate::attachments::{
 use crate::db::ChatsDb;
 use crate::db::StoredQueuedChatMessage;
 use crate::handoff::rebase_prepared_attachment_paths;
-use crate::queue::{new_queued_id, send_live_steer, QueuedMessage};
+use crate::queue::{new_queued_id, send_live_steer, switches_to_limited_model, QueuedMessage};
 use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
 use crate::shell::{pending_shell_exchanges, shell_context};
 use agents::contract::{DeliveryState, EndReason};
@@ -480,6 +480,7 @@ pub struct Chats {
     queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
     queue_persistence: std::sync::Mutex<()>,
     usage_rejections: std::sync::Mutex<usage_hold::Rejections>,
+    sign_in_waits: std::sync::Mutex<HashMap<String, bool>>,
     queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
     project_moves_waiting: std::sync::atomic::AtomicBool,
     project_change: project_move::ProjectChangeGuard,
@@ -663,6 +664,7 @@ pub(crate) struct SteerInput {
     pub attachments: Vec<AttachmentRef>,
     pub annotations: Vec<TextAnnotation>,
     pub client_turn_id: Option<String>,
+    pub overrides: TurnOverrides,
 }
 
 pub(crate) async fn build_steer_message(
@@ -678,6 +680,7 @@ pub(crate) async fn build_steer_message(
         attachments,
         annotations,
         client_turn_id,
+        overrides,
     } = input;
     let saved = if attachments.is_empty() {
         Vec::new()
@@ -741,6 +744,8 @@ pub(crate) async fn build_steer_message(
             })
             .collect(),
         annotations,
+        model: overrides.model,
+        reasoning_level: overrides.reasoning_level,
         sent_at: now_ms(),
     })
 }
@@ -862,17 +867,21 @@ fn selected_slash_skills(
     harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
-    let has_request = text
-        .split_whitespace()
-        .filter(|token| slash_skill_name(token).is_none())
-        .any(|token| token.chars().any(char::is_alphanumeric));
-    let cx = projects::skills::Context {
-        has_request,
+    let mut cx = projects::skills::Context {
+        has_request: false,
         github_enabled: project.github_enabled(),
         harness,
         worktree,
         project_repo: Some(std::path::Path::new(&project.repo_path)),
     };
+    cx.has_request = text
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphanumeric))
+        .any(|token| {
+            slash_skill_name(token)
+                .is_none_or(|name| projects::skills::instructions(&name, &cx).is_none())
+        });
+
     let mut seen = HashSet::new();
     let mut selected = Vec::new();
     for token in text.split_whitespace() {
@@ -897,7 +906,7 @@ fn selected_slash_skills(
             None => {}
         }
     }
-    (selected, has_request)
+    (selected, cx.has_request)
 }
 
 pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
@@ -1025,6 +1034,7 @@ impl Chats {
             queued: std::sync::Mutex::new(restored_queue),
             queue_persistence: std::sync::Mutex::new(()),
             usage_rejections: Default::default(),
+            sign_in_waits: Default::default(),
             queue_dispatch_suppressed: std::sync::Mutex::new(HashSet::new()),
             project_moves_waiting: std::sync::atomic::AtomicBool::new(true),
             project_change: deps.project_change,
@@ -1234,6 +1244,9 @@ impl Chats {
             }
         };
         self.resume_turns_on_their_own(turns).await;
+        if let Err(error) = self.restore_sign_in_waits().await {
+            eprintln!("orx up: could not restore chats waiting for sign-in: {error:#}");
+        }
         self.resuming_quit_turns
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.resume_persisted_queues();
@@ -1331,6 +1344,8 @@ impl Chats {
             orx: Some(shown.source),
             attachments: Vec::new(),
             annotations: Vec::new(),
+            model: None,
+            reasoning_level: None,
             sent_at: now_ms(),
         };
         send_live_steer(self, &store, session_id, None, "", &sink, message)
@@ -1394,16 +1409,34 @@ impl Chats {
             if req.orx.is_none() {
                 ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
             }
+            let session = store
+                .get_chat_session(session_id)?
+                .ok_or_else(|| anyhow!("chat session not found"))?;
+            let limited = switches_to_limited_model(&store, &session, &req.overrides)?;
+            let asking = req.orx.is_none()
+                && turns::Turns::latest_replies(&store, session_id)?
+                    .iter()
+                    .flat_map(|message| stored_to_wire(message).parts)
+                    .filter_map(|part| part.prompt)
+                    .any(|prompt| {
+                        !prompt.resolved && (prompt.plan_exit || prompt.kind != "permission")
+                    });
             let sink = self
                 .turns
                 .steering()
                 .live(session_id)
-                .filter(|sink| sink.settings().accept(&req.overrides))
+                .filter(|sink| {
+                    !limited
+                        && !asking
+                        && sink.accepts(
+                            &session.harness,
+                            req.overrides.plan_mode,
+                            req.overrides.permission_mode.as_deref(),
+                        )
+                })
                 .map(|sink| sink.sender().clone());
             if let Some(sink) = sink {
-                let session = store
-                    .get_chat_session(session_id)?
-                    .ok_or_else(|| anyhow!("chat session not found"))?;
+                self.save_steer_settings(&session, &req.overrides).await?;
                 let message = build_steer_message(
                     owners,
                     &session,
@@ -1415,6 +1448,7 @@ impl Chats {
                         attachments: req.attachments.clone(),
                         annotations: req.annotations.clone(),
                         client_turn_id: id.map(str::to_string),
+                        overrides: req.overrides.clone(),
                     },
                 )
                 .await?;
@@ -1658,7 +1692,6 @@ impl Chats {
         action: &str,
         explicit_overrides: RecoveryOverrides,
     ) -> Result<SendMessageResult> {
-        let owners = self.owners;
         let recovery_lock = self
             .recovery_locks
             .lock()
@@ -1774,72 +1807,31 @@ impl Chats {
                 let project = ::projects::get_local_project(&store, &session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
-                let mut assistant = turns::Turns::message(&store, &turn.assistant_message_id)?
-                    .as_ref()
-                    .map(stored_to_wire)
-                    .unwrap_or(WireMessage {
-                        id: turn.assistant_message_id.clone(),
-                        role: "assistant".into(),
-                        parts: Vec::new(),
-                        created_at: turn.created_at,
-                        completed_at: None,
-                        parent_id: None,
-                    });
-                assistant.completed_at = None;
-                assistant.created_at = now_ms();
-                assistant.parts.retain(|part| {
-                    !(matches!(part.id.as_str(), "turn-retry" | "turn-recovery")
-                        || part.tool.as_deref() == Some("error")
-                            && part
-                                .state
-                                .as_ref()
-                                .is_some_and(|state| state.status == "error"))
-                });
-                let assistant_parts = serde_json::to_value(&assistant.parts)?;
+                let started_at = now_ms();
                 let Some(guard) = self.turns.reserve(session_id, Reserve::Turn(None)).await else {
                     return Err(anyhow!("session is busy — interrupt it first"));
                 };
                 guard.bind(turn_id).await;
-                if !turns::Turns::reset_for_retry(&store, turn_id, assistant.created_at)? {
+                if !turns::Turns::reset_for_retry(&store, turn_id, started_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
-                let persist_retry = self
+                let assistant = self
                     .persist_recovery_settings(&store, &mut session, &settings, None)
                     .and_then(|()| {
-                        turns::db::set_chat_turn_settings(&store, turn_id, &settings_json)
+                        self.turns
+                            .retry_message(&store, &turn, started_at, &settings_json)
                     })
-                    .and_then(|()| {
-                        turns::Turns::upsert_message(
+                    .inspect_err(|error| {
+                        let _ = turns::Turns::fail_turn(
                             &store,
-                            owners,
-                            &StoredChatMessage {
-                                id: assistant.id.clone(),
-                                session_id: session_id.to_string(),
-                                role: assistant.role.clone(),
-                                parts_json: assistant_parts,
-                                created_at: assistant.created_at,
-                                completed_at: assistant.completed_at,
-                                parent_id: assistant.parent_id.clone(),
-                                base_native_session_id: None,
-                                result_native_session_id: None,
-                                result_native_message_id: None,
-                                native_harness: None,
-                            },
-                        )
-                    });
-                if let Err(error) = persist_retry {
-                    let _ = turns::Turns::fail_turn(
-                        &store,
-                        turn_id,
-                        "not_sent",
-                        "recovery_setup",
-                        &error.to_string(),
-                        Some("retry"),
-                    );
-                    return Err(error);
-                }
+                            turn_id,
+                            "not_sent",
+                            "recovery_setup",
+                            &error.to_string(),
+                            Some("retry"),
+                        );
+                    })?;
                 turn.settings_json = settings_json;
-                self.emit(TurnEvent::message(&assistant, session_id));
                 guard.announce(
                     store
                         .delegation(session_id)
@@ -1939,44 +1931,7 @@ impl Chats {
                     TurnSubmission::Existing(id) => (id, true),
                     _ => return Err(anyhow!("recovery turn did not start")),
                 };
-                if let Some(stored) = turns::Turns::message(&store, &turn.assistant_message_id)? {
-                    let mut failed_assistant = stored_to_wire(&stored);
-                    let failure = failed_assistant
-                        .parts
-                        .iter()
-                        .find(|part| part.id == "turn-recovery")
-                        .and_then(|part| part.state.as_ref()?.error.clone());
-                    failed_assistant.parts.retain(|part| {
-                        let repeats_failure = failure.is_some()
-                            && matches!(part.tool.as_deref(), Some("error" | "api_error"))
-                            && part.state.as_ref().is_some_and(|state| {
-                                state.status == "error" && state.error == failure
-                            });
-                        !matches!(part.id.as_str(), "turn-recovery" | "turn-retry")
-                            && !repeats_failure
-                    });
-                    let updated = StoredChatMessage {
-                        id: failed_assistant.id.clone(),
-                        session_id: session_id.to_string(),
-                        role: failed_assistant.role.clone(),
-                        parts_json: serde_json::to_value(&failed_assistant.parts)?,
-                        created_at: failed_assistant.created_at,
-                        completed_at: failed_assistant.completed_at,
-                        parent_id: failed_assistant.parent_id.clone(),
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    };
-                    if ChatsDb(&store).mark_chat_turn_recovered_with_message(
-                        owners,
-                        turn_id,
-                        &recovered_by,
-                        &updated,
-                    )? {
-                        self.emit(TurnEvent::message(&failed_assistant, session_id));
-                    }
-                } else if !turns::db::mark_chat_turn_recovered(&store, turn_id, &recovered_by)? {
+                if !self.turns.mark_recovered(&store, turn_id, &recovered_by)? {
                     return Ok(SendMessageResult {
                         turn_id: recovered_by,
                         queued: false,
@@ -2198,6 +2153,7 @@ impl Chats {
                     let should_queue = slot.occupied().is_some()
                         || (paused && !lifts_pause)
                         || (has_queued && !lifts_pause)
+                        || self.waits_for_sign_in(session_id)
                         || limited;
                     if should_queue {
                         if slot.occupied() == Some(Occupied::Switching) {
@@ -2945,6 +2901,9 @@ impl Chats {
             ResumeAction::Handled { plan_mode } => {
                 if let Some(plan_mode) = plan_mode {
                     self.set_plan_mode(&req.session_id, plan_mode).await?;
+                    self.turns
+                        .steering()
+                        .set_planning(&req.session_id, plan_mode);
                 }
                 self.turns.permissions().resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
@@ -3154,6 +3113,12 @@ impl Chats {
                 ending_swarms.push((swarm.started_at, members));
             }
         }
+        let mut ending_research = Vec::new();
+        for session in &sessions {
+            if ChatsDb(&store).research_is_on(&session.id)? {
+                ending_research.push(session.id.as_str());
+            }
+        }
         let project_id = id.clone();
         tokio::task::spawn_blocking(move || {
             let native_purge = (!session_ids.is_empty()).then(|| {
@@ -3170,6 +3135,12 @@ impl Chats {
                 reason: "deleted",
                 duration_ms: system::now_ms().saturating_sub(started_at),
                 members,
+            });
+        }
+        for chat in ending_research {
+            account::telemetry::capture(account::telemetry::Event::ResearchEnded {
+                chat,
+                reason: "deleted",
             });
         }
         for session in &sessions {

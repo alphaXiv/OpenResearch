@@ -7,7 +7,7 @@ use axum::extract::ws::{Message, WebSocket};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt as _;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::{apply_resize, close_socket, send_terminal_error, Server, DEFAULT_PTY_SIZE};
 use keep::{
@@ -60,6 +60,7 @@ struct View {
 struct Viewer {
     generation: u64,
     frames: mpsc::Sender<Frame>,
+    replaced: watch::Sender<()>,
 }
 
 enum Frame {
@@ -328,6 +329,7 @@ async fn spawn(
             None => command.env_remove(key),
         };
     }
+    system::shell_env::offer_desktop_ssh_agent(&mut command).await;
     let (cols, rows) = (DEFAULT_PTY_SIZE.cols, DEFAULT_PTY_SIZE.rows);
     let state = TerminalState {
         project_id: project_id.to_string(),
@@ -390,7 +392,7 @@ impl Terminal {
     }
 
     async fn output(&self, offset: u64, bytes: Vec<u8>) {
-        let (frames, live, answer) = {
+        let (viewer, answer) = {
             let mut view = self.view.lock().unwrap();
             let scan = scan_queries(&mut view.held, offset, &bytes, self.answered_until);
             view.cursor_query |= scan.asked;
@@ -398,12 +400,19 @@ impl Terminal {
             let excess = view.scrollback.len().saturating_sub(SCROLLBACK);
             view.scrollback.drain(..excess);
             match &view.viewer {
-                Some(viewer) => (Some(viewer.frames.clone()), scan.live, false),
-                None => (None, scan.live, std::mem::take(&mut view.cursor_query)),
+                Some(viewer) => {
+                    let _ = viewer.frames.try_send(Frame::Output(scan.live));
+                    let replaced = viewer.replaced.subscribe();
+                    (Some((viewer.frames.clone(), replaced)), false)
+                }
+                None => (None, std::mem::take(&mut view.cursor_query)),
             }
         };
-        if let Some(frames) = frames {
-            let _ = frames.send(Frame::Output(live)).await;
+        if let Some((frames, mut replaced)) = viewer {
+            tokio::select! {
+                _ = frames.reserve() => {}
+                _ = replaced.changed() => {}
+            }
         }
         if answer {
             self.write(b"\x1b[1;1R").await;
@@ -411,13 +420,12 @@ impl Terminal {
     }
 
     async fn exited(&self, exit: Exit) {
-        let frames = {
+        {
             let mut view = self.view.lock().unwrap();
             view.exit = Some(exit.clone());
-            view.viewer.as_ref().map(|viewer| viewer.frames.clone())
-        };
-        if let Some(frames) = frames {
-            let _ = frames.send(Frame::Exit(exit)).await;
+            if let Some(viewer) = &view.viewer {
+                let _ = viewer.frames.try_send(Frame::Exit(exit));
+            }
         }
         self.handle.stop(STOP_TIMEOUT).await;
     }
@@ -430,6 +438,7 @@ impl Terminal {
         view.viewer = Some(Viewer {
             generation,
             frames: sender,
+            replaced: watch::Sender::new(()),
         });
         let mut replay: Vec<u8> = view.scrollback.iter().copied().collect();
         if view.cursor_query {

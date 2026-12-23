@@ -20,6 +20,7 @@ use agents_shared::prepare_env;
 use agents_shared::Turn;
 use agents_shared::TURN_WATCHDOG;
 use cards::plan_card;
+pub use cards::proposed_plan;
 use events::apply_event;
 use state::TurnState;
 use system::error::{anyhow, Result};
@@ -155,7 +156,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             cmd.env("CURSOR_DATA_DIR", &cursor_home);
         }
         cmd.env("NO_COLOR", "1");
-        ctx.events.prepare_command(&mut cmd)?;
+        ctx.events.prepare_command(&mut cmd).await?;
 
         ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
         let mut child = keep::spawn(keep::Keep {

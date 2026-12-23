@@ -301,6 +301,22 @@ pub async fn run() {
             None => return,
         }
     };
+    #[cfg(windows)]
+    if wry::webview_version().is_err() {
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("OpenResearch can't open its window")
+            .set_description("Microsoft Edge WebView2, which shows the window, is missing or damaged. Repairing it takes about a minute and may need an administrator. OpenResearch opens when it's done.")
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("Repair".into(), "Quit".into()))
+            .show();
+        if answer != rfd::MessageDialogResult::Custom("Repair".into()) {
+            return;
+        }
+        if let Err(error) = crate::updates::windows::repair_webview2().await {
+            crate::show_error_dialog(&format!("Could not repair WebView2.\n\n{error}"));
+            return;
+        }
+    }
     crate::updates::note_startup_image();
     #[cfg(target_os = "linux")]
     hydrate_shell_env().await;
@@ -309,6 +325,8 @@ pub async fn run() {
     let _telemetry = account::telemetry::TelemetrySession::start_app(crate::OWNERS);
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
+    #[cfg(target_os = "macos")]
+    tokio::spawn(load_keychain_ssh_keys());
     let discovered = match crate::commands::remote_host::canonical_data_dir() {
         Ok(data_dir) => crate::commands::remote_host::ServerDescriptor::live(&data_dir).await,
         Err(error) => Err(error),
@@ -398,6 +416,23 @@ pub async fn run() {
         focus_requests,
         link.as_deref().and_then(link_path),
     );
+}
+
+#[cfg(target_os = "macos")]
+async fn load_keychain_ssh_keys() {
+    let loaded = system::process::tokio_command("/usr/bin/ssh-add")
+        .arg("--apple-load-keychain")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match loaded {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => eprintln!(
+            "openresearch app: could not load the SSH keys saved in Keychain: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => eprintln!("openresearch app: could not run ssh-add: {error}"),
+    }
 }
 
 #[cfg(all(target_os = "macos", debug_assertions))]
@@ -895,7 +930,14 @@ mod imp {
         Quit,
     }
 
+    #[derive(Clone, Copy)]
+    enum StartCard {
+        Slow,
+        Migrating,
+    }
+
     enum UserEvent {
+        SlowStart(Option<f64>),
         ServerReady,
         EngineBusy(bool),
         LoadTimedOut,
@@ -1035,15 +1077,8 @@ mod imp {
             });
         }
 
-        if starting_server {
-            let ready = event_loop.create_proxy();
-            tokio::spawn(async move {
-                serving(external_server, port).await;
-                let _ = ready.send_event(UserEvent::ServerReady);
-                tokio::time::sleep(Duration::from_secs(15)).await;
-                let _ = ready.send_event(UserEvent::LoadTimedOut);
-            });
-        }
+        let mut start =
+            starting_server.then(|| await_start(external_server, port, event_loop.create_proxy()));
 
         #[cfg(not(target_os = "macos"))]
         {
@@ -1068,7 +1103,9 @@ mod imp {
                     _ => None,
                 };
                 let event = match action {
-                    _ if event.id.as_ref() == "app.quit" => UserEvent::Close,
+                    _ if matches!(event.id.as_ref(), "app.quit" | "window.close") => {
+                        UserEvent::Close
+                    }
                     Some(action) => UserEvent::Zoom(action),
                     None => UserEvent::Menu(event.id),
                 };
@@ -1399,6 +1436,7 @@ mod imp {
         #[cfg(target_os = "macos")]
         align_traffic_lights(&window, zoom_percent);
         let mut quit = Quit::No;
+        let mut starting = None;
         let mut ask = Ask::No;
         let mut idle = crate::commands::up::api_v2::Idle::default();
         let started = Instant::now();
@@ -1464,6 +1502,38 @@ mod imp {
                     begin_quit(&mut quit, &window, &webview, control_flow);
                 }
             }
+            Event::UserEvent(UserEvent::SlowStart(migrated))
+                if matches!(quit, Quit::No) && server_running && !links.server_ready && !super::windowless() =>
+            {
+                match (starting, migrated) {
+                    (Some(StartCard::Migrating), Some(migrated)) => {
+                        let _ = webview.evaluate_script(&format!(
+                            "for (const bar of document.querySelectorAll('progress')) bar.value = Math.max(bar.value, {migrated})"
+                        ));
+                    }
+                    (_, Some(migrated)) => {
+                        starting = Some(StartCard::Migrating);
+                        let _ = webview.load_html(&progress_html(
+                            "Updating your chats",
+                            "OpenResearch is changing how it stores your chats, so they load faster. This is a one-time migration.",
+                            &BAR_HTML.replace("{value}", &migrated.to_string()),
+                        ));
+                    }
+                    (None, None) => {
+                        starting = Some(StartCard::Slow);
+                        let _ = webview.load_html(&progress_html(
+                            "Starting OpenResearch",
+                            "This is taking longer than usual.",
+                            SPINNER_HTML,
+                        ));
+                    }
+                    (Some(_), None) => {}
+                }
+                if !shown.replace(true) {
+                    window.set_visible(true);
+                    window.set_focus();
+                }
+            }
             Event::UserEvent(UserEvent::ServerReady) if matches!(quit, Quit::No) && !links.server_ready => {
                 if super::windowless() {
                     links.server_ready = true;
@@ -1478,7 +1548,15 @@ mod imp {
                 window.set_visible(true);
                 window.set_focus();
             }
-            Event::UserEvent(UserEvent::Close) => {
+            Event::UserEvent(UserEvent::Close)
+            | Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if matches!(quit, Quit::No) && server_running && !links.server_ready {
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
                 let page_ready = links.page_ready.get();
                 close_window(external_server, page_ready, &mut quit, &mut ask, &window, &webview, control_flow);
             }
@@ -1497,6 +1575,9 @@ mod imp {
             }
             Event::UserEvent(UserEvent::ServerExited(stop)) => {
                 server_running = false;
+                if let Some(start) = start.take() {
+                    start.abort();
+                }
                 last_stop = Some(stop.clone());
                 if !matches!(quit, Quit::No) {
                     *control_flow = ControlFlow::Exit;
@@ -1509,6 +1590,7 @@ mod imp {
                     stopped_asked = Some((deadline, stop));
                     *control_flow = ControlFlow::WaitUntil(deadline);
                 } else {
+                    let _ = webview.load_url("about:blank");
                     let _ = proxy.send_event(UserEvent::AskAfterStop(stop));
                 }
             }
@@ -1563,7 +1645,11 @@ mod imp {
             {
                 updating = true;
                 if !links.page_ready.get() && !super::windowless() {
-                    let _ = webview.load_html(UPDATING_HTML);
+                    let _ = webview.load_html(&progress_html(
+                        "Updating OpenResearch",
+                        "Downloading and installing…",
+                        SPINNER_HTML,
+                    ));
                 }
                 let done = proxy.clone();
                 tokio::spawn(async move {
@@ -1604,12 +1690,9 @@ mod imp {
                     Ok(server) => {
                         server_running = true;
                         last_stop = None;
+                        starting = None;
                         watch_server(server, proxy.clone());
-                        let ready = proxy.clone();
-                        tokio::spawn(async move {
-                            serving(false, port).await;
-                            let _ = ready.send_event(UserEvent::ServerReady);
-                        });
+                        start = Some(await_start(false, port, proxy.clone()));
                     }
                     Err(error) => {
                         let _ = proxy.send_event(UserEvent::ServerExited(ServerStop::not_started(&error)));
@@ -1647,11 +1730,6 @@ mod imp {
                     page_fullscreen = !page_fullscreen;
                     sync_root_flag(&webview, "data-fullscreen", page_fullscreen);
                 }
-            }
-            #[cfg(target_os = "macos")]
-            Event::UserEvent(UserEvent::Menu(id)) if id.as_ref() == "window.close" => {
-                let page_ready = links.page_ready.get();
-                close_window(external_server, page_ready, &mut quit, &mut ask, &window, &webview, control_flow);
             }
             #[cfg(target_os = "macos")]
             Event::UserEvent(UserEvent::MenuSpec(spec)) => match build_menu(&spec) {
@@ -1722,13 +1800,6 @@ mod imp {
                 window.set_minimized(false);
                 window.set_visible(true);
                 window.set_focus();
-            }
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => {
-                let page_ready = links.page_ready.get();
-                close_window(external_server, page_ready, &mut quit, &mut ask, &window, &webview, control_flow);
             }
             #[cfg(target_os = "macos")]
             Event::Reopen { .. } if matches!(quit, Quit::No) => {
@@ -1890,7 +1961,7 @@ mod imp {
         }
     }
 
-    const UPDATING_HTML: &str = r#"<!doctype html>
+    const PROGRESS_HTML: &str = r#"<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -1903,26 +1974,83 @@ mod imp {
   }
   .card {
     width: 420px; max-width: calc(100vw - 40px); padding: 24px;
-    border-radius: 12px; border: 1px solid ButtonBorder; background: Canvas;
+    border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
   }
   h2 { margin: 0; font-size: 18px; font-weight: 500; }
-  p { margin: 8px 0 0; display: flex; align-items: center; gap: 8px; color: GrayText; }
+  p { margin: 8px 0 0; display: flex; align-items: center; gap: 8px; opacity: 0.6; }
+  progress {
+    appearance: none; display: block; width: 100%; height: 4px; margin-top: 20px;
+    border: 0; border-radius: 2px; overflow: hidden;
+  }
+  progress::-webkit-progress-bar { background: color-mix(in srgb, CanvasText 15%, transparent); }
+  progress::-webkit-progress-value { background: CanvasText; transition: width 0.5s linear; }
   .spin {
     width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
-    border: 2px solid ButtonBorder; border-top-color: GrayText;
+    border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor;
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  .caption { position: fixed; inset: 0 0 auto; height: 32px; display: flex; justify-content: flex-end; }
+  .caption button {
+    width: 46px; border: 0; background: none; color: inherit;
+    font: 12px "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  }
+  .caption button:hover { background: ButtonFace; }
 </style>
 </head>
 <body>
+  {caption}
   <div class="card" role="alertdialog" aria-busy="true">
-    <h2>Updating OpenResearch</h2>
-    <p><span class="spin" aria-hidden="true"></span><span>Downloading and installing…</span></p>
+    <h2>{title}</h2>
+    {body}
   </div>
 </body>
 </html>"#;
+
+    const WINDOWS_CAPTION_HTML: &str = r#"<div class="caption" onmousedown="if (event.target === this) ipc.postMessage('titlebar:drag')">
+    <button title="Minimize" aria-label="Minimize" onclick="ipc.postMessage('titlebar:minimize')">&#xE921;</button>
+    <button title="Close" aria-label="Close" onclick="ipc.postMessage('titlebar:close')">&#xE8BB;</button>
+  </div>"#;
+
+    const SPINNER_HTML: &str =
+        r#"<p><span class="spin" aria-hidden="true"></span><span>{body}</span></p>"#;
+
+    const BAR_HTML: &str = r#"<p>{body}</p>
+    <progress value="{value}" aria-label="{title}"></progress>"#;
+
+    fn progress_html(title: &str, body: &str, progress: &str) -> String {
+        let caption = if cfg!(windows) {
+            WINDOWS_CAPTION_HTML
+        } else {
+            ""
+        };
+        PROGRESS_HTML
+            .replace("{caption}", caption)
+            .replace("{body}", &progress.replace("{body}", body))
+            .replace("{title}", title)
+    }
+
+    fn await_start(
+        external_server: bool,
+        port: u16,
+        proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let ready = serving(external_server, port);
+            tokio::pin!(ready);
+            let data = system::paths::data_dir();
+            let mut wait = Duration::from_secs(2);
+            while tokio::time::timeout(wait, &mut ready).await.is_err() {
+                let _ =
+                    proxy.send_event(UserEvent::SlowStart(crate::store_import::progress(&data)));
+                wait = Duration::from_millis(500);
+            }
+            let _ = proxy.send_event(UserEvent::ServerReady);
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let _ = proxy.send_event(UserEvent::LoadTimedOut);
+        })
+    }
 
     async fn serving(external_server: bool, port: u16) {
         let host = if external_server {
@@ -1930,7 +2058,17 @@ mod imp {
         } else {
             "127.0.0.1"
         };
-        while tokio::net::TcpStream::connect((host, port)).await.is_err() {
+        let Ok(client) = system::net::loopback_client().build() else {
+            return;
+        };
+        let url = format!("http://{host}:{port}/api/health");
+        while client
+            .get(&url)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_err()
+        {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }

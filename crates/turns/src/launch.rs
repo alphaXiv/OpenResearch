@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use crate::ctx::TurnCtx;
 use crate::db::TurnsDb;
 use crate::slot::{ActiveTurn, Reservation, SlotHolder, TurnState};
-use crate::steer::{SteerReceiver, TurnSettings};
+use crate::steer::SteerReceiver;
 use crate::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
@@ -66,7 +66,9 @@ impl Turns {
         let active_turn_id = turn_id.clone();
         if agents::agent(&ctx.harness).is_some_and(|agent| agent.spec().caps.steering) {
             let (tx, rx) = mpsc::unbounded_channel();
-            let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
+            let planning =
+                ctx.plan_mode || ctx.permission_mode == Some(agents::PermissionMode::Plan);
+            let route = self.register_steering(&sid, tx, planning);
             ctx.steering = Some(SteerReceiver {
                 rx,
                 host: self.clone(),
@@ -82,6 +84,7 @@ impl Turns {
             )?;
         }
         let started = std::time::Instant::now();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             if !resumed {
                 ctx.attempt_count = 1;
@@ -114,7 +117,19 @@ impl Turns {
                     &ctx.harness,
                     &ctx.session_id,
                 ) {
-                    Some(harness) => sink::run_turn(harness.as_ref(), &mut ctx).await,
+                    Some(harness) => tokio::select! {
+                        biased;
+                        Ok(()) = stopped => {
+                            if let Err(error) = ctx.flush() {
+                                eprintln!(
+                                    "orx up: could not save the end of stopped turn {}: {error:#}",
+                                    ctx.turn_id
+                                );
+                            }
+                            return;
+                        }
+                        result = sink::run_turn(harness.as_ref(), &mut ctx) => result,
+                    },
                     None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
                         message: agents::unknown_agent(&ctx.harness).to_string(),
@@ -136,6 +151,7 @@ impl Turns {
             };
             let usage_outcome = if failure.is_some() { "failed" } else { "done" };
             let mut limited_at = None;
+            let mut signed_out = false;
             let _terminal_won = if let Some((kind, message)) = failure {
                 let action = ctx.delivery_state.recovery_action();
                 let retry_owner = ctx
@@ -163,16 +179,20 @@ impl Turns {
                     })
                     .unwrap_or(false);
                 if changed {
-                    if agents::failure_cause(&kind, &message)
-                        == Some(agents::FailureCause::UsageLimit)
-                    {
-                        limited_at = Some(failed_at);
-                        if ctx.usage_resets.account.is_none() && ctx.usage_resets.model.is_none() {
-                            ctx.usage_resets.account = agents::usage::exhausted_until(
-                                &ctx.harness,
-                                ctx.profile.as_deref(),
-                            );
+                    match agents::failure_cause(&kind, &message) {
+                        Some(agents::FailureCause::UsageLimit) => {
+                            limited_at = Some(failed_at);
+                            if ctx.usage_resets.account.is_none()
+                                && ctx.usage_resets.model.is_none()
+                            {
+                                ctx.usage_resets.account = agents::usage::exhausted_until(
+                                    &ctx.harness,
+                                    ctx.profile.as_deref(),
+                                );
+                            }
                         }
+                        Some(agents::FailureCause::SignIn) => signed_out = true,
+                        _ => {}
                     }
                     ctx.push_turn_failure(&kind, message, action);
                     if let Some(retry) = ctx.exhausted_retry(&retry_owner, &kind) {
@@ -209,6 +229,12 @@ impl Turns {
             }
             let account = (&ctx.harness, ctx.profile.as_deref());
             let model = ctx.model.as_deref();
+            if signed_out {
+                ctx.host
+                    .observer()
+                    .notify(crate::Notice::SignedOut(&ctx.session_id))
+                    .await;
+            }
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
                     ctx.host.observer().usage(
@@ -250,6 +276,7 @@ impl Turns {
             sid,
             TurnState::Active(ActiveTurn {
                 handle: task,
+                stop: Some(stop),
                 message_id,
                 turn_id: active_turn_id,
             }),
@@ -291,7 +318,7 @@ impl Turns {
         } else {
             (None, None)
         };
-        let held = held_reply(session_id).await;
+        let held = self.held_reply(session_id).await;
         let next = {
             let refreshed = match self.observer().refresh_queue(session_id) {
                 Ok(()) => true,
@@ -368,18 +395,27 @@ impl Turns {
             }
         }
     }
-}
 
-pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::contract::HeldReply>> {
-    for background in agents::builtin_agents()
-        .into_iter()
-        .filter_map(|agent| agent.background())
-    {
-        if let Some(held) = background.held_reply(session_id).await {
-            return Some(held);
+    pub async fn held_reply(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<dyn agents::contract::HeldReply>> {
+        if self
+            .observer()
+            .queue_state(session_id, QueueQuery::WaitingForSignIn)
+        {
+            return None;
         }
+        for background in agents::builtin_agents()
+            .into_iter()
+            .filter_map(|agent| agent.background())
+        {
+            if let Some(held) = background.held_reply(session_id).await {
+                return Some(held);
+            }
+        }
+        None
     }
-    None
 }
 
 pub async fn interrupt_background(session_id: &str) -> bool {

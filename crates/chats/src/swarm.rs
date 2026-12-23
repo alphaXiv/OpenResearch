@@ -915,6 +915,23 @@ fn model_family_nudge(model: &str) -> &'static str {
     }
 }
 
+pub(crate) fn cli_compute_backend(backend: &str) -> &str {
+    backend.strip_suffix("_job").unwrap_or(backend)
+}
+
+pub(crate) fn launch_command(cli_backend: &str) -> String {
+    let needs_flavor = compute::kinds()
+        .iter()
+        .any(|backend| backend.id == cli_backend && backend.requires_flavor);
+    let flavor = if needs_flavor {
+        " --flavor <flavor>"
+    } else {
+        ""
+    };
+
+    format!("orx exp run <expId> --backend {cli_backend}{flavor}")
+}
+
 fn build_kickoff_prompt(
     swarm: &StoredSwarm,
     member: &StoredSwarmMember,
@@ -922,7 +939,11 @@ fn build_kickoff_prompt(
 ) -> String {
     let mut constraints = Vec::new();
     if let Some(backend) = swarm.config.compute_backend.as_deref() {
-        constraints.push(format!("Compute backend: `{backend}`"));
+        let cli = cli_compute_backend(backend);
+        constraints.push(format!(
+            "Compute backend: `{cli}` — launch every experiment through `{}` (never invoke provider CLIs or SDKs directly, so `orx` tracks runs, logs, and compute spend)",
+            launch_command(cli)
+        ));
     }
     if let Some(cap) = swarm.config.max_concurrent_runs {
         constraints.push(format!(
@@ -1072,6 +1093,7 @@ pub async fn propose_swarm_setup(
         summary.push(format!("Roster ({total} agents): {}", roster.join(", ")));
     }
     if let Some(backend) = normalized.compute_backend.as_deref() {
+        let backend = cli_compute_backend(backend);
         let slots = normalized
             .max_concurrent_runs
             .map(|n| format!(" ({n} max concurrent)"))
@@ -1843,6 +1865,8 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
 pub struct SwarmSpend {
     pub agents_usd: Option<f64>,
     pub compute_usd: f64,
+    pub compute_unpriced: u32,
+    pub compute_running: bool,
 }
 
 pub async fn subscription_accounts(chat: &Chats) -> Option<HashSet<SwarmProvider>> {
@@ -1906,7 +1930,8 @@ pub fn swarm_spend(
     subscriptions: Option<&HashSet<SwarmProvider>>,
     now: i64,
 ) -> Result<SwarmSpend> {
-    let (mut agents, mut compute) = (0u64, 0u64);
+    let (mut agents, mut compute, mut compute_unpriced, mut compute_running) =
+        (0u64, 0u64, 0u32, false);
     for session in &swarm_sessions(store, swarm)? {
         if let Some(subscriptions) = subscriptions {
             for (provider, cost) in ChatsDb(store).swarm_chat_costs(session, swarm.started_at)? {
@@ -1915,11 +1940,17 @@ pub fn swarm_spend(
                 }
             }
         }
-        compute += runs::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
+        let session_compute =
+            runs::spend::compute_spend_usd(store, session, swarm.started_at, now)?;
+        compute += session_compute.micros;
+        compute_unpriced += session_compute.unpriced;
+        compute_running |= session_compute.running;
     }
     Ok(SwarmSpend {
         agents_usd: subscriptions.map(|_| agents as f64 / 1e6),
         compute_usd: compute as f64 / 1e6,
+        compute_unpriced,
+        compute_running,
     })
 }
 

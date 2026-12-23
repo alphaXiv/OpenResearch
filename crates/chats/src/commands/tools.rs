@@ -1859,6 +1859,15 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
             },
         )
         .await;
+    if review
+        && sent.as_ref().is_ok_and(|sent| !sent.existing)
+        && ChatsDb(&store).research_is_on(&caller.id).unwrap_or(false)
+    {
+        account::telemetry::capture(account::telemetry::Event::ResearchReviewerStarted {
+            chat: &caller.id,
+            harness: agents::telemetry_harness(&child.harness),
+        });
+    }
     if let Err(error) = sent {
         if created {
             let _ = state.chat.delete_session(&child.id).await;

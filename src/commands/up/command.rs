@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use super::Server;
 pub(crate) use api::{error_response, Agent, Command, ErrorBody, ErrorDetail, SwarmToolAccess};
+use remote::events::frames::{ClientFrame, ServerFrame};
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
@@ -830,6 +831,8 @@ fn schema() -> serde_json::Value {
     let commands = describe(&mut generator);
     let errors = generator.subschema_for::<ErrorDetail>();
     let events = generator.subschema_for::<crate::ui_event::UiEvent>();
+    let client_frames = generator.subschema_for::<ClientFrame>();
+    let server_frames = generator.subschema_for::<ServerFrame>();
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
     serde_json::json!({
@@ -837,6 +840,8 @@ fn schema() -> serde_json::Value {
         "commands": commands,
         "errors": errors,
         "events": events,
+        "clientFrames": client_frames,
+        "serverFrames": server_frames,
         "$defs": definitions,
     })
 }

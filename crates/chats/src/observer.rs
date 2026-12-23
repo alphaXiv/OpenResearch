@@ -50,6 +50,9 @@ impl TurnObserver for Chats {
             Notice::StoppedByUser(session_id) => {
                 self.stop_delegates_of_stopped(session_id).await;
             }
+            Notice::SignedOut(session_id) => {
+                self.hold_for_sign_in(session_id);
+            }
         }
     }
 
@@ -90,7 +93,10 @@ impl TurnObserver for Chats {
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
         match query {
             QueueQuery::Drains => Chats::drains_queue(self, session_id),
-            QueueQuery::Paused => Chats::is_paused(self, session_id),
+            QueueQuery::Paused => {
+                Chats::is_paused(self, session_id) || self.waits_for_sign_in(session_id)
+            }
+            QueueQuery::WaitingForSignIn => self.waits_for_sign_in(session_id),
             QueueQuery::Dispatching => self
                 .queue_dispatch_in_flight
                 .lock()
@@ -150,8 +156,19 @@ impl TurnObserver for Chats {
         }
     }
 
-    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
+    fn forget_steer(&self, session_id: &str, steer_id: &str) {
         Chats::forget_steer(self, session_id, steer_id)
+    }
+
+    fn steer_consumed(&self, session_id: &str, steer_id: &str) {
+        let _mutation = self.queue_persistence.lock().unwrap();
+        if self.take_pending_steer(session_id, steer_id) {
+            self.emit_queued(session_id);
+        } else if let Err(error) =
+            Store::open().and_then(|store| self.refresh_persisted_queue_locked(session_id, &store))
+        {
+            eprintln!("orx up: could not reload the queue of chat {session_id}: {error:#}");
+        }
     }
 
     fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {

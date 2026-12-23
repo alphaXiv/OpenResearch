@@ -981,13 +981,15 @@ export function ChatPanel({
     return pendingUploads.length ? [...path, ...pendingUploads] : path;
   }, [allMessages, activeLeafId]);
   const queueItems = activeId ? state.queuedBySession[activeId] : undefined;
-  const [queued, unreadSteers] = useMemo(() => {
+  const [queued, steers] = useMemo(() => {
     const items = queueItems ?? [];
     return [
       items.filter((item) => item.dispatchState !== "steering"),
       items.filter((item) => item.dispatchState === "steering"),
     ];
   }, [queueItems]);
+  const unreadSteers = steers.filter(({ id, text }) =>
+    !messages.some(({ parts }) => parts.some((part) => part.id.startsWith(`steer-${id}-`) && part.text === text)));
 
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
@@ -1709,8 +1711,6 @@ export function ChatPanel({
 
   const canSteerTurn =
     busy &&
-    !!activeHarness?.supportsSteering &&
-    !!activeHarness.agentReady &&
     !pendingPlan &&
     pendingNativePrompts.every((prompt) => prompt.kind === "permission");
 
@@ -2039,6 +2039,7 @@ export function ChatPanel({
         : busy && canSteerTurn && !queue && !takeover && !planRequested && !goalRequested
           ? "steer"
           : null;
+    const steersIfRunning = !busy && !queue && !takeover && !planRequested && !goalRequested;
     const compactFirst = autoCompactOffered && !fullContext && !retry && !takeover;
     const turnOpts = retry?.options ?? (effective ? {
       agent: takeover,
@@ -2206,12 +2207,14 @@ export function ChatPanel({
             turnOpts,
             attachmentRefs.length ? attachmentRefs : undefined,
             wireAnnotations,
-            mode ?? undefined,
+            mode ?? (steersIfRunning ? "steer" : undefined),
           );
         });
       });
       finishSentMessage();
-      const refresh = "turn" in response && (response.turn.existing || (!busySend && response.turn.queued));
+      const refresh = "turn" in response
+        ? response.turn.existing || (!busySend && response.turn.queued)
+        : !busySend;
       if (showIdle || showUpload) {
         dispatch({ type: showUpload || refresh ? "removeLocal" : "confirmLocal", sessionId: sid, messageId: local.id });
       }

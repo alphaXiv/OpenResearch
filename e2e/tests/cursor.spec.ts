@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
@@ -116,6 +118,28 @@ test('Stop ends a Cursor turn and its process', async ({ page, agent, launchOrx 
   await expect.poll(() => alive(turn!.pid), { message: 'orx stops the Cursor process' }).toBe(false)
 })
 
+test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-stop-long')
+  agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: `echo epoch-1-done # ${'x'.repeat(20_000)}` }, { hold: 'training' }])
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('comparing')
+  await expect.poll(async () => (await chatState(page)).messages.at(-1)?.parts.map(({ type }) => type), { message: 'orx saves the long reply' }).toEqual(['reasoning'])
+  agent.release('comparing')
+  await agent.reached('training')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const steps = (await chatState(page)).messages.flatMap(({ parts }) => parts).filter(({ type }) => type === 'tool')
+  expect(steps[0]?.state).toMatchObject({
+    status: 'completed',
+    output: expect.stringContaining('epoch-1-done'),
+  })
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true, timeout: 5000 })
+  const [stored] = db.prepare("SELECT json_extract(part.value, '$.state.input.command') AS command FROM chat_messages, json_each(parts_json) AS part WHERE command LIKE 'echo epoch-1-done%'").all()
+  db.close()
+  expect(stored?.command).toMatch(/^echo epoch-1-done # x+\n… \[output truncated\]x+$/)
+})
+
 test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ cursor: true })
   await openCursor(orx, page, 'cursor-crash')
@@ -175,6 +199,18 @@ test('a message queued behind a Cursor turn survives orx up crashing and runs on
   expect(state.queued).toEqual([])
   expect(state.messages.flatMap(({ parts }) => parts).filter((part) => part.text?.includes('Decoding dominates.'))).toHaveLength(1)
   expect(turns(orx)).toHaveLength(2)
+})
+
+test('a long Cursor plan is shown whole for approval', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-long-plan')
+  const plan = Array.from({ length: 800 }, (_, n) => `Step ${n}: train variant ${n} and record its loss.`).join('\n\n')
+  agent.script('Plan the sweep.', [{ plan }, { say: 'The sweep is planned.' }])
+  await send(page, '/plan Plan the sweep.')
+  await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeVisible()
+  await expect(page.getByText('Step 400: train variant 400 and record its loss.', { exact: true })).toBeAttached()
+  const plans = (await chatState(page)).messages.flatMap(({ parts }) => parts).flatMap(({ prompt }) => prompt?.plan ?? [])
+  expect(plans).toEqual([plan])
 })
 
 test('marking a chat done stops its running Cursor turn', async ({ page, agent, launchOrx }) => {

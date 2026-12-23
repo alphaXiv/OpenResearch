@@ -1,5 +1,5 @@
 [workspace.package]
-version = "0.2.32"
+version = "0.3.0"
 
 [package]
 name = "openresearch-cli"
@@ -44,7 +44,7 @@ security-framework = "3"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 schemars = "1.2"
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 tokio-util = { version = "0.7", features = ["io", "compat"] }

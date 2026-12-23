@@ -4,8 +4,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::adoption::{self, Survivors};
-use crate::db::TurnsDb;
-use crate::db::{StoredChatMessage, StoredChatTurn};
+use crate::db::StoredChatTurn;
 use crate::interrupt::StopMode;
 use crate::slot::TurnState;
 use crate::{stored_to_wire, Turns};
@@ -108,70 +107,64 @@ impl Turns {
 }
 
 pub(crate) fn materialize_unfinished_turns(
+    host: &Turns,
     store: &Store,
-    owners: store::Owners,
     turns: Vec<StoredChatTurn>,
-) -> Result<Vec<(String, WireMessage)>> {
-    let mut messages = Vec::new();
+) -> Result<()> {
     for turn in turns {
-        let action = turn.recovery_action.as_deref().unwrap_or({
-            if matches!(turn.delivery_state.as_str(), "not_sent" | "rejected") {
-                "retry"
-            } else {
-                "continue"
+        host.write_messages(store, |messages| {
+            let Some(turn) = crate::db::get_chat_turn(store, &turn.session_id, &turn.id)? else {
+                return Ok(());
+            };
+            if turn.state != "failed" || turn.recovered_by_turn_id.is_some() {
+                return Ok(());
             }
-        });
-        let mut message = match Turns::message(store, &turn.assistant_message_id)? {
-            Some(stored) => stored_to_wire(&stored),
-            None => {
-                let parent_id = match &turn.user_message_id {
-                    Some(id) => Some(id.clone()),
-                    None => owners
-                        .chats
-                        .get_chat_session(store, &turn.session_id)?
-                        .and_then(|session| session.active_leaf_id),
-                };
-                WireMessage {
+            let Some(action) = turn.recovery_action.as_deref() else {
+                return Ok(());
+            };
+            let mut message = match Turns::message(store, &turn.assistant_message_id)? {
+                Some(stored) => stored_to_wire(&stored),
+                None => WireMessage {
                     id: turn.assistant_message_id.clone(),
                     role: "assistant".into(),
                     parts: Vec::new(),
                     created_at: turn.created_at,
                     completed_at: None,
-                    parent_id,
-                }
+                    parent_id: turn.user_message_id,
+                },
+            };
+
+            let input = [
+                ("turnId", json!(turn.id)),
+                ("errorKind", json!(turn.error_kind)),
+                ("recoveryAction", json!(action)),
+            ];
+            let mut error = turn.error_message;
+            if let Some(text) = &mut error {
+                crate::targets::cap_tool_text(text);
             }
-        };
-        message.parts.retain(|part| part.id != "turn-retry");
-        let mut part = WirePart::tool(
-            "turn-recovery",
-            "error",
-            "error",
-            turn.error_message.clone(),
-        );
-        if let Some(state) = part.state.as_mut() {
-            state.input = Some(json!({
-                "turnId": turn.id,
-                "errorKind": turn.error_kind,
-                "recoveryAction": action,
-            }));
-        }
-        upsert_preserving_children(&mut message.parts, part);
-        let stored = StoredChatMessage {
-            id: message.id.clone(),
-            session_id: turn.session_id.clone(),
-            role: message.role.clone(),
-            parts_json: serde_json::to_value(&message.parts)?,
-            created_at: message.created_at,
-            completed_at: message.completed_at,
-            parent_id: message.parent_id.clone(),
-            base_native_session_id: None,
-            result_native_session_id: None,
-            result_native_message_id: None,
-            native_harness: None,
-        };
-        if TurnsDb(store).upsert_chat_recovery_message_if_actionable(owners, &turn.id, &stored)? {
-            messages.push((turn.session_id, message));
-        }
+            let current = message
+                .parts
+                .iter()
+                .find(|part| part.id == "turn-recovery")
+                .and_then(|part| part.state.as_ref())
+                .filter(|state| state.status == "error" && state.error == error)
+                .and_then(|state| state.input.as_ref())
+                .is_some_and(|stored| input.iter().all(|(key, value)| stored[*key] == *value));
+            if current && !message.parts.iter().any(|part| part.id == "turn-retry") {
+                return Ok(());
+            }
+
+            message.parts.retain(|part| part.id != "turn-retry");
+            let mut part = WirePart::tool("turn-recovery", "error", "error", error);
+            if let Some(state) = part.state.as_mut() {
+                state.input = Some(input.into_iter().collect());
+            }
+            crate::classify_turn_failure(&mut part);
+            upsert_preserving_children(&mut message.parts, part);
+            messages.save(&turn.session_id, message)?;
+            Ok(())
+        })?;
     }
-    Ok(messages)
+    Ok(())
 }

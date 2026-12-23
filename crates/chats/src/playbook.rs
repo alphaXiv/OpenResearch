@@ -6,9 +6,9 @@ use projects::git::Repo;
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
-const SYSTEM_PROMPT: &str = include_str!("../../../SYSTEM_PROMPT.md");
+const SYSTEM_PROMPT: &str = include_str!("../../../shipped-prompts/ORX_SYSTEM_PROMPT.md");
 const SWARM_DIRECTOR_SKILL: &str =
-    include_str!("../../../agent-skills/orx-swarm-director/SKILL.md");
+    include_str!("../../../shipped-prompts/skills/orx-swarm-director/SKILL.md");
 
 #[derive(Default)]
 pub struct ProjectState {
@@ -169,7 +169,11 @@ fn append_director_playbook(playbook: String, swarm: &crate::db::StoredSwarm) ->
         format!("- Goal: {}", swarm.goal.trim()),
     ];
     if let Some(backend) = swarm.config.compute_backend.as_deref() {
-        facts.push(format!("- Compute backend: `{backend}`"));
+        let cli = crate::swarm::cli_compute_backend(backend);
+        facts.push(format!(
+            "- Compute backend: `{cli}` (launch runs via `{}`)",
+            crate::swarm::launch_command(cli)
+        ));
     }
     if let Some(cap) = swarm.config.max_concurrent_runs {
         facts.push(format!("- Max concurrent runs: {cap}"));
@@ -236,6 +240,8 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
+    static AGENT_FILES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     let store = store::Store::open()?;
     let workdir = projects::checkout(
         &store,
@@ -255,8 +261,15 @@ pub fn ensure_playbook(
     if let Some(swarm) = ChatsDb(&store).get_swarm_by_companion_session(session_id)? {
         rendered = append_director_playbook(rendered, &swarm);
     }
-    std::fs::write(&playbook, rendered)
-        .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
+
+    let _guard = AGENT_FILES_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let current = std::fs::read(&playbook).is_ok_and(|found| found == rendered.as_bytes());
+    if !current {
+        std::fs::write(&playbook, rendered)
+            .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
+    }
     projects::skills::install_into(&workdir, session_skills_dir)?;
     exclude_agent_files(Path::new(&project.repo_path));
     let _ = system::paths::create_dir_all(&projects::artifacts::dir(project));
