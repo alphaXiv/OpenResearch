@@ -148,8 +148,13 @@ for (const { release, shape: old } of formats) {
       await killed?.ends('lost')
       if (leftover && lingering) {
         expect(alive(lingering)).toBe(true)
-        await expect(await page.request.post(`${orx.url}/api/runs/${leftover.id}/cleanup`, { headers: { origin: orx.url } })).toBeOK()
+        const cleanup = async () => (await page.request.post(`${orx.url}/api/runs/${leftover.id}/cleanup`, { headers: { origin: orx.url } })).json()
+        expect(await cleanup()).toBe('accepted')
         await expect.poll(() => alive(lingering)).toBe(false)
+        if (!host) {
+          await expect.poll(() => existsSync(path.join(dir(leftover.id), 'cleanup.json'))).toBe(true)
+          expect(await cleanup()).toBe('nothing_lingering')
+        }
       }
       if (accepted) {
         runs.release(hold('accepted'))
