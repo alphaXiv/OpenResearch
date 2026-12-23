@@ -110,6 +110,8 @@ use pty::{
 use server::state::*;
 pub(crate) use server::{guard::*, restart::*, routes::*};
 
+const TOOK_OVER_REMOTE_HOST_ENV: &str = "ORX_TOOK_OVER_REMOTE_HOST";
+
 pub async fn run(args: UpArgs) -> Result<()> {
     let reach = match args.host {
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) => up_remote::Reach::Loopback,
@@ -141,10 +143,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         };
         let data_dir = crate::commands::remote_host::canonical_data_dir()?;
         let deadline = tokio::time::Instant::now() + COLD_START_TIMEOUT;
+        let restores_remote_host = std::env::var_os(TOOK_OVER_REMOTE_HOST_ENV).is_some();
         let started = await_start(&data_dir, deadline, || ServerDescriptor::live(&data_dir));
         let running = tokio::select! {
             running = with_start_notice(started) => running?,
-            _ = &mut window => return Ok(()),
+            _ = &mut window, if !restores_remote_host => return Ok(()),
         };
         if let Some(server) = running {
             let remote_auth_server = if server.remote_host {
@@ -186,6 +189,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                             instance_id,
                         } => {
                             std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
+                            std::env::set_var(TOOK_OVER_REMOTE_HOST_ENV, "1");
                             took_over_remote_port = Some(server.port);
                             prebound_listener = Some(bound);
                         }
@@ -211,7 +215,24 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     "An OpenResearch remote host is already running on port {}.",
                     server.port
                 ));
-            } else if !args.app_window {
+            } else if args.app_window {
+                #[cfg(unix)]
+                let handed_off = tokio::select! {
+                    handed_off = crate::commands::remote_host::hand_off_headless(
+                        &data_dir, &server, deadline,
+                    ) => handed_off?,
+                    _ = &mut window, if !restores_remote_host => return Ok(()),
+                };
+                #[cfg(not(unix))]
+                let handed_off = false;
+                if !handed_off {
+                    return Err(anyhow!(
+                        "OpenResearch is already running at http://127.0.0.1:{}. Quit this window, \
+                         then open OpenResearch again.",
+                        server.port
+                    ));
+                }
+            } else {
                 if let up_remote::Reach::Lan = reach {
                     return Err(anyhow!(
                         "orx up: already running on port {}; stop it to restart with --host",
@@ -234,7 +255,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
     let _store_owner = store::claim_owner();
     crate::store_import::prepare(&system::paths::data_dir())?;
-    let took_over_remote_host = took_over_remote_port.is_some();
+    let took_over_remote_host = std::env::var_os(TOOK_OVER_REMOTE_HOST_ENV).is_some();
     if window.is_finished() && !took_over_remote_host {
         return Ok(());
     }
@@ -624,6 +645,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
         remote_host: persistent_host,
         headless: args.headless,
     };
+    let hostname =
+        (persistent_host || dual_remote_host).then(crate::commands::remote_host::hostname);
     record.publish(&data_dir)?;
     if args.headless {
         tokio::spawn(async move {
@@ -665,7 +688,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 HostDescriptor {
                     instance_id: host_instance_id.clone().expect("host instance id"),
                     restarting_until: None,
-                    hostname: crate::commands::remote_host::hostname(),
+                    hostname: hostname.expect("hostname"),
                     port: control_port,
                     version: env!("CARGO_PKG_VERSION").into(),
                     build_id: Some(account::updates::current_build_id().into()),

@@ -1511,12 +1511,12 @@ mod imp {
                             "for (const bar of document.querySelectorAll('progress')) bar.value = Math.max(bar.value, {migrated})"
                         ));
                     }
-                    (_, Some(_)) => {
+                    (_, Some(migrated)) => {
                         starting = Some(StartCard::Migrating);
                         let _ = webview.load_html(&progress_html(
                             "Updating your chats",
                             "OpenResearch is changing how it stores your chats, so they load faster. This is a one-time migration.",
-                            BAR_HTML,
+                            &BAR_HTML.replace("{value}", &migrated.to_string()),
                         ));
                     }
                     (None, None) => {
@@ -2017,7 +2017,7 @@ mod imp {
         r#"<p><span class="spin" aria-hidden="true"></span><span>{body}</span></p>"#;
 
     const BAR_HTML: &str = r#"<p>{body}</p>
-    <progress value="0" aria-label="{title}"></progress>"#;
+    <progress value="{value}" aria-label="{title}"></progress>"#;
 
     fn progress_html(title: &str, body: &str, progress: &str) -> String {
         let caption = if cfg!(windows) {

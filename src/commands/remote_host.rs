@@ -839,9 +839,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
             }
             LiveHost::Missing => {
                 if let Some(server) = ServerDescriptor::live(&data_dir).await? {
-                    if server.headless && request_headless_hand_off(&server).await? {
-                        wait_for_server_lock_free(&data_dir, deadline).await?;
-                    }
+                    hand_off_headless(&data_dir, &server, deadline).await?;
                 }
                 Ok(None)
             }
@@ -1402,6 +1400,19 @@ fn spawn_detached_host(
 }
 
 #[cfg(unix)]
+pub(crate) async fn hand_off_headless(
+    data_dir: &Path,
+    server: &ServerDescriptor,
+    deadline: tokio::time::Instant,
+) -> Result<bool> {
+    let handed_off = server.headless && request_headless_hand_off(server).await?;
+    if handed_off {
+        wait_for_server_lock_free(data_dir, deadline).await?;
+    }
+    Ok(handed_off)
+}
+
+#[cfg(unix)]
 async fn request_headless_hand_off(server: &ServerDescriptor) -> Result<bool> {
     let url = format!("http://127.0.0.1:{}/api/headless/hand-off", server.port);
     let client = system::net::loopback_client()
@@ -1767,27 +1778,23 @@ fn open_runtime_log(path: &Path) -> Result<File> {
 
 #[cfg(unix)]
 fn ensure_server_lock_free(data_dir: &Path) -> Result<()> {
-    let path = shared_path(data_dir, "lock")?;
-    let mut lock = open_lock(&path)?;
-    lock.try_write().map(|_| ()).map_err(|error| {
-        if !is_lock_conflict(&error) {
-            return lock_error(&path, error);
-        }
-        let host = descriptor_path(data_dir)
-            .ok()
-            .and_then(|path| read_descriptor(&path))
-            .map(|descriptor| descriptor.hostname)
-            .unwrap_or_else(|| "the remote machine".into());
-        if let Some(ServerDescriptor { pid, .. }) = published_server(data_dir) {
-            return anyhow!(
-                "Another OpenResearch dashboard (PID {pid}) is using this database on {host}. \
-                 Stop it (`kill {pid}`) or update it before starting a persistent host."
-            );
-        }
-        anyhow!(
-            "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
-        )
-    })
+    if !server_lock_is_held(data_dir)? {
+        return Ok(());
+    }
+    let host = descriptor_path(data_dir)
+        .ok()
+        .and_then(|path| read_descriptor(&path))
+        .map(|descriptor| descriptor.hostname)
+        .unwrap_or_else(|| "the remote machine".into());
+    if let Some(ServerDescriptor { pid, .. }) = published_server(data_dir) {
+        return Err(anyhow!(
+            "Another OpenResearch dashboard (PID {pid}) is using this database on {host}. \
+             Stop it (`kill {pid}`) or update it before starting a persistent host."
+        ));
+    }
+    Err(anyhow!(
+        "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
+    ))
 }
 
 fn is_lock_conflict(error: &std::io::Error) -> bool {
@@ -2082,6 +2089,9 @@ impl ServerDescriptor {
         data_dir: PathBuf,
         mut stop: tokio::sync::watch::Receiver<()>,
     ) {
+        if cfg!(windows) {
+            return;
+        }
         while tokio::time::timeout(
             system::clock::paced(Duration::from_secs(60)),
             stop.changed(),

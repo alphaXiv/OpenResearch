@@ -348,6 +348,21 @@ pub(in crate::commands::up) fn spawn_restart_when_idle(state: Server) {
 pub(in crate::commands::up) static RESTART_COMMITTED: tokio::sync::Mutex<bool> =
     tokio::sync::Mutex::const_new(false);
 
+struct Drain;
+
+impl Drain {
+    fn begin() -> Self {
+        DRAINING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Drain {
+    fn drop(&mut self) {
+        DRAINING.store(false, Ordering::SeqCst);
+    }
+}
+
 #[cfg(unix)]
 pub(in crate::commands::up) async fn begin_hand_off(
     state: &Server,
@@ -358,7 +373,7 @@ pub(in crate::commands::up) async fn begin_hand_off(
     if *committed {
         return Err("OpenResearch is already restarting or handing off.".into());
     }
-    DRAINING.store(true, Ordering::SeqCst);
+    let drain = Drain::begin();
     let deadline = tokio::time::Instant::now() + wait;
     loop {
         let writes = system::holds::writes();
@@ -366,7 +381,6 @@ pub(in crate::commands::up) async fn begin_hand_off(
             break;
         };
         if tokio::time::Instant::now() >= deadline {
-            DRAINING.store(false, Ordering::SeqCst);
             return Err(format!(
                 "OpenResearch can't hand off yet: a change is still being saved ({write}). Try again in a moment."
             ));
@@ -377,18 +391,15 @@ pub(in crate::commands::up) async fn begin_hand_off(
         .iter()
         .any(|session| session.kind == SessionKind::DataDirectoryMove)
     {
-        DRAINING.store(false, Ordering::SeqCst);
         return Err(
             "OpenResearch can't hand off yet: the data folder is moving. Try again once the move finishes."
                 .into(),
         );
     }
-    if let Err(error) = commit() {
-        DRAINING.store(false, Ordering::SeqCst);
-        return Err(error);
-    }
+    commit()?;
     state.turns.stop_admitting();
     *committed = true;
+    std::mem::forget(drain);
     Ok(())
 }
 
@@ -402,13 +413,13 @@ pub(in crate::commands::up) async fn begin_restart(
     if *committed {
         return Ok(());
     }
-    DRAINING.store(true, Ordering::SeqCst);
+    let drain = Drain::begin();
     if let Some(blocked) = restart_blocker(state, stop_agents, stop_sessions, wait).await {
-        DRAINING.store(false, Ordering::SeqCst);
         return Err(format!("OpenResearch can't restart yet: {blocked}"));
     }
     state.turns.stop_admitting();
     *committed = true;
+    std::mem::forget(drain);
     Ok(())
 }
 

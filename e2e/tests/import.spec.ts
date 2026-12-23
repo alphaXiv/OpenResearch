@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer as createHttpServer } from 'node:http'
+import { createServer as createHttpServer, request } from 'node:http'
 import { connect, createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -82,7 +82,7 @@ async function answerLikeAHostFromBeforeHandOffs(orx: Orx) {
 
 async function keepsWaiting({ pid }: { pid: number }) {
   const elapsed = () => execFileSync('ps', ['-o', 'etime=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-  await expect.poll(() => elapsed() >= '00:02', { message: 'the command is still waiting after two seconds' }).toBe(true)
+  await expect.poll(() => elapsed() >= '00:04', { message: 'the command is still waiting after four seconds' }).toBe(true)
 }
 
 const slowToImport = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000)
@@ -339,7 +339,7 @@ test('a command says it is starting OpenResearch, stops waiting after a minute, 
   }
 })
 
-test('a second orx up during a first start waits for it and opens the same dashboard', async ({ launchOrx }) => {
+test('a second orx up during a first start waits for it and opens the same dashboard, and a window says where it is', async ({ launchOrx }) => {
   test.skip(process.platform === 'win32', 'pausing the import needs SIGSTOP')
   const orx = await launchOrx({ ownBuild: true })
   await beforeFirstStart(orx)
@@ -349,11 +349,62 @@ test('a second orx up during a first start waits for it and opens the same dashb
     const server = await pauseImport(orx)
     await expect.poll(first.output).toBe(`orx up: importing ${path.join(orx.data, 'orx.db')}. This can take a minute.\n`)
     const second = up()
-    await expect.poll(second.output).toBe(`${starting}\n`)
+    const window = openWindow(orx)
+    for (const { output } of [second, window]) await expect.poll(output).toBe(`${starting}\n`)
     process.kill(server, 'SIGCONT')
     expect(await second.exited).toBe(0)
-    const [dashboard] = /^orx up: dashboard on .+$/m.exec(second.output())!
-    await expect.poll(first.output).toContain(dashboard)
+    const [, dashboard] = /^orx up: dashboard on (.+)$/m.exec(second.output())!
+    await expect.poll(first.output).toContain(`orx up: dashboard on ${dashboard}`)
+    expect(await window.exited).toBe(1)
+    expect(window.output()).toContain(`OpenResearch is already running at ${dashboard}. Quit this window, then open OpenResearch again.`)
+  } finally {
+    killServers(orx)
+  }
+})
+
+test('a window opened while a command runs the first start takes over once the projects are in', async ({ page, launchOrx }) => {
+  test.skip(process.platform === 'win32', 'pausing the import needs SIGSTOP')
+  const orx = await launchOrx({ ownBuild: true, appWindow: true })
+  await beforeFirstStart(orx)
+  const command = runOrx(orx, 'projects')
+  try {
+    const server = await pauseImport(orx)
+    const window = openWindow(orx)
+    await expect.poll(window.output).toBe(`${starting}\n`)
+    process.kill(server, 'SIGCONT')
+    expect(await command.exited, command.output()).toBe(0)
+    expect(command.output()).toContain('Imported')
+    await expect.poll(window.output).toContain(`orx up: dashboard on ${orx.url}`)
+    await page.goto(orx.url)
+    await expect(page.getByText('Imported').first()).toBeVisible()
+  } finally {
+    killServers(orx)
+  }
+})
+
+test('a window closed while it takes over from a command’s server leaves that server saving changes', async ({ launchOrx }) => {
+  test.skip(process.platform === 'win32', 'a window takes over from a command’s server on Unix')
+  const orx = await launchOrx({ ownBuild: true, appWindow: true })
+  await orx.stop()
+  try {
+    expect(await runOrx(orx, 'projects').exited).toBe(0)
+    const { port } = JSON.parse(readFileSync(runtimeFile(orx, 'server.json'), 'utf8'))
+    const url = `http://127.0.0.1:${port}`
+    const route = `${url}/api/settings/ui-state`
+    const body = JSON.stringify({ keepResearching: false })
+    const headers = { 'content-type': 'application/json', 'content-length': String(body.length), origin: url }
+    const saves = async (within: number) => (await fetch(route, { method: 'POST', headers, body, signal: AbortSignal.timeout(within) })).ok
+
+    const unfinished = request(route, { method: 'POST', headers })
+    await new Promise((resolve) => unfinished.write(body.slice(0, 1), resolve))
+    expect(await saves(10_000)).toBe(true)
+    const window = openWindow(orx)
+    await expect.poll(() => saves(500).catch((error: Error) => error.name), { message: 'the server holds changes back to hand off' }).toBe('TimeoutError')
+    window.stdin.end()
+    expect(await window.exited, window.output()).toBe(0)
+
+    unfinished.end(body.slice(1))
+    expect(await saves(10_000)).toBe(true)
   } finally {
     killServers(orx)
   }
@@ -456,7 +507,7 @@ test('reconnecting to a remote host that restarted into an import waits for it',
   }
 })
 
-test('reconnecting to a remote host waits until it takes connections', async ({ agent, launchOrx }) => {
+test('connecting and reconnecting to a remote host wait until it takes connections', async ({ agent, launchOrx }) => {
   test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
   const orx = await launchOrx()
   await orx.stop()
@@ -464,12 +515,14 @@ test('reconnecting to a remote host waits until it takes connections', async ({ 
   const host = runHost(orx)
   try {
     await agent.reached('hostname')
-    const reconnecting = reconnect(orx)
-    await keepsWaiting(reconnecting)
+    const connections = [reconnect(orx), runOrx(orx, 'remote-host', 'ensure')]
+    for (const connection of connections) await keepsWaiting(connection)
     expect(answers(orx), 'the host takes connections already').toBe(false)
     agent.release('hostname')
-    expect(await reconnecting.exited, reconnecting.output()).toBe(0)
-    expect(reconnecting.output()).toContain('"instanceId":"restarted"')
+    for (const connection of connections) {
+      expect(await connection.exited, connection.output()).toBe(0)
+      expect(connection.output()).toContain('"instanceId":"restarted"')
+    }
   } finally {
     process.kill(host.pid, 'SIGKILL')
   }
@@ -568,8 +621,8 @@ test('a window closed while an older remote host updates for it leaves that host
   }
 })
 
-for (const end of ['closes before it opens', 'dies'] as const) {
-  test(`a window that takes over from this machine’s remote host and ${end} puts that host back with nobody connected`, async ({ launchOrx }) => {
+for (const end of ['closes before it opens', 'dies', 'dies after an update'] as const) {
+  test(`a window that takes over from this machine’s remote host and ${end} puts that host back with nobody connected`, async ({ page, launchOrx }) => {
     test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
     const orx = await launchOrx({ ownBuild: true, appWindow: true })
     await orx.stop()
@@ -578,7 +631,14 @@ for (const end of ['closes before it opens', 'dies'] as const) {
       await expect.poll(() => answers(orx)).toBe(true)
       const window = openWindow(orx)
       await host.exited
-      if (end === 'dies') await expect.poll(window.output).toContain(`orx up: dashboard on ${orx.url}`)
+      const opened = `orx up: dashboard on ${orx.url}`
+      if (end !== 'closes before it opens') await expect.poll(window.output).toContain(opened)
+      if (end === 'dies after an update') {
+        writeFileSync(path.join(orx.config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+        const restarted = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: false } })
+        expect(restarted.ok(), await restarted.text()).toBe(true)
+        await expect.poll(() => window.output().split(opened).length - 1, { message: 'the server opened twice' }).toBe(2)
+      }
       window.stdin.end()
       expect(await window.exited, window.output()).toBe(0)
 
