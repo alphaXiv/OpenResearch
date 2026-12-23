@@ -31,50 +31,6 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 - **Unknown is not absent.** Failing to read or reach something is an error, never "missing", "stopped" or "signed out".
 - **Never repeat a start that may have happened.** Inspect it instead: a second run can cost the user money. Never retry an authentication failure.
 
-## What breaks if you get it wrong
-
-**State**
-
-- Only `orx up` opens the store, one server per data directory. Every other command asks it over `/api`.
-- Write transactions stay short and do no network I/O.
-- Run output goes to files, never into the store.
-- Never delete or replace the user's data until the new copy is proven complete.
-- `~/.openresearch/env` reaches remote runs. A secret that must stay on this machine goes in the config directory.
-
-**Chats and agents**
-
-- Replay a prompt only if the agent never received it. Otherwise ask it to continue, or it may repeat work.
-- A permission request that times out, errors or outlives its turn is denied, never allowed.
-- Stop means stop: nothing starts a turn in a stopped chat until the user resumes it or writes to it.
-- A restart hands running agents and terminals to the next server; a quit stops them. Acknowledge an agent's output only once it is saved.
-
-**Runs**
-
-- A run ships the experiment's recorded commit, never the working tree.
-- Record a run before calling its backend. A run ends only on evidence, never on a timer or lost contact.
-- A run's wrapper, not `orx up`, owns its process, so restarting or closing the app must not affect it.
-- Delete remote files or release a machine only after the log is collected. Rentals are the exception: a cancel, an abandon, a failed setup or an expired grace period releases the machine even if the log is lost, so billing stops.
-- Watcher models get a bounded digest that has passed the credential scan, never a whole log.
-
-**Remote machines**
-
-- After an SSH authentication failure, only the user's Connect logs in again. Automatic retries lock accounts.
-- Tokens never go on a command line. The laptop lends a host its alphaXiv access token, never the refresh token, because two machines refreshing one sign-in retire each other's.
-- On Slurm, never judge from the login node whether a job is alive. Trust its receipt, then the scheduler.
-
-**Dashboard**
-
-- GET handlers must not change state: the Origin check doesn't cover them.
-- Serve project files through `src/commands/file_serve.rs`, which sandboxes them. They are untrusted content on the API's origin.
-- A write route that changes rendered data needs an event or an entry in `ui/src/queries/invalidation.ts`.
-- Work that waits on the network runs as a background operation the page polls, because WebKit drops a response after a minute of silence.
-
-**Desktop and releases**
-
-- Replace binaries by rename, never in place, and never under a running `orx up`.
-- `orx app [link]` is called by every installed Windows launcher, so it can't change.
-- Merging a version bump in `Cargo.toml` ships a release.
-
 ## Running it
 
 `node dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking.
@@ -125,6 +81,7 @@ node e2e/run.ts <spec>.spec.ts --workers=1
 - **Before starting,** search open PRs and issues for the same work. If someone else is on it, stop and say so.
 - **Visible changes** need screenshots or a short video in the PR, before and after for a fix. Look at each one before attaching it.
 - **Never merge.** Hand the PR back once CI is green and every review comment is answered.
+- **Merging a version bump in `Cargo.toml` ships a release.**
 - **Show the user a GitHub comment addressed to a person before posting it,** unless they told you to post. Reply to review bots without asking. Open every comment with a badge naming the model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
 
 If you can reach the ORX team in Linear, work that changes code has an issue there. Without asking, take the matching one or create one assigned to the user, and move it to In Progress before your first edit and In Review when the PR opens. Keep follow-ups in the same issue, put `Fixes <url>` in the PR, and link every issue you mention.
