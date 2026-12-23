@@ -4,11 +4,15 @@ use crate::updates;
 use system::error::Result;
 
 pub async fn run(args: crate::VersionArgs) -> Result<()> {
+    if args.identity {
+        println!("ORX_VERSION={}", env!("CARGO_PKG_VERSION"));
+        println!("ORX_BUILD_ID={}", account::updates::current_build_id());
+    }
     if args.build_id {
         println!("{}", account::updates::current_build_id());
         return Ok(());
     }
-    if args.dashboard_protocol {
+    if args.dashboard_protocol || args.identity {
         println!(
             "ORX_DASHBOARD_PROTOCOL={}",
             remote::gateway::DASHBOARD_PROTOCOL

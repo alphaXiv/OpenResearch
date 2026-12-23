@@ -1133,6 +1133,9 @@ impl DiscoveryPriority {
 
 #[derive(Args, Debug)]
 pub struct VersionArgs {
+    /// Print the version, build identity and dashboard protocol together.
+    #[arg(long, hide = true, conflicts_with_all = ["check", "json", "build_channel", "build_id", "dashboard_protocol"])]
+    pub identity: bool,
     /// Print the desktop build identity.
     #[arg(long, hide = true, conflicts_with_all = ["check", "json", "build_channel", "dashboard_protocol"])]
     pub build_id: bool,
