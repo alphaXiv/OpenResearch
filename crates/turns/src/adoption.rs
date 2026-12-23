@@ -438,7 +438,7 @@ impl Survivors {
         }
     }
 
-    pub fn resume(&self, session_id: &str, turn: Option<&TurnState>) -> bool {
+    pub fn resume(&self, session_id: &str, turn: &TurnState) -> bool {
         let (Some(keepers), Some(store)) = (self.keepers.get(session_id), &self.store) else {
             return false;
         };
@@ -451,13 +451,12 @@ impl Survivors {
             .is_some_and(|harness| harness.spec().caps.resume);
         resumes
             && match turn {
-                None => true,
-                Some(TurnState::Active(active)) => TurnsDb(store)
+                TurnState::Active(active) => TurnsDb(store)
                     .chat_turn_checkpoint(&active.turn_id)
                     .ok()
                     .flatten()
                     .is_some_and(|checkpoint| keepers.contains(&checkpoint.keep_id)),
-                Some(_) => false,
+                _ => false,
             }
     }
 }

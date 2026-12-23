@@ -210,6 +210,7 @@ import { loadReadDemoSessions } from "../demoSessionState";
 import type { TabOpenIntent } from "../tabPreview";
 import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
 import { QuestionDock, useQuestions } from "./QuestionDock";
+import { EnvRequestDock } from "./EnvRequestCard";
 import { PaperTitle } from "./PaperTitle";
 import type { SwarmDetail, SwarmMember, SwarmQuestion } from "../api";
 import { AgentShapeMark } from "./swarm/AgentShapeMark";
@@ -1608,6 +1609,9 @@ export function ChatPanel({
   const pendingQuestions = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
     part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved && (!part.prompt.nativeId || busy),
   )), [messages, busy]);
+  const pendingEnv = useMemo(() => messages.flatMap((message) => message.parts).find((part) =>
+    part.type === "prompt" && part.prompt?.kind === "env" && !part.prompt.resolved,
+  ), [messages]);
   const pendingSwarmProposals = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
     part.type === "prompt" && part.prompt?.kind === "swarm_setup" && !part.prompt.resolved && part.prompt.swarmSetup,
   )), [messages]);
@@ -3557,6 +3561,7 @@ export function ChatPanel({
               }}
             />
           )}
+          {pendingEnv && <EnvRequestDock key={pendingEnv.id} part={pendingEnv} projectId={projectId} onRespond={respond} />}
           {composerTop}
           <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
             <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>

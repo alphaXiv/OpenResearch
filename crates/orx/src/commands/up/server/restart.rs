@@ -348,6 +348,8 @@ pub(in crate::commands::up) fn spawn_restart_when_idle(state: Server) {
 pub(in crate::commands::up) static RESTART_COMMITTED: tokio::sync::Mutex<bool> =
     tokio::sync::Mutex::const_new(false);
 
+const UNFINISHED: &str = "something it started has not finished. Try again in a moment.";
+
 struct Drain;
 
 impl Drain {
@@ -381,9 +383,8 @@ pub(in crate::commands::up) async fn begin_hand_off(
             break;
         };
         if tokio::time::Instant::now() >= deadline {
-            return Err(format!(
-                "OpenResearch can't hand off yet: a change is still being saved ({write}). Try again in a moment."
-            ));
+            eprintln!("orx up: hand-off held back by {}", write.request);
+            return Err(format!("OpenResearch can't hand off yet: {UNFINISHED}"));
         }
         tokio::time::sleep(system::clock::paced(Duration::from_millis(50))).await;
     }
@@ -429,20 +430,17 @@ async fn restart_blocker(
     stop_sessions: bool,
     wait: Duration,
 ) -> Option<String> {
-    let own = format!(
-        "POST {}",
-        <self_update::RestartAfterUpdate as command::Command>::PATH
-    );
     let deadline = tokio::time::Instant::now() + wait;
     loop {
         let writes = system::holds::writes();
-        let Some(write) = writes.iter().find(|write| **write != own) else {
+        let Some(write) = writes.first() else {
             break;
         };
         if tokio::time::Instant::now() >= deadline {
-            return Some(format!(
-                "a change is still being saved ({write}). Try again in a moment."
-            ));
+            if !wait.is_zero() {
+                eprintln!("orx up: restart held back by {}", write.request);
+            }
+            return Some(UNFINISHED.into());
         }
         tokio::time::sleep(system::clock::paced(Duration::from_millis(50))).await;
     }

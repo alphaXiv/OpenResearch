@@ -14543,11 +14543,34 @@
             "$ref": "#/$defs/PendingSession"
           },
           "default": []
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingWrite"
+          }
         }
       },
       "required": [
         "agents",
         "runs"
+      ]
+    },
+    "PendingWrite": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "request"
       ]
     },
     "PickedFolder": {

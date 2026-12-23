@@ -173,9 +173,11 @@ impl Turns {
                 .unwrap()
                 .insert(session_id.to_string());
         }
-        Ok(Posted::Held(
-            self.hold_card(session_id, prompt_id.to_string()),
-        ))
+        Ok(Posted::Held(self.hold_card(
+            &mut self.pending_permissions.lock().unwrap(),
+            session_id,
+            prompt_id.to_string(),
+        )))
     }
 }
 
