@@ -634,7 +634,10 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         info.can_set_api_key = super::process::home::login_separate_from_terminal();
         match &login_folder {
             Ok(home) => read_auth(home, &mut info),
-            Err(error) => info.agent_note = Some(format!("{error:#}")),
+            Err(error) => {
+                info.needs_config_repair = true;
+                info.agent_note = Some(format!("{error:#}"));
+            }
         }
     }
 
