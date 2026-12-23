@@ -2070,8 +2070,11 @@ export function createApi(
     return Array.isArray(data) ? { runs: data } : data;
   };
 
-  const getRunMonitor = (runId: string, signal?: AbortSignal) =>
-    get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
+  const getRunMonitor = async (runId: string, held?: RunMonitor, signal?: AbortSignal) => {
+    const headers = held && { "if-none-match": `"${held.generation}:${held.rev}"` };
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/monitor`, { headers, signal });
+    return held && response.status === 304 ? held : json<RunMonitor>(response);
+  };
 
   const editRunChart = ({ runId, viewFrom }: Pick<RunMonitor, "runId" | "viewFrom">, block: number, edit: ChartEdit) => {
     const scope = workspaceScope();

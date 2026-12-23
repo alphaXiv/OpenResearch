@@ -847,6 +847,37 @@ test('two paused machines never hold up two windows, and what waited for them ar
   await expect(second.page.getByText('The first run is trained.')).toHaveCount(1)
 })
 
+test('a chart that has not changed is not sent again when its machine comes back', async ({ context, page, agent, runs, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-chart'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Charted')
+  const command = runs.script([1, 0.5, 0.25].map((loss, i) => ({ orx: { step: i + 1, of: 3, m: { loss } } })))
+  agent.script('Run the baseline.', [
+    { run: `set -e\nid=$(orx create-experiment ${chat.projectId} --title Baseline --run-command '${command}' | sed -n 's/^ *id: *//p')\norx exp run "$id" --backend local\norx exp wake "$id"` },
+    { say: 'Launched.' },
+  ])
+  agent.script('finished with status **done**', [{ say: 'Loss is 0.25.' }])
+  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  await send(page, 'Run the baseline.')
+  await expect(page.getByText('Loss is 0.25.')).toBeVisible({ timeout: 60_000 })
+
+  const reads = () => window.toMachines.filter(({ path }) => path.endsWith('/monitor')).map(({ status }) => status)
+  const chart = page.getByRole('region', { name: 'Runs in this chat' }).getByRole('img', { name: /loss/ })
+  await expect(chart).toBeVisible()
+  await expect.poll(window.waiting).toBe(0)
+  const before = reads().length
+  const back = comebacks(window, [remote])
+  shapeLink(remote, { drop: true })
+  await expect.poll(() => window.states(remote.id)).toContain('down')
+  shapeLink(remote, {})
+  await expect.poll(back, { timeout: 45_000 }).toEqual([1])
+  await expect.poll(() => reads().slice(before)).toContain(304)
+  expect(new Set(reads().slice(before))).toEqual(new Set([304]))
+  await expect(chart).toBeVisible()
+})
+
 test('live updates and a busy terminal go on over a machine’s new connection, and one that wakes delivers what it held first', async ({ context, page, agent, launchOrx, sources }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })

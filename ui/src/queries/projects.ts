@@ -104,7 +104,7 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
 
   const getRunMonitorQuery = (runId: string) => queryOptions({
     queryKey: workspaceKey("getRunMonitor", runId),
-    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getRunMonitor(runId, signal),
+    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getRunMonitor(runId, client.getQueryData(queryKey), signal),
       (incoming, current) => current && monitorBehind(current, incoming) ? current : incoming),
     staleTime: Infinity,
   });
