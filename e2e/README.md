@@ -61,16 +61,17 @@ say which timer.
 ## Older builds
 
 `releases.json` maps each compatibility test to the last release that needs it, `current` while this
-build still writes the format. `upgrade.spec.ts` starts on every release named there, leaves work
+build still writes the format. `upgrade.spec.ts` starts on each row's `release`, leaves work
 unfinished and restarts into this build. It also compares the files and keys both builds store for a
-run; when they differ it says which row to add.
+finished run, and when they differ says which row to add. It can't see a change of meaning, or one to
+the files of a cancelled run, saved logs, signals or the SSH registry: add a row for those yourself.
 
 ```sh
 node e2e/compat.ts                  # each test, what it protects, the last version that needs it
-node e2e/compat.ts --oldest 0.4.0   # the tests and code to delete once 0.4.0 is the oldest supported
+node e2e/compat.ts --oldest 0.4.0   # where to delete once 0.4.0 is the oldest supported version
 ```
 
-No test runs an older build on what this one stored, so three rules rest on review:
+No test has an older build read runs this one stored, so three rules rest on review:
 
 - A new field is optional.
 - A file whose presence decides whether a run may start is never renamed: an older reader would take

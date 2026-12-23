@@ -14,7 +14,8 @@ const E2E = import.meta.dirname
 const ROOT = path.dirname(E2E)
 export const formats: Format[] = JSON.parse(readFileSync(path.join(E2E, 'releases.json'), 'utf8'))
 export const releaseBinary = (version: string) => path.join(E2E, '.out', 'release', version, 'orx')
-const version = /^version = "(.+)"$/m.exec(readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8'))![1]
+export const version = /^version = "(.+)"$/m.exec(readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8'))![1]
+const released = /^\d+\.\d+\.\d+$/
 const newer = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }) > 0
 
 const keys = (value: unknown, at = ''): string[] => {
@@ -30,26 +31,29 @@ export function shapeOf(handle: unknown, dir?: string) {
 
 const shaped = formats.filter(({ shape }) => shape)
 export const written = shaped.at(-1)!
+export const mayHaveShipped = !written.release && shaped.at(-2)?.until !== version
+if (mayHaveShipped && process.env.ORX_E2E_UNPINNED_RELEASE) written.release = { version, sha256: {} }
 export function changed(place: string, shape: string[]) {
-  const unreleased = shaped.at(-2)?.until === version
   const row = `"shape": { …, ${JSON.stringify(place)}: ${JSON.stringify(shape)} }`
-  if (unreleased) return `Runs on ${place} are stored differently now. ${version} never wrote the last row of e2e/releases.json, so update it: ${row}`
-  const release = written.release ? '' : ` and "release" to ${version} with the SHA-256 of its four CLI archives`
+  if (!written.release && !mayHaveShipped) return `Runs on ${place} are stored differently now. ${version} never wrote the last row of e2e/releases.json, so update it: ${row}`
+  const release = Object.keys(written.release?.sha256 ?? {}).length ? '' : ` and "release" to ${version} with the SHA-256 of its four CLI archives`
   return `Runs on ${place} are stored differently now, and ${version} left runs in the old form. Keep reading them. In e2e/releases.json, set "until": "${version}"${release} on the last row and list the code that reads the old form, then add a row: { "protects": …, "until": "current", "tests": ["upgrade.spec.ts"], "code": [], ${row} }`
 }
 
-export const problems = formats.flatMap(({ protects, until, tests, code }) => [
-  ...(until !== 'current' && (!/^\d+\.\d+\.\d+$/.test(until) || newer(until, version)) ? [`"until": "${until}" is not a released version or "current"`] : []),
+export const problems = formats.flatMap(({ protects, until, tests, code, release, shape }) => [
+  ...(until !== 'current' && shape && !release ? ['a row with a "shape" needs its "release" once it has an "until"'] : []),
+  ...(until !== 'current' && (!released.test(until) || newer(until, version)) ? [`"until": "${until}" is not a released version or "current"`] : []),
   ...[...tests.map((test) => `e2e/tests/${test}`), ...code].filter((file) => !existsSync(path.join(ROOT, file))).map((file) => `${file} does not exist`),
 ].map((problem) => `e2e/releases.json, ${protects}: ${problem}`))
 if (written.until !== 'current') problems.push('e2e/releases.json: the last row with a "shape" must be "current"')
 
 if (import.meta.main) {
-  const oldest = process.argv[process.argv.indexOf('--oldest') + 1]
-  if (!process.argv.includes('--oldest')) console.table(formats.map(({ protects, tests, until }) => ({ tests: tests.join(', '), protects, 'last version': until })))
-  else for (const format of formats.filter(({ until }) => until !== 'current' && newer(oldest, until))) {
-    const kept = formats.filter((other) => other.until === 'current' || !newer(oldest, other.until)).flatMap(({ tests }) => tests)
-    console.log(`${format.protects} (until ${format.until}): delete its row in e2e/releases.json`)
-    for (const file of [...format.tests.filter((test) => !kept.includes(test)).map((test) => `e2e/tests/${test}`), ...format.code]) console.log(`  ${file}`)
+  const at = process.argv.indexOf('--oldest')
+  const oldest = process.argv[at + 1]
+  if (process.argv.length > 2 && (at !== 2 || !released.test(oldest ?? ''))) throw new Error('usage: node e2e/compat.ts [--oldest <version>, like 0.4.0]')
+  if (at < 0) console.table(formats.map(({ protects, tests, until }) => ({ tests: tests.join(', '), protects, 'last version': until })))
+  else for (const { protects, until, tests, code } of formats.filter(({ until }) => until !== 'current' && newer(oldest, until))) {
+    console.log(`${protects} (until ${until}): delete its row in e2e/releases.json, and what only it needs in`)
+    for (const file of [...tests.map((test) => `e2e/tests/${test}`), ...code]) console.log(`  ${file}`)
   }
 }

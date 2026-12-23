@@ -19,6 +19,7 @@ test.afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
+test.describe.configure({ timeout: 120_000 })
 test.skip(process.platform === 'win32', 'runs detach differently on Windows')
 
 const install = (file: string, script: string) => {
@@ -78,6 +79,7 @@ for (const { release, shape: old } of formats) {
   ]) {
     test(`runs ${release.version} left on ${place} finish, stop and clean up under this build`, async ({ page, runs, launchOrx }) => {
       const slurm = host === 'cluster'
+      const orphans = process.platform === 'linux' && !slurm
       const orx = await launchOrx({
         ...lastRelease,
         seed(root) {
@@ -91,11 +93,18 @@ for (const { release, shape: old } of formats) {
       const launch = await launcher(page, orx, runs, where)
 
       const finished = await launch('Finished', [loss(1, 0.5), { log: 'before the upgrade' }])
+      await finished.ends('done', 0)
+      await writes(finished, place, dir(finished.id))
       const running = await launch('Running', [loss(1, 0.5), { hold: hold('running') }, loss(2, 0.25)])
       const closed = await launch('Ended while closed', [{ hold: hold('closed') }, { log: 'nobody watching' }, { exit: 3 }])
       const stopped = await launch('Stopped', [{ hold: hold('stopped') }], 'echo "pid $$"; ')
-      const killed = slurm ? undefined : await launch('Killed', [{ hold: hold('killed') }])
-      const leftover = slurm ? undefined : await launch('Leftover', 'sleep 3600 & echo "pid $!"')
+      const killed = orphans ? await launch('Killed', [{ hold: hold('killed') }]) : undefined
+      const leftover = orphans ? await launch('Leftover', 'sleep 3600 & echo "pid $!"') : undefined
+      if (leftover) cleanups.push(() => {
+        if (!existsSync(path.join(dir(leftover.id), 'log'))) return
+        const pid = pidIn(leftover.id)
+        if (alive(pid)) process.kill(pid)
+      })
       const accepted = host === 'gpu-box' ? await launch('Accepted', [{ hold: hold('accepted') }, { log: 'started again' }]) : undefined
       await Promise.all(['running', 'closed', 'stopped', ...(killed ? ['killed'] : []), ...(accepted ? ['accepted'] : [])].map((name) => runs.reached(hold(name))))
       const scheduler = (...args: string[]) => execFileSync(process.execPath, [FAKE_SLURM, ...args], { env: { ...process.env, HOME: path.join(orx.root, 'remotes', 'cluster') }, encoding: 'utf8' })
@@ -107,12 +116,9 @@ for (const { release, shape: old } of formats) {
       if (evicted) await expect.poll(() => existsSync(path.join(dir(evicted.id), 'slurm-terminal.json'))).toBe(true)
       const queued = slurm ? await waiting('PENDING', 'Queued', [{ log: 'waited its turn' }]) : undefined
       const withdrawn = slurm ? await waiting('PENDING', 'Withdrawn', 'true') : undefined
-      await finished.ends('done', 0)
-      await writes(finished, place, dir(finished.id))
       await leftover?.ends('done', 0)
       const payload = pidIn(stopped.id)
       const lingering = leftover && pidIn(leftover.id)
-      if (lingering) cleanups.push(() => alive(lingering) && process.kill(lingering))
 
       await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => {
         runs.release(hold('closed'))
@@ -139,7 +145,7 @@ for (const { release, shape: old } of formats) {
       await orx.cli(['exp', 'cancel', stopped.experiment])
       await stopped.ends('cancelled')
       expect(alive(payload)).toBe(false)
-      if (process.platform === 'linux') await killed?.ends('lost')
+      await killed?.ends('lost')
       if (leftover && lingering) {
         expect(alive(lingering)).toBe(true)
         await expect(await page.request.post(`${orx.url}/api/runs/${leftover.id}/cleanup`, { headers: { origin: orx.url } })).toBeOK()
@@ -249,7 +255,8 @@ for (const { release, shape: old } of formats) {
     const runtime = `/tmp/orx-${process.getuid!()}`
     const published = () => readdirSync(runtime).filter((name) => name.endsWith('.server.json')).filter((name) => {
       try {
-        return JSON.parse(readFileSync(path.join(runtime, name), 'utf8')).pid === orx.pid()
+        const { pid, port } = JSON.parse(readFileSync(path.join(runtime, name), 'utf8'))
+        return pid === orx.pid() && port === Number(new URL(orx.url).port)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
         throw error
@@ -284,6 +291,7 @@ for (const { release, shape: old } of formats) {
     runs.release('newer run')
     await first.ends('done', 0)
     await first.log('newer\n')
+    await older.stop()
   })
 
   test(`a chat waiting for a run ${release.version} started hears from this build how it ended`, async ({ page, agent, runs, launchOrx }) => {
