@@ -234,7 +234,7 @@ impl Delegated {
             command.env(variable.name, variable.value);
         }
         if let Some((_, _, events)) = &self.session {
-            events.prepare_command(&mut command)?;
+            events.prepare_command(&mut command).await?;
         }
         let limit = request
             .output_byte_limit

@@ -1,12 +1,17 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { shell: string } | { delegate: { task: string; title?: string; review?: boolean } } | { exit: number }
+export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean }
+
+export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
   | { question: string; options: string[] }
   | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
+  | { signOut: true }
+  | { background: string }
   | { nativeRetry: string }
+  | { denied: string }
   | { fail: string; wake: string }
   | { subagent: string }
 
@@ -19,7 +24,7 @@ export type Agent = Awaited<ReturnType<typeof startAgentScripts>>
 
 export async function startAgentScripts() {
   const scripts: { match: string | RegExp; steps: Step[] }[] = []
-  const answers: { match: string | RegExp; say: string }[] = []
+  const answers: { match: string | RegExp; say: string | ((text: string) => string) }[] = []
   const holds = new Map<string, Hold>()
   const unclaimed: string[] = []
   const starts: string[] = []
@@ -46,7 +51,9 @@ export async function startAgentScripts() {
     if (request.url === '/one-shot') {
       const { text } = JSON.parse(body) as { text: string }
       const index = answers.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
-      response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : { say: answers.splice(index, 1)[0]!.say }))
+      const say = answers[index]?.say
+      if (typeof say === 'string') answers.splice(index, 1)
+      response.setHeader('content-type', 'application/json').end(JSON.stringify({ say: typeof say === 'function' ? say(text) : say }))
       return
     }
     if (request.url === '/steer') {
@@ -76,7 +83,7 @@ export async function startAgentScripts() {
     script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
     },
-    answerOneShot(match: string | RegExp, say: string) {
+    answerOneShot(match: string | RegExp, say: string | ((text: string) => string)) {
       answers.push({ match, say })
     },
     steers() {
@@ -104,7 +111,7 @@ export async function startAgentScripts() {
       const problems = [
         ...scripts.map(({ match }) => `No prompt used the script for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...unclaimed.map((text) => `No script matched the prompt ${JSON.stringify(text.slice(-200))}`),
-        ...answers.map(({ match }) => `No one-shot request used the answer for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
+        ...answers.filter(({ say }) => typeof say === 'string').map(({ match }) => `No one-shot request used the answer for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...starts.map((name) => `No session started to stop at ${JSON.stringify(name)}`),
         ...steerFaults.map((fault) => `No steer used ${JSON.stringify(fault)}`),
         ...faults.map(({ method, fault }) => `No ${method} request used ${JSON.stringify(fault)}`),

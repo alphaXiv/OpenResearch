@@ -328,6 +328,7 @@ async fn spawn(
             None => command.env_remove(key),
         };
     }
+    system::shell_env::offer_desktop_ssh_agent(&mut command).await;
     let (cols, rows) = (DEFAULT_PTY_SIZE.cols, DEFAULT_PTY_SIZE.rows);
     let state = TerminalState {
         project_id: project_id.to_string(),

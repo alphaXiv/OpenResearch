@@ -385,6 +385,9 @@ impl ClaudeClient {
         let age = system::now_ms().saturating_sub(record.started_at_ms).max(0) as u64;
         let mut turn = TurnSlot::new(now, resume_at.unwrap_or(keeper.start()));
         turn.background = record.background;
+        if !turn.background.is_empty() {
+            turn.background_since = Some(system::now_ms());
+        }
         if let Some(offset) = resume_at {
             lines.skip_to(offset).map_err(|error| {
                 anyhow!("Claude Code's turn cannot resume from its checkpoint: {error}")
@@ -1046,7 +1049,7 @@ async fn spawn_client(
             crate::process::native::claude_secure_storage_config_dir(),
         );
     }
-    spec.events.prepare_command(&mut cmd)?;
+    spec.events.prepare_command(&mut cmd).await?;
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",
@@ -1146,7 +1149,6 @@ pub struct AuthSnapshot {
     pub credential_conflict: bool,
     pub auth_check_failed: bool,
     pub(crate) sequence: u64,
-    last_recovered_generation: Option<u64>,
 }
 
 impl Default for ClaudeHost {
@@ -1170,7 +1172,6 @@ impl ClaudeHost {
                 credential_conflict: false,
                 auth_check_failed: false,
                 sequence: 0,
-                last_recovered_generation: None,
             }),
             auth_recovery_lock: Mutex::new(()),
             announced_generation: AtomicU64::new(0),
@@ -1187,7 +1188,7 @@ impl ClaudeHost {
             let mut delay = std::time::Duration::from_secs(5);
             let mut observed_generation = claude.auth_snapshot().generation;
             loop {
-                tokio::time::sleep(delay).await;
+                tokio::time::sleep(system::clock::paced(delay)).await;
                 let before = claude.auth_snapshot();
                 if before.generation != observed_generation {
                     observed_generation = before.generation;
@@ -1366,7 +1367,6 @@ impl ClaudeHost {
             auth.auth_check_failed = false;
             if rotate {
                 auth.generation += 1;
-                auth.last_recovered_generation = None;
             }
         }
         auth.state != before.state
@@ -1396,7 +1396,6 @@ impl ClaudeHost {
         Self::auth_barrier(&mut auth);
         auth.auth_check_failed = false;
         auth.generation += 1;
-        auth.last_recovered_generation = None;
         true
     }
 
@@ -1412,53 +1411,41 @@ impl ClaudeHost {
         Self::auth_barrier(&mut auth);
         auth.auth_check_failed = false;
         auth.generation += 1;
-        auth.last_recovered_generation = None;
         true
     }
 
-    pub async fn recover_auth_failure(
-        &self,
-        session_id: &str,
-        failed_generation: u64,
-    ) -> HarnessAuthState {
-        self.kill_session(session_id).await;
+    pub async fn recover_auth_failure(&self, failed_generation: u64) -> HarnessAuthState {
         let _recovering = self.auth_recovery_lock.lock().await;
-        let current = self.auth_snapshot();
-        if current.generation > failed_generation {
-            return current.state;
-        }
-        if current.last_recovered_generation == Some(failed_generation) {
-            return current.state;
-        }
-        if current.state == HarnessAuthState::NeedsLogin {
-            return current.state;
-        }
-        let probe = current_auth_state().await;
-        let mut auth = self.auth.write().unwrap();
-        if auth.generation != current.generation
-            || auth.runtime_rejected
-            || probe.sequence <= auth.sequence
-        {
+        for _ in 0..3 {
+            let current = self.auth_snapshot();
+            if current.generation > failed_generation
+                || current.state == HarnessAuthState::NeedsLogin
+            {
+                return current.state;
+            }
+
+            let probe = current_auth_state().await;
+            let mut auth = self.auth.write().unwrap();
+            if auth.runtime_rejected {
+                return auth.state;
+            }
+            if probe.sequence <= auth.sequence {
+                continue;
+            }
+
+            Self::auth_barrier(&mut auth);
+            auth.generation += 1;
+            auth.state = probe.state;
+            auth.method = probe.method;
+            auth.provider = probe.provider;
+            auth.credential_conflict = probe.credential_conflict;
+            auth.auth_check_failed = probe.failed_check;
             return auth.state;
         }
-        auth.last_recovered_generation = Some(failed_generation);
-        Self::auth_barrier(&mut auth);
-        auth.generation += 1;
-        auth.state = probe.state;
-        auth.method = probe.method;
-        auth.provider = probe.provider;
-        auth.credential_conflict = probe.credential_conflict;
-        auth.auth_check_failed = probe.failed_check;
-        auth.runtime_rejected = false;
-        auth.state
+        self.auth_snapshot().state
     }
 
-    pub async fn reject_auth_generation(
-        &self,
-        session_id: &str,
-        failed_generation: u64,
-    ) -> HarnessAuthState {
-        self.kill_session(session_id).await;
+    pub async fn reject_auth_generation(&self, failed_generation: u64) -> HarnessAuthState {
         let _recovering = self.auth_recovery_lock.lock().await;
         let mut auth = self.auth.write().unwrap();
         if auth.generation > failed_generation {
@@ -1469,7 +1456,6 @@ impl ClaudeHost {
         Self::auth_barrier(&mut auth);
         auth.auth_check_failed = false;
         auth.generation += 1;
-        auth.last_recovered_generation = Some(failed_generation);
         auth.state
     }
 
@@ -1570,6 +1556,7 @@ impl ClaudeHost {
         }
         let live = self.inner.lock().await.get(&session).cloned();
         if let Some(live) = live {
+            let idle = live.turn.lock().unwrap().idle(Instant::now());
             if live.terminated.load(Ordering::Acquire) || live.keeper.try_wait().is_some() {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "exited").await;
@@ -1578,12 +1565,10 @@ impl ClaudeHost {
             {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, reason.as_str()).await;
-            } else if !profile && !unverified && !live.matches_auth(&auth) {
+            } else if idle && !profile && !unverified && !live.matches_auth(&auth) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "authentication-changed").await;
-            } else if agents_contract::playbook::skills_changed(live.skills, spec.skills)
-                && live.turn.lock().unwrap().idle(Instant::now())
-            {
+            } else if idle && agents_contract::playbook::skills_changed(live.skills, spec.skills) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "skills-changed").await;
             } else if live.config() == spec.config && runs_selection(&live) {
@@ -1591,7 +1576,8 @@ impl ClaudeHost {
                 let unverified_match = unverified
                     && latest.state == HarnessAuthState::Unknown
                     && [UNBOUND, latest.generation].contains(&live.auth_generation());
-                if profile
+                if !idle
+                    || profile
                     || unverified_match
                     || (latest.state == HarnessAuthState::Ready && live.matches_auth(&latest))
                 {

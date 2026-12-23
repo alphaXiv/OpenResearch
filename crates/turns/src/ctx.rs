@@ -23,6 +23,7 @@ use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 
 pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
+const EAGER_FLUSH_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -720,7 +721,7 @@ impl TurnCtx {
         self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
         if self.checkpointed {
-            self.last_flush = Instant::now() - FLUSH_INTERVAL;
+            self.last_flush = Instant::now() - self.flush_interval();
             self.deferred_flush = true;
             return;
         }
@@ -775,16 +776,22 @@ impl TurnCtx {
         const SMALL_BYTES: usize = 64 * 1024;
         const LARGE_BYTES: usize = 512 * 1024;
         const EXTRA_MAX_MS: usize = 425;
-        let bytes = self
-            .last_saved
-            .as_ref()
-            .map_or(0, |saved| saved.parts_json.len());
+        const LARGE_BYTES_PER_MS: usize = 2 * 1024;
+        const MAX_INTERVAL: Duration = Duration::from_secs(5);
+        let bytes = self.saved_bytes();
         if bytes <= SMALL_BYTES {
             return FLUSH_INTERVAL;
         }
         let extra =
             ((bytes - SMALL_BYTES) * EXTRA_MAX_MS / (LARGE_BYTES - SMALL_BYTES)).min(EXTRA_MAX_MS);
-        FLUSH_INTERVAL + Duration::from_millis(extra as u64)
+        let sized = Duration::from_millis((bytes / LARGE_BYTES_PER_MS) as u64).min(MAX_INTERVAL);
+        (FLUSH_INTERVAL + Duration::from_millis(extra as u64)).max(sized)
+    }
+
+    fn saved_bytes(&self) -> usize {
+        self.last_saved
+            .as_ref()
+            .map_or(0, |saved| saved.parts_json.len())
     }
 
     pub fn flush_due(&self) -> Option<Instant> {
@@ -801,7 +808,8 @@ impl TurnCtx {
     ) {
         let tool_states = tool_state_signature(&self.assistant.parts);
         let unattempted_state = tool_states != self.last_flushed_tool_states
-            && tool_states != self.last_attempted_tool_states;
+            && tool_states != self.last_attempted_tool_states
+            && self.saved_bytes() <= EAGER_FLUSH_BYTES;
         if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
             self.last_attempted_tool_states = tool_states;
             if let Err(error) = self.flush_at(keeper, offset, state) {

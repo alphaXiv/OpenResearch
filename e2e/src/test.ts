@@ -18,12 +18,11 @@ export async function send(page: Page, text: string) {
 }
 
 export type ChatState = {
-  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string } }[] }[]
+  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string }; prompt?: { plan?: string } }[] }[]
   queued: { text: string; dispatchState: string; error?: string }[]
 }
 
-export async function chatState(page: Page): Promise<ChatState> {
-  const id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]): Promise<ChatState> {
   if (!id) throw new Error(`No chat is open at ${page.url()}`)
   const response = await page.request.get(new URL(`/api/chat/sessions/${id}/messages`, page.url()).toString())
   if (!response.ok()) throw new Error(`Reading chat ${id} failed: ${response.status()}`)

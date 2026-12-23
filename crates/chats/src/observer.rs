@@ -50,6 +50,9 @@ impl TurnObserver for Chats {
             Notice::StoppedByUser(session_id) => {
                 self.stop_delegates_of_stopped(session_id).await;
             }
+            Notice::SignedOut(session_id) => {
+                self.hold_for_sign_in(session_id);
+            }
         }
     }
 
@@ -90,7 +93,10 @@ impl TurnObserver for Chats {
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
         match query {
             QueueQuery::Drains => Chats::drains_queue(self, session_id),
-            QueueQuery::Paused => Chats::is_paused(self, session_id),
+            QueueQuery::Paused => {
+                Chats::is_paused(self, session_id) || self.waits_for_sign_in(session_id)
+            }
+            QueueQuery::WaitingForSignIn => self.waits_for_sign_in(session_id),
             QueueQuery::Dispatching => self
                 .queue_dispatch_in_flight
                 .lock()

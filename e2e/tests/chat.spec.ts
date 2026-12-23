@@ -53,7 +53,7 @@ test('a send confirmed while another chat is open leaves an identical follow-up 
   await page.getByRole('button', { name: 'New Chat' }).first().click()
   await expect(page).toHaveURL(/\/tasks\/new$/)
   const confirmed = page.waitForResponse(check.url())
-  await page.unroute(checks)
+  await page.route(checks, (route) => route.continue())
   expect(await (await confirmed).json()).toEqual({ accepted: true })
   await page.goBack()
   await expect(composer(page)).toHaveText('x')
