@@ -14,7 +14,7 @@ pub fn long_paths() -> &'static [&'static str] {
 #[cfg(not(windows))]
 pub fn command() -> Command {
     let mut command = crate::process::command("git");
-    command.stdin(Stdio::null());
+    command.stdin(Stdio::null()).env("ORX_GIT_GUARD", "off");
     command
 }
 
@@ -22,7 +22,7 @@ pub fn command() -> Command {
 pub fn command() -> Command {
     use std::os::windows::process::CommandExt;
     let mut command = crate::process::command("git");
-    command.stdin(Stdio::null());
+    command.stdin(Stdio::null()).env("ORX_GIT_GUARD", "off");
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     command
 }

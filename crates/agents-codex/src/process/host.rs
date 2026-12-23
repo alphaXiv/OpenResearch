@@ -870,6 +870,36 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
     Ok(overrides)
 }
 
+fn guard_settings(command: &std::process::Command) -> Vec<String> {
+    let value = |name: &str| {
+        command
+            .get_envs()
+            .find_map(|(key, value)| (key == name).then_some(value?.to_str()?))
+    };
+    let Some(index) = value("ORX_GIT_GUARD_REPO").and_then(|_| {
+        value("GIT_CONFIG_COUNT")?
+            .parse::<usize>()
+            .ok()?
+            .checked_sub(1)
+    }) else {
+        return Vec::new();
+    };
+    [
+        "ORX_GIT_GUARD_REPO".to_owned(),
+        "GIT_CONFIG_COUNT".to_owned(),
+        format!("GIT_CONFIG_KEY_{index}"),
+        format!("GIT_CONFIG_VALUE_{index}"),
+    ]
+    .iter()
+    .filter_map(|key| {
+        Some(format!(
+            "shell_environment_policy.set.{key}={}",
+            json!(value(key)?)
+        ))
+    })
+    .collect()
+}
+
 async fn spawn_client(
     session_id: &str,
     events: Arc<dyn SessionHost>,
@@ -890,6 +920,8 @@ async fn spawn_client(
     agents_shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd).await?;
+    let settings = guard_settings(cmd.as_std());
+    cmd.args(settings.iter().flat_map(|setting| ["-c", setting]));
     let state = ClientState {
         legacy: native_store == NativeStore::Legacy,
         profile: profile.clone(),

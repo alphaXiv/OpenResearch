@@ -758,6 +758,28 @@ impl TurnCtx {
             .push(WirePart::tool(id, "error", "error", Some(message)));
     }
 
+    pub(crate) async fn warn_unguarded_git(&mut self) {
+        let Ok(Some(warning)) = tokio::task::spawn_blocking(crate::git_guard::unavailable).await
+        else {
+            return;
+        };
+        let shown = Store::open()
+            .and_then(|store| Turns::messages(&store, &self.session_id))
+            .is_ok_and(|messages| {
+                messages
+                    .iter()
+                    .flat_map(|message| stored_to_wire(message).parts)
+                    .any(|part| {
+                        part.state
+                            .is_some_and(|state| state.error.as_ref() == Some(&warning))
+                    })
+            });
+        if !shown {
+            self.push_error(warning);
+            let _ = self.flush();
+        }
+    }
+
     fn flush_interval(&self) -> Duration {
         const SMALL_BYTES: usize = 64 * 1024;
         const LARGE_BYTES: usize = 512 * 1024;

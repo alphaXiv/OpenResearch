@@ -106,6 +106,9 @@ impl Turns {
                 .as_deref()
                 .map(|id| agents::profiles::home(id, &ctx.harness))
                 .transpose();
+            if !resumed {
+                ctx.warn_unguarded_git().await;
+            }
             let result = match profile {
                 Err(error) => Err(agents::TurnFailure {
                     kind: "profile_removed",
