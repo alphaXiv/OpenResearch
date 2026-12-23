@@ -580,7 +580,9 @@ export type PendingRun = { projectId: string; project?: string | null; experimen
 
 export type PendingSession = { kind: SessionKind; detail?: string | null; projectId?: string | null; project?: string | null };
 
-export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[]; sessions?: PendingSession[] };
+export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[]; sessions?: PendingSession[]; writes?: PendingWrite[] };
+
+export type PendingWrite = { request: string; sessionId?: string | null };
 
 export type PickedFolder = { path?: string | null };
 

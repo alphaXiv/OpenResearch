@@ -158,7 +158,7 @@ pub(super) struct RestartReq {
     stop_sessions: bool,
 }
 
-const RESTART_WAIT: Duration = Duration::from_secs(10);
+const RESTART_WAIT: Duration = Duration::from_secs(3);
 
 pub(super) struct RestartAfterUpdate;
 

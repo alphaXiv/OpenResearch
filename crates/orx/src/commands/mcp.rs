@@ -208,9 +208,10 @@ fn tool_repeat(params: &Value) -> Repeat {
         .and_then(Value::as_str)
         .is_some_and(|key| !key.is_empty());
     match params.get("name").and_then(Value::as_str) {
-        Some("models" | "subscribe" | "unsubscribe" | "wait" | "status" | "read" | "cancel") => {
-            Repeat::Safe
-        }
+        Some(
+            "models" | "subscribe" | "unsubscribe" | "wait" | "status" | "read" | "cancel"
+            | "request_env",
+        ) => Repeat::Safe,
         Some("delegate" | "send") if keyed => Repeat::Safe,
         _ => Repeat::Unsent,
     }
