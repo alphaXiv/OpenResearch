@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   AtSign,
@@ -127,12 +127,11 @@ export function SwarmBoardView({
   const [posting, setPosting] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
 
-  const [atBottom, setAtBottom] = useState(true);
-  const atBottomRef = useRef(true);
+  const [nearBottom, setNearBottom] = useState(true);
+  const stickToBottom = useRef(true);
   const prevScrollTopRef = useRef(0);
-  const prevScrollHeightRef = useRef(0);
+  const prevClientWidthRef = useRef(0);
   const prevClientHeightRef = useRef(0);
-  const programmaticScrollUntilRef = useRef(0);
   const [pendingBelow, setPendingBelow] = useState(0);
 
   const feedRef = useRef<HTMLDivElement>(null);
@@ -234,46 +233,44 @@ export function SwarmBoardView({
     estimateSize: estimatePostSize,
     overscan: 8,
     useFlushSync: false,
+    scrollToFn: (offset, options, instance) => {
+      const el = instance.scrollElement;
+      if (el && options.adjustments !== undefined) {
+        const top = el.scrollTop;
+        elementScroll(top, options, instance);
+        prevScrollTopRef.current += el.scrollTop - top;
+      } else {
+        elementScroll(offset, options, instance);
+      }
+    },
     initialOffset: () => {
       const total = postsRef.current.reduce((sum, _, idx) => sum + estimatePostSize(idx), 0);
       return Math.max(0, total - (feedRef.current?.clientHeight ?? 0));
     },
   });
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    !stickToBottom.current && item.end <= (instance.scrollElement?.scrollTop ?? 0);
   const virtualizerRef = useRef(virtualizer);
   virtualizerRef.current = virtualizer;
 
   const pinToBottom = useCallback(() => {
     const el = feedRef.current;
     if (!el) return;
-    programmaticScrollUntilRef.current = performance.now() + 140;
-    const total = virtualizerRef.current.getTotalSize();
-    if (total > 0) {
-      virtualizerRef.current.scrollToOffset(total);
-    }
     el.scrollTop = el.scrollHeight;
     prevScrollTopRef.current = el.scrollTop;
-    prevScrollHeightRef.current = el.scrollHeight;
+    prevClientWidthRef.current = el.clientWidth;
     prevClientHeightRef.current = el.clientHeight;
-    atBottomRef.current = true;
+    stickToBottom.current = true;
+    setNearBottom(true);
   }, []);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    const el = feedRef.current;
-    if (!el) return;
-    atBottomRef.current = true;
-    setAtBottom(true);
+  const scrollToBottom = useCallback(() => {
+    stickToBottom.current = true;
+    setNearBottom(true);
     setPendingBelow(0);
-    if (behavior === "instant" || behavior === "auto") {
-      pinToBottom();
-      return;
-    }
-    programmaticScrollUntilRef.current = performance.now() + 500;
-    const lastIdx = postsRef.current.length - 1;
-    if (lastIdx >= 0) {
-      virtualizerRef.current.scrollToIndex(lastIdx, { align: "end", behavior: "auto" });
-    }
-    el.scrollTo({ top: el.scrollHeight, behavior });
-  }, [pinToBottom]);
+    const el = feedRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, []);
 
   useLayoutEffect(() => {
     const el = feedRef.current;
@@ -281,7 +278,7 @@ export function SwarmBoardView({
     if (!el) return;
     pinToBottom();
     const pinIfAtBottom = () => {
-      if (atBottomRef.current) {
+      if (stickToBottom.current) {
         pinToBottom();
       }
     };
@@ -295,7 +292,7 @@ export function SwarmBoardView({
     const delta = posts.length - prevPostCount.current;
     prevPostCount.current = posts.length;
     if (delta <= 0) return;
-    if (atBottomRef.current) {
+    if (stickToBottom.current) {
       pinToBottom();
     } else {
       setPendingBelow((prev) => prev + delta);
@@ -306,33 +303,24 @@ export function SwarmBoardView({
     const el = feedRef.current;
     if (!el) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const sizeChanged =
-      el.scrollHeight !== prevScrollHeightRef.current
-      || el.clientHeight !== prevClientHeightRef.current;
+    const resized = el.clientWidth !== prevClientWidthRef.current || el.clientHeight !== prevClientHeightRef.current;
     const prevTop = prevScrollTopRef.current;
     prevScrollTopRef.current = el.scrollTop;
-    prevScrollHeightRef.current = el.scrollHeight;
+    prevClientWidthRef.current = el.clientWidth;
     prevClientHeightRef.current = el.clientHeight;
 
-    if (distFromBottom <= 64) {
-      if (!atBottomRef.current) {
-        atBottomRef.current = true;
-        setAtBottom(true);
-      }
-      setPendingBelow(0);
-      return;
-    }
-    if (performance.now() < programmaticScrollUntilRef.current) return;
-    if (sizeChanged && atBottomRef.current) {
+    if (resized && stickToBottom.current) {
       pinToBottom();
       return;
     }
-    if (el.scrollTop < prevTop - 4) {
-      if (atBottomRef.current) {
-        atBottomRef.current = false;
-        setAtBottom(false);
-      }
+    const near = distFromBottom <= 64;
+    if (distFromBottom <= 1 || (near && el.scrollTop > prevTop)) {
+      stickToBottom.current = true;
+      setPendingBelow(0);
+    } else if (el.scrollTop < prevTop) {
+      stickToBottom.current = false;
     }
+    setNearBottom(near || stickToBottom.current);
   }
 
   const firstUnreadPost = useMemo(
@@ -352,9 +340,8 @@ export function SwarmBoardView({
   const scrollToMessage = useCallback((id: number) => {
     const idx = postIndexByIdRef.current.get(id);
     if (idx === undefined) return;
-    atBottomRef.current = false;
-    setAtBottom(false);
-    programmaticScrollUntilRef.current = performance.now() + 500;
+    stickToBottom.current = false;
+    setNearBottom(false);
     virtualizerRef.current.scrollToIndex(idx, { align: "center", behavior: "auto" });
     window.requestAnimationFrame(() => {
       const target = feedRef.current?.querySelector<HTMLElement>(`[data-swarm-msg="${id}"]`);
@@ -423,15 +410,15 @@ export function SwarmBoardView({
     if (starting || !trimmed || posting) return;
     setPosting(true);
     setBoardError(null);
-    atBottomRef.current = true;
-    setAtBottom(true);
+    stickToBottom.current = true;
+    setNearBottom(true);
     setPendingBelow(0);
     try {
       await workspace.api.postSwarmMessage(swarm.id, { body: trimmed, replyTo: replyToId });
       setDraft("");
       setReplyToId(null);
       window.requestAnimationFrame(() => {
-        scrollToBottom("smooth");
+        scrollToBottom();
         composerRef.current?.focus();
       });
     } catch (err) {
@@ -620,13 +607,13 @@ export function SwarmBoardView({
           </div>
         </ChatImageScope>
 
-        {!atBottom && (
+        {(!nearBottom || pendingBelow > 0) && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
             <Button
               type="button"
               size="compact"
               variant="default"
-              onClick={() => scrollToBottom("smooth")}
+              onClick={scrollToBottom}
               className="pointer-events-auto rounded-full bg-background/95 shadow-menu backdrop-blur-sm"
             >
               <ArrowDown size={13} aria-hidden="true" />

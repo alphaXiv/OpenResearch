@@ -1,7 +1,10 @@
 import { send, test, expect } from '../src/test.ts'
 
-test('an agent cites a completed run with its first block', async ({ page, project, agent, orx }) => {
+test('an agent cites a completed run with its first block', async ({ page, agent, launchOrx }) => {
   test.slow()
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const project = await orx.createProject('run-figure')
   agent.script('Launch the figure example.', [
     { run: [
       'set -e',
@@ -13,6 +16,7 @@ test('an agent cites a completed run with its first block', async ({ page, proje
   ])
   const hold = `figure-result-${project.id}`
   agent.script('finished with status **done**', [{ hold }, { say: 'The loss is ready.' }])
+  await page.clock.install()
   await project.open(page)
   await send(page, 'Launch the figure example.')
   await agent.reached(hold)
@@ -25,6 +29,19 @@ test('an agent cites a completed run with its first block', async ({ page, proje
   const message = page.locator('.md').filter({ hasText: 'Loss reached 0.125.' })
   await expect(message.getByRole('img', { name: /loss/i })).toBeVisible()
   await expect(message.getByRole('button', { name: 'Loss result' })).toBeVisible()
+  await test.step('An unchanged status report keeps focus on the figure when its timestamp updates', async () => {
+    agent.answerOneShot('The inputs, as JSON', `The loss is ready.\n\n<run id="${run}" figure/>`)
+    const enabled = await page.request.post(`${orx.url}/api/chat/sessions/${sessionId}/report/enabled`, { data: { enabled: true } })
+    await expect(enabled).toBeOK()
+    const report = page.getByRole('region', { name: 'Status of this chat' })
+    await report.getByRole('button', { name: 'Show more' }).click()
+    const link = report.getByRole('button', { name: /Figure example/ })
+    await expect(report.getByRole('img', { name: /loss/i })).toBeVisible()
+    await link.focus()
+    await page.clock.fastForward(30_000)
+    await expect(link).toBeFocused()
+    await page.keyboard.press('Escape')
+  })
   await message.getByRole('button', { name: 'Loss result' }).click()
   await expect(page.getByRole('region', { name: /^Figure example/ })).toBeVisible()
 

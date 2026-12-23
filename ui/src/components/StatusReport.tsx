@@ -87,10 +87,13 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
 }) {
   const workspace = useWorkspace();
   const cited = useCitedRuns(useContext(FileScopeContext)?.projectId);
-  const openExperiment = onOpenRunPage && ((runId: string, intent: TabOpenIntent) => {
-    const { run } = cited(runId);
-    if (run) onOpenRunPage(run, intent);
-  });
+  const links = useRef({ cited, onOpenFile, onOpenRunPage });
+  links.current = { cited, onOpenFile, onOpenRunPage };
+  const openFile = useCallback<OpenFile>((...args) => links.current.onOpenFile?.(...args), []);
+  const openExperiment = useCallback((runId: string, intent: TabOpenIntent) => {
+    const { run } = links.current.cited(runId);
+    if (run) links.current.onOpenRunPage?.(run, intent);
+  }, []);
   const { getChatReportQuery, getUiStateQuery } = workspace.queries;
   const query = useQuery(getChatReportQuery(sessionId));
   const forNewChats = useQuery(getUiStateQuery()).data?.statusForNewChats;
@@ -305,7 +308,7 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
             className={cn("overflow-y-auto overscroll-y-contain border-t border-border-variant px-3 py-2 [&_img]:max-h-48 [&_img]:w-auto", height === null ? "max-h-[50vh]" : "max-h-[80vh]")}
             style={{ minHeight: MIN_HEIGHT, height: renderedHeight, maxHeight: height !== null ? heightLimit : undefined }}
           >
-            <Md text={rest ? `${headline}\n\n${rest}` : headline} onOpenFile={onOpenFile} onOpenRun={openExperiment} />
+            <Md text={rest ? `${headline}\n\n${rest}` : headline} onOpenFile={onOpenFile && openFile} onOpenRun={onOpenRunPage && openExperiment} />
           </div>
         )}
       </section>
