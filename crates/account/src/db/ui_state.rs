@@ -88,10 +88,23 @@ impl From<String> for RunBannerLevel {
 }
 
 pub fn ui_state(store: &store::Store) -> Result<StoredUiState> {
-    Ok(schema::ui_state::table
+    let mut state = schema::ui_state::table
         .find(1)
         .select(StoredUiState::as_select())
-        .first(&mut *store.conn())?)
+        .first(&mut *store.conn())?;
+
+    for models in [&mut state.favorite_models, &mut state.hidden_models] {
+        if models.iter().any(|key| key == "orchestrator") {
+            models.retain(|key| key != "orchestrator");
+            for planner in ["(neon) orchestrator", "(carbon) orchestrator"] {
+                if !models.iter().any(|key| key == planner) {
+                    models.push(planner.to_owned());
+                }
+            }
+        }
+    }
+
+    Ok(state)
 }
 
 pub fn unhide_agent(store: &store::Store, key: &str) -> Result<()> {

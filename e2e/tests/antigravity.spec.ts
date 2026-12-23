@@ -55,8 +55,11 @@ test('renamed Antigravity models keep the configured effort without duplicating 
 
 test('Orchestrator shows the planner in the picker and the chat', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
+  await expect(await page.request.post(orx.url + '/api/settings/ui-state', { headers: { origin: orx.url }, data: { favoriteModels: ['orchestrator'] } })).toBeOK()
   await openAntigravity(orx, page, 'planner')
   await page.getByRole('button', { name: /Agent and model for this chat:/ }).click()
+  const favorites = page.getByRole('group', { name: 'Favorites' })
+  await expect(favorites.getByRole('button', { name: /^Orchestrator / })).toHaveCount(2)
   await page.getByRole('textbox', { name: /Search models/i }).fill('Orchestrator')
   await expect(page.getByRole('button', { name: /^Orchestrator \(Carbon\) on / })).toBeVisible()
   await page.getByRole('button', { name: /^Orchestrator \(Neon\) on / }).click()
