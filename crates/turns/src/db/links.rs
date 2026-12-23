@@ -242,11 +242,17 @@ pub fn message_native_refs(
         .load(&mut *store.conn())?)
 }
 
-pub fn message_parts(
+pub fn attachment_message_parts(
     store: &Store,
     in_sessions: impl FnOnce(Fragment<Text>) -> Option<Fragment<Bool>>,
 ) -> Result<Vec<(String, serde_json::Value)>> {
-    let messages = chat_messages::table.select((chat_messages::role, chat_messages::parts_json));
+    let messages = chat_messages::table
+        .filter(
+            chat_messages::role
+                .eq("user")
+                .or(store_sql::contains_text(chat_messages::parts_json, "steer")),
+        )
+        .select((chat_messages::role, chat_messages::parts_json));
     Ok(match in_sessions(fragment(chat_messages::session_id)) {
         Some(filter) => messages.filter(filter).load(&mut *store.conn())?,
         None => messages.load(&mut *store.conn())?,
