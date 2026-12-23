@@ -1,33 +1,33 @@
 <div align="center">
 
-<h1><img src=".github/readme-assets/openresearch.svg" alt="" width="56" align="absmiddle" /> OpenResearch</h1>
+<h1><img src="../.github/readme-assets/openresearch.svg" alt="" width="56" align="absmiddle" /> OpenResearch</h1>
 
 పరిశోధన ఏజెంట్‌ల కోసం లోకల్-ఫస్ట్ హార్నెస్ మరియు వర్క్‌స్పేస్.
 
-<p><em>an <a href="https://alphaxiv.org"><img src=".github/readme-assets/alphaxiv.svg" alt="" width="18" height="18" align="absmiddle" /> alphaXiv</a> project</em></p>
+<p><em>an <a href="https://alphaxiv.org"><img src="../.github/readme-assets/alphaxiv.svg" alt="" width="18" height="18" align="absmiddle" /> alphaXiv</a> project</em></p>
 
 <p>
 <a href="https://github.com/alphaXiv/OpenResearch/releases/latest"><img src="https://img.shields.io/github/v/release/alphaXiv/OpenResearch?style=flat-square" alt="Latest release" /></a>
 <a href="https://github.com/alphaXiv/OpenResearch/blob/main/LICENSE"><img src="https://img.shields.io/github/license/alphaXiv/OpenResearch?style=flat-square" alt="License" /></a>
 </p>
 
-<p><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ru.md">Русский</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.te.md">తెలుగు</a></p>
+<p><a href="../README.md">English</a> · <a href="README.es.md">Español</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ru.md">Русский</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.te.md">తెలుగు</a></p>
 
-<p><img src=".github/readme-assets/openresearch-demo.gif" alt="OpenResearch డెస్క్‌టాప్ యాప్: ఒక ఏజెంట్ ట్రైనింగ్ రన్‌లోని సమస్యను గుర్తించడానికి alphaXivలో శోధిస్తుంది, ఆపై దాని Trackio చార్ట్‌లను, ఫలితాల ఫిగర్‌లను తెరుస్తుంది" width="680" /></p>
+<p><img src="../.github/readme-assets/openresearch-demo.gif" alt="OpenResearch డెస్క్‌టాప్ యాప్: ఒక ఏజెంట్ ట్రైనింగ్ రన్‌లోని సమస్యను గుర్తించడానికి alphaXivలో శోధిస్తుంది, ఆపై దాని Trackio చార్ట్‌లను, ఫలితాల ఫిగర్‌లను తెరుస్తుంది" width="680" /></p>
 
 <hr />
 
 <p>మీకు కోపైలట్ కావాలన్నా, ఆటోరీసెర్చ్ టూల్ కావాలన్నా, OpenResearch మీ పనిని వేగవంతం చేస్తుంది. సాహిత్యాన్ని సమీక్షించగల, పరికల్పనలను రూపొందించగల, ప్రయోగాలను రన్ చేయగల, పరిశోధన ఆర్టిఫ్యాక్ట్‌లను తయారు చేయగల పరిశోధన ఏజెంట్‌లను ప్రారంభించండి.</p>
 
 <p>
-<a href="https://openresearch.sh/dl/macos?src=github"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme-assets/download-macos-dark.svg"><img src=".github/readme-assets/download-macos.svg" alt="macOS కోసం OpenResearch డౌన్‌లోడ్ చేయండి" width="220" height="44" /></picture></a>
-<a href="https://openresearch.sh/dl/windows?src=github"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme-assets/download-windows-dark.svg"><img src=".github/readme-assets/download-windows.svg" alt="Windows (బీటా) కోసం OpenResearch డౌన్‌లోడ్ చేయండి" width="220" height="44" /></picture></a>
-<a href="https://openresearch.sh/dl/linux_x64?src=github"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme-assets/download-linux-dark.svg"><img src=".github/readme-assets/download-linux.svg" alt="Linux కోసం OpenResearch డౌన్‌లోడ్ చేయండి" width="220" height="44" /></picture></a>
+<a href="https://openresearch.sh/dl/macos?src=github"><picture><source media="(prefers-color-scheme: dark)" srcset="../.github/readme-assets/download-macos-dark.svg"><img src="../.github/readme-assets/download-macos.svg" alt="macOS కోసం OpenResearch డౌన్‌లోడ్ చేయండి" width="220" height="44" /></picture></a>
+<a href="https://openresearch.sh/dl/windows?src=github"><picture><source media="(prefers-color-scheme: dark)" srcset="../.github/readme-assets/download-windows-dark.svg"><img src="../.github/readme-assets/download-windows.svg" alt="Windows (బీటా) కోసం OpenResearch డౌన్‌లోడ్ చేయండి" width="220" height="44" /></picture></a>
+<a href="https://openresearch.sh/dl/linux_x64?src=github"><picture><source media="(prefers-color-scheme: dark)" srcset="../.github/readme-assets/download-linux-dark.svg"><img src="../.github/readme-assets/download-linux.svg" alt="Linux కోసం OpenResearch డౌన్‌లోడ్ చేయండి" width="220" height="44" /></picture></a>
 </p>
 
 <p>
-<a href="https://openresearch.sh/docs"><img src=".github/readme-assets/action-documentation.svg" alt="డాక్యుమెంటేషన్" width="132" height="24" /></a><img src=".github/readme-assets/action-separator.svg" alt=" · " width="12" height="24" />
-<a href="https://github.com/alphaXiv/OpenResearch/releases"><img src=".github/readme-assets/action-releases.svg" alt="రిలీజ్‌లు" width="78" height="24" /></a>
+<a href="https://openresearch.sh/docs"><img src="../.github/readme-assets/action-documentation.svg" alt="డాక్యుమెంటేషన్" width="132" height="24" /></a><img src="../.github/readme-assets/action-separator.svg" alt=" · " width="12" height="24" />
+<a href="https://github.com/alphaXiv/OpenResearch/releases"><img src="../.github/readme-assets/action-releases.svg" alt="రిలీజ్‌లు" width="78" height="24" /></a>
 </p>
 
 <p><sub>macOS 11+ · Windows బీటాకు <a href="https://gitforwindows.org">Git for Windows</a> అవసరం · <a href="https://openresearch.sh/docs/install">Linux</a> యాప్‌కు glibc 2.35+ అవసరం</sub></p>
@@ -65,26 +65,26 @@ orx up
 
 ## ఇది ఎలా పనిచేస్తుంది
 
-**మీకు ఇష్టమైన కోడింగ్ ఏజెంట్‌ను ఉపయోగించండి.** OpenResearch <img src=".github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
-<img src=".github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
-<img src=".github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src=".github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor మరియు
-<img src=".github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravityతో నేరుగా పనిచేస్తుంది.
+**మీకు ఇష్టమైన కోడింగ్ ఏజెంట్‌ను ఉపయోగించండి.** OpenResearch <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
+<img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
+<img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
+<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor మరియు
+<img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravityతో నేరుగా పనిచేస్తుంది.
 OpenCodeతో
-<img src=".github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,
-<img src=".github/readme-assets/omlx.svg" alt="" width="18" height="18" align="texttop" /> oMLX,
-<img src=".github/readme-assets/rapid-mlx.svg" alt="" width="18" height="18" align="texttop" /> Rapid-MLX,
-<img src=".github/readme-assets/ollama.svg" alt="" width="18" height="18" align="texttop" /> Ollama లేదా కస్టమ్ ఎండ్‌పాయింట్ ద్వారా [లోకల్ మోడల్‌ను కూడా ఉపయోగించవచ్చు](https://openresearch.sh/docs/agents).
+<img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,
+<img src="../.github/readme-assets/omlx.svg" alt="" width="18" height="18" align="texttop" /> oMLX,
+<img src="../.github/readme-assets/rapid-mlx.svg" alt="" width="18" height="18" align="texttop" /> Rapid-MLX,
+<img src="../.github/readme-assets/ollama.svg" alt="" width="18" height="18" align="texttop" /> Ollama లేదా కస్టమ్ ఎండ్‌పాయింట్ ద్వారా [లోకల్ మోడల్‌ను కూడా ఉపయోగించవచ్చు](https://openresearch.sh/docs/agents).
 
-**తాజా సాహిత్యం ఆధారంగా పరిశోధన పరికల్పనలను రూపొందించండి.** OpenResearch <img src=".github/readme-assets/alphaxiv.svg" alt="" width="18" height="18" align="absmiddle" /> alphaXiv, <img src=".github/readme-assets/biorxiv.svg" alt="" width="18" height="18" align="absmiddle" /> bioRxiv మరియు <img src=".github/readme-assets/pubmed.svg" alt="" width="18" height="18" align="absmiddle" /> PubMedతో అనుసంధానమవుతుంది, కాబట్టి ఏజెంట్‌లు సంబంధిత పేపర్‌లను కనుగొనగలవు, ఆలోచనాత్మకమైన పరికల్పనలను రూపొందించగలవు, తమ ప్రయోగాలను ఇప్పటికే ఉన్న పరిశోధనతో అనుసంధానించగలవు.
+**తాజా సాహిత్యం ఆధారంగా పరిశోధన పరికల్పనలను రూపొందించండి.** OpenResearch <img src="../.github/readme-assets/alphaxiv.svg" alt="" width="18" height="18" align="absmiddle" /> alphaXiv, <img src="../.github/readme-assets/biorxiv.svg" alt="" width="18" height="18" align="absmiddle" /> bioRxiv మరియు <img src="../.github/readme-assets/pubmed.svg" alt="" width="18" height="18" align="absmiddle" /> PubMedతో అనుసంధానమవుతుంది, కాబట్టి ఏజెంట్‌లు సంబంధిత పేపర్‌లను కనుగొనగలవు, ఆలోచనాత్మకమైన పరికల్పనలను రూపొందించగలవు, తమ ప్రయోగాలను ఇప్పటికే ఉన్న పరిశోధనతో అనుసంధానించగలవు.
 
 **మీ కంప్యూట్‌ను ఎంచుకోండి.** ప్రయోగాలను లోకల్‌గా రన్ చేయండి, లేదా SSH,
 Slurm,
-<img src=".github/readme-assets/kubernetes.svg" alt="" width="18" height="18" align="texttop" /> Kubernetes,
-<img src=".github/readme-assets/modal.svg" alt="" width="18" height="18" align="texttop" /> Modal,
-<img src=".github/readme-assets/thinking-machines.svg" alt="" width="18" height="18" align="texttop" /> Tinker,
-<img src=".github/readme-assets/ray.svg" alt="" width="18" height="18" align="texttop" /> Ray,
-<img src=".github/readme-assets/huggingface.svg" alt="" width="18" height="18" align="texttop" /> Hugging Face Jobs మరియు
+<img src="../.github/readme-assets/kubernetes.svg" alt="" width="18" height="18" align="texttop" /> Kubernetes,
+<img src="../.github/readme-assets/modal.svg" alt="" width="18" height="18" align="texttop" /> Modal,
+<img src="../.github/readme-assets/thinking-machines.svg" alt="" width="18" height="18" align="texttop" /> Tinker,
+<img src="../.github/readme-assets/ray.svg" alt="" width="18" height="18" align="texttop" /> Ray,
+<img src="../.github/readme-assets/huggingface.svg" alt="" width="18" height="18" align="texttop" /> Hugging Face Jobs మరియు
 OpenResearch నిర్వహించే కంప్యూట్‌ను ఉపయోగించండి.
 
 **ప్రతి ప్రయోగాన్ని ఏజెంట్‌లు గుర్తుంచుకునేలా చేయండి.** OpenResearch ప్రతి ప్రయోగాన్ని లోకల్ SQL డేటాబేస్‌లో నమోదు చేస్తుంది, దాని లాగ్‌లు, కోడ్,

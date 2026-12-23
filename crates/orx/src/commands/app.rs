@@ -90,10 +90,13 @@ fn install_desktop_entry() {
     let entry = desktop_entry(appimage, icon_path);
     let mime = data.join("mime");
     let registration_changed = || -> std::io::Result<bool> {
-        write_if_changed(&icon, include_bytes!("../../linux/OpenResearch.png"))?;
+        write_if_changed(
+            &icon,
+            include_bytes!("../../../../packaging/linux/OpenResearch.png"),
+        )?;
         let file_type = write_if_changed(
             &mime.join("packages/openresearch.xml"),
-            include_bytes!("../../linux/openresearch-mime.xml"),
+            include_bytes!("../../../../packaging/linux/openresearch-mime.xml"),
         )?;
         let listed = write_if_changed(
             &data.join("applications/openresearch.desktop"),
@@ -160,7 +163,7 @@ fn desktop_entry(appimage: &str, icon: &str) -> String {
             c => arg.push(c),
         }
     }
-    include_str!("../../linux/OpenResearch.desktop")
+    include_str!("../../../../packaging/linux/OpenResearch.desktop")
         .lines()
         .map(|line| match line.split_once('=') {
             Some(("Exec", _)) => {
@@ -2681,7 +2684,7 @@ mod imp {
 
     #[cfg(target_os = "linux")]
     fn linux_window_icon() -> Option<tao::window::Icon> {
-        let png = include_bytes!("../../linux/OpenResearch.png");
+        let png = include_bytes!("../../../../packaging/linux/OpenResearch.png");
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()
             .ok()?;

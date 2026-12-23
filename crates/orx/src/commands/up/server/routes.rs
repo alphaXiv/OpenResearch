@@ -338,13 +338,13 @@ pub(in crate::commands::up) struct BridgePermissionReq {
 }
 
 #[derive(rust_embed::RustEmbed)]
-#[folder = "ui/dist"]
+#[folder = "../../ui/dist"]
 #[cfg_attr(debug_assertions, allow_missing = true)]
 pub(in crate::commands::up) struct UiDist;
 
 #[cfg(not(debug_assertions))]
 const _: () = assert!(
-    !include_str!("../../../../ui/dist/index.html").is_empty(),
+    !include_str!("../../../../../../ui/dist/index.html").is_empty(),
     "Run pnpm build in ui/ before a release build"
 );
 

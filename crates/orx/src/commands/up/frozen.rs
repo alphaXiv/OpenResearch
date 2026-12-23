@@ -12,8 +12,8 @@ use tower::ServiceExt;
 
 use super::caller::VERSION_HEADER;
 
-const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-const SNAPSHOT: &str = "src/commands/up/frozen.json";
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const SNAPSHOT: &str = "crates/orx/src/commands/up/frozen.json";
 const PREFIXES: [&str; 6] = [
     "/api/v2/",
     "/_orx/",
@@ -484,7 +484,7 @@ fn record_mounts(routes: &mut Vec<Value>) -> Result<()> {
             .unwrap_or(0);
         if *count > expected {
             problems.push(format!(
-                "{method} {path} is mounted {count} time(s) ({}) but src/commands/up/frozen.rs records it {expected} time(s): record its request and response there",
+                "{method} {path} is mounted {count} time(s) ({}) but crates/orx/src/commands/up/frozen.rs records it {expected} time(s): record its request and response there",
                 files.join(", ")
             ));
         }
@@ -495,7 +495,7 @@ fn record_mounts(routes: &mut Vec<Value>) -> Result<()> {
             .map_or(0, |(count, _)| *count);
         if count < *expected {
             problems.push(format!(
-                "{method} {path} is recorded {expected} time(s) in src/commands/up/frozen.rs but no router mounts it {}",
+                "{method} {path} is recorded {expected} time(s) in crates/orx/src/commands/up/frozen.rs but no router mounts it {}",
                 if count == 0 { "at all".to_owned() } else { format!("more than {count} time(s)") }
             ));
         }
@@ -509,7 +509,7 @@ fn record_mounts(routes: &mut Vec<Value>) -> Result<()> {
 
 fn rust_files(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    let mut pending = vec![root.join("src"), root.join("crates")];
+    let mut pending = vec![root.join("crates")];
     while let Some(dir) = pending.pop() {
         let entries =
             std::fs::read_dir(&dir).with_context(|| format!("Couldn't list {}", dir.display()))?;

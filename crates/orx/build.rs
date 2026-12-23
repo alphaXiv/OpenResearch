@@ -1,6 +1,6 @@
 fn main() {
-    if std::path::Path::new("ui/dist").exists() {
-        println!("cargo:rerun-if-changed=ui/dist");
+    if std::path::Path::new("../../ui/dist").exists() {
+        println!("cargo:rerun-if-changed=../../ui/dist");
     }
 
     println!("cargo:rerun-if-env-changed=ORX_OFFICIAL_RELEASE_BUILD");
@@ -64,16 +64,20 @@ fn main() {
 }
 
 fn embed_windows_icon() {
-    println!("cargo:rerun-if-changed=windows/OpenResearch.ico");
-    println!("cargo:rerun-if-changed=windows/orx.manifest");
+    println!("cargo:rerun-if-changed=../../packaging/windows/OpenResearch.ico");
+    println!("cargo:rerun-if-changed=../../packaging/windows/orx.manifest");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let icon = manifest_dir.join("windows").join("OpenResearch.ico");
+    let windows = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("..")
+        .join("..")
+        .join("packaging")
+        .join("windows");
+    let icon = windows.join("OpenResearch.ico");
     let rc = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("icon.rc");
     let escape = |path: std::path::PathBuf| path.display().to_string().replace('\\', "\\\\");
-    let manifest = manifest_dir.join("windows").join("orx.manifest");
+    let manifest = windows.join("orx.manifest");
     std::fs::write(
         &rc,
         format!(
