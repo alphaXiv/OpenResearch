@@ -250,7 +250,7 @@ function runName(entry: ChatActiveRun) {
 
 function runsQuery(machine: AgentMachine, enabled: boolean) {
   return queryOptions({
-    queryKey: ["machine-active-runs", machine.id],
+    queryKey: [...machine.workspace.workspaceScope(), "machineActiveRuns"],
     queryFn: async ({ signal }) => {
       const entries = await machine.workspace.api.listChatActiveRuns(signal);
       return [...new Map(entries.map((entry) => [entry.run.id, entry])).values()];
@@ -262,7 +262,7 @@ function runsQuery(machine: AgentMachine, enabled: boolean) {
 
 function usageQuery(machine: AgentMachine, enabled: boolean) {
   return queryOptions({
-    queryKey: ["machine-usage", machine.id],
+    queryKey: [...machine.workspace.workspaceScope(), "machineUsage"],
     queryFn: async ({ signal }) => {
       const usage = { ...await machine.workspace.api.getSystemMetrics(signal), sampledAt: Date.now() };
       recordUsage(machine.id, usage);
@@ -275,7 +275,7 @@ function usageQuery(machine: AgentMachine, enabled: boolean) {
 
 function computeQuery(machine: AgentMachine, enabled: boolean) {
   return queryOptions({
-    queryKey: ["compute-usage", machine.id],
+    queryKey: [...machine.workspace.workspaceScope(), "machineComputeUsage"],
     queryFn: async ({ signal }) => {
       const usage = await machine.workspace.api.getComputeUsage(signal);
       if (!usage) return null;

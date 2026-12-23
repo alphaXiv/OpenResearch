@@ -702,7 +702,11 @@ export function RunningMenuSection({ runs, dialogs, onOpen }: { runs: ActiveRun[
 export function RunUsagePeek({ entry, onOpen }: { entry: ActiveRun; onOpen: () => void }) {
   const gpus = entry.places.flatMap((place) => place.gpus);
   const held = entry.places.reduce((sum, place) => sum + (place.held ?? 0), 0);
-  const load = runLoad(entry);
+  const machine = entry.places.length === 1 ? entry.places[0].machine : null;
+  const shared = machine?.live && machine.cpu
+    ? [m.metrics_whole_machine(), m.metrics_line_cpu({ percent: fmtPercent(machine.cpu.percent) })].join(" · ")
+    : null;
+  const load = runLoad(entry) ?? shared;
   if (!held && !load) return null;
 
   const allocation = gpus.length || !held ? null : { total: held, model: null, runs: [{ runId: entry.run.id, name: entry.name, count: held }], others: 0 };

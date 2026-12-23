@@ -85,8 +85,8 @@ function machineCells(machine: UsageMachine, owners: Map<string, SwarmMember | n
   const gpus = devicesOf(machine);
   if (gpus.length > 0) {
     return gpus.map((gpu) => {
-      const runId = gpu.processes?.find((process) => process.runId !== null)?.runId;
-      const member = runId ? owners.get(runId) : undefined;
+      const ours = gpu.processes?.flatMap((process) => process.runId ?? []).find((runId) => owners.has(runId));
+      const member = ours ? owners.get(ours) : undefined;
       const holder: Holder = member !== undefined ? "swarm"
         : gpu.processes === null ? "unknown"
         : gpu.processes.length > 0 ? "other"
