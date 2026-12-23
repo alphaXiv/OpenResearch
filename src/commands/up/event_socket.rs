@@ -16,7 +16,6 @@ use super::*;
 
 const LOCAL: &str = "local";
 const CLIENT_FRAME_LIMIT: usize = 64 * 1024;
-const REBUILD_AFTER: Duration = Duration::from_secs(3);
 
 type Frames = mpsc::Sender<ServerFrame>;
 type Relayed = std::result::Result<(), SendError<ServerFrame>>;
@@ -41,7 +40,11 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
                     return local(state, id, frames).await;
                 }
                 match state.remote_sessions.session(&machine).await {
-                    Ok(session) => relay(session, id, frames).await,
+                    Ok(session) => tokio::select! {
+                        biased;
+                        () = session.closed() => frames.send(ServerFrame::Down { id }).await,
+                        relayed = relay(session.clone(), id, frames.clone()) => relayed,
+                    },
                     Err(error) => {
                         eprintln!("orx up: no events from machine {machine}: {error}");
                         frames.send(ServerFrame::Down { id }).await
@@ -156,16 +159,12 @@ async fn serve(socket: WebSocket, subscribe: impl Fn(u64, String, Frames) -> Joi
 }
 
 async fn local(state: Server, id: u64, frames: Frames) -> Relayed {
-    loop {
-        let mut events = event_stream::subscribe(&state);
-        frames.send(ServerFrame::Ready { id }).await?;
-        while let Some(event) = events.recv().await {
-            if let Some(TaggedEvent { event, data }) = event_stream::tagged(&event) {
-                frames.send(ServerFrame::Event { id, event, data }).await?;
-            }
+    let mut events = event_stream::subscribe(&state);
+    frames.send(ServerFrame::Ready { id }).await?;
+    while let Some(event) = events.recv().await {
+        if let Some(TaggedEvent { event, data }) = event_stream::tagged(&event) {
+            frames.send(ServerFrame::Event { id, event, data }).await?;
         }
-        eprintln!("orx up: this computer's event stream ended; starting another");
-        frames.send(ServerFrame::Down { id }).await?;
-        tokio::time::sleep(paced(REBUILD_AFTER)).await;
     }
+    Ok(())
 }
