@@ -111,12 +111,9 @@ use pty::{
 use server::state::*;
 pub(crate) use server::{guard::*, restart::*, routes::*};
 
+const TOOK_OVER_REMOTE_HOST_ENV: &str = "ORX_TOOK_OVER_REMOTE_HOST";
+
 pub async fn run(args: UpArgs) -> Result<()> {
-    if args.app_window {
-        if let Err(error) = relay_stderr() {
-            eprintln!("orx up: could not relay stderr to the app window: {error}");
-        }
-    }
     let reach = match args.host {
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) => up_remote::Reach::Loopback,
         std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED) => up_remote::Reach::Lan,
@@ -134,11 +131,26 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let mut prebound_listener: Option<tokio::net::TcpListener> = None;
     #[cfg(not(unix))]
     let prebound_listener: Option<tokio::net::TcpListener> = None;
+    let mut window = tokio::spawn(async move {
+        if args.app_window {
+            window_closed().await;
+        } else {
+            std::future::pending().await
+        }
+    });
     if !args.remote_host && !args.headless {
+        use crate::commands::remote_host::{
+            await_start, with_start_notice, ServerDescriptor, COLD_START_TIMEOUT,
+        };
         let data_dir = crate::commands::remote_host::canonical_data_dir()?;
-        if let Some(server) =
-            crate::commands::remote_host::ServerDescriptor::live(&data_dir).await?
-        {
+        let deadline = tokio::time::Instant::now() + COLD_START_TIMEOUT;
+        let restores_remote_host = std::env::var_os(TOOK_OVER_REMOTE_HOST_ENV).is_some();
+        let started = await_start(&data_dir, deadline, || ServerDescriptor::live(&data_dir));
+        let running = tokio::select! {
+            running = with_start_notice(started) => running?,
+            _ = &mut window, if !restores_remote_host => return Ok(()),
+        };
+        if let Some(server) = running {
             let remote_auth_server = if server.remote_host {
                 true
             } else {
@@ -167,18 +179,26 @@ pub async fn run(args: UpArgs) -> Result<()> {
                                 error
                             ),
                         })?;
-                    match crate::commands::remote_host::hand_off_remote_host(&data_dir, &server)
-                        .await?
+                    match crate::commands::remote_host::hand_off_remote_host(
+                        &data_dir,
+                        &server,
+                        &mut window,
+                    )
+                    .await?
                     {
                         crate::commands::remote_host::TakeoverOutcome::HandedOff {
                             instance_id,
                         } => {
                             std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
+                            std::env::set_var(TOOK_OVER_REMOTE_HOST_ENV, "1");
                             took_over_remote_port = Some(server.port);
                             prebound_listener = Some(bound);
                         }
                         crate::commands::remote_host::TakeoverOutcome::Exited => {
                             prebound_listener = Some(bound);
+                        }
+                        crate::commands::remote_host::TakeoverOutcome::WindowClosed => {
+                            return Ok(());
                         }
                         crate::commands::remote_host::TakeoverOutcome::NewerHost { build } => {
                             return Err(anyhow!(
@@ -196,7 +216,24 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     "An OpenResearch remote host is already running on port {}.",
                     server.port
                 ));
-            } else if !args.app_window {
+            } else if args.app_window {
+                #[cfg(unix)]
+                let handed_off = tokio::select! {
+                    handed_off = crate::commands::remote_host::hand_off_headless(
+                        &data_dir, &server, deadline,
+                    ) => handed_off?,
+                    _ = &mut window, if !restores_remote_host => return Ok(()),
+                };
+                #[cfg(not(unix))]
+                let handed_off = false;
+                if !handed_off {
+                    return Err(anyhow!(
+                        "OpenResearch is already running at http://127.0.0.1:{}. Quit this window, \
+                         then open OpenResearch again.",
+                        server.port
+                    ));
+                }
+            } else {
                 if let up_remote::Reach::Lan = reach {
                     return Err(anyhow!(
                         "orx up: already running on port {}; stop it to restart with --host",
@@ -219,10 +256,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
     let _store_owner = store::claim_owner();
     crate::store_import::prepare(&system::paths::data_dir())?;
-    if persistent_host {
-        if let Err(error) = account::alphaxiv::forget_forwarded() {
-            eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
-        }
+    let took_over_remote_host = std::env::var_os(TOOK_OVER_REMOTE_HOST_ENV).is_some();
+    if window.is_finished() && !took_over_remote_host {
+        return Ok(());
     }
     updates::await_replaced_parent();
     let backend_lock_path = updates::backend_lock_path();
@@ -244,6 +280,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
         std::env::remove_var(updates::PROTOCOL_PIN_NONCE_ENV);
     }
     let inherited = Lineage::inherited()?;
+    let continues = inherited.is_some() || std::env::var_os("ORX_REMOTE_INSTANCE").is_some();
+    if persistent_host && !continues {
+        if let Err(error) = account::alphaxiv::forget_forwarded() {
+            eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
+        }
+    }
     #[cfg(unix)]
     let recorded_remote_port = crate::commands::remote_host::recorded_remote_port(&data_dir);
     #[cfg(not(unix))]
@@ -339,7 +381,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let inherited = inherited
         .filter(|lineage| lineage.port == actual_port || remote_port == Some(lineage.port));
     let reachable = inherited.is_some();
-    let mut lineage = inherited.unwrap_or_else(|| Lineage::fresh(actual_port, persistent_host));
+    let mut lineage = inherited.unwrap_or_else(|| {
+        let port = took_over_remote_port.and(remote_port);
+        Lineage::fresh(port.unwrap_or(actual_port), persistent_host)
+    });
     if persistent_host || remote_port == Some(lineage.port) {
         lineage.remote_only = true;
     }
@@ -592,7 +637,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         None => (None, actual_port),
     };
     let url = format!("http://127.0.0.1:{actual_port}");
-    crate::commands::remote_host::ServerDescriptor {
+    let record = crate::commands::remote_host::ServerDescriptor {
         instance: instance.clone(),
         pid: std::process::id(),
         starttime: ::runs::process::identity(std::process::id())
@@ -603,8 +648,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         token,
         remote_host: persistent_host,
         headless: args.headless,
-    }
-    .publish(&data_dir)?;
+    };
+    let hostname =
+        (persistent_host || dual_remote_host).then(crate::commands::remote_host::hostname);
+    record.publish(&data_dir)?;
     if args.headless {
         tokio::spawn(async move {
             let mut idle = api_v2::Idle::default();
@@ -645,7 +692,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 HostDescriptor {
                     instance_id: host_instance_id.clone().expect("host instance id"),
                     restarting_until: None,
-                    hostname: crate::commands::remote_host::hostname(),
+                    hostname: hostname.expect("hostname"),
                     port: control_port,
                     version: env!("CARGO_PKG_VERSION").into(),
                     build_id: Some(account::updates::current_build_id().into()),
@@ -728,8 +775,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 }
             }
         },
-        stop,
+        stop.clone(),
     ));
+    let record = tokio::spawn(record.keep_published(data_dir.clone(), stop));
     let mut restarting = false;
     let mut handing_off = false;
     let mut explicit_stop = false;
@@ -744,7 +792,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         _ = restart.notified() => { restarting = true; Ok(()) }
         _ = remote_hand_off(), if persistent_host || args.headless => { handing_off = true; Ok(()) }
         _ = hand_off_signal(), if !persistent_host => { handing_off = true; Ok(()) }
-        _ = window_closed(), if args.app_window => {
+        _ = &mut window => {
             handing_off = true;
             window_gone = true;
             Ok(())
@@ -762,9 +810,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         && args.app_window
         && !restarting
         && !explicit_stop
-        && remote_auth
-            .as_ref()
-            .is_some_and(|auth| auth.attachment_count() > 0)
+        && (window_gone && took_over_remote_host
+            || remote_auth
+                .as_ref()
+                .is_some_and(|auth| auth.attachment_count() > 0))
         && (window_gone || !app_window::quit_had_work());
     let hand_off = handing_off
         || hand_off_to_persistent
@@ -781,7 +830,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.turns.stop_admitting();
     drop(stop_monitoring);
     state.chat.stop().await;
-    for (name, task) in [("run monitor", monitor), ("watcher", watcher)] {
+    for (name, task) in [
+        ("run monitor", monitor),
+        ("watcher", watcher),
+        ("server record", record),
+    ] {
         if let Err(error) = task.await {
             eprintln!("orx up: shutting down the {name}: {error}");
         }

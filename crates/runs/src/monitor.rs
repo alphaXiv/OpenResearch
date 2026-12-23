@@ -6,6 +6,7 @@ use compute::{Contact, StoredRun};
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -79,7 +80,7 @@ pub(crate) fn hand_over(path: &Path, snapshot: &Snapshot) {
 }
 
 fn log(line: std::fmt::Arguments) {
-    eprintln!("orx up: {line}");
+    let _ = writeln!(std::io::stderr(), "orx up: {line}");
 }
 
 fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry>) -> Fold {
