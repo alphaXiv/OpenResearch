@@ -36,9 +36,15 @@ impl Account for Codex {
     async fn read_plan(
         &self,
         account: &agents_contract::usage::Reader,
-        _home: Option<PathBuf>,
+        home: Option<PathBuf>,
     ) -> agents_contract::usage::Read {
-        account::read_plan(host(), account.profile.as_deref(), &account.bin).await
+        account::read_plan(
+            host(),
+            account.profile.as_deref(),
+            &account.bin,
+            home.as_deref(),
+        )
+        .await
     }
 
     fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
@@ -57,7 +63,8 @@ impl Account for Codex {
         &self,
         profile: Option<&str>,
     ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
-        process::home::prepare_login_env(profile)
+        let home = process::home::prepare_login_folder(profile)?;
+        Ok(Vec::from_iter(home.map(|home| ("CODEX_HOME", home.into()))))
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
@@ -75,7 +82,7 @@ impl Account for Codex {
 
     async fn login_changed(&self, profile: Option<&str>) {
         if profile.is_none() && process::home::login_separate_from_terminal() {
-            host().close_first_account().await;
+            host().close_first_account_clients().await;
         }
     }
 
@@ -145,7 +152,7 @@ impl Driver for Codex {
     }
 
     fn start(&self, _start: &agents_contract::HostStart) {
-        process::home::remove_shared_login();
+        process::home::unlink_terminal_login();
         host().start_reaper();
     }
 

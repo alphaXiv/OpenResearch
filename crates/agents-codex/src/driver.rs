@@ -834,7 +834,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 settle_running_subagents(ctx.sink.parts());
                 ctx.save(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
-                return Err(client.closed(format!(
+                return Err(client.closed_error(format!(
                     "codex app-server exited mid-turn; see {}",
                     system::paths::data_dir().join("agent-codex.log").display()
                 )));

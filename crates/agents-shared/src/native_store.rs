@@ -207,13 +207,13 @@ fn link_marker(destination: &Path) -> PathBuf {
     destination.with_added_extension("orx-managed-link")
 }
 
-pub fn is_shared_file(source: &Path, destination: &Path) -> bool {
+pub fn is_managed_link(source: &Path, destination: &Path) -> bool {
     link_marker(destination).exists()
         || std::fs::read_link(destination).is_ok()
         || same_file::is_same_file(destination, source).unwrap_or(false)
 }
 
-pub fn remove_shared_file(destination: &Path) -> std::io::Result<()> {
+pub fn remove_managed_link(destination: &Path) -> std::io::Result<()> {
     for path in [destination, &link_marker(destination)] {
         match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),

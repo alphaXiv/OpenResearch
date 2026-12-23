@@ -303,16 +303,10 @@ async fn attempt(
         if managed::version_of(std::path::Path::new(&program)).is_some() {
             env.extend(MANAGED_ENV.map(|(key, value)| (key, value.into())));
         }
-        if request.profile.is_some() {
-            args.splice(
-                ..0,
-                agent
-                    .as_ref()
-                    .map(|agent| agent.profile_login_args())
-                    .unwrap_or_default(),
-            );
-        }
         if let Some(agent) = &agent {
+            if request.profile.is_some() {
+                args.splice(..0, agent.profile_login_args());
+            }
             env.extend(
                 agent
                     .prepare_login_env(request.profile.as_deref())

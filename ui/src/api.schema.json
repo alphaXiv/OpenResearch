@@ -11130,9 +11130,6 @@
         "loginEligible": {
           "type": "boolean"
         },
-        "canSetApiKey": {
-          "type": "boolean"
-        },
         "authCheckFailed": {
           "type": "boolean"
         },
