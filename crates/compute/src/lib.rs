@@ -81,50 +81,65 @@ fn launch_env(intent: &backend::RunIntent) -> Result<HashMap<String, String>> {
 }
 
 #[derive(Debug, Clone)]
-pub struct SourceSnapshot {
+pub struct Source {
     pub revision: String,
+    archive: Option<SourceArchive>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceArchive {
     pub digest: String,
     pub size: u64,
     pub path: PathBuf,
-    pub ray_package: Option<(String, PathBuf)>,
 }
 
-impl SourceSnapshot {
-    pub fn create(
+#[derive(Debug, Clone, Copy)]
+enum Delivery {
+    Git,
+    Tar,
+    RayPackage,
+}
+
+impl Source {
+    fn create(
         project: &LocalProject,
         experiment: &LocalExperiment,
-        include_ray_package: bool,
+        delivery: Delivery,
     ) -> Result<Self> {
         let repo = Path::new(&project.repo_path);
         let revision = system::git::local_head_sha(repo, &experiment.branch_name)?;
+        let archive = match delivery {
+            Delivery::Git => None,
+            Delivery::Tar => Some(SourceArchive::create(repo, &revision, "tar")?),
+            Delivery::RayPackage => Some(SourceArchive::create(repo, &revision, "zip")?),
+        };
+        Ok(Self { revision, archive })
+    }
+
+    pub fn archive(&self) -> Result<&SourceArchive> {
+        self.archive
+            .as_ref()
+            .ok_or_else(|| anyhow!("This backend's source archive was not created."))
+    }
+
+    pub fn tar(&self) -> Option<&SourceArchive> {
+        self.archive
+            .as_ref()
+            .filter(|archive| archive.path.extension().is_some_and(|kind| kind == "tar"))
+    }
+}
+
+impl SourceArchive {
+    fn create(repo: &Path, revision: &str, format: &str) -> Result<Self> {
         let dir = system::paths::data_dir().join("source-snapshots");
         prepare_snapshot_dir(&dir)?;
 
-        let nonce = uuid::Uuid::new_v4();
-        let tar_tmp = dir.join(format!(".{nonce}.tar"));
-        archive(repo, &revision, "tar", &tar_tmp)?;
-        let (digest, size) = system::paths::digest_file(&tar_tmp)?;
-        let path = dir.join(format!("{digest}.tar"));
-        install_content_addressed(&tar_tmp, &path, &digest, size)?;
-
-        let ray_package = if include_ray_package {
-            let zip_tmp = dir.join(format!(".{nonce}.zip"));
-            archive(repo, &revision, "zip", &zip_tmp)?;
-            let (zip_digest, zip_size) = system::paths::digest_file(&zip_tmp)?;
-            let zip_path = dir.join(format!("{zip_digest}.zip"));
-            install_content_addressed(&zip_tmp, &zip_path, &zip_digest, zip_size)?;
-            Some((zip_digest, zip_path))
-        } else {
-            None
-        };
-
-        Ok(Self {
-            revision,
-            digest,
-            size,
-            path,
-            ray_package,
-        })
+        let staged = dir.join(format!(".{}.{format}", uuid::Uuid::new_v4()));
+        archive(repo, revision, format, &staged)?;
+        let (digest, size) = system::paths::digest_file(&staged)?;
+        let path = dir.join(format!("{digest}.{format}"));
+        install_content_addressed(&staged, &path, &digest, size)?;
+        Ok(Self { digest, size, path })
     }
 
     pub fn apply_to_descriptor(&self, descriptor: &mut BackendDescriptor) {
@@ -134,10 +149,6 @@ impl SourceSnapshot {
     }
 
     pub fn from_run(run: &StoredRun, descriptor: &BackendDescriptor) -> Result<Self> {
-        let revision = run
-            .commit_sha
-            .clone()
-            .ok_or_else(|| anyhow!("Run {} has no recorded source revision.", run.id))?;
         let digest = descriptor
             .source_digest
             .clone()
@@ -172,14 +183,40 @@ impl SourceSnapshot {
                 run.id
             ));
         }
-        Ok(Self {
-            revision,
-            digest,
-            size,
-            path,
-            ray_package: None,
-        })
+        Ok(Self { digest, size, path })
     }
+}
+
+// Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
+const ARCHIVE: [&str; 5] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive"];
+
+pub fn archive_digest(repo: &Path, revision: &str) -> Result<String> {
+    use sha2::{Digest as _, Sha256};
+    let mut child = system::git::command()
+        .current_dir(repo)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(ARCHIVE)
+        .args(["--format=tar", revision])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| anyhow!("Could not run git archive: {e}"))?;
+    let mut tar = child.stdout.take().expect("piped stdout");
+    let hashed = std::thread::spawn(move || {
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut tar, &mut hasher).map(|_| format!("{:x}", hasher.finalize()))
+    });
+    let output = child.wait_with_output()?;
+    let digest = hashed
+        .join()
+        .map_err(|_| anyhow!("Reading git archive stopped"))??;
+    if !output.status.success() {
+        return Err(anyhow!(
+            "git archive failed for {revision}: {}",
+            system::git::failure_detail(&output)
+        ));
+    }
+    Ok(digest)
 }
 
 fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Result<()> {
@@ -190,9 +227,8 @@ fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Res
     let file = options.open(destination)?;
     let output = system::git::command()
         .current_dir(repo)
-        // Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
-        .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
-        .args(["archive", &format!("--format={format}"), revision])
+        .args(ARCHIVE)
+        .args([&format!("--format={format}"), revision])
         .stdout(Stdio::from(file))
         .stderr(Stdio::piped())
         .output()
@@ -276,6 +312,16 @@ pub fn snapshot_script(archive_path: &str, command: &str) -> String {
     )
 }
 
+pub fn checkout_script(repo: &Path, revision: &str, command: &str) -> String {
+    let git = system::shell_env::find("git").unwrap_or_else(|| "git".into());
+    format!(
+        "set -eo pipefail; mkdir -p repo; {} -C {} {} --format=tar {revision} | tar -xf - -C repo; cd repo; {command}",
+        shell_quote(&system::process::bash_path(&git)),
+        shell_quote(&system::process::bash_path(repo)),
+        ARCHIVE.join(" "),
+    )
+}
+
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
 
 pub const TENSORBOARD_LOGDIR_EXPORT: &str = "export TENSORBOARD_LOGDIR=\"$PWD/tensorboard\";";
@@ -318,15 +364,13 @@ pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
 async fn stage_snapshot(
     project: &LocalProject,
     experiment: &LocalExperiment,
-    include_ray_package: bool,
-) -> Result<SourceSnapshot> {
+    delivery: Delivery,
+) -> Result<Source> {
     let project = project.clone();
     let experiment = experiment.clone();
-    tokio::task::spawn_blocking(move || {
-        SourceSnapshot::create(&project, &experiment, include_ray_package)
-    })
-    .await
-    .map_err(|error| anyhow!("source snapshot task failed: {error}"))?
+    tokio::task::spawn_blocking(move || Source::create(&project, &experiment, delivery))
+        .await
+        .map_err(|error| anyhow!("source snapshot task failed: {error}"))?
 }
 
 fn ready() -> Result<Preflight> {
@@ -339,7 +383,7 @@ fn ready() -> Result<Preflight> {
 macro_rules! backend_adapter {
     (
         $name:ident, $id:literal, $label:literal, $remote:literal, $flavors:literal,
-        $requires_flavor:literal, $transport:literal, $ray_package:literal,
+        $requires_flavor:literal, $transport:literal, $delivery:ident,
         preflight |$preflight_args:ident| $preflight:expr,
         prepare |$prepare_args:ident, $source:ident, $run_id:ident, $command:ident| $prepare:expr
     ) => {
@@ -367,14 +411,14 @@ macro_rules! backend_adapter {
                 &self,
                 project: &LocalProject,
                 experiment: &LocalExperiment,
-            ) -> Result<SourceSnapshot> {
-                stage_snapshot(project, experiment, $ray_package).await
+            ) -> Result<Source> {
+                stage_snapshot(project, experiment, Delivery::$delivery).await
             }
 
             async fn prepare(
                 &self,
                 spec: &RunSpec,
-                source: &SourceSnapshot,
+                source: &Source,
                 run_id: &str,
                 command: &str,
             ) -> Result<LaunchSpec> {
@@ -395,13 +439,13 @@ backend_adapter!(
     false,
     false,
     false,
-    "local archive",
-    false,
+    "git",
+    Git,
     preflight | _spec | ready(),
     prepare | spec,
-    _source,
+    source,
     _run_id,
-    _command | prepare::localrun::launch_spec(spec, "local_job")
+    command | prepare::localrun::launch_spec(spec, source, command, "local_job")
 );
 
 backend_adapter!(
@@ -412,15 +456,15 @@ backend_adapter!(
     false,
     false,
     "local controller, remote model compute",
-    false,
+    Git,
     preflight | _spec | {
         crate::jobs::tinker::resolve_api_key()?;
         ready()
     },
     prepare | spec,
-    _source,
+    source,
     _run_id,
-    _command | prepare::localrun::launch_spec(spec, "tinker_job")
+    command | prepare::localrun::launch_spec(spec, source, command, "tinker_job")
 );
 
 backend_adapter!(
@@ -431,7 +475,7 @@ backend_adapter!(
     true,
     true,
     "private job volume",
-    false,
+    Tar,
     preflight | spec | {
         if spec.flavor.is_none() {
             return Ok(not_ready("Hugging Face Jobs requires --flavor."));
@@ -454,7 +498,7 @@ backend_adapter!(
     true,
     true,
     "sandbox filesystem",
-    false,
+    Tar,
     preflight | spec | {
         if spec.flavor.is_none() {
             return Ok(not_ready("Modal requires --flavor."));
@@ -476,7 +520,7 @@ backend_adapter!(
     true,
     false,
     "sandbox filesystem",
-    false,
+    Tar,
     preflight | spec | {
         if let Err(error) = crate::jobs::vercel::resolve_flavor(spec.flavor.as_deref()) {
             return Ok(not_ready(error.to_string()));
@@ -498,7 +542,7 @@ backend_adapter!(
     false,
     false,
     "kubectl cp",
-    false,
+    Tar,
     preflight | spec | {
         let settings = prepare::k8s::settings_for(spec)?;
         let check =
@@ -532,7 +576,7 @@ backend_adapter!(
     false,
     false,
     "SSH tar stream",
-    false,
+    Tar,
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -548,7 +592,7 @@ backend_adapter!(
     false,
     false,
     "SSH tar stream",
-    false,
+    Tar,
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -564,7 +608,7 @@ backend_adapter!(
     false,
     false,
     "working_dir package",
-    true,
+    RayPackage,
     preflight | _spec | {
         let address = crate::jobs::ray::resolve_address(None);
         crate::jobs::ray::preflight(&address).await?;
@@ -584,7 +628,7 @@ backend_adapter!(
     true,
     true,
     "SSH tar stream",
-    false,
+    Tar,
     preflight | spec | {
         let Some(flavor) = spec.flavor.as_deref() else {
             return Ok(not_ready("OpenResearch requires --flavor."));
@@ -687,7 +731,7 @@ pub async fn plan(
     experiment: &LocalExperiment,
     run_id: &str,
     command: &str,
-) -> Result<(SourceSnapshot, LaunchSpec)> {
+) -> Result<(Source, LaunchSpec)> {
     let backend = kind(spec.backend.as_deref().unwrap_or("local"))?;
     let source = backend.stage_source(project, experiment).await?;
     let launch = backend.prepare(spec, &source, run_id, command).await?;

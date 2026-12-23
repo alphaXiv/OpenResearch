@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::huggingface as hf;
-use crate::SourceSnapshot;
+use crate::Source;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    _source: &SourceSnapshot,
+    _source: &Source,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {

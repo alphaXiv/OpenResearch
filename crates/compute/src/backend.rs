@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
 pub use super::handle::Handle;
-use super::SourceSnapshot;
+use super::Source;
 pub(crate) use crate::{Contact, EngineRunState, LaunchSpec, Phase, StoredRun};
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 pub(crate) use store::{LocalExperiment, LocalProject, SlurmDefaults};
@@ -551,11 +551,11 @@ pub(crate) trait ComputeBackend: Send + Sync {
         &self,
         project: &LocalProject,
         experiment: &LocalExperiment,
-    ) -> Result<SourceSnapshot>;
+    ) -> Result<Source>;
     async fn prepare(
         &self,
         spec: &RunSpec,
-        source: &SourceSnapshot,
+        source: &Source,
         run_id: &str,
         command: &str,
     ) -> Result<LaunchSpec>;

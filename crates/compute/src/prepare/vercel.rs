@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, vercel};
-use crate::SourceSnapshot;
+use crate::Source;
 use system::error::Result;
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    source: &SourceSnapshot,
+    source: &Source,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
@@ -36,7 +36,7 @@ pub async fn launch_spec(
             .ok()
             .filter(|region| !region.trim().is_empty()),
         tags: super::run_labels(spec, run_id),
-        source_archive: Some(source.path.clone()),
+        source_archive: Some(source.archive()?.path.clone()),
     };
     Ok(LaunchSpec {
         kind: "vercel_job".into(),

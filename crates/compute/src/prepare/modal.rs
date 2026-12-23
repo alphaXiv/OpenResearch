@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, modal};
-use crate::SourceSnapshot;
+use crate::Source;
 use system::error::{anyhow, Result};
 
 pub fn launch_spec(
     spec: &RunSpec,
-    source: &SourceSnapshot,
+    source: &Source,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
@@ -37,7 +37,7 @@ pub fn launch_spec(
         timeout_seconds,
         app: modal::run_app(run_id),
         tags: super::run_labels(spec, run_id),
-        source_archive: Some(source.path.clone()),
+        source_archive: Some(source.archive()?.path.clone()),
     };
     Ok(LaunchSpec {
         kind: "modal_job".into(),

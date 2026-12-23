@@ -3,7 +3,9 @@ use super::RunsDb;
 use diesel::prelude::*;
 
 use super::schema;
+use crate::sources;
 use compute::StoredRun;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use system::error::{anyhow, Context, Result};
@@ -53,6 +55,12 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
 pub struct OrphanPass {
     pub more: bool,
     pub kept: Vec<(String, system::error::Error)>,
+}
+
+struct Delivered {
+    run: String,
+    project: String,
+    commit: Option<String>,
 }
 
 pub(super) enum OrphanFate {
@@ -145,12 +153,13 @@ impl RunsDb<'_> {
     ) -> Result<()> {
         let runs = runs_past_newest(&mut self.conn(), local_runs())?;
         let mut remaining = runs.len();
+        let mut unreadable = HashSet::new();
         for (id, status) in runs {
             remaining -= 1;
             if !is_terminal_status(&status) || uuid::Uuid::parse_str(&id).is_err() {
                 continue;
             }
-            match self.slim_run(&id) {
+            match self.slim_run(&id, &mut unreadable) {
                 Ok(false) => continue,
                 Ok(true) => {}
                 Err(error) => pass.kept.push((id, error)),
@@ -163,7 +172,7 @@ impl RunsDb<'_> {
         Ok(())
     }
 
-    fn slim_run(self, id: &str) -> Result<bool> {
+    fn slim_run(self, id: &str, unreadable: &mut HashSet<String>) -> Result<bool> {
         let root = self.data_dir().join("local-runs");
         let mut targets = Vec::new();
         for parts in SLIMMED_RUN_PATHS {
@@ -172,7 +181,11 @@ impl RunsDb<'_> {
                 std::iter::once(id).chain(parts.iter().copied()),
             )?);
         }
-        if targets.is_empty() {
+        let repo = match sources::settled(id) {
+            true => None,
+            false => real_path_under(&root, [id, "repo"])?,
+        };
+        if targets.is_empty() && repo.is_none() {
             return Ok(false);
         }
         if compute::jobs::localbox::orphaned_job_is_running(&root.join(id))?
@@ -183,32 +196,145 @@ impl RunsDb<'_> {
         for target in &targets {
             remove_run_artifact(target)?;
         }
+        match repo {
+            Some(repo) => Ok(self.drop_run_source(id, &repo, unreadable)? || !targets.is_empty()),
+            None => Ok(true),
+        }
+    }
+
+    fn drop_run_source(
+        self,
+        id: &str,
+        files: &Path,
+        unreadable: &mut HashSet<String>,
+    ) -> Result<bool> {
+        let (project, commit, unsettled) = schema::runs::table
+            .find(id)
+            .select((
+                schema::runs::project_id,
+                schema::runs::commit_sha,
+                schema::runs::contact.is_not_null(),
+            ))
+            .first::<(String, Option<String>, bool)>(&mut *self.conn())?;
+        if unsettled || unreadable.contains(&project) {
+            return Ok(false);
+        }
+        let Some(commit) = commit else {
+            sources::settle(id);
+            return Ok(false);
+        };
+        let repo = self.project_repo(&project, &commit, unreadable)?;
+        sources::settle(id);
+        let Some(repo) = repo else {
+            return Err(anyhow!(
+                "commit {commit} is no longer in the project's git repository, so its files stay"
+            ));
+        };
+        sources::remove_unchanged(&repo, &commit, files)?;
+        Ok(true)
+    }
+
+    fn project_repo(
+        self,
+        project: &str,
+        commit: &str,
+        unreadable: &mut HashSet<String>,
+    ) -> Result<Option<PathBuf>> {
+        let found = projects::get_local_project(self.0, project)
+            .and_then(|found| found.ok_or_else(|| anyhow!("Project {project} is missing")))
+            .and_then(|found| {
+                let repo = PathBuf::from(found.repo_path);
+                Ok(sources::has_commit(&repo, commit)?.then_some(repo))
+            });
+        if found.is_err() {
+            unreadable.insert(project.to_owned());
+        }
+        found
+    }
+
+    fn snapshot_in_git(
+        self,
+        digest: &str,
+        runs: &[Delivered],
+        unreadable: &mut HashSet<String>,
+    ) -> Result<bool> {
+        let mut checked = HashSet::new();
+        for run in runs {
+            let Some(commit) = &run.commit else {
+                return Ok(false);
+            };
+            if unreadable.contains(&run.project) {
+                return Ok(false);
+            }
+            if !checked.insert((&run.project, commit)) {
+                continue;
+            }
+            let Some(repo) = self.project_repo(&run.project, commit, unreadable)? else {
+                return Err(anyhow!(
+                    "commit {commit} is no longer in the project's git repository, so its source snapshot stays"
+                ));
+            };
+            if compute::archive_digest(&repo, commit)? != digest {
+                return Err(anyhow!(
+                    "git no longer produces the same files for commit {commit}, so its source snapshot stays"
+                ));
+            }
+        }
         Ok(true)
     }
 
     fn cleanup_run_artifacts_locked(
         self,
-        deleting_runs: Option<&std::collections::HashSet<String>>,
+        deleting_runs: Option<&HashSet<String>>,
     ) -> Result<OrphanPass> {
         let started = std::time::Instant::now();
         let mut pass = OrphanPass::default();
         self.validate_run_artifact_roots()?;
-        let mut retained_runs = std::collections::HashSet::new();
-        let mut retained_snapshots = std::collections::HashSet::new();
-        let mut deleted_runs = std::collections::HashSet::new();
+        let mut retained_runs = HashSet::new();
+        let mut retained_snapshots = HashSet::new();
+        let mut deleted_runs = HashSet::new();
         let mut retain_all_snapshots = false;
+        let mut delivered: HashMap<String, Vec<Delivered>> = HashMap::new();
         let stored = schema::runs::table
-            .select((schema::runs::id, schema::runs::backend_json))
-            .load::<(String, serde_json::Value)>(&mut *self.conn())?;
-        for (id, json) in stored {
+            .select((
+                schema::runs::id,
+                schema::runs::backend_json,
+                schema::runs::status,
+                schema::runs::contact.is_not_null(),
+                schema::runs::project_id,
+                schema::runs::commit_sha,
+            ))
+            .load::<(
+                String,
+                serde_json::Value,
+                String,
+                bool,
+                String,
+                Option<String>,
+            )>(&mut *self.conn())?;
+        for (id, json, status, unsettled, project, commit) in stored {
             if deleting_runs.is_some_and(|ids| ids.contains(&id)) {
                 deleted_runs.insert(id);
                 continue;
             }
-            retained_runs.insert(id);
-            match compute::jobs::BackendDescriptor::from_value(&json) {
-                Ok(backend) => retained_snapshots.extend(backend.source_digest),
-                Err(_) => retain_all_snapshots = true,
+            retained_runs.insert(id.clone());
+            let Ok(backend) = compute::jobs::BackendDescriptor::from_value(&json) else {
+                retain_all_snapshots = true;
+                continue;
+            };
+            let Some(digest) = backend.source_digest else {
+                continue;
+            };
+            let done = is_terminal_status(&status) && !unsettled;
+            if deleting_runs.is_none() && (done || compute::handle::source_delivered(&json)) {
+                let run = Delivered {
+                    run: id,
+                    project,
+                    commit,
+                };
+                delivered.entry(digest).or_default().push(run);
+            } else {
+                retained_snapshots.insert(digest);
             }
         }
         let mut candidates = deleted_runs.clone();
@@ -300,6 +426,9 @@ impl RunsDb<'_> {
             }
         }
         if !retain_all_snapshots {
+            let mut unreadable = HashSet::new();
+            let mut in_git = HashSet::new();
+            let mut checked = false;
             for entry in artifact_entries(&self.data_dir().join("source-snapshots"))? {
                 let name = entry.file_name();
                 let Some((digest, extension)) =
@@ -307,13 +436,41 @@ impl RunsDb<'_> {
                 else {
                     continue;
                 };
-                if digest.len() == 64
-                    && digest.bytes().all(|c| c.is_ascii_hexdigit())
-                    && matches!(extension, "tar" | "hf" | "zip")
-                    && !retained_snapshots.contains(digest)
+                let interrupted = digest
+                    .strip_prefix('.')
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+                if !interrupted
+                    && (digest.len() != 64
+                        || !digest.bytes().all(|c| c.is_ascii_hexdigit())
+                        || retained_snapshots.contains(digest))
+                    || !matches!(extension, "tar" | "hf" | "zip")
                 {
-                    remove_run_artifact(&entry.path())?;
+                    continue;
                 }
+                if let Some(runs) = delivered.get(digest).filter(|_| !in_git.contains(digest)) {
+                    if deleting_runs.is_some() || sources::settled(digest) {
+                        continue;
+                    }
+                    if checked && started.elapsed() >= ORPHAN_PASS_BUDGET {
+                        pass.more = true;
+                        return Ok(pass);
+                    }
+                    checked = true;
+                    match self.snapshot_in_git(digest, runs, &mut unreadable) {
+                        Ok(true) => {
+                            in_git.insert(digest.to_owned());
+                        }
+                        Ok(false) => continue,
+                        Err(error) => {
+                            if !runs.iter().any(|run| unreadable.contains(&run.project)) {
+                                sources::settle(digest);
+                            }
+                            pass.kept.push((runs[0].run.clone(), error));
+                            continue;
+                        }
+                    }
+                }
+                remove_run_artifact(&entry.path())?;
             }
         }
         Ok(pass)

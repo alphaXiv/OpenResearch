@@ -2,13 +2,13 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::ray;
-use crate::SourceSnapshot;
+use crate::Source;
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    source: &SourceSnapshot,
+    source: &Source,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
@@ -35,11 +35,8 @@ pub async fn launch_spec(
     }
     let resources = ray::parse_flavor(spec.flavor.as_deref())?;
     let address = ray::resolve_address(None);
-    let (package_digest, package_path) = source
-        .ray_package
-        .as_ref()
-        .ok_or_else(|| anyhow!("Ray source package was not created."))?;
-    let working_dir = ray::stage_working_dir(&address, package_digest, package_path).await?;
+    let package = source.archive()?;
+    let working_dir = ray::stage_working_dir(&address, &package.digest, &package.path).await?;
     let submission = ray::JobSubmission {
         entrypoint: format!("bash -c {}", sh_quote(command)),
         submission_id: run_id.to_string(),

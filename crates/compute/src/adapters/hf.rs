@@ -57,7 +57,7 @@ impl Account for HfAccount {
         }
         let descriptor = crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)
             .map_err(hosted::rejected)?;
-        let source = crate::SourceSnapshot::from_run(&intent.run, &descriptor)
+        let source = crate::SourceArchive::from_run(&intent.run, &descriptor)
             .map_err(hosted::rejected)?;
         let job = hf::run_job_with_source(
             &token,
