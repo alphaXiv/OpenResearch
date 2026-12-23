@@ -671,7 +671,8 @@ function reportTitle(parts: ChatPart[], path: string): { title: string; lines: n
     const content = typeof input.content === "string" ? input.content : null;
     if (!content || !toolActivity(part).files?.some((file) => file.path === path)) continue;
     const heading = /^#\s+(.+)$/m.exec(content)?.[1]?.trim();
-    return { title: heading || baseName(path), lines: content.replace(/\n$/, "").split("\n").length };
+    const shortened = content.includes("\n… [output truncated]");
+    return { title: heading || baseName(path), lines: shortened ? null : content.replace(/\n$/, "").split("\n").length };
   }
   return { title: baseName(path), lines: null };
 }

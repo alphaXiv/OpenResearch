@@ -279,8 +279,10 @@ jobs:
           CARGO_INCREMENTAL: '1'
         run: node e2e/run.ts
       - name: Generated API client is current
+        env:
+          BASELINE: ${{ github.event.pull_request.base.sha || 'refs/heads/main' }}
         run: |
-          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git fetch --no-tags --depth=1 origin "+${BASELINE}:refs/remotes/origin/main"
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
           node ui/scripts/api-gen.mjs --check

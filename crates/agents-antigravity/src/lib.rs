@@ -16,7 +16,7 @@ use agents_contract::{
     SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use agents_contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-pub use driver::{invocation_sample_id, normalize_tool, without_hook_notice};
+pub use driver::{invocation_sample_id, normalize_tool, proposed_plan, without_hook_notice};
 use process::SPEC;
 pub use process::{approvals_path, stop_error_path, COPY};
 use system::error::{anyhow, Result};

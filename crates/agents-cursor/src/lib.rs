@@ -16,6 +16,7 @@ use agents_contract::{
 };
 use agents_contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use agents_shared::native_store::NativeStore;
+pub use driver::proposed_plan;
 pub use process::isolated_session_files;
 pub use process::native::COPY;
 use process::native::{cursor_home, cursor_skills_dir, SPEC};
