@@ -20,7 +20,7 @@ export function classifyChanges(paths) {
     else if (path.startsWith('packaging/windows/')) checks.windows = true
     else if (path.startsWith('packaging/linux/') || /scripts\/(build|smoke-test)-linux/.test(path)) checks.linux = true
     else if (path.startsWith('packaging/macos/') || /scripts\/(build|package)-macos/.test(path)) checks.rust = true
-    else if (/^(dev\.ts|scripts\/release_notes\.py)$/.test(path)) continue
+    else if (/^scripts\/(dev\.ts|release_notes\.py)$/.test(path)) continue
     else return all()
   }
   return checks

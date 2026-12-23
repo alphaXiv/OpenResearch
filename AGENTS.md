@@ -25,7 +25,7 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 
 ## Running and checking
 
-`node dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking; `node dev.ts --help` lists the rest. Run `node dev.ts restart` after Rust edits. If `node dev.ts status --json` shows attached clients, don't stop it or overwrite its data.
+`node scripts/dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking; `node scripts/dev.ts --help` lists the rest. Run `node scripts/dev.ts restart` after Rust edits. If `node scripts/dev.ts status --json` shows attached clients, don't stop it or overwrite its data.
 
 Run the checks your change touches:
 

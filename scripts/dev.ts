@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { styleText } from 'node:util'
 
 const SCRIPT = fileURLToPath(import.meta.url)
-const ROOT = path.dirname(SCRIPT)
+const ROOT = path.dirname(path.dirname(SCRIPT))
 const DEV = path.join(ROOT, '.dev')
 const LIVE = path.join(DEV, 'live')
 const CONFIG = path.join('config', 'openresearch')
@@ -66,15 +66,15 @@ function run([png, label]) {
 }`
 
 const USAGE = `Usage:
-  node dev.ts [desktop] [--onboarding | --copy | --state NAME]
-  node dev.ts status [--json]
-  node dev.ts logs [api|web|app|build] [-n LINES]
-  node dev.ts restart | stop
-  node dev.ts remote SSH_HOST [--root /absolute/path]
-  node dev.ts save NAME
+  node scripts/dev.ts [desktop] [--onboarding | --copy | --state NAME]
+  node scripts/dev.ts status [--json]
+  node scripts/dev.ts logs [api|web|app|build] [-n LINES]
+  node scripts/dev.ts restart | stop
+  node scripts/dev.ts remote SSH_HOST [--root /absolute/path]
+  node scripts/dev.ts save NAME
 
 Each worktree has one dev server: the backend and Vite, with data in .dev/live. It runs in the
-background and any number of terminals and agents share it. node dev.ts starts it when it is
+background and any number of terminals and agents share it. node scripts/dev.ts starts it when it is
 down; in a terminal it then attaches, otherwise it waits until the server is ready, prints its
 URLs, and exits. desktop also opens the app window. restart rebuilds the backend.
 
@@ -85,12 +85,12 @@ as .dev/states/previous:
   --state NAME   load a state saved with \`save NAME\`
 
 For real-machine testing, build the dashboard with pnpm --dir ui build if ui/dist is missing.
-Run node dev.ts remote SSH_HOST, then node dev.ts. In the web
+Run node scripts/dev.ts remote SSH_HOST, then node scripts/dev.ts. In the web
 dashboard choose Machines → Connect to remote and enter the same SSH host (an alias or
 user@host:port). The Linux build uses Zig and cargo-zigbuild and lives under
 ~/.orx-dev/<worktree>-<hash> unless --root names another dedicated directory.
 Run the remote command again after Rust changes to replace the binary and restart the
-isolated host. Run node dev.ts restart to rebuild the laptop side of a running dev server.`
+isolated host. Run node scripts/dev.ts restart to rebuild the laptop side of a running dev server.`
 
 const env = {
   ...process.env,
@@ -137,16 +137,16 @@ export function parseArgs(argv: string[]): Options {
     return name
   }
   const noArguments = () => {
-    if (rest.length > 0) throw new Error(`Unknown argument ${rest[0]}; see node dev.ts --help`)
+    if (rest.length > 0) throw new Error(`Unknown argument ${rest[0]}; see node scripts/dev.ts --help`)
   }
 
   if (command === 'save') {
-    if (rest.length !== 1) throw new Error('Usage: node dev.ts save NAME')
+    if (rest.length !== 1) throw new Error('Usage: node scripts/dev.ts save NAME')
     return { command: 'save', name: stateName(rest[0]) }
   }
   if (command === 'status') {
     const json = rest[0] === '--json'
-    if (rest.length > (json ? 1 : 0)) throw new Error('Usage: node dev.ts status [--json]')
+    if (rest.length > (json ? 1 : 0)) throw new Error('Usage: node scripts/dev.ts status [--json]')
     return { command: 'status', json }
   }
   if (command === 'logs') {
@@ -156,7 +156,7 @@ export function parseArgs(argv: string[]): Options {
       const arg = rest[index]
       if (arg === '-n') lines = Number(rest[++index])
       else if ((SOURCES as readonly string[]).includes(arg)) source = arg as Source
-      else throw new Error('Usage: node dev.ts logs [api|web|app|build] [-n LINES]')
+      else throw new Error('Usage: node scripts/dev.ts logs [api|web|app|build] [-n LINES]')
     }
     if (!Number.isInteger(lines) || lines < 1) throw new Error('-n takes a positive number of lines')
     return { command: 'logs', source, lines }
@@ -169,7 +169,7 @@ export function parseArgs(argv: string[]): Options {
     const [host, flag, root] = rest
     if (!host || !/^[\w@.:[\]-]+$/.test(host) || host.startsWith('-') ||
         (rest.length !== 1 && (rest.length !== 3 || flag !== '--root' || !root?.startsWith('/') || /[:\r\n]/.test(root)))) {
-      throw new Error('Usage: node dev.ts remote SSH_HOST [--root /absolute/path]')
+      throw new Error('Usage: node scripts/dev.ts remote SSH_HOST [--root /absolute/path]')
     }
     return { command, host, root }
   }
@@ -182,7 +182,7 @@ export function parseArgs(argv: string[]): Options {
     if (seed) throw new Error('Pass at most one of --onboarding, --copy, and --state')
     if (flag === '--onboarding' || flag === '--copy') seed = { kind: flag === '--copy' ? 'copy' : 'onboarding' }
     else if (flag === '--state') seed = { kind: 'state', name: stateName(flags[++index]) }
-    else throw new Error(`Unknown argument ${flag}; see node dev.ts --help`)
+    else throw new Error(`Unknown argument ${flag}; see node scripts/dev.ts --help`)
   }
   if (desktop && process.platform !== 'darwin') throw new Error('The desktop window requires macOS')
   return { command: 'run', desktop, seed }
@@ -313,7 +313,7 @@ async function replaceLive(seed: Seed) {
     const source = path.join(STATES, seed.name)
     if (!existsSync(source)) {
       const saved = existsSync(STATES) ? readdirSync(STATES) : []
-      throw new Error(`No state named ${seed.name}. ${saved.length ? `Saved: ${saved.join(', ')}` : 'Save one with node dev.ts save NAME'}`)
+      throw new Error(`No state named ${seed.name}. ${saved.length ? `Saved: ${saved.join(', ')}` : 'Save one with node scripts/dev.ts save NAME'}`)
     }
     await copyState(source, next)
   } else {
@@ -600,7 +600,7 @@ async function startBackend() {
   forward(child, 'api', (line) => /^orx up: (dashboard on|agents:) /.test(line) ? null : line.replace(/^orx up: /, ''))
   child.once('exit', (code, signal) => {
     if (stopping || child !== backend) return
-    say(`${paint('red', `The backend exited (${signal ?? `code ${code}`}).`)} Rebuild and restart it with r or node dev.ts restart.`)
+    say(`${paint('red', `The backend exited (${signal ?? `code ${code}`}).`)} Rebuild and restart it with r or node scripts/dev.ts restart.`)
   })
   await waitUntilReady('The backend', `http://127.0.0.1:${ports.backend}/api/projects`, child)
   return child
@@ -626,14 +626,14 @@ async function startUi() {
   })
   forward(child, 'web')
   child.once('exit', () => {
-    if (!stopping && child === vite) say(`${paint('red', 'Vite exited.')} Restart it with r or node dev.ts restart.`)
+    if (!stopping && child === vite) say(`${paint('red', 'Vite exited.')} Restart it with r or node scripts/dev.ts restart.`)
   })
   vite = child
   await waitUntilReady('Vite', `http://localhost:${ports.ui}/`, child)
 }
 
 async function finishOnboarding() {
-  say(paint('dim', 'First run: finishing onboarding for you (node dev.ts --onboarding shows it)'))
+  say(paint('dim', 'First run: finishing onboarding for you (node scripts/dev.ts --onboarding shows it)'))
   const post = async (route: string, body: object) => {
     const response = await fetch(`http://127.0.0.1:${ports.backend}${route}`, {
       method: 'POST',
@@ -1108,7 +1108,7 @@ function attachTerminal(options: { owner: boolean; window: boolean; seed: Seed |
       stdin.off('data', onKey)
       stdin.setRawMode(false)
       stdin.pause()
-      if (detached) console.log(styleText('dim', 'Detached; the dev server keeps running. node dev.ts stop stops it.'))
+      if (detached) console.log(styleText('dim', 'Detached; the dev server keeps running. node scripts/dev.ts stop stops it.'))
       else if (code === null) console.error(`The dev server exited unexpectedly; see ${path.relative(process.cwd(), SERVER_LOG)}`)
       resolve(detached ? 0 : code ?? 1)
     })
@@ -1124,7 +1124,7 @@ async function main() {
 
   const options = parseArgs(argv)
   const notRunning = () => {
-    console.error('The dev server is not running; start it with node dev.ts')
+    console.error('The dev server is not running; start it with node scripts/dev.ts')
     process.exitCode = 2
   }
   const printFrame = (frame: Frame) => {
@@ -1138,11 +1138,11 @@ async function main() {
     case 'remote':
       return installDevRemote(options.host, options.root)
     case 'save': {
-      if (!existsSync(LIVE)) throw new Error('Nothing to save yet; run node dev.ts first')
+      if (!existsSync(LIVE)) throw new Error('Nothing to save yet; run node scripts/dev.ts first')
       const destination = path.join(STATES, options.name)
       rmSync(destination, { recursive: true, force: true })
       await copyState(LIVE, destination)
-      return console.log(`Saved .dev/states/${options.name}. Load it with node dev.ts --state ${options.name}`)
+      return console.log(`Saved .dev/states/${options.name}. Load it with node scripts/dev.ts --state ${options.name}`)
     }
     case 'status': {
       const status = await fetchStatus()
