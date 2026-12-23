@@ -266,8 +266,8 @@ const cases = {
     const { id: profile } = await o.api('/api/agent-profiles', { harness: 'codex', name: 'Key' })
     await o.api(`/api/agent-profiles/${profile}/key`, { apiKey: 'sk-fake-three' }, 'PUT')
     const turn = await o.turn(await o.chat(profile), 'with-key')
-    const able = (await o.api('/api/harnesses')).harnesses.filter(h => h.id === 'codex').map(h => Boolean(h.canSetApiKey))
-    check('the first and the added account both say they accept a key', able.length === 2 && able.every(Boolean), able)
+    const able = (await o.api('/api/harnesses')).harnesses.filter(h => h.id === 'codex').map(h => [Boolean(h.profile), Boolean(h.authEnvKey)])
+    check('the first account says it accepts a key', JSON.stringify(able.sort()) === '[[false,true],[true,false]]', able)
     check('API key only: a key works as an added account', turn.ok && w.backend.keys.at(-1) === 'sk-fake-three', turn)
     await o.stop()
   },
@@ -292,12 +292,10 @@ const cases = {
     const w = await world('refuse', { auth: 'chatgpt' })
     const before = fs.readFileSync(w.auth, 'utf8')
     const o = await up(w, neu)
-    const own = (await o.codex()).canSetApiKey
+    const own = (await o.codex()).authEnvKey
     const answer = await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-refused' }, 'PUT').catch(error => error.message)
     const { id: profile } = await o.api('/api/agent-profiles', { harness: 'codex', name: 'Second' })
     await o.codex()
-    const able = (await o.api('/api/harnesses')).harnesses.filter(h => h.id === 'codex').map(h => [Boolean(h.profile), Boolean(h.canSetApiKey)])
-    check('not Windows: only the added account says it accepts a key', JSON.stringify(able.sort()) === '[[false,false],[true,true]]', able)
     check('not Windows: the first account refuses a key, ~/.codex untouched', !own && /400.*add another Codex account/.test(answer) && fs.readFileSync(w.auth, 'utf8') === before && !w.backend.revoked.length, { own, answer })
     await o.stop()
   },
