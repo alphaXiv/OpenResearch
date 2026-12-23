@@ -11,8 +11,8 @@ use crate::db::TurnsDb;
 use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::steer::SteerReceiver;
 use crate::targets::{
-    attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
-    TOOL_TARGET_SCAN_BYTES,
+    attach_target_event, cap_tool_parts, settled_output_bytes, tool_state_signature,
+    TOOL_TARGET_INSPECTION_CAP, TOOL_TARGET_SCAN_BYTES,
 };
 use crate::{classify_turn_failure, stored_parts, stored_to_wire, TurnEvent, Turns};
 use agents::contract::{DeliveryState, Resume};
@@ -93,6 +93,7 @@ pub(crate) struct TurnCtx {
     pub read_steers: Vec<String>,
     last_flushed_tool_states: Vec<(String, String)>,
     last_attempted_tool_states: Vec<(String, String)>,
+    last_flushed_output_bytes: usize,
     last_saved_bytes: usize,
     pub target_event_path: Option<PathBuf>,
     pub target_event_offset: u64,
@@ -190,6 +191,7 @@ pub(crate) fn turn_ctx_from_stored(
         read_steers: Vec::new(),
         last_flushed_tool_states: Vec::new(),
         last_attempted_tool_states: Vec::new(),
+        last_flushed_output_bytes: 0,
         last_saved_bytes,
         target_event_path: None,
         target_event_offset: 0,
@@ -915,10 +917,12 @@ impl TurnCtx {
         cap_tool_parts(&mut self.assistant.parts);
 
         let tool_states = tool_state_signature(&self.assistant.parts);
+        let output_bytes = settled_output_bytes(&self.assistant.parts);
         let store = Store::open()?;
         if self.assistant.completed_at.is_none()
             && self.read_steers.is_empty()
             && tool_states == self.last_flushed_tool_states
+            && output_bytes == self.last_flushed_output_bytes
         {
             store_sql::skip_flush(&mut store.conn())?;
         }
@@ -972,6 +976,7 @@ impl TurnCtx {
         }
         self.last_flushed_tool_states = tool_states;
         self.last_attempted_tool_states = self.last_flushed_tool_states.clone();
+        self.last_flushed_output_bytes = output_bytes;
         Ok(())
     }
 

@@ -615,6 +615,20 @@ pub fn cap_tool_parts(parts: &mut [WirePart]) {
     }
 }
 
+pub fn settled_output_bytes(parts: &[WirePart]) -> usize {
+    parts
+        .iter()
+        .map(|part| {
+            let settled = part
+                .state
+                .as_ref()
+                .filter(|state| state.status != "running");
+            let output = settled.and_then(|state| state.output.as_ref());
+            output.map_or(0, String::len) + settled_output_bytes(&part.children)
+        })
+        .sum()
+}
+
 pub fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
     fn collect(parts: &[WirePart], parent: &str, states: &mut Vec<(String, String)>) {
         for part in parts {
@@ -625,6 +639,9 @@ pub fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
             };
             if let Some(state) = &part.state {
                 states.push((path.clone(), state.status.clone()));
+            }
+            if let Some(prompt) = &part.prompt {
+                states.push((path.clone(), prompt.resolved.to_string()));
             }
             collect(&part.children, &path, states);
         }
