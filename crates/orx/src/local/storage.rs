@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use store::Store;
@@ -223,10 +224,12 @@ fn scan(
     let mut repos = BTreeSet::new();
     repositories(&data.join("repos"), &mut repos)?;
     repositories(&data.join("worktrees"), &mut repos)?;
-    let database = [store::STORE_FILE, store::LEGACY_STORE_FILE]
-        .map(|name| data.join(name))
-        .into_iter()
-        .find(|path| path.exists());
+    let store = data.join(store::STORE_FILE);
+    let database = if store.exists() && !crate::store_import::uninitialized(&store)? {
+        Some(store)
+    } else {
+        Some(data.join(store::LEGACY_STORE_FILE)).filter(|legacy| legacy.exists())
+    };
     if let Some(database) = database {
         let mut connection = store::establish(&store::read_only_uri(&database)?, &database)
             .with_context(|| {
@@ -301,7 +304,8 @@ fn scan(
                 Err(error)
                     if error.kind() == std::io::ErrorKind::PermissionDenied && external(repo) =>
                 {
-                    eprintln!(
+                    let _ = writeln!(
+                        std::io::stderr(),
                         "Skipping inaccessible repository {}: {error}",
                         repo.display()
                     );
