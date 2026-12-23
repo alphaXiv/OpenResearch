@@ -84,6 +84,7 @@ impl Turns {
             )?;
         }
         let started = std::time::Instant::now();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             if !resumed {
                 ctx.attempt_count = 1;
@@ -116,7 +117,18 @@ impl Turns {
                     &ctx.harness,
                     &ctx.session_id,
                 ) {
-                    Some(harness) => sink::run_turn(harness.as_ref(), &mut ctx).await,
+                    Some(harness) => tokio::select! {
+                        result = sink::run_turn(harness.as_ref(), &mut ctx) => result,
+                        Ok(()) = stopped => {
+                            if let Err(error) = ctx.flush() {
+                                eprintln!(
+                                    "orx up: could not save the end of stopped turn {}: {error:#}",
+                                    ctx.turn_id
+                                );
+                            }
+                            return;
+                        }
+                    },
                     None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
                         message: agents::unknown_agent(&ctx.harness).to_string(),
@@ -263,6 +275,7 @@ impl Turns {
             sid,
             TurnState::Active(ActiveTurn {
                 handle: task,
+                stop: Some(stop),
                 message_id,
                 turn_id: active_turn_id,
             }),

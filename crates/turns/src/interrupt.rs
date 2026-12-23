@@ -80,7 +80,7 @@ impl Turns {
         let takeover = matches!(mode, StopMode::TakeOver(_));
         let user = mode == StopMode::User || takeover;
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
-        let active = {
+        let mut active = {
             let mut turns = self.slots.lock().await;
             if let StopMode::TakeOver(turn_id) = &mode {
                 let running = match turns.get(session_id) {
@@ -129,43 +129,50 @@ impl Turns {
                 TurnState::Cancelling => return Ok(false),
             }
         };
-        if let Some(active) = active.as_ref() {
-            if let Ok(store) = Store::open() {
-                if cancel {
-                    let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
-                }
-                if let Ok(Some(stored)) = Turns::message(&store, &active.message_id) {
-                    let mut assistant = stored_to_wire(&stored);
-                    assistant.completed_at = Some(now_ms());
-                    assistant.parts.retain(|part| part.id != "turn-retry");
-                    fail_running_compaction(&mut assistant.parts);
-                    if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
-                        let _ = Turns::upsert_message(
-                            &store,
-                            self.owners,
-                            &StoredChatMessage {
-                                id: assistant.id.clone(),
-                                session_id: session_id.to_string(),
-                                role: assistant.role.clone(),
-                                parts_json,
-                                created_at: assistant.created_at,
-                                completed_at: assistant.completed_at,
-                                parent_id: assistant.parent_id.clone(),
-                                base_native_session_id: None,
-                                result_native_session_id: None,
-                                result_native_message_id: None,
-                                native_harness: None,
-                            },
-                        );
-                    }
-                    self.emit(TurnEvent::message(&assistant, session_id));
-                }
-            }
-            active.handle.abort();
-        }
         let host = self.clone();
         let session_id = session_id.to_string();
         let settlement = tokio::spawn(async move {
+            if let Some(active) = active.as_mut() {
+                if cancel {
+                    if let Ok(store) = Store::open() {
+                        let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
+                    }
+                }
+                let saving = !matches!(mode, StopMode::LeaseLost(_))
+                    && active.stop.take().is_some_and(|stop| stop.send(()).is_ok());
+                if !saving {
+                    active.handle.abort();
+                }
+                let _ = (&mut active.handle).await;
+                if let Ok(store) = Store::open() {
+                    if let Ok(Some(stored)) = Turns::message(&store, &active.message_id) {
+                        let mut assistant = stored_to_wire(&stored);
+                        assistant.completed_at = Some(now_ms());
+                        assistant.parts.retain(|part| part.id != "turn-retry");
+                        fail_running_compaction(&mut assistant.parts);
+                        if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
+                            let _ = Turns::upsert_message(
+                                &store,
+                                host.owners,
+                                &StoredChatMessage {
+                                    id: assistant.id.clone(),
+                                    session_id: session_id.clone(),
+                                    role: assistant.role.clone(),
+                                    parts_json,
+                                    created_at: assistant.created_at,
+                                    completed_at: assistant.completed_at,
+                                    parent_id: assistant.parent_id.clone(),
+                                    base_native_session_id: None,
+                                    result_native_session_id: None,
+                                    result_native_message_id: None,
+                                    native_harness: None,
+                                },
+                            );
+                        }
+                        host.emit(TurnEvent::message(&assistant, &session_id));
+                    }
+                }
+            }
             host.cancel_pending_permissions(&session_id);
             let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
@@ -223,7 +230,6 @@ impl Turns {
                     .flatten()
             };
             if let Some(active) = active {
-                let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
                     if let Err(error) = Store::open()
                         .and_then(|store| TurnsDb(&store).fail_chat_turn_for_quit(&active.turn_id))

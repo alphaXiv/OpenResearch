@@ -217,6 +217,18 @@ test('Stop leaves a notice for an Antigravity steer the agent has not answered, 
   expect(steerPrompts(orx).filter((prompt) => promptText(prompt).includes('Skip rates above 1e-3.'))).toHaveLength(1)
 })
 
+test('a long Antigravity plan is shown whole for approval', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'antigravity-long-plan')
+  const plan = Array.from({ length: 800 }, (_, n) => `Step ${n}: train variant ${n} and record its loss.`).join('\n\n')
+  agent.script('Plan the sweep.', [{ plan }, { say: 'The sweep is planned.' }])
+  await send(page, '/plan Plan the sweep.')
+  await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeVisible()
+  await expect(page.getByText('Step 400: train variant 400 and record its loss.', { exact: true })).toBeAttached()
+  const plans = (await chatState(page)).messages.flatMap(({ parts }) => parts).flatMap(({ prompt }) => prompt?.plan ?? [])
+  expect(plans).toEqual([plan])
+})
+
 test('Stop closes a pending Antigravity permission card without allowing it', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
   await openAntigravity(orx, page, 'agy-stop-permission')

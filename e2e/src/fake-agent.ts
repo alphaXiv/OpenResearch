@@ -89,6 +89,11 @@ async function prompt(request: Message) {
         turn.onCancel = step.onCancel
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: abort.signal })
       } else if ('run' in step || 'shell' in step) await run(sessionId, step)
+      else if ('plan' in step) {
+        const tool = { toolCallId: `plan-${nextReverse++}`, title: 'write_to_file', name: 'write_to_file', kind: 'edit', rawInput: { TargetFile: 'plan.md', Content: step.plan, ArtifactMetadata: { RequestFeedback: true } } }
+        update(sessionId, { sessionUpdate: 'tool_call', ...tool, status: 'in_progress' })
+        update(sessionId, { sessionUpdate: 'tool_call_update', ...tool, status: 'completed' })
+      }
       else if ('delegate' in step) {
         const tasks = Array.isArray(step.delegate) ? step.delegate : [step.delegate]
         await Promise.all(tasks.map((task) => delegate(sessionId, task)))

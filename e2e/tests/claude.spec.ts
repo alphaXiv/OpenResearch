@@ -245,6 +245,22 @@ test.fail('a Claude steer the agent reads only after its turn ended is recorded 
   ])
 })
 
+test('a steer Claude read late in a very long turn stays read when its process dies', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-steer-long')
+  agent.script('Tune the learning rate.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'sweeping' }, { exit: 1 }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await expect.poll(() => messages(orx, '→', 'command_lifecycle').length, { message: 'Claude says it read the steer' }).toBe(2)
+  agent.release('sweeping')
+  await expect(page.getByRole('feed', { name: 'Messages' }).getByText(/claude exited mid-turn/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+})
+
 test('a Claude steer unread when its process dies goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-steer-crash')
