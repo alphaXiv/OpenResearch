@@ -21,7 +21,6 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - **Prefer less code.** Use what exists and delete what your change makes dead.
 - **Say what you tested and what you didn't.**
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
-- **`agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are part of the product:** they are what orx tells its users' agents, not instructions for working on this repo.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
 
 ## Running and checking
