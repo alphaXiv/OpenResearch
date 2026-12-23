@@ -1,9 +1,13 @@
-import type { TurnOptions, UploadedAttachment } from "./api";
+import type { Api, TurnOptions, UploadedAttachment } from "./api";
 import type { TextAnnotation } from "./api.gen";
+import type { WorkspaceEvents } from "./workspace";
+import { showAlert } from "./components/ui/Toast";
+import { ltr } from "./i18n";
+import { m } from "./paraglide/messages.js";
 
 export interface ComposerAttachment {
   id: number;
-  file: File;
+  file?: File;
   previewUrl: string;
   mediaType: string;
   name?: string;
@@ -34,10 +38,6 @@ export type AttachmentUploadFn = (
 
 let lastAttachmentId = 0;
 
-export function nextAttachmentId(): number {
-  return ++lastAttachmentId;
-}
-
 export const PICTURE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 export const VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|ogv|3gp|mpe?g)$/i;
 export const AUDIO_FILE = /\.(mp3|wav|ogg|m4a|flac|aac|opus)$/i;
@@ -51,9 +51,10 @@ export const isAudioType = (mediaType: string, name?: string) =>
 export const isPdfType = (mediaType: string, name?: string) =>
   mediaType === "application/pdf" || (name ? PDF_FILE.test(name) : false);
 
-export async function readAttachmentText(file: File, limit = Infinity): Promise<string | null> {
-  const slice = Number.isFinite(limit) ? file.slice(0, limit) : file;
-  const bytes = new Uint8Array(await slice.arrayBuffer());
+export async function readAttachmentText({ file, previewUrl }: ComposerAttachment, limit: number): Promise<string | null> {
+  const content = file?.slice(0, limit) ?? await fetch(previewUrl, { headers: { range: `bytes=0-${limit - 1}` } });
+  if (content instanceof Response && !content.ok) throw new Error(`Reading ${previewUrl} failed: ${content.status}`);
+  const bytes = new Uint8Array(await content.arrayBuffer());
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: true });
     return text.includes("\0") ? null : text;
@@ -103,6 +104,11 @@ export function citedAttachments(
 const UPLOAD_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_COMPLETED_UPLOADS = 24;
 
+interface FinishedUpload {
+  uploaded: UploadedAttachment;
+  uploadedAt: number;
+}
+
 interface UploadRecord {
   attachment: ComposerAttachment;
   state: AttachmentUploadState;
@@ -112,22 +118,14 @@ interface UploadRecord {
   lastUsedAt: number;
 }
 
-export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
+function createAttachmentUploads(isProtected: (id: number) => boolean, onAvailability: (id: number) => void) {
   const records = new Map<number, UploadRecord>();
-  const retainedByOwner = new Map<symbol, Set<number>>();
   const listeners = new Set<() => void>();
   let snapshot = 0;
 
   const notify = () => {
     snapshot += 1;
     listeners.forEach((listener) => listener());
-  };
-
-  const isRetained = (id: number) => {
-    for (const set of retainedByOwner.values()) {
-      if (set.has(id)) return true;
-    }
-    return false;
   };
 
   const isFresh = (record: UploadRecord) =>
@@ -137,7 +135,7 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
 
   const pruneCompleted = () => {
     const evictable = Array.from(records.values()).filter(
-      (r) => r.state.status !== "uploading" && !isRetained(r.attachment.id) && !isProtected?.(r.attachment.id),
+      (r) => r.state.status !== "uploading" && !isProtected(r.attachment.id),
     );
     if (evictable.length <= MAX_COMPLETED_UPLOADS) return;
     evictable.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
@@ -148,6 +146,8 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
   };
 
   const launch = (record: UploadRecord, upload: AttachmentUploadFn) => {
+    const { file } = record.attachment;
+    if (!file) return Promise.reject(new Error(m.chat_attach_again({ names: ltr(record.attachment.name || m.chat_pasted_image()) })));
     const controller = new AbortController();
     record.controller = controller;
     record.lastUsedAt = Date.now();
@@ -158,7 +158,7 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
       uploaded: null,
       error: null,
     };
-    const promise = upload(record.attachment.file, {
+    const promise = upload(file, {
       signal: controller.signal,
       onProgress: (loaded, total) => {
         if (record.controller !== controller) return;
@@ -173,6 +173,7 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
           record.lastUsedAt = record.uploadedAt;
           record.state = { status: "done", loaded: uploaded.size, total: uploaded.size, uploaded, error: null };
           pruneCompleted();
+          onAvailability(record.attachment.id);
           notify();
         }
         return uploaded;
@@ -196,7 +197,7 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
   function start(file: File, upload: AttachmentUploadFn): ComposerAttachment {
     const now = Date.now();
     const attachment: ComposerAttachment = {
-      id: nextAttachmentId(),
+      id: ++lastAttachmentId,
       file,
       previewUrl: URL.createObjectURL(file),
       mediaType: file.type || "application/octet-stream",
@@ -216,6 +217,18 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
     return attachment;
   }
 
+  function restore(attachment: ComposerAttachment, { uploaded, uploadedAt }: FinishedUpload): ComposerAttachment {
+    records.set(attachment.id, {
+      attachment,
+      state: { status: "done", loaded: uploaded.size, total: uploaded.size, uploaded, error: null },
+      promise: Promise.resolve(uploaded),
+      controller: null,
+      uploadedAt,
+      lastUsedAt: uploadedAt,
+    });
+    return attachment;
+  }
+
   function get(id: number): ComposerAttachment | undefined {
     const record = records.get(id);
     if (record) record.lastUsedAt = Date.now();
@@ -226,18 +239,9 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
     return records.get(id)?.state;
   }
 
-  function setRetained(owner: symbol, ids: readonly number[]) {
-    if (ids.length === 0) {
-      retainedByOwner.delete(owner);
-      return;
-    }
-    const next = new Set(ids);
-    const now = Date.now();
-    for (const id of next) {
-      const record = records.get(id);
-      if (record) record.lastUsedAt = now;
-    }
-    retainedByOwner.set(owner, next);
+  function finished(id: number): FinishedUpload | undefined {
+    const record = records.get(id);
+    if (record?.state.uploaded && isFresh(record)) return { uploaded: record.state.uploaded, uploadedAt: record.uploadedAt };
   }
 
   function needsUpload(ids: readonly number[]): boolean {
@@ -251,9 +255,10 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
     let changed = false;
     for (const id of ids) {
       const record = records.get(id);
-      if (record?.state.status === "done") {
+      if (record?.attachment.file && record.state.status === "done") {
         record.state = { ...record.state, status: "error", uploaded: null, error: null };
         record.uploadedAt = 0;
+        onAvailability(id);
         changed = true;
       }
     }
@@ -303,11 +308,10 @@ export function createAttachmentUploads(isProtected?: (id: number) => boolean) {
       URL.revokeObjectURL(record.attachment.previewUrl);
     }
     records.clear();
-    retainedByOwner.clear();
     listeners.clear();
   }
 
-  return { start, get, stateOf, setRetained, needsUpload, invalidate, awaitUpload, summary, subscribe, version, dispose };
+  return { start, restore, get, stateOf, finished, needsUpload, invalidate, awaitUpload, summary, subscribe, version, dispose };
 }
 
 export type AttachmentUploads = ReturnType<typeof createAttachmentUploads>;
@@ -321,53 +325,42 @@ export interface ComposerStash {
   draft: string;
   attachments: ComposerAttachment[];
   annotations: ComposerAnnotation[];
-  unconfirmedSend: string | null;
-}
-
-export function turnSignature(text: string, attachments: ComposerAttachment[] = [], annotations: TextAnnotation[] = [], plan = false, goal = false) {
-  return JSON.stringify({
-    text, plan, goal,
-    attachments: attachments.map(({ id, mediaType, name, size }) => ({ id, mediaType, name, size })),
-    annotations,
-  });
+  picked: string[];
+  missing: string[];
+  goal: boolean;
+  newProject: string | null;
 }
 
 export const EMPTY_COMPOSER_STASH: ComposerStash = {
-  draft: "",
-  attachments: [],
-  annotations: [],
-  unconfirmedSend: null,
+  draft: "", attachments: [], annotations: [], picked: [], missing: [], goal: false, newProject: null,
 };
 
-export function composerStashContent(
-  live: ComposerStash,
-  prefillDraft: string | null,
-): ComposerStash | null {
-  const emptyDraft = live.draft === "" || live.draft === prefillDraft;
-  if (emptyDraft && live.attachments.length === 0 && live.annotations.length === 0 && live.unconfirmedSend === null) {
-    return null;
-  }
-  return {
-    ...live,
-    annotations: live.annotations.map(({ range: _range, ...annotation }) => annotation),
-  };
+export interface SendAttempt {
+  id: string;
+  key: string;
+  sessionId: string | null;
+  stash: ComposerStash;
+  options?: TurnOptions;
+  status: "sending" | "unchecked" | "unconfirmed" | "refused";
+  reason?: string;
 }
 
-export function mergeFailedComposer(current: ComposerStash, failed: ComposerStash): ComposerStash {
-  const annotations = [...current.annotations];
-  for (const annotation of failed.annotations) {
-    if (annotations.some((item) => item.id === annotation.id && item.text === annotation.text)) continue;
-    let { id } = annotation;
-    while (annotations.some((item) => item.id === id)) id += ":recovered";
-    annotations.unshift(id === annotation.id ? annotation : { ...annotation, id });
+type SavedAttachment = Omit<ComposerAttachment, "file" | "previewUrl"> & { upload?: FinishedUpload };
+type SavedStash = Omit<ComposerStash, "attachments"> & { attachments: SavedAttachment[] };
+type SavedAttempt = Omit<SendAttempt, "stash" | "options"> & { stash: SavedStash };
+
+const RECHECK_MS = 5_000;
+
+let saveFailed = false;
+
+const readable = <T>(read: () => T[]): T[] => {
+  try {
+    return read();
+  } catch (error) {
+    console.error("Could not read a saved draft or message", error);
+    return [];
   }
-  return {
-    draft: [failed.draft, current.draft].filter(Boolean).join("\n\n"),
-    attachments: [...failed.attachments.filter((item) => !current.attachments.includes(item)), ...current.attachments],
-    annotations,
-    unconfirmedSend: current.unconfirmedSend ?? failed.unconfirmedSend,
-  };
-}
+};
 
 export class PendingSendCancelled extends Error {
   constructor() {
@@ -375,21 +368,169 @@ export class PendingSendCancelled extends Error {
   }
 }
 
-export function createComposerState() {
+export function createComposerState(machine: string, api: Pick<Api, "chatAttachmentUrl" | "getChatSubmission">, events: Pick<WorkspaceEvents, "onChatEvent">) {
+  const storage = `orx:composers:${machine}:`;
+  const draftStorage = `${storage}draft:`;
+  const attemptStorage = `${storage}attempts`;
   const composerSeeds = new Map<string, string>();
-  const composerStashes = new Map<string, ComposerStash>();
-  const mountedComposers = new Map<string, (failed: ComposerStash) => void>();
+  const drafts = new Map<string, ComposerStash>();
+  let attempts: SendAttempt[] = [];
+  let disposed = false;
+  let checking = false;
+  const due = new Set<string>();
+  const listeners = new Set<() => void>();
   const sessionSends = new Map<string, Promise<unknown>>();
   const pendingSends = new Map<string, Set<{ idle: boolean; cancel: () => void }>>();
-  const uploads = createAttachmentUploads((id) => {
-    for (const stash of composerStashes.values()) {
-      if (stash.attachments.some((a) => a.id === id)) return true;
-      for (const match of stash.draft.matchAll(ATTACHMENT_TOKEN)) {
-        if (Number(match[1]) === id) return true;
-      }
-    }
-    return false;
+
+  const cites = ({ draft, attachments }: ComposerStash, id: number) =>
+    attachments.some((attachment) => attachment.id === id)
+    || Array.from(draft.matchAll(ATTACHMENT_TOKEN)).some(([, cited]) => Number(cited) === id);
+
+  const uploads = createAttachmentUploads(
+    (id) => [...drafts.values(), ...attempts.map((attempt) => attempt.stash)].some((stash) => cites(stash, id)),
+    (id) => {
+      for (const [key, stash] of drafts) if (cites(stash, id)) saveDraft(key);
+      if (attempts.some((attempt) => cites(attempt.stash, id))) saveAttempts();
+    },
+  );
+
+  const pack = (stash: ComposerStash): SavedStash => ({
+    ...stash,
+    attachments: citedAttachments(stash.draft, stash.attachments, uploads.get).attachments
+      .map(({ id, mediaType, name, size }) => ({ id, mediaType, name, size, upload: uploads.finished(id) })),
+    annotations: stash.annotations.map(({ id, text }) => ({ id, text })),
   });
+
+  const unpack = ({ draft = "", attachments: files = [], missing: absent = [], ...saved }: Partial<SavedStash>): ComposerStash => {
+    const lost = new Set<number>();
+    const missing = [...absent];
+    const attachments = files.flatMap(({ upload, ...attachment }) => {
+      lastAttachmentId = Math.max(lastAttachmentId, attachment.id);
+      if (upload && Date.now() - upload.uploadedAt < UPLOAD_TTL_MS) {
+        return [uploads.restore({ ...attachment, previewUrl: api.chatAttachmentUrl(upload.uploaded.fileName) }, upload)];
+      }
+      lost.add(attachment.id);
+      missing.push(attachment.name || m.chat_pasted_image());
+      return [];
+    });
+    return {
+      ...EMPTY_COMPOSER_STASH,
+      ...saved,
+      draft: draft.replace(ATTACHMENT_TOKEN, (token, id: string) => lost.has(Number(id)) ? "" : token),
+      attachments,
+      missing,
+    };
+  };
+
+  const checkable = ({ id, sessionId, status }: SendAttempt) =>
+    sessionId !== null && id.startsWith("ct_") && (status === "unchecked" || status === "unconfirmed");
+
+  for (const name of readable(() => Object.keys(sessionStorage))) {
+    if (!name.startsWith(draftStorage)) continue;
+    for (const stash of readable(() => [unpack(JSON.parse(sessionStorage.getItem(name)!) as Partial<SavedStash>)])) {
+      drafts.set(name.slice(draftStorage.length), stash);
+    }
+  }
+  attempts = readable(() => (JSON.parse(sessionStorage.getItem(attemptStorage) ?? "[]") as SavedAttempt[]).flatMap((saved) => readable(() => {
+    const attempt: SendAttempt = { ...saved, stash: unpack(saved.stash), status: saved.status === "refused" ? "refused" : "unconfirmed" };
+    return [checkable(attempt) ? { ...attempt, status: "unchecked" } : attempt];
+  })));
+
+  const save = (name: string, value: SavedStash | SavedAttempt[] | undefined) => {
+    if (disposed) return;
+    try {
+      if (value) {
+        sessionStorage.setItem(name, JSON.stringify(value));
+        saveFailed = false;
+      } else sessionStorage.removeItem(name);
+    } catch {
+      if (!saveFailed) showAlert(m.chat_draft_not_saved(), "warning", { id: "chat-draft-not-saved" });
+      saveFailed = true;
+    }
+  };
+
+  const saveDraft = (key: string) => {
+    const stash = drafts.get(key);
+    save(draftStorage + key, stash && pack(stash));
+  };
+
+  const saveAttempts = () =>
+    save(attemptStorage, attempts.length ? attempts.map(({ options: _options, ...attempt }) => ({ ...attempt, stash: pack(attempt.stash) })) : undefined);
+
+  const notify = () => listeners.forEach((listener) => listener());
+
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+
+  const stashOf = (key: string) => drafts.get(key) ?? EMPTY_COMPOSER_STASH;
+
+  const edit = (key: string, change: Partial<ComposerStash>) => {
+    const stash = { ...stashOf(key), ...change };
+    const { draft, attachments, annotations, picked, missing, goal, newProject } = stash;
+    if (draft || goal || newProject !== null || [attachments, annotations, picked, missing].some((list) => list.length)) drafts.set(key, stash);
+    else drafts.delete(key);
+    saveDraft(key);
+    notify();
+  };
+
+  const setAttempts = (next: SendAttempt[]) => {
+    attempts = next;
+    saveAttempts();
+    notify();
+  };
+
+  const find = (id: string) => attempts.find((attempt) => attempt.id === id);
+
+  const update = (id: string, change: Partial<SendAttempt>) => {
+    if (find(id)) setAttempts(attempts.map((attempt) => attempt.id === id ? { ...attempt, ...change } : attempt));
+  };
+
+  const settle = (id: string) => {
+    if (find(id)) setAttempts(attempts.filter((attempt) => attempt.id !== id));
+  };
+
+  const putBack = (id: string, into?: string) => {
+    const attempt = find(id);
+    if (!attempt) return false;
+    const key = into ?? attempt.key;
+    const { draft, annotations, missing, goal, newProject, picked } = stashOf(key);
+    if (draft.trim() || annotations.length || missing.length || goal || newProject !== null) return false;
+    settle(id);
+    edit(key, { ...attempt.stash, picked, newProject: attempt.sessionId ? null : attempt.stash.newProject });
+    return true;
+  };
+
+  const forget = (sessionId: string) => {
+    for (const key of [...drafts.keys()]) if (key.includes(sessionId)) edit(key, EMPTY_COMPOSER_STASH);
+    setAttempts(attempts.filter((attempt) => attempt.sessionId !== sessionId && !attempt.key.includes(sessionId)));
+  };
+
+  const check = async (wanted: SendAttempt[]) => {
+    for (const attempt of wanted) if (checkable(attempt)) due.add(attempt.id);
+    if (checking) return;
+    checking = true;
+    while (due.size && !disposed) {
+      const round = attempts.filter((attempt) => due.has(attempt.id));
+      due.clear();
+      await Promise.all(round.map(async ({ id, sessionId, status }) => {
+        const accepted = await api.getChatSubmission(sessionId!, id);
+        if (accepted === undefined) due.add(id);
+        if (accepted) settle(id);
+        else if (status === "unchecked") update(id, { status: "unconfirmed" });
+      }));
+      await new Promise((resolve) => setTimeout(resolve, RECHECK_MS));
+    }
+    checking = false;
+  };
+  void check(attempts);
+  events.onChatEvent((event) => {
+    if (event.type === "sessionDeleted") forget(event.sessionId);
+    else if (event.type === "reconnected") void check(attempts);
+    else if (event.type === "message" || event.type === "queued") void check(attempts.filter((attempt) => attempt.sessionId === event.sessionId));
+  });
+
   function serializeSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
     const prev = sessionSends.get(sessionId) ?? Promise.resolve();
     const next = prev.then(fn, fn);
@@ -402,19 +543,24 @@ export function createComposerState() {
   }
   return {
     uploads,
-    composerStashes,
-    mountedComposers,
-    pendingClientTurns: new Map<string, { signature: string; id: string; mode: "steer" | "queue" | null; options: TurnOptions }>(),
-    restoreFailed(key: string, failed: ComposerStash) {
-      const restore = mountedComposers.get(key);
-      if (restore) {
-        restore(failed);
-        return;
-      }
-      const merged = mergeFailedComposer(composerStashes.get(key) ?? EMPTY_COMPOSER_STASH, failed);
-      const stashed = composerStashContent(merged, null);
-      if (stashed) composerStashes.set(key, stashed);
+    stashOf,
+    attempts: () => attempts,
+    subscribe,
+    edit,
+    begin(attempt: Omit<SendAttempt, "status">, rest: ComposerStash) {
+      edit(attempt.key, rest);
+      setAttempts([...attempts, { ...attempt, status: "sending" }]);
     },
+    update,
+    settle,
+    fail(id: string, status: "refused" | "unconfirmed", reason?: string, returns = status === "refused") {
+      if (returns && putBack(id)) return true;
+      update(id, { status, reason });
+      if (status === "unconfirmed") setTimeout(() => void check(attempts.filter((attempt) => attempt.id === id)), RECHECK_MS);
+      return false;
+    },
+    putBack,
+    forget,
     runPendingSend<T>(
       sessionId: string,
       idle: boolean,
@@ -458,7 +604,10 @@ export function createComposerState() {
       composerSeeds.delete(projectId);
     },
     dispose() {
+      disposed = true;
       uploads.dispose();
     },
   };
 }
+
+export type ComposerState = ReturnType<typeof createComposerState>;
