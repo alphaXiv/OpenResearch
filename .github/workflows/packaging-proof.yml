@@ -11,6 +11,7 @@ env:
   TAG: v0.3.0
   ORX_TELEMETRY_ENV: 'off'
   ORX_NO_UPDATE_CHECK: '1'
+  NODE_OPTIONS: --max-old-space-size=6144
   RELEASED: https://github.com/alphaXiv/OpenResearch/releases/download/v0.3.0
 
 jobs:
