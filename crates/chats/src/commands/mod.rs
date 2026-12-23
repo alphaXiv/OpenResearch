@@ -749,7 +749,7 @@ pub fn new_chat_settings(
         .or_else(|| string(options.and_then(|o| o.get("defaultReasoningLevel"))))
         .or_else(|| string(choices.and_then(|c| c.first()).and_then(|c| c.get("id"))));
     let reasoning_level = if choices.is_none_or(Vec::is_empty) {
-        Some("default".to_string())
+        (!harness.as_ref().is_some_and(agents::Harness::is_acp)).then(|| "default".to_string())
     } else {
         saved
             .as_ref()
@@ -1926,7 +1926,9 @@ pub struct SendChatReq {
     service_tier: Option<String>,
     permission_mode: Option<String>,
     plan_mode: Option<bool>,
-    reasoning_level: Option<String>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    reasoning_level: Option<Option<String>>,
     #[serde(default)]
     attachments: Vec<crate::attachments::AttachmentRef>,
     #[serde(default)]
@@ -2185,7 +2187,8 @@ pub async fn submit_chat_message(
         permission_revision: None,
         plan_mode: req.plan_mode,
         plan_revision: None,
-        reasoning_level: req.reasoning_level,
+        clear_reasoning_level: harness.is_acp() && req.reasoning_level == Some(None),
+        reasoning_level: req.reasoning_level.flatten(),
     };
     let conflict_or = |error: system::error::Error| {
         if crate::is_client_turn_conflict(&error) {

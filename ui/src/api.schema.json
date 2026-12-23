@@ -17267,7 +17267,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "attachments": {
           "type": "array",
@@ -20813,7 +20814,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "attachments": {
           "type": "array",

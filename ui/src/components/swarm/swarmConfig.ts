@@ -62,17 +62,18 @@ export const FALLBACK_THINKING_CHOICES: OptionChoice[] = [
   { id: "max", label: "Max" },
 ];
 
-export function thinkingChoicesFor(harnesses: Harness[], selection: ModelSelection): OptionChoice[] {
-  const harness = selectionHarness(harnesses, selection);
-  if (harness) {
-    const advertised = reasoningFor(harness, selection.model);
-    if (advertised.choices.length > 0) return advertised.choices;
-  }
-  return FALLBACK_THINKING_CHOICES;
+export function swarmReasoningFor(harnesses: Harness[], selection: ModelSelection) {
+  const advertised = reasoningFor(selectionHarness(harnesses, selection), selection.model);
+  if (selection.harness.startsWith("acp:")) return advertised;
+  return {
+    choices: advertised.choices.length > 0 ? advertised.choices : FALLBACK_THINKING_CHOICES,
+    defaultId: defaultSwarmThinking(selection),
+  };
 }
 
-export function defaultSwarmThinking(modelId: string | null | undefined): string {
-  const lower = (modelId ?? "").toLowerCase();
+export function defaultSwarmThinking({ harness, model }: Pick<ModelSelection, "harness" | "model">): string | null {
+  if (harness.startsWith("acp:")) return null;
+  const lower = (model ?? "").toLowerCase();
   if (lower.includes("haiku") || lower.includes("luna")) return "max";
   return "high";
 }
@@ -143,7 +144,7 @@ export function defaultSwarmDraftConfig(harnesses?: Harness[]): SwarmDraftConfig
         profile: h.profile?.id ?? null,
         model,
         permissionMode: null,
-        reasoningLevel: defaultSwarmThinking(model),
+        reasoningLevel: defaultSwarmThinking({ harness: h.id, model }),
       },
       displayName,
       shortName: shortModelLabel(model, displayName),
@@ -228,7 +229,7 @@ export function proposalToDraftConfig(
           profile: a.profileId ?? null,
           model: a.model,
           permissionMode: null,
-          reasoningLevel: a.reasoningLevel ?? defaultSwarmThinking(a.model),
+          reasoningLevel: a.reasoningLevel ?? defaultSwarmThinking(a),
         },
         displayName,
         shortName: shortModelLabel(a.model, displayName),
@@ -298,7 +299,7 @@ export function draftConfigToApi(
       harness: entry.selection.harness,
       profileId: entry.selection.profile ?? null,
       model: entry.selection.model!,
-      reasoningLevel: entry.selection.reasoningLevel ?? defaultSwarmThinking(entry.selection.model),
+      reasoningLevel: entry.selection.reasoningLevel ?? defaultSwarmThinking(entry.selection),
       count: entry.count,
     }));
   return {

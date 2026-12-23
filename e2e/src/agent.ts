@@ -14,6 +14,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { denied: string }
   | { fail: string; wake: string }
   | { subagent: string }
+  | { effort: string }
 
 export type SteerFault = { hold?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
 export type Fault = { hold?: string; error?: { code: number; message: string } }

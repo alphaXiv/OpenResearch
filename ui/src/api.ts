@@ -618,7 +618,7 @@ export function reconcileReasoning(
   // `null` reads as "no override supplied" and leaves whatever the session row
   // already holds in place, which would keep sending a stale level the model
   // never offered.
-  if (choices.length === 0) return REASONING_DEFAULT_ID;
+  if (choices.length === 0) return harness.id.startsWith("acp:") ? null : REASONING_DEFAULT_ID;
   return current && choices.some((c) => c.id === current) ? current : defaultId;
 }
 

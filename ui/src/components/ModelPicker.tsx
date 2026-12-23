@@ -538,9 +538,9 @@ export function ModelPicker({
 
   const effectiveReasoningId = value?.reasoningLevel ?? defaultReasoningId ?? reasoningChoices[0]?.id;
   const reasoningLabel = reasoningChoices.find((choice) => choice.id === effectiveReasoningId)?.label;
-  const ultracodeChoice = reasoningChoices.find((choice) => choice.id === ULTRACODE);
-  const effortChoices = reasoningChoices.filter((choice) => choice.id !== ULTRACODE);
-  const ultracode = effectiveReasoningId === ULTRACODE;
+  const ultracodeChoice = pickedHarness === "claude-code" && reasoningChoices.find((choice) => choice.id === ULTRACODE);
+  const effortChoices = reasoningChoices.filter((choice) => choice !== ultracodeChoice);
+  const ultracode = !!ultracodeChoice && effectiveReasoningId === ULTRACODE;
   const effectivePermissionId = value?.permissionMode ?? defaultPermissionId ?? permissionChoices[0]?.id;
   const permissionLabel = permissionChoices.find((choice) => choice.id === effectivePermissionId)?.label;
   const effectiveServiceTier = reconcileServiceTier(selectedHarness, value?.model, value?.serviceTier);

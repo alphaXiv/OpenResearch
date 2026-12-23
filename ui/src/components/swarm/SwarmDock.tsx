@@ -16,7 +16,7 @@ import { cn } from "../ui/cn";
 import { fmtMoney } from "../Usage";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { isBreakthrough, mentionsOperator } from "./SwarmBoardContext";
-import { asAgentShape, defaultSwarmThinking, formatRemainingMs, jobKind, memberModelName, memberToneClasses, thinkingChoicesFor } from "./swarmConfig";
+import { asAgentShape, formatRemainingMs, jobKind, memberModelName, memberToneClasses, swarmReasoningFor } from "./swarmConfig";
 import { SwarmComputePill } from "./SwarmComputePill";
 import { SwarmIcon } from "./SwarmIcon";
 import { SystemMetricsPill } from "./SystemMetricsPill";
@@ -274,6 +274,7 @@ export function SwarmDock({
                       permissionMode: null,
                       reasoningLevel: member.reasoningLevel,
                     };
+                    const reasoning = swarmReasoningFor(harnesses, selection);
                     const pending = member.pendingAgent?.model
                       ? m.swarm_member_switching({ model: autoDir(memberModelName(harnesses, member.pendingAgent.harness, member.pendingAgent.model)) })
                       : null;
@@ -304,8 +305,8 @@ export function SwarmDock({
                               && agent.model === member.model;
                             if (!sameModel) void switchAgent(member, { ...agent, reasoningLevel: null });
                           }}
-                          reasoningChoices={thinkingChoicesFor(harnesses, selection)}
-                          defaultReasoningId={defaultSwarmThinking(member.model)}
+                          reasoningChoices={reasoning.choices}
+                          defaultReasoningId={reasoning.defaultId}
                           onSelectReasoning={(level) => {
                             if (level !== member.reasoningLevel) void switchAgent(member, { ...selection, reasoningLevel: level });
                           }}

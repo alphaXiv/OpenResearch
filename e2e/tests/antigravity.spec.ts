@@ -2,18 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { chatState, expect, send, test, told } from '../src/test.ts'
-
-type Logged = { pid: number; direction: '→' | '←'; message: { id?: number | string; method?: string; params?: any; result?: any; error?: any } }
-
-function agentLog(orx: Orx): Logged[] {
-  return readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
-    .flatMap((line) => {
-      const match = /^(\d+) (→|←) (.*)$/.exec(line)
-      return match ? [{ pid: Number(match[1]), direction: match[2] as Logged['direction'], message: JSON.parse(match[3]!) }] : []
-    })
-}
+import { agentLog, type Logged, chatState, expect, send, test, told } from '../src/test.ts'
 
 const prompts = (orx: Orx) => agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/prompt')
 const promptText = ({ message }: Logged) => (message.params.prompt as { text?: string }[]).map((block) => block.text ?? '').join('\n')

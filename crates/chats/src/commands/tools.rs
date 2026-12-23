@@ -1123,7 +1123,7 @@ pub struct ProposedAgent {
     count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Optional reasoning/effort level from `models` (e.g. `high`, `max`). Omit for swarm default (`max` for Haiku/Luna, `high` otherwise)."
+        description = "Optional reasoning/effort level from `models` (e.g. `high`, `max`). Omit for the agent default on ACP, `max` for Haiku/Luna or `high` otherwise."
     )]
     effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1479,7 +1479,7 @@ fn swarm_route_effort(
             Ok(Some(effort.to_string()))
         }
         None => Ok(
-            crate::swarm::default_swarm_effort(&route.model).filter(|default| {
+            crate::swarm::default_swarm_effort(&route.harness, &route.model).filter(|default| {
                 route.efforts.is_empty() || route.efforts.iter().any(|e| e == default)
             }),
         ),
@@ -1761,11 +1761,17 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     if review && (model.is_some() || route_name.is_some() || effort.is_some()) {
         bail!("A reviewer runs on this chat's own agent and model, at an effort orx sets. Call `delegate` again without `model`, `route` or `effort`.");
     }
+    let native = if review {
+        crate::native_options(&store, caller)?
+    } else {
+        None
+    };
     let (route, effort) = if review {
         (
             None,
-            caller
-                .reasoning_level
+            native
+                .as_ref()
+                .map_or(&caller.reasoning_level, |options| &options.reasoning_level)
                 .as_deref()
                 .filter(|effort| !matches!(*effort, "none" | "minimal" | "low")),
         )
@@ -1809,7 +1815,10 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         own_worktree,
     );
     if review {
-        child.model = crate::native_model(&store, caller)?.or_else(|| caller.model.clone());
+        child.model = native
+            .as_ref()
+            .and_then(|options| options.model.clone())
+            .or_else(|| caller.model.clone());
     }
     let created = match ChatsDb(&store).create_chat_session(&child) {
         Ok(()) => true,

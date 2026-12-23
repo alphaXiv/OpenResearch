@@ -126,6 +126,13 @@ impl Chats {
         } else {
             rewind_target(anchor)
         };
+        if fresh {
+            if let Some(options) = crate::native_options(&store, &session)? {
+                overrides.model = options.model;
+                overrides.clear_reasoning_level = options.reasoning_level.is_none();
+                overrides.reasoning_level = options.reasoning_level;
+            }
+        }
         self.leave_branch(&session).await?;
         let native = if forks {
             Some(fork_point(&messages, &session.harness, leaf.as_deref()).unzip())
