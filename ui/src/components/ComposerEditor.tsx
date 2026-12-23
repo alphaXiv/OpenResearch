@@ -463,6 +463,7 @@ export function ComposerEditor({
   describedBy,
   draftKey,
   resizeKey,
+  sentHistory,
 }: {
   ref: Ref<ComposerEditorHandle>;
   value: string;
@@ -480,11 +481,21 @@ export function ComposerEditor({
   describedBy?: string;
   draftKey: string;
   resizeKey: string;
+  sentHistory?: string[];
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const latest = useRef({ onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy });
-  latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy };
+  const historyNavRef = useRef<{ index: number; stashed: string; recalled: string } | null>(null);
+  const latest = useRef({ onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy, sentHistory });
+  latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy, sentHistory };
+  useEffect(() => {
+    historyNavRef.current = null;
+  }, [draftKey]);
+  useEffect(() => {
+    if (historyNavRef.current && value !== historyNavRef.current.recalled) {
+      historyNavRef.current = null;
+    }
+  }, [value]);
   const [compartments] = useState(() => ({
     mode: new Compartment(),
     readOnly: new Compartment(),
@@ -546,11 +557,63 @@ export function ComposerEditor({
           { key: "Shift-Enter", run: insertNewlineAndIndent },
         ]),
         Prec.lowest(EditorView.domEventHandlers({
-          keydown(event) {
-            if (event.key !== "Enter" || event.shiftKey || isComposing(event)) return false;
-            event.preventDefault();
-            latest.current.onSubmit(event);
-            return true;
+          keydown(event, view) {
+            if (isComposing(event)) return false;
+            if (event.key === "Enter" && !event.shiftKey) {
+              historyNavRef.current = null;
+              event.preventDefault();
+              latest.current.onSubmit(event);
+              return true;
+            }
+            if (
+              (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+              !event.shiftKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.metaKey
+            ) {
+              const items = latest.current.sentHistory;
+              if (!items?.length || latest.current.readOnly) return false;
+              const sel = view.state.selection.main;
+              if (!sel.empty) return false;
+              const line = view.state.doc.lineAt(sel.head);
+              if (event.key === "ArrowUp") {
+                if (line.number !== 1) return false;
+                const { current } = historyNavRef;
+                const nextIndex = current === null ? items.length - 1 : current.index - 1;
+                if (nextIndex < 0) return false;
+                const stashed = current === null ? view.state.doc.toString() : current.stashed;
+                const nextText = items[nextIndex];
+                historyNavRef.current = { index: nextIndex, stashed, recalled: nextText };
+                view.dispatch({
+                  changes: { from: 0, to: view.state.doc.length, insert: nextText },
+                  selection: { anchor: nextText.length },
+                });
+                latest.current.onChange(nextText, nextText.length, false);
+                event.preventDefault();
+                return true;
+              }
+              if (line.number !== view.state.doc.lines) return false;
+              const { current } = historyNavRef;
+              if (current === null) return false;
+              const nextIndex = current.index + 1;
+              let nextText: string;
+              if (nextIndex < items.length) {
+                nextText = items[nextIndex];
+                historyNavRef.current = { index: nextIndex, stashed: current.stashed, recalled: nextText };
+              } else {
+                nextText = current.stashed;
+                historyNavRef.current = null;
+              }
+              view.dispatch({
+                changes: { from: 0, to: view.state.doc.length, insert: nextText },
+                selection: { anchor: nextText.length },
+              });
+              latest.current.onChange(nextText, nextText.length, false);
+              event.preventDefault();
+              return true;
+            }
+            return false;
           },
         })),
         chips(() => latest.current.chipSource),
