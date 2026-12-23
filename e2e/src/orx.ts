@@ -1,8 +1,9 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createServer, type AddressInfo } from 'node:net'
 import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
 import type { Outside } from './outside.ts'
@@ -33,7 +34,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, ownBuild, appWindow, prewarm, seed, binary: first = ORX }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void; binary?: string }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -97,7 +98,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     ...extra,
   }
 
-  let binary = ownBuild ? copyBuild(ORX, path.join(root, 'builds', '0')) : ORX
+  let binary = ownBuild ? copyBuild(first, path.join(root, 'builds', '0')) : first
   let builds = 0
   let child: ChildProcess | undefined
   let port = 0
@@ -181,15 +182,18 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
       const { project } = await api<{ project: { id: string } }>('/api/projects', body)
       return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
     },
+    remotes,
+    cli: async (args: string[], executable = binary) => (await promisify(execFile)(executable, args, { env, cwd: home })).stdout,
     stop,
     async close() {
       await stop()
       spawnSync('pkill', ['-f', `${remotes}/`])
       await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
-    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
+    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => Promise<void> } = {}) {
       await stop(signal)
       if (next) binary = next
+      Object.assign(env, changed)
       await meanwhile?.()
       await start()
     },

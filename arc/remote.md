@@ -1,6 +1,6 @@
 # Remote machines
 
-Research runs where the GPUs are, on machines reached over SSH. orx brings the dashboard and the run engine there without listening on a public interface and without asking for anything SSH does not already hold. On-disk and wire formats are frozen in [FROZEN.md](../crates/orx-host-proto/FROZEN.md); the run lifecycle belongs to [experiments](experiments.md).
+Research runs where the GPUs are, on machines reached over SSH. orx brings the dashboard and the run engine there without listening on a public interface and without asking for anything SSH does not already hold. The run lifecycle, and the formats that outlive a build, belong to [experiments](experiments.md#the-engine).
 
 **orx binds only loopback unless the user asks.** Servers stay on `127.0.0.1` and SSH carries the user to them; `orx up --host` is the user's own opt-in for a trusted private network ([dashboard](dashboard.md#the-loopback-guard)). Inside an SSH session, plain `orx up` prints the `ssh -L` command to run on the laptop (`crates/system/src/ssh_session.rs`), and the rest of this essay automates that command.
 
@@ -64,7 +64,7 @@ The rules around it:
 
 **A host keeps files and one wrapper per run; there is no daemon to install, upgrade or restart.** `orx-host` (`crates/orx-host`) drives SSH, Slurm and OpenResearch box runs on Linux and macOS, needing only `/bin/sh`, Bash, tar and coreutils there. Releases embed it, named by SHA-256, so one root holds several versions and the SSH bootstrap (`crates/remote/src/transport/ssh.rs`) uploads each once.
 
-A root, `~/.orx/engine` or `<remote root>/engine` beside the 0.2.x run directories, holds the binaries, content-addressed source archives and one directory per run; FROZEN.md defines every file in it.
+A root, `~/.orx/engine` or `<remote root>/engine` beside the 0.2.x run directories, holds the binaries, content-addressed source archives and one directory per run.
 
 Two roles run from that binary:
 
@@ -121,4 +121,4 @@ Workspace tunnels and probes take a separate path (`crates/remote/src/ssh.rs`): 
 
 ## Advisory run signals
 
-**Run signals are folded where the log lives.** A native `serve` scans each watched run's log, Slurm jobs' included, for declared `::orx::` records and detected progress, and keeps the fold as a checkpoint in the host root, so the workspace pulls a bounded snapshot instead of the whole log and a finished run keeps its signals after its log is gone. Local runs use the same scanner in process. A connection advertises snapshots by a `signals` field in its summary; against an older `serve` the workspace reads the log through the frozen byte-page API and folds it itself. Answers carry the host's clock, so the workspace knows how current they are. Watchers and stop rules always run on the workspace, and signals never change a run's lifecycle ([FROZEN.md](../crates/orx-host-proto/FROZEN.md)).
+**Run signals are folded where the log lives.** A native `serve` scans each watched run's log, Slurm jobs' included, for declared `::orx::` records and detected progress, and keeps the fold as a checkpoint in the host root, so the workspace pulls a bounded snapshot instead of the whole log and a finished run keeps its signals after its log is gone. Local runs use the same scanner in process. A connection advertises snapshots by a `signals` field in its summary; against an older `serve` the workspace reads the log through the frozen byte-page API and folds it itself. Answers carry the host's clock, so the workspace knows how current they are. Watchers and stop rules always run on the workspace, and signals never change a run's lifecycle.

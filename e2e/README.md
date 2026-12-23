@@ -47,6 +47,9 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
 - **Arrange through the API, act in the browser.** `orx.onboard()` and `orx.createProject()`
   set up what the test is not about, through the routes the dashboard calls; the journey itself
   clicks and types.
+- **Start from a released `orx` to test what outlives a build.** `run.ts` downloads the release it
+  pins, and `upgrade.spec.ts` starts on it, leaves work unfinished and restarts into this build.
+  A format first written by a later release needs that release here too.
 - **Nothing leaves the machine unlisted.** A test fails on any request off the machine that
   `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: list it in
   [arc/storage.md](../arc/storage.md) first; a new host for a listed kind goes in `listedEgress` alone.
