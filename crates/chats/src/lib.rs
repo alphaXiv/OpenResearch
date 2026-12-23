@@ -857,17 +857,21 @@ fn selected_slash_skills(
     harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
-    let has_request = text
-        .split_whitespace()
-        .filter(|token| slash_skill_name(token).is_none())
-        .any(|token| token.chars().any(char::is_alphanumeric));
-    let cx = projects::skills::Context {
-        has_request,
+    let mut cx = projects::skills::Context {
+        has_request: false,
         github_enabled: project.github_enabled(),
         harness,
         worktree,
         project_repo: Some(std::path::Path::new(&project.repo_path)),
     };
+    cx.has_request = text
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphanumeric))
+        .any(|token| {
+            slash_skill_name(token)
+                .is_none_or(|name| projects::skills::instructions(&name, &cx).is_none())
+        });
+
     let mut seen = HashSet::new();
     let mut selected = Vec::new();
     for token in text.split_whitespace() {
@@ -892,7 +896,7 @@ fn selected_slash_skills(
             None => {}
         }
     }
-    (selected, has_request)
+    (selected, cx.has_request)
 }
 
 pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
