@@ -33,6 +33,7 @@ import { SidebarHostRow } from "./SidebarHostRow";
 import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { StatusStrip } from "./StatusStrip";
 import { UpdateBanner, useUpdateStatus } from "./UpdateBanner";
+import { canUpdate } from "./WorkspaceConnection";
 import { Button, IconButton, showAlert, Spinner, Tooltip } from "./ui";
 import {
   MachineStatusRow,
@@ -838,7 +839,7 @@ function Sidebar({
 
     for (const host of filteredProject ? [] : visibleHosts) {
       const session = hostSession(host);
-      if (session && usable(session.status)) continue;
+      if (session && usable(session.status) && !canUpdate(session)) continue;
       const machine = sidebarMachines.find((item) => item.id === session?.id);
       sidebarRows.push({ kind: "host", host, session, workspace: machine?.workspace ?? null, collapsed: true });
     }

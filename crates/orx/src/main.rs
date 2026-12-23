@@ -785,6 +785,10 @@ pub enum RemoteHostCommand {
         require_dashboard_protocol: Option<u32>,
         #[arg(long, hide = true)]
         channel: Option<String>,
+        #[arg(long, hide = true)]
+        stop_agents: bool,
+        #[arg(long, hide = true)]
+        stop_sessions: bool,
     },
     Ensure {
         #[arg(long)]

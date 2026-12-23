@@ -1,23 +1,20 @@
-import { useMutate } from "@clo/react-mutation";
 import { ChevronRight, Server } from "lucide-react";
 import { useState } from "react";
 import { autoDir } from "../i18n";
 import { useMachines } from "../machineSelection";
 import { m } from "../paraglide/messages.js";
-import { mutUpdateRemote } from "../queries/settings";
 import { usable } from "../RemoteRuntime";
 import type { SidebarRow } from "../sidebarLayout";
 import { useWorkspace } from "../workspace";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { MachineIcon } from "./RemoteIcon";
 import { Button, showAlert, Tooltip } from "./ui";
-import { canUpdate, MachineOverflowMenu, remoteConnection } from "./WorkspaceConnection";
+import { canUpdate, MachineOverflowMenu, MachineUpdateButton, remoteConnection } from "./WorkspaceConnection";
 
 export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kind: "host" }>; toggle?: () => void }) {
   const machines = useMachines();
   const { dialogs } = useWorkspace();
   const [connecting, setConnecting] = useState(false);
-  const update = useMutate(mutUpdateRemote);
   const { host } = row;
   const name = machines.machineName(host ?? "local");
   const needsSetup = sessionNeedsSetup(row.session);
@@ -42,12 +39,10 @@ export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kin
     {row.workspace ? <MachineIcon workspace={row.workspace} host={name} fallback={fallback} /> : fallback}
     <Tooltip interactive content={name} className="min-w-0 text-text"><span dir="auto" className="truncate">{name}</span></Tooltip>
   </>;
-  const outdated = !needsSetup && canUpdate(row.session);
-  const actionLabel = needsSetup ? m.remote_setup_action() : outdated ? m.remote_update() : m.remote_reconnect();
+  const actionLabel = needsSetup ? m.remote_setup_action() : m.remote_reconnect();
   const canAct = needsSetup || connection.state === "disconnected";
   const act = () => {
     if (needsSetup) setup();
-    else if (outdated && row.session) { if (!update.isMutating) update.run(machines.owner, row.session.id); }
     else if (!connecting) void reconnect();
   };
   return (
@@ -60,16 +55,17 @@ export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kin
             <ChevronRight size={14} aria-hidden="true" className={row.collapsed ? "shrink-0" : "shrink-0 rotate-90"} />
           </button>
         ) : <span className="flex min-w-0 flex-1 items-center gap-2 font-medium">{label}</span>}
+        {row.session && canUpdate(row.session) && <MachineUpdateButton session={row.session} name={name} keyboardRow={!toggle} />}
         <MachineOverflowMenu host={host} session={row.session} machineWorkspace={row.workspace}
           className="opacity-0 group-hover/host:opacity-100 group-focus-within/host:opacity-100 has-data-popup-open:opacity-100" />
       </> : <>
         <span className="flex min-w-0 flex-1 items-center gap-2">{label}</span>
         <span className="truncate text-xs" role="status" data-sidebar-keyboard-row={canAct ? undefined : ""}
           tabIndex={canAct ? undefined : -1}>
-          {connecting ? m.remote_machine_connecting() : needsSetup ? m.remote_machine_needs_setup() : outdated ? m.remote_machine_update_available() : connection.label}
+          {connecting ? m.remote_machine_connecting() : needsSetup ? m.remote_machine_needs_setup() : connection.label}
         </span>
         {canAct && (
-          <Button data-sidebar-keyboard-row size="small" className="shrink-0" aria-disabled={connecting || update.isMutating}
+          <Button data-sidebar-keyboard-row size="small" className="shrink-0" aria-disabled={connecting}
             aria-label={`${actionLabel} ${autoDir(name)}`}
             onClick={act}>
             {actionLabel}

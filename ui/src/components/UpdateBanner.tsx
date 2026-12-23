@@ -1,6 +1,6 @@
 import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
-import { askBeforeRestarting, refusesRestart, type RestartStops } from "../closeDialog";
+import { restartOnceAgreed } from "../closeDialog";
 import { useMachines } from "../machineSelection";
 
 import { m } from "../paraglide/messages.js";
@@ -60,7 +60,7 @@ export const releaseNotesUrl = (tag: string) =>
 
 export function useRestartApp(status: UpdateStatus | null): RestartState {
   const workspace = useWorkspace();
-  const { getUpdateStatusQuery, getPendingWorkQuery } = workspace.queries;
+  const { getUpdateStatusQuery } = workspace.queries;
   const { isCurrentScope, queryClient, dialogs } = workspace;
   const machines = useMachines();
 
@@ -81,30 +81,16 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     const options = getUpdateStatusQuery();
     const retired = () => unmounted.current || !isCurrentScope(options.queryKey);
     asking.current = true;
-    const pendingWork = () => queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
     const machine = machines.machines.find((entry) => entry.workspace === workspace)?.id ?? "local";
     const open = (href: string) => void machines.open(machine, href);
-    const accepted = async () => {
-      let work = await pendingWork();
-      let approved: RestartStops = { agents: [], sessions: [] };
-      for (;;) {
-        if (retired()) return false;
-        const stops = work ? await askBeforeRestarting(dialogs, work, approved, { machine: workspace, open }) : approved;
-        if (!stops || retired()) return false;
-        approved = stops;
-        setRestarting(true);
-        setError(null);
-        const stop = { stopAgents: stops.agents.length > 0, stopSessions: stops.sessions.length > 0 };
-        try {
-          await mutRestartApp.runAsHeadlessPromise(workspace, stop, {});
-          return true;
-        } catch (refusal) {
-          work = await pendingWork();
-          if (!work || !refusesRestart(work, stop)) throw refusal;
-          setRestarting(false);
-        }
-      }
-    };
+    const accepted = () => restartOnceAgreed(dialogs, { machine: workspace, open }, {
+      restart: (stop) => mutRestartApp.runAsHeadlessPromise(workspace, stop, {}),
+      retired,
+      setRestarting: (starting) => {
+        setRestarting(starting);
+        if (starting) setError(null);
+      },
+    });
     void (async () => {
       let stopped = false;
       const onStopped = () => {

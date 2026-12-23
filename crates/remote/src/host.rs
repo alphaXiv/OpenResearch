@@ -6,6 +6,14 @@ pub const CONTROL_PROTOCOL: u32 = 2;
 pub const HOST_MARKER: &str = "ORX_REMOTE_HOST=";
 pub const ATTACHED_MARKER: &str = "ORX_REMOTE_ATTACHED=1";
 pub const HOST_NOT_RESPONDING: &str = "The persistent OpenResearch host is not responding.";
+pub const RESTART_REFUSED: &str = "OpenResearch can't restart yet:";
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RestartReq {
+    pub stop_agents: bool,
+    pub stop_sessions: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +68,8 @@ pub enum ControlRequest {
         requester_build_id: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         legacy_fallback: bool,
+        #[serde(default)]
+        stops: RestartReq,
     },
     Attach {
         expected_instance_id: String,

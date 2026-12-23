@@ -279,7 +279,6 @@ export function createInvalidation(client: WorkspaceClient) {
     "remote.disconnect": remote,
     "remote.reconnect": remote,
     "remote.removeHost": remote,
-    "remote.update": remote,
     "remote.updateHost": remote,
     "runs.abandon": runs,
     "runs.cancel": runs,

@@ -321,6 +321,7 @@ for (const command of schema.commands) {
 lines.push("}", "");
 
 lines.push(`export const dashboardProtocol = ${schema.protocol};`, "");
+lines.push(`export const restartRefused = ${JSON.stringify(schema.restartRefused)};`, "");
 
 lines.push("export const commands = {");
 for (const command of schema.commands.filter((command) => command.method)) {

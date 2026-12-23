@@ -1541,8 +1541,6 @@ export function createApi(
 
   const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null);
 
-  const updateRemoteSession = (id: string) => call("remote.update", { id }, null);
-
   const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
 
   const installRemoteSession = (paths: RemoteInstallPathsInfo) =>
@@ -1550,7 +1548,7 @@ export function createApi(
 
   const reconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/reconnect", undefined, invalidateRemote);
 
-  const updateCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/update", undefined, invalidateRemote);
+  const updateCurrentRemote = (stop: RestartReq) => writeJson<RemoteSessionInfo>("POST", "/_orx/update", stop, invalidateRemote);
 
   const disconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/disconnect", undefined, invalidateRemote);
 
@@ -2277,7 +2275,6 @@ export function createApi(
     listRemoteSessions,
     createRemoteSession,
     reconnectRemoteSession,
-    updateRemoteSession,
     disconnectRemoteSession,
     installRemoteSession,
     reconnectCurrentRemote,
