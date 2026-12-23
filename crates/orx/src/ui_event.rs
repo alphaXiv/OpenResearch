@@ -70,11 +70,6 @@ pub enum UiEvent {
         session_id: String,
         active_leaf_id: Option<String>,
     },
-    #[serde(rename = "chat.report", rename_all = "camelCase")]
-    ChatReport {
-        session_id: String,
-        report: Option<chats::wire::ReportView>,
-    },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {
         cards: Vec<chats::commands::SidebarCard>,
@@ -155,9 +150,6 @@ impl From<ChatEvent> for UiEvent {
                 session_id,
                 active_leaf_id,
             },
-            ChatEvent::ChatReport { session_id, report } => {
-                UiEvent::ChatReport { session_id, report }
-            }
             ChatEvent::SwarmUpdated {
                 swarm_id,
                 session_id,

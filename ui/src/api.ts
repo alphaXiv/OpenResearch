@@ -99,7 +99,6 @@ import type {
   ProcessSample,
   ProviderView,
   QueuedMessage,
-  ReportView,
   RestartReq,
   RunLogPage,
   RunStatus,
@@ -173,7 +172,6 @@ type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
 export type Instance = Omit<GeneratedInstance, keyof RunProjections> & RunProjections;
 export type LogPage = RunLogPage;
-export type ChatReport = ReportView;
 export type Swarm = StoredSwarm;
 export type SwarmMember = SwarmMemberRow;
 export type SwarmQuestion = StoredSwarmQuestion;
@@ -295,13 +293,6 @@ export type AgentSelection = StoredAgentSelection;
 
 
 
-export interface ChatReportRoute {
-  harness: HarnessId;
-  profile: string | null;
-  model: string;
-}
-
-export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
 
@@ -1216,7 +1207,6 @@ export function createApi(
     collapsedModelSections?: string[];
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
-    statusForNewChats?: boolean;
     keepResearching?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
@@ -2087,27 +2077,6 @@ export function createApi(
     return Array.isArray(data) ? { runs: data } : data;
   };
 
-  const getChatReport = async (sessionId: string, signal?: AbortSignal): Promise<ChatReport | null | false> => {
-    const response = await request("chats.report", { id: sessionId }, null, { signal });
-    if (response.status === 404) return false;
-    return json<ChatReport | null>(response);
-  };
-
-  const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.report.models", { id: sessionId }, null, signal).then((r) => r.models);
-
-  const chooseChatReportModel = (sessionId: string, choice: ChatReportChoice) =>
-    call("chats.report.setModel", { id: sessionId }, choice);
-
-  const setChatReportEnabled = (sessionId: string, enabled: boolean) =>
-    call("chats.report.setEnabled", { id: sessionId }, { enabled });
-
-  const markChatReportRead = (sessionId: string, version: number) =>
-    call("chats.report.markRead", { id: sessionId }, { version });
-
-  const refreshChatReport = (sessionId: string) =>
-    call("chats.report.refresh", { id: sessionId }, null);
-
   const getRunMonitor = (runId: string, signal?: AbortSignal) =>
     get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
 
@@ -2459,12 +2428,6 @@ export function createApi(
     cancelOpenCodeSignIn,
     listChatActiveRuns,
     listChatShownRuns,
-    getChatReport,
-    setChatReportEnabled,
-    listChatReportModels,
-    chooseChatReportModel,
-    refreshChatReport,
-    markChatReportRead,
     getRunMonitor,
     editRunChart,
     dismissShownRun,

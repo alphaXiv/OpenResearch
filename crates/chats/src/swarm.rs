@@ -980,7 +980,7 @@ fn build_kickoff_prompt(
          **How this Swarm works**\n\
          - Coordinate on the shared board via `swarm_read`, `swarm_post`, `swarm_reply`, `swarm_status`, and `swarm_who`. Your communication channel is the board — keep your private turn reply to 1 short line.\n\
          - When a decision needs the Director or the operator (e.g. local machine CPU/GPU/install impact, ambiguous architecture or metric tradeoffs, human-only datasets/credentials, external/irreversible actions), call **`swarm_ask`** (never block on interactive question tools and never pause idle). `swarm_ask` returns immediately with a short question ID (e.g. `q1`) and routes to the Director for triage (who will answer it or escalate it to the operator's queue). Always pass a concrete `fallback` describing the productive work you will continue while waiting, call `swarm_question_dedupe` if `swarm_ask` flags an existing similar open question, and call `swarm_question_dismiss` if your own open question is no longer needed.\n\
-         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead; `@operator` pings the human running the swarm, so use it only for a question or decision that needs them) and do NOT run `orx milestone` (the Swarm Director maintains the unified status report).\n\
+         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead; `@operator` pings the human running the swarm, so use it only for a question or decision that needs them).\n\
          - Your working directory is a plain Git worktree managed by `orx`. Do NOT initialize or run `jj`.\n\
          - Always call `swarm_read` and `swarm_who` before claiming or launching so you don't duplicate a peer's lane and can see live GPU/run queue depth.\n\
          - Complete **one concrete unit of work per turn** (inspect code/data, launch an experiment, review a finished peer run, or synthesize findings), lead your board post with a **1-line bold verdict + exact numbers** (citing runs and files the way the playbook says), call `swarm_status`, and **end your turn**.\n\
@@ -2767,8 +2767,7 @@ fn build_checkin_prompt(
              **Your job this turn:**\n\
              1. Call `swarm_read` and `swarm_who` to read the final board updates and check whether any experiments are still finishing; verify headline metrics with `orx logs <run-id>`.\n\
              2. Do **not** call `swarm_steer` (the swarm has ended).\n\
-             3. Run `orx milestone \"<final verified frontier>\"` if the verified frontier moved.\n\
-             4. Write a **crisp, scannable Final Swarm Scorecard** (Markdown) for the user: best verified frontier vs baseline (with exact run IDs / commits / artifacts), top breakthroughs & ruled-out lanes, any runs still in flight, and your concrete recommendation for next steps (e.g. deploy, verify, or Resume with more time).",
+             3. Write a **crisp, scannable Final Swarm Scorecard** (Markdown) for the user: best verified frontier vs baseline (with exact run IDs / commits / artifacts), top breakthroughs & ruled-out lanes, any runs still in flight, and your concrete recommendation for next steps (e.g. deploy, verify, or Resume with more time).",
             title = swarm.title,
             goal = swarm.goal,
         );
@@ -2823,7 +2822,7 @@ fn build_checkin_prompt(
             - **Triage open member questions (`swarm_triage_question` / `swarm_question_dedupe` / `swarm_question_dismiss`):** Answer questions within your standing authority directly; escalate to the operator only when human judgment, local-machine impact, product/architecture tradeoffs, external assets/credentials, or irreversible actions are involved; dedupe duplicates; dismiss obsolete ones.\n\
             - **Surgical steer (`swarm_steer` with `notifyAll: false` + `@handles`):** Immediately unbench idle frontier models or idle builders (offline prep/smoke tests, error-slice diffs, paired strike teams) or fix a specific peer's lane/threshold without disturbing busy peers.\n\
             - **Board-wide steer (`swarm_steer` with `notifyAll: true`):** Close exhausted/noise-floor basins, fix broken shared gates or eval traps, promote a cross-lab verified breakthrough as the new base commit, open untouched high-leverage error buckets, or pivot into endgame stacking/souping/verification when the window is winding down. Calling `swarm_steer` automatically schedules a 10m follow-up check-in.\n\
-            - **Cancel waste & use leverage:** Cancel provably doomed, missing-gate, or superseded runs (`orx exp cancel --run <run-id> --reason \"...\"`), delegate deep offline log/error-slice audits via `delegate` when helpful, and run `orx milestone \"<what changed>\"` whenever the verified frontier moves.{swap_block}\n\
+            - **Cancel waste & use leverage:** Cancel provably doomed, missing-gate, or superseded runs (`orx exp cancel --run <run-id> --reason \"...\"`), delegate deep offline log/error-slice audits via `delegate` when helpful.{swap_block}\n\
             - **Hold steady only when healthy:** Skip steering only if compute and strong reasoning models are already productively allocated on clean, orthogonal, high-leverage lanes with no unpromoted wins.\n\
             - **Ask the user via `swarm_ask` only for human-only calls:** Goal/metric changes, time/spend limit extensions, local-machine impact, external data/credentials, or irreversible external actions — pass crisp options and a `fallback` rather than burying the question in prose, and never ask whether to send an obvious tactical steer.\n\
          3. Reply with a **crisp, scannable Director Update** (Markdown): **Actions taken** (what you already executed, or why you held steady), verified frontier vs. baseline, key discoveries/closed lanes, and compute & roster health.",
@@ -3663,7 +3662,6 @@ fn sync_swarm_run_cards(
         .collect();
 
     let mut posted_any = false;
-    let mut posted_terminal = false;
     for run in runs {
         if run.created_at < swarm.started_at {
             continue;
@@ -3765,14 +3763,10 @@ fn sync_swarm_run_cards(
             )?;
             ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, "terminal", post.id)?;
             posted_any = true;
-            posted_terminal = true;
         }
     }
     if posted_any {
         emit_swarm_updated(chat, swarm);
-    }
-    if posted_terminal {
-        let _ = crate::report::on_swarm_activity(chat, store, &swarm.session_id);
     }
     Ok(())
 }

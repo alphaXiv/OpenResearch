@@ -169,7 +169,6 @@ import { PlanStrip } from "./PlanStrip";
 import { useComposerFocus } from "./useComposerFocus";
 import { RunBanner } from "./run/RunBanner";
 import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
-import { StatusReport } from "./StatusReport";
 import { LimitBanner } from "./LimitBanner";
 import type { ShownRun } from "../runMonitor/types";
 import { PerTokenWarning } from "./PerTokenWarning";
@@ -3261,20 +3260,6 @@ export function ChatPanel({
               onOpenRun={onOpenRun}
               onOpenRunPage={onOpenRunPage}
             />
-          )}
-          {activeId && (
-            <ChatImageScope projectId={projectId} sessionId={activeId}>
-              <ChatLinksContext value={chatLinks}>
-                <StatusReport
-                  key={activeId}
-                  sessionId={activeId}
-                  onOpenFile={openFileInSession}
-                  onOpenRunPage={onOpenRunPage}
-                  onOpenSettings={() => onSelectMainView("agents")}
-                  onTurnOff={() => window.requestAnimationFrame(() => composerRef.current?.focus())}
-                />
-              </ChatLinksContext>
-            </ChatImageScope>
           )}
           {!busy && activeId && <BackgroundTaskBanner sessionId={activeId} background={activeSession?.background} />}
           {/* Inside the composer so the composer's popovers (mode/model pickers,

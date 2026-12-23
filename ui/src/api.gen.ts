@@ -474,10 +474,6 @@ export type MetricsRequest = { runs: string[]; metrics: string[]; points: number
 
 export type MetricsRunReport = { report: RunMetrics; target: TrackioTarget };
 
-export type MilestoneNoted = { noted: boolean; why: string } | { noted: boolean };
-
-export type MilestoneRequest = { note: string; stop?: boolean };
-
 export type ModalSettings = { tokenConfigured: boolean; tokenSource?: ModalTokenSource | null; maskedTokenId?: string | null; maskedTokenSecret?: string | null; processEnv: boolean };
 
 export type ModalTokenSource = "env" | "syncedEnv" | "modalToml";
@@ -505,8 +501,6 @@ export type NativeChats = { chats: NativeChatView[] };
 export type NativeConfigurationInput = { optionId: string; value: string };
 
 export type NativePermissionChoice = { id: string; label: string; kind: string };
-
-export type NeedsModel = { same: boolean };
 
 export type NudgeColors = { from: string; to: string; icon?: string | null };
 
@@ -720,20 +714,6 @@ export type RemoveLocalModelQuery = { model?: string | null };
 
 export type RepoAccessQuery = { owner: string; repo: string };
 
-export type ReportEnabledReq = { enabled: boolean };
-
-export type ReportError = { message: string; at: number | null };
-
-export type ReportModelReq = { same?: boolean; harness?: string | null; profile?: string | null; model?: string | null };
-
-export type ReportReadReq = { version: number };
-
-export type ReportRoute = { harness: HarnessId; profile?: string | null; model: string };
-
-export type ReportRoutes = { models: ReportRoute[] };
-
-export type ReportView = { body: string | null; version: number | null; read: boolean; updatedAt: number | null; enabled: boolean; writing: boolean; error: ReportError | null; needsModel: NeedsModel | null };
-
 export type RepositoryState = "notRepository" | "unborn" | "ready" | "detached" | "invalid";
 
 export type ResearchProfile = { researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
@@ -882,7 +862,7 @@ export type SetTelemetryReq = { enabled: boolean };
 
 export type SetTinkerKeyReq = { key: string };
 
-export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; statusForNewChats?: boolean | null; keepResearching?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
+export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; keepResearching?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
 
 export type SetUpdateChannelReq = { channel: ReleaseChannel };
 
@@ -1064,11 +1044,11 @@ export type TreeViewport = { x: number; y: number; zoom: number };
 
 export type TurnPath = { id: string; turnId: string };
 
-export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: ApiRun } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: LocalExperiment } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: HostView } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: ChatSession } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: QueuedMessage[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.report"; data: { sessionId: string; report?: ReportView | null } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
+export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: ApiRun } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: LocalExperiment } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: HostView } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: ChatSession } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: QueuedMessage[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
 
 export type UiEventReq = { name: string; choice?: string | null; step?: string | null; kind?: string | null; experiment?: string | null; slot?: number | null; surface?: string | null; action?: string | null; model?: string | null; harness?: string | null; section?: string | null; new?: boolean | null; free?: boolean | null; pane?: string | null; announcement?: string | null };
 
-export type UiState = { onboardingCompleted: boolean; tourCompleted: boolean; preferredAgent: StoredAgentSelection | null; workspace?: GlobalWorkspaceState | null; nestedDelegation: boolean; opencodeFreeModels: boolean; opencodeReviewModel: string | null; favoriteModels: string[]; hiddenModels: string[]; hiddenAgents: string[]; modelSectionOrder: string[]; collapsedModelSections: string[]; modelSightings?: unknown; runBanner: RunBannerLevel; runWatching: boolean; seenNudges: string[]; createdAt?: number | null; statusForNewChats: boolean; keepResearching: boolean; machineIcon?: AgentIcon | null; machineNames: Record<string, string> };
+export type UiState = { onboardingCompleted: boolean; tourCompleted: boolean; preferredAgent: StoredAgentSelection | null; workspace?: GlobalWorkspaceState | null; nestedDelegation: boolean; opencodeFreeModels: boolean; opencodeReviewModel: string | null; favoriteModels: string[]; hiddenModels: string[]; hiddenAgents: string[]; modelSectionOrder: string[]; collapsedModelSections: string[]; modelSightings?: unknown; runBanner: RunBannerLevel; runWatching: boolean; seenNudges: string[]; createdAt?: number | null; keepResearching: boolean; machineIcon?: AgentIcon | null; machineNames: Record<string, string> };
 
 export type UiStateProject = { id: string };
 
@@ -1251,12 +1231,6 @@ export interface Commands {
     output: SavedProjectFile;
     error: SaveFileError;
   };
-  "chat.milestone": {
-    params: SessionPath;
-    input: MilestoneRequest;
-    output: MilestoneNoted;
-    error: ApiError;
-  };
   "chats.activeRuns": {
     params: null;
     input: null;
@@ -1303,6 +1277,12 @@ export interface Commands {
     params: ShownRunPath;
     input: null;
     output: Dismissed;
+    error: ApiError;
+  };
+  "chats.endResearch": {
+    params: SessionPath;
+    input: null;
+    output: OkReply;
     error: ApiError;
   };
   "chats.experiments": {
@@ -1405,42 +1385,6 @@ export interface Commands {
     params: TurnPath;
     input: RecoverChatReq;
     output: Submitted;
-    error: ApiError;
-  };
-  "chats.report": {
-    params: SessionPath;
-    input: null;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.markRead": {
-    params: SessionPath;
-    input: ReportReadReq;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.models": {
-    params: SessionPath;
-    input: null;
-    output: ReportRoutes;
-    error: ApiError;
-  };
-  "chats.report.refresh": {
-    params: SessionPath;
-    input: null;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.setEnabled": {
-    params: SessionPath;
-    input: ReportEnabledReq;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.setModel": {
-    params: SessionPath;
-    input: ReportModelReq;
-    output: ReportView | null;
     error: ApiError;
   };
   "chats.respond": {
@@ -2962,7 +2906,6 @@ export const commands = {
   "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
   "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
   "artifacts.write": { method: "PUT", path: "/api/projects/{id}/files" },
-  "chat.milestone": { method: "POST", path: "/api/chat/sessions/{id}/milestone" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },
   "chats.citedMessage": { method: "GET", path: "/api/chat/messages/{cited}" },
@@ -2971,6 +2914,7 @@ export const commands = {
   "chats.create": { method: "POST", path: "/api/chat/sessions" },
   "chats.delete": { method: "DELETE", path: "/api/chat/sessions/{id}" },
   "chats.dismissShownRun": { method: "POST", path: "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss" },
+  "chats.endResearch": { method: "POST", path: "/api/chat/sessions/{id}/end-research" },
   "chats.experiments": { method: "GET", path: "/api/chat/sessions/{id}/experiments" },
   "chats.fork": { method: "POST", path: "/api/chat/sessions/{id}/fork" },
   "chats.get": { method: "GET", path: "/api/chat/sessions/{id}" },
@@ -2988,12 +2932,6 @@ export const commands = {
   "chats.queue.retry": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.steer": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}/steer" },
   "chats.recoverTurn": { method: "POST", path: "/api/chat/sessions/{id}/turns/{turnId}/recover" },
-  "chats.report": { method: "GET", path: "/api/chat/sessions/{id}/report" },
-  "chats.report.markRead": { method: "POST", path: "/api/chat/sessions/{id}/report/read" },
-  "chats.report.models": { method: "GET", path: "/api/chat/sessions/{id}/report/models" },
-  "chats.report.refresh": { method: "POST", path: "/api/chat/sessions/{id}/report/refresh" },
-  "chats.report.setEnabled": { method: "POST", path: "/api/chat/sessions/{id}/report/enabled" },
-  "chats.report.setModel": { method: "POST", path: "/api/chat/sessions/{id}/report/model" },
   "chats.respond": { method: "POST", path: "/api/chat/sessions/{id}/respond" },
   "chats.resume": { method: "POST", path: "/api/chat/sessions/{id}/resume" },
   "chats.selectBranch": { method: "POST", path: "/api/chat/sessions/{id}/branch" },
@@ -3263,7 +3201,6 @@ export interface UiEventMap {
   "chat.usage": { sessionId: string; usage?: ContextUsage | null };
   "chat.queued": { sessionId: string; items: QueuedMessage[] };
   "chat.branch": { sessionId: string; activeLeafId?: string | null };
-  "chat.report": { sessionId: string; report?: ReportView | null };
   "chat.sidebar": { cards: SidebarCard[]; totals: SidebarTotals };
   "swarm.updated": { swarmId: string; sessionId: string; projectId: string; status: string };
   "harness.auth": { harness: string; authState: HarnessAuthState };

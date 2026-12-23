@@ -170,7 +170,6 @@ pub(super) struct SetUiStateReq {
     model_sightings: Option<Value>,
     run_banner: Option<String>,
     run_watching: Option<bool>,
-    status_for_new_chats: Option<bool>,
     keep_researching: Option<bool>,
     seen_nudges: Option<Vec<String>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -303,7 +302,6 @@ impl command::Command for SetUiState {
                     run_banner: run_banner.map(account::RunBannerLevel::as_str),
                     run_watching: req.run_watching,
                     seen_nudges: list(req.seen_nudges)?,
-                    status_for_new_chats: req.status_for_new_chats,
                     keep_researching: req.keep_researching,
                     machine_icon: req.machine_icon,
                     machine_names: req.machine_names.map(serde_json::to_value).transpose()?,

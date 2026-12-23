@@ -422,27 +422,6 @@
       }
     },
     {
-      "name": "chat.milestone",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/milestone",
-      "agent": {
-        "tool": null,
-        "cli": true
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/MilestoneRequest"
-      },
-      "output": {
-        "$ref": "#/$defs/MilestoneNoted"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
       "name": "chats.activeRuns",
       "method": "GET",
       "path": "/api/chat/active-runs",
@@ -608,6 +587,27 @@
       },
       "output": {
         "$ref": "#/$defs/Dismissed"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.endResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/end-research",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -965,167 +965,6 @@
       },
       "output": {
         "$ref": "#/$defs/Submitted"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report",
-      "method": "GET",
-      "path": "/api/chat/sessions/{id}/report",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.markRead",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/read",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/ReportReadReq"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.models",
-      "method": "GET",
-      "path": "/api/chat/sessions/{id}/report/models",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "$ref": "#/$defs/ReportRoutes"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.refresh",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/refresh",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.setEnabled",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/enabled",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/ReportEnabledReq"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.setModel",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/model",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/ReportModelReq"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -12797,51 +12636,6 @@
         "target"
       ]
     },
-    "MilestoneNoted": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "noted": {
-              "type": "boolean"
-            },
-            "why": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "noted",
-            "why"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "noted": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "noted"
-          ]
-        }
-      ]
-    },
-    "MilestoneRequest": {
-      "type": "object",
-      "properties": {
-        "note": {
-          "type": "string"
-        },
-        "stop": {
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "required": [
-        "note"
-      ]
-    },
     "ModalSettings": {
       "type": "object",
       "properties": {
@@ -13176,17 +12970,6 @@
         "id",
         "label",
         "kind"
-      ]
-    },
-    "NeedsModel": {
-      "type": "object",
-      "properties": {
-        "same": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "same"
       ]
     },
     "NudgeColors": {
@@ -16093,174 +15876,6 @@
         "repo"
       ]
     },
-    "ReportEnabledReq": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "enabled"
-      ]
-    },
-    "ReportError": {
-      "type": "object",
-      "properties": {
-        "message": {
-          "type": "string"
-        },
-        "at": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        }
-      },
-      "required": [
-        "message",
-        "at"
-      ]
-    },
-    "ReportModelReq": {
-      "type": "object",
-      "properties": {
-        "same": {
-          "type": "boolean",
-          "default": false
-        },
-        "harness": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "profile": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "model": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      }
-    },
-    "ReportReadReq": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "integer",
-          "format": "int64"
-        }
-      },
-      "required": [
-        "version"
-      ]
-    },
-    "ReportRoute": {
-      "type": "object",
-      "properties": {
-        "harness": {
-          "$ref": "#/$defs/HarnessId"
-        },
-        "profile": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "model": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "harness",
-        "model"
-      ]
-    },
-    "ReportRoutes": {
-      "type": "object",
-      "properties": {
-        "models": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ReportRoute"
-          }
-        }
-      },
-      "required": [
-        "models"
-      ]
-    },
-    "ReportView": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "version": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        },
-        "read": {
-          "type": "boolean"
-        },
-        "updatedAt": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "writing": {
-          "type": "boolean"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReportError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "needsModel": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NeedsModel"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "body",
-        "version",
-        "read",
-        "updatedAt",
-        "enabled",
-        "writing",
-        "error",
-        "needsModel"
-      ]
-    },
     "RepositoryState": {
       "type": "string",
       "enum": [
@@ -18168,12 +17783,6 @@
           ]
         },
         "runWatching": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "statusForNewChats": {
           "type": [
             "boolean",
             "null"
@@ -21640,40 +21249,6 @@
           "properties": {
             "event": {
               "type": "string",
-              "const": "chat.report"
-            },
-            "data": {
-              "type": "object",
-              "properties": {
-                "sessionId": {
-                  "type": "string"
-                },
-                "report": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/ReportView"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "sessionId"
-              ]
-            }
-          },
-          "required": [
-            "event",
-            "data"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "event": {
-              "type": "string",
               "const": "chat.sidebar"
             },
             "data": {
@@ -22142,9 +21717,6 @@
           ],
           "format": "int64"
         },
-        "statusForNewChats": {
-          "type": "boolean"
-        },
         "keepResearching": {
           "type": "boolean"
         },
@@ -22180,7 +21752,6 @@
         "runBanner",
         "runWatching",
         "seenNudges",
-        "statusForNewChats",
         "keepResearching",
         "machineNames"
       ]

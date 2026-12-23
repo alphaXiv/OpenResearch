@@ -57,7 +57,6 @@ export function QueryEvents() {
     listChatSessionsQuery,
     listChatShownRunsQuery,
     getRunMonitorQuery,
-    getChatReportQuery,
     refreshHarnesses,
     refreshHarness,
     getHarnessesQuery,
@@ -217,11 +216,6 @@ export function QueryEvents() {
           : event.type === "queued" ? { type: "setQueued", sessionId: event.sessionId, items: event.items }
             : { type: "activeLeaf", sessionId: event.sessionId, leafId: event.activeLeafId }, true);
       }
-      if (event.type === "report") {
-        const { queryKey } = getChatReportQuery(event.sessionId);
-        markLiveUpdate(queryClient, queryKey);
-        queryClient.setQueryData(queryKey, (report) => report === undefined ? undefined : event.report);
-      }
       if (event.type === "swarmUpdated") {
         refreshSwarm(true);
       }
@@ -265,6 +259,6 @@ export function QueryEvents() {
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
     return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); clearTimeout(swarmTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
-  }, [scope, getChatReportQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
+  }, [scope, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
   return null;
 }
