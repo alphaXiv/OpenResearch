@@ -11,6 +11,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 - **Don't write compatibility code by default.** Change internal code, types and UI freely, and delete the old path. Compatibility matters only where two builds meet:
   - **openresearch.sh and update manifests:** installed apps depend on these, so only add to them.
   - **Unfinished runs and kept agents:** a new build must be able to pick up what the previous one started.
+  - **Anything a `FROZEN.md` covers:** it is a contract between builds. Read it before changing the code beside it.
   - **Laptop and remote:** if CI flags a breaking API change, avoid it or bump `DASHBOARD_PROTOCOL` on purpose.
   - **Settings:** don't rename or repurpose a saved field without a strong reason. If you do, migrate the old value so no user's choice is lost.
   - **The store:** change it with a numbered migration that keeps the user's data.
@@ -30,17 +31,9 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 - **Unknown is not absent.** Failing to read or reach something is an error, never "missing", "stopped" or "signed out".
 - **Never repeat a start that may have happened.** Inspect it instead: a second run can cost the user money. Never retry an authentication failure.
 
-## Finding your way
-
-`src/commands/` has one module per `orx` command: `up` is the server and its API, `app` the desktop window. Crates in `crates/` are named for what they own. The boundaries that aren't obvious:
-
-- Other crates reach the agents only through `crates/agents`, never through one agent's crate.
-- Child processes, home folders and HTTP clients go through `crates/system`, raw SQL lives only in `crates/store-sql`, and each crate queries only its own tables.
-- `agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are what orx tells its users' agents, compiled into the binary. They are not instructions for working on this repo.
-
-Three `FROZEN.md` files are contracts between builds: `crates/orx-host-proto/` (files and wire formats on run hosts), `crates/orx-keep/` (kept agents and terminals) and `src/commands/app/` (the window and its server). Read the one you touch before changing its code.
-
 ## What breaks if you get it wrong
+
+`agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are what orx tells its users' agents, compiled into the binary. They are not instructions for working on this repo.
 
 **State**
 
@@ -134,6 +127,6 @@ node e2e/run.ts <spec>.spec.ts --workers=1
 - **Before starting,** search open PRs and issues for the same work. If someone else is on it, stop and say so.
 - **Visible changes** need screenshots or a short video in the PR, before and after for a fix. Look at each one before attaching it.
 - **Never merge.** Hand the PR back once CI is green and every review comment is answered.
-- **Show the user a GitHub comment before posting it,** unless they told you to post. Open it with a badge naming the model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
+- **Show the user a GitHub comment addressed to a person before posting it,** unless they told you to post. Reply to review bots without asking. Open every comment with a badge naming the model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
 
 If you can reach the ORX team in Linear, work that changes code has an issue there. Without asking, take the matching one or create one assigned to the user, and move it to In Progress before your first edit and In Review when the PR opens. Keep follow-ups in the same issue, put `Fixes <url>` in the PR, and link every issue you mention.
