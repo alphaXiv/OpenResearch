@@ -405,7 +405,7 @@ const cases = {
     const unlock = await lock(w.own)
     const bytes = fs.readFileSync(w.auth, 'utf8')
     o = await up(w, neu)
-    await o.state()
+    const state = await o.state()
     const held = await o.outcome(w.chat, 'held')
     w.backend.expire('user')
     w.backend.expire('orx')
@@ -413,6 +413,7 @@ const cases = {
     w.backend.hold = null
     release()
     const next = await o.turn(w.chat, 'locked')
+    check(`${id}: Settings does not call Codex ready, and says why`, !state.ready && /could not remove/.test(state.note), state)
     check(`${id}: that Codex is stopped, the chat says so, the terminal login is untouched`, !held.ok && !next.ok && /could not remove/.test(next.error) && !w.backend.refreshes.length && fs.readFileSync(w.auth, 'utf8') === bytes, { held, next, log: o.text().match(/.*could not remove.*/gi)?.map(line => line.slice(0, 200)), ...facts(w) })
     await o.stop()
     await unlock()
