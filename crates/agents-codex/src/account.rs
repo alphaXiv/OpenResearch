@@ -710,11 +710,6 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         };
     }
     info.agent_ready = info.ready();
-    let how = if separate_login {
-        ""
-    } else {
-        " with `codex login`"
-    };
     if info.agent_ready {
         apply_codex_catalog(
             &mut info,
@@ -726,10 +721,16 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     } else if info.install_broken {
         info.agent_note = Some(info.broken_note("Reinstall it"));
     } else if info.agent_note.is_some() {
-    } else if info.installed {
-        info.agent_note = Some(format!("Sign in{how} to chat with it here."));
     } else {
-        info.agent_note = Some(format!("Install Codex, then sign in{how}."));
+        let note = match (info.installed, separate_login) {
+            (true, false) => "Sign in with `codex login` to chat with it here.",
+            (true, true) => {
+                "On Windows, Codex needs its own sign-in here, separate from your terminal."
+            }
+            (false, false) => "Install Codex, then sign in with `codex login`.",
+            (false, true) => "Install Codex, then sign in.",
+        };
+        info.agent_note = Some(note.to_string());
     }
     Some(info)
 }

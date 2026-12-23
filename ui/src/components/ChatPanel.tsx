@@ -3601,7 +3601,7 @@ export function ChatPanel({
                 <div className={`composer-harness-warning text-subtext text-sm leading-normal border-b border-b-border-variant [&_strong]:text-accent-amber [&_strong]:font-medium [&_code]:font-mono [&_code]:text-text ${composerSignIn ? "p-1.5 ps-3" : "py-2 px-3"}`}>
                   {composerSignIn ? (
                     <div className="flex items-center gap-3">
-                      <span className="flex-1" role="status">{m.chat_failure_signed_out({ name: autoDir(agentName ?? activeHarness.name) })}</span>
+                      <span className="flex-1" role="status">{(activeHarness.id === "codex" && activeHarness.authEnvKey ? m.chat_codex_own_sign_in : m.chat_failure_signed_out)({ name: autoDir(agentName ?? activeHarness.name) })}</span>
                       <Button type="button" size="small" variant="primary" className="shrink-0" onClick={composerSignIn} disabled={busy || recoveringTurnId !== null} aria-haspopup="dialog">
                         {m.harness_setup_login()}
                       </Button>

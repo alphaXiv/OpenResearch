@@ -653,7 +653,7 @@ test('on Windows, an update leaves the terminal its Codex sign-in, finishes the 
   agent.release('sweep')
   await expect(page.getByText('The sweep is running.')).toBeVisible()
 
-  const signedOut = page.getByRole('status').filter({ hasText: 'signed out' })
+  const signedOut = page.getByRole('status').filter({ hasText: 'needs its own sign-in here, separate from your terminal' })
   await signedOut.locator('..').getByRole('button', { name: 'Sign in' }).click()
   await expect(signedOut).toHaveCount(0)
   agent.script('Carry on.', [{ say: 'Carrying on after signing in.' }])
@@ -690,7 +690,7 @@ test('on Windows, the first Codex account takes an API key, and replacing it sto
   await page.getByRole('button', { name: /^OpenAI Codex.*Not signed in/ }).click()
   await page.getByRole('button', { name: 'API key', exact: true }).click()
   await page.getByRole('dialog').getByLabel('OpenAI API key').fill('sk-e2e-third')
-  await page.getByRole('dialog').getByRole('button', { name: 'Replace', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Replace key', exact: true })).toBeVisible()
   expect(JSON.parse(readFileSync(orxLogin, 'utf8'))).toEqual({ OPENAI_API_KEY: 'sk-e2e-third' })
 
