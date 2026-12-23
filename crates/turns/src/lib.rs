@@ -285,7 +285,8 @@ pub trait TurnObserver: Send + Sync {
     fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)
         -> Result<Vec<SteerMessage>>;
     fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>);
-    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool;
+    fn forget_steer(&self, session_id: &str, steer_id: &str);
+    fn steer_consumed(&self, session_id: &str, steer_id: &str);
     fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool;
     fn session_events(
         self: Arc<Self>,

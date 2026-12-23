@@ -216,6 +216,7 @@ async function turn(uuid: string, text: string) {
     } else if ('think' in step) stream('thinking', step.think)
     else if ('run' in step) await bash(step.run)
     else if ('permission' in step) await permission('Bash', { command: step.permission })
+    else if ('plan' in step) await permission('ExitPlanMode', { plan: step.plan })
     else if ('question' in step) await permission('AskUserQuestion', { questions: [{ question: step.question, header: 'Question', options: step.options.map((label) => ({ label })), multiSelect: false }] })
     else if ('hold' in step) await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST' })
     else if ('exit' in step) process.exit(step.exit)
