@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
@@ -29,6 +29,45 @@ async function openAntigravity(orx: Orx, page: Page, name: string) {
   await project.open(page)
   return project
 }
+
+test('renamed Antigravity models keep the configured effort without duplicating the picker row', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({
+    antigravity: true,
+    seed(root) {
+      const config = path.join(root, 'home', '.gemini', 'antigravity-cli')
+      mkdirSync(config, { recursive: true })
+      writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ model: 'Gemini 4 Neon (High)' }))
+    },
+  })
+  await openAntigravity(orx, page, 'renamed-model')
+  await page.getByRole('button', { name: /Agent and model for this chat: Gemini Neon/ }).click()
+  await expect(page.getByRole('button', { name: /^Gemini Neon 2 on / })).toBeVisible()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('Neon')
+  await expect(page.getByRole('button', { name: /^Gemini .*Neon.* on / })).toHaveCount(2)
+  await page.keyboard.press('Escape')
+
+  agent.script('Check the model.', [{ say: 'Ready for research.' }])
+  await send(page, 'Check the model.')
+  await expect(page.getByText('Ready for research.')).toBeVisible()
+  const selection = agentLog(orx).find(({ message }) => message.method === 'session/set_model')
+  expect(selection?.message.params.modelId).toBe('gemini-4-neon-high')
+})
+
+test('Orchestrator shows the planner in the picker and the chat', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'planner')
+  await page.getByRole('button', { name: /Agent and model for this chat:/ }).click()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('Orchestrator')
+  await expect(page.getByRole('button', { name: /^Orchestrator \(Carbon\) on / })).toBeVisible()
+  await page.getByRole('button', { name: /^Orchestrator \(Neon\) on / }).click()
+  await expect(page.getByRole('button', { name: /Agent and model for this chat: Orchestrator \(Neon\)/ })).toBeVisible()
+
+  agent.script('Plan the run.', [{ say: 'The run is planned.' }])
+  await send(page, 'Plan the run.')
+  await expect(page.getByText('The run is planned.')).toBeVisible()
+  const selection = agentLog(orx).find(({ message }) => message.method === 'session/set_model')
+  expect(selection?.message.params.modelId).toBe('gemini-pro-orchestrator-neon')
+})
 
 test('an Antigravity turn streams text and a command, and the next turn reuses its session', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
