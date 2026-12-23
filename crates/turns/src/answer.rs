@@ -5,7 +5,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use crate::db::StoredChatMessage;
 use crate::permissions::{Permissions, Posted};
-use crate::{stored_parts, stored_to_wire, TurnEvent, Turns};
+use crate::{stored_parts, stored_to_wire, Turns};
 use agents::contract::PermissionDecision;
 use agents::transcript::{PromptAnswer, WireMessage, WirePart, WirePrompt};
 use store::Store;
@@ -19,41 +19,8 @@ impl Permissions<'_> {
         prompt_id: &str,
         prompt: WirePrompt,
     ) -> Result<()> {
-        let mut msg = WireMessage {
-            id: format!("msg_{prompt_id}"),
-            role: "assistant".into(),
-            parts: vec![WirePart::prompt(prompt_id.to_string(), prompt)],
-            created_at: now_ms(),
-            completed_at: None,
-            parent_id: None,
-        };
-        msg.parent_id = Turns::upsert_message_on_branch(
-            &Store::open()?,
-            self.0.owners,
-            &StoredChatMessage {
-                id: msg.id.clone(),
-                session_id: session_id.to_string(),
-                role: "assistant".into(),
-                parts_json: serde_json::to_value(&msg.parts)?,
-                created_at: msg.created_at,
-                completed_at: msg.completed_at,
-                parent_id: None,
-                base_native_session_id: None,
-                result_native_session_id: None,
-                result_native_message_id: None,
-                native_harness: None,
-            },
-        )?;
-        self.0.emit(TurnEvent::message(&msg, session_id));
-        self.0
-            .observer()
-            .emit_session(
-                self.0
-                    .owners
-                    .chats
-                    .get_chat_session(&Store::open()?, session_id)?,
-            )
-            .await;
+        self.write_card(session_id, prompt_id, prompt, false)
+            .await?;
         Ok(())
     }
 
@@ -87,42 +54,56 @@ impl Permissions<'_> {
         new_prompt_id: &str,
         prompt: WirePrompt,
     ) -> Result<bool> {
+        self.write_card(session_id, new_prompt_id, prompt, true)
+            .await
+    }
+
+    async fn write_card(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        prompt: WirePrompt,
+        replace_open: bool,
+    ) -> Result<bool> {
         let store = Store::open()?;
-        let messages = Turns::messages(&store, session_id)?;
-        for stored in messages.into_iter().rev() {
-            if stored.role != "assistant" {
-                continue;
-            }
-            let mut msg = stored_to_wire(&stored);
-            let mut updated = false;
-            for part in msg.parts.iter_mut().rev() {
-                if part.kind == "prompt" {
-                    if let Some(existing) = part.prompt.as_ref() {
-                        if !existing.resolved && existing.kind == prompt.kind {
-                            part.prompt = Some(prompt.clone());
-                            updated = true;
-                            break;
-                        }
+        let replaced = self.0.write_messages(&store, |messages| {
+            if replace_open {
+                for stored in Turns::messages(&store, session_id)?.iter().rev() {
+                    if stored.role != "assistant" {
+                        continue;
+                    }
+                    let mut msg = stored_to_wire(stored);
+                    let existing = msg
+                        .parts
+                        .iter_mut()
+                        .rev()
+                        .filter(|part| part.kind == "prompt")
+                        .filter_map(|part| part.prompt.as_mut())
+                        .find(|card| !card.resolved && card.kind == prompt.kind);
+                    if let Some(card) = existing {
+                        *card = prompt;
+                        messages.save(session_id, msg)?;
+                        return Ok(true);
                     }
                 }
             }
-            if updated {
-                let next = StoredChatMessage {
-                    parts_json: serde_json::to_value(&msg.parts)?,
-                    ..stored
-                };
-                Turns::upsert_message(&store, self.0.owners, &next)?;
-                self.0.emit(TurnEvent::message(&msg, session_id));
-                self.0
-                    .observer()
-                    .emit_session(self.0.owners.chats.get_chat_session(&store, session_id)?)
-                    .await;
-                return Ok(true);
-            }
-        }
-        drop(store);
-        self.post_card(session_id, new_prompt_id, prompt).await?;
-        Ok(false)
+
+            let msg = WireMessage {
+                id: format!("msg_{prompt_id}"),
+                role: "assistant".into(),
+                parts: vec![WirePart::prompt(prompt_id.to_string(), prompt)],
+                created_at: now_ms(),
+                completed_at: None,
+                parent_id: None,
+            };
+            messages.save(session_id, msg)?;
+            Ok(false)
+        })?;
+        self.0
+            .observer()
+            .emit_session(self.0.owners.chats.get_chat_session(&store, session_id)?)
+            .await;
+        Ok(replaced)
     }
 
     pub async fn lock_answers(&self, session_id: &str) -> OwnedMutexGuard<()> {
@@ -138,29 +119,19 @@ impl Permissions<'_> {
     }
 
     pub fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
-        if let Ok(Some(msg)) = mark_prompt_resolved(
-            self.0.owners,
-            &self.0.msg_write,
-            session_id,
-            prompt_id,
-            None,
-        ) {
-            self.0.emit(TurnEvent::message(&msg, session_id));
+        if let Err(error) = self.mark_prompt_resolved(session_id, prompt_id, None) {
+            eprintln!("orx up: could not close prompt {prompt_id} in chat {session_id}: {error:#}");
         }
     }
 
     pub fn resolve_prompt_card(&self, req: &PromptAnswer) {
-        let resolved = mark_prompt_resolved(
-            self.0.owners,
-            &self.0.msg_write,
-            &req.session_id,
-            &req.prompt_id,
-            Some(req),
-        )
-        .and_then(|m| m.ok_or_else(|| anyhow!("prompt not found")));
-        match resolved {
-            Ok(msg) => self.0.emit(TurnEvent::message(&msg, &req.session_id)),
-            Err(e) => eprintln!("orx up: answered prompt not marked resolved: {e}"),
+        match self.mark_prompt_resolved(&req.session_id, &req.prompt_id, Some(req)) {
+            Ok(true) => {}
+            Ok(false) => eprintln!("orx up: answered prompt {} not found", req.prompt_id),
+            Err(e) => eprintln!(
+                "orx up: answered prompt {} not marked resolved: {e}",
+                req.prompt_id
+            ),
         }
         let _ = self.0.prompt_answered.send(req.session_id.clone());
         if let Ok(Some(session)) = Store::open().and_then(|store| {
@@ -223,22 +194,29 @@ pub(crate) struct ResumeCtx {
     pub native_session_id: Option<String>,
 }
 
-pub fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
-    let store = Store::open()?;
-    for msg in Turns::messages(&store, session_id)?.iter().rev() {
+fn find_prompt(
+    store: &Store,
+    session_id: &str,
+    prompt_id: &str,
+) -> Result<Option<(String, WirePrompt)>> {
+    for msg in Turns::messages(store, session_id)?.into_iter().rev() {
         if msg.role != "assistant" {
             continue;
         }
-        let parts = stored_parts(msg);
-        if let Some(prompt) = parts
-            .iter()
+        if let Some(prompt) = stored_parts(&msg)
+            .into_iter()
             .find(|p| p.id == prompt_id)
-            .and_then(|p| p.prompt.as_ref())
+            .and_then(|p| p.prompt)
         {
-            return Ok((!prompt.resolved).then(|| prompt.clone()));
+            return Ok(Some((msg.id, prompt)));
         }
     }
     Ok(None)
+}
+
+pub fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
+    Ok(find_prompt(&Store::open()?, session_id, prompt_id)?
+        .and_then(|(_, prompt)| (!prompt.resolved).then_some(prompt)))
 }
 
 pub fn first_unresolved_permission_in_parts(parts: &[WirePart]) -> Option<String> {
@@ -271,7 +249,7 @@ pub fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>
     Ok(None)
 }
 
-pub fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
+fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
     prompt.resolved = true;
     if let Some(answer) = answer {
         prompt.answers = answer.answers.clone();
@@ -289,104 +267,71 @@ pub fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
     }
 }
 
-pub fn mark_prompt_resolved(
-    owners: store::Owners,
-    msg_write: &std::sync::Mutex<()>,
-    session_id: &str,
-    prompt_id: &str,
-    answer: Option<&PromptAnswer>,
-) -> Result<Option<WireMessage>> {
-    let _guard = msg_write.lock().unwrap();
-    let store = Store::open()?;
-    for msg in Turns::messages(&store, session_id)?.iter().rev() {
-        if msg.role != "assistant" {
-            continue;
+impl Permissions<'_> {
+    pub(crate) fn mark_prompt_resolved(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        answer: Option<&PromptAnswer>,
+    ) -> Result<bool> {
+        let store = Store::open()?;
+        let Some((id, prompt)) = find_prompt(&store, session_id, prompt_id)? else {
+            return Ok(false);
+        };
+        if prompt.resolved && answer.is_none() {
+            return Ok(false);
         }
-        let mut parts = stored_parts(msg);
-        if let Some(part) = parts
-            .iter_mut()
-            .find(|p| p.id == prompt_id && p.prompt.is_some())
-        {
-            if let Some(prompt) = part.prompt.as_mut() {
-                if prompt.resolved && answer.is_none() {
-                    return Ok(None);
-                }
-                stamp_resolved(prompt, answer);
+
+        self.0.write_messages(&store, |messages| {
+            let Some(stored) = Turns::message(&store, &id)? else {
+                return Ok(false);
+            };
+            let mut msg = stored_to_wire(&stored);
+            let Some(prompt) = msg
+                .parts
+                .iter_mut()
+                .find(|part| part.id == prompt_id)
+                .and_then(|part| part.prompt.as_mut())
+            else {
+                return Ok(false);
+            };
+            if prompt.resolved && answer.is_none() {
+                return Ok(false);
             }
-            Turns::upsert_message(
-                &store,
-                owners,
-                &StoredChatMessage {
-                    parts_json: serde_json::to_value(&parts)?,
-                    ..msg.clone()
-                },
-            )?;
-            return Ok(Some(WireMessage {
-                id: msg.id.clone(),
-                role: msg.role.clone(),
-                parts,
-                created_at: msg.created_at,
-                completed_at: msg.completed_at,
-                parent_id: msg.parent_id.clone(),
-            }));
-        }
+            stamp_resolved(prompt, answer);
+            messages.save(session_id, msg)?;
+            Ok(true)
+        })
     }
-    Ok(None)
+
+    pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
+        let store = Store::open()?;
+        let stale: Vec<_> = Turns::messages(&store, session_id)?
+            .into_iter()
+            .filter(|msg| msg.role == "assistant")
+            .filter(|msg| resolve_stale_prompts_in_parts(&mut stored_parts(msg), native_only))
+            .map(|msg| msg.id)
+            .collect();
+        if stale.is_empty() {
+            return Ok(());
+        }
+
+        self.0.write_messages(&store, |messages| {
+            for id in stale {
+                let Some(stored) = Turns::message(&store, &id)? else {
+                    continue;
+                };
+                let mut msg = stored_to_wire(&stored);
+                if resolve_stale_prompts_in_parts(&mut msg.parts, native_only) {
+                    messages.save(session_id, msg)?;
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
-/// Resolve still-unresolved prompt cards of a session, store-side.
-///
-/// For inline-approval harnesses whose prompts die with their turn (Codex and
-/// OpenCode), a leftover unresolved card is a zombie — unanswerable, and worse,
-/// its reply id can collide with a fresh request, so a click on the dead card
-/// could be delivered to a *different, live* request.
-///
-/// End-turn harnesses (Claude) sweep with `native_only: true`: their
-/// UN-held cards deliberately outlive turns and resume via a new message, but
-/// a *held* (`native_id`) card can never outlive its process — one left
-/// unresolved is a crash/restart artifact that would otherwise capture the
-/// composer once the fresh turn makes the session busy again.
-///
-/// Same `msg_write` contract as `mark_prompt_resolved`. Returns the updated
-/// messages so the caller can broadcast them.
-pub fn resolve_stale_prompts(
-    owners: store::Owners,
-    msg_write: &std::sync::Mutex<()>,
-    session_id: &str,
-    native_only: bool,
-) -> Result<Vec<WireMessage>> {
-    let _guard = msg_write.lock().unwrap();
-    let store = Store::open()?;
-    let mut updated = Vec::new();
-    for msg in Turns::messages(&store, session_id)? {
-        if msg.role != "assistant" {
-            continue;
-        }
-        let mut parts = stored_parts(&msg);
-        let changed = resolve_stale_prompts_in_parts(&mut parts, native_only);
-        if changed {
-            Turns::upsert_message(
-                &store,
-                owners,
-                &StoredChatMessage {
-                    parts_json: serde_json::to_value(&parts)?,
-                    ..msg.clone()
-                },
-            )?;
-            updated.push(WireMessage {
-                id: msg.id,
-                role: msg.role,
-                parts,
-                created_at: msg.created_at,
-                completed_at: msg.completed_at,
-                parent_id: msg.parent_id,
-            });
-        }
-    }
-    Ok(updated)
-}
-
-pub fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> bool {
+fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> bool {
     let mut changed = false;
     for part in parts {
         if let Some(prompt) = part.prompt.as_mut() {
@@ -398,14 +343,4 @@ pub fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool)
         changed |= resolve_stale_prompts_in_parts(&mut part.children, native_only);
     }
     changed
-}
-
-impl Permissions<'_> {
-    pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
-        for msg in resolve_stale_prompts(self.0.owners, &self.0.msg_write, session_id, native_only)?
-        {
-            self.0.emit(TurnEvent::message(&msg, session_id));
-        }
-        Ok(())
-    }
 }

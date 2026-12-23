@@ -12,6 +12,8 @@ extern "SQL" {
         fallback: Nullable<ST>,
     ) -> Nullable<ST>;
 
+    fn length(value: Jsonb) -> BigInt;
+
     fn substr(text: Text, start: Integer, length: Integer) -> Text;
 
     #[aggregate]

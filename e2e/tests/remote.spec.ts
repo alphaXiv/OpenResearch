@@ -467,7 +467,7 @@ test('a remote host is not stopped while its running experiments cannot be count
   const orx = await launchOrx()
   const { home } = await openRemoteChat(page, orx, 'count-box')
   const host = remotePid(home, 'host')
-  const store = new DatabaseSync(path.join(home, '.local', 'share', 'openresearch', 'store.db'))
+  const store = new DatabaseSync(path.join(home, '.local', 'share', 'openresearch', 'store.db'), { timeout: 5000 })
   const dialog = page.getByRole('dialog', { name: /^Disconnect from / })
   const stopHost = async () => {
     await page.getByRole('button', { name: /^Machines/ }).click()

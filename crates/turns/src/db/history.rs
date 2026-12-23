@@ -3,7 +3,6 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use store::Store;
 use system::error::Result;
-use system::now_ms;
 
 pub fn get_chat_turn(
     store: &Store,
@@ -41,34 +40,6 @@ pub fn chat_native_thread_has_named_model(
             ),
     ))
     .get_result(&mut *store.conn())?)
-}
-
-pub fn mark_chat_turn_recovered(store: &Store, id: &str, recovered_by: &str) -> Result<bool> {
-    use super::schema::chat_turns;
-    let changed = diesel::update(
-        chat_turns::table
-            .find(id)
-            .filter(chat_turns::recovered_by_turn_id.is_null())
-            .filter(chat_turns::state.eq_any(["failed", "interrupted"])),
-    )
-    .set((
-        chat_turns::recovered_by_turn_id.eq(recovered_by),
-        chat_turns::recovery_action.eq(None::<String>),
-        chat_turns::updated_at.eq(now_ms()),
-    ))
-    .execute(&mut *store.conn())?;
-    Ok(changed > 0)
-}
-
-pub fn set_chat_turn_settings(store: &Store, id: &str, settings: &serde_json::Value) -> Result<()> {
-    use super::schema::chat_turns;
-    diesel::update(chat_turns::table.find(id))
-        .set((
-            chat_turns::settings_json.eq(settings),
-            chat_turns::updated_at.eq(now_ms()),
-        ))
-        .execute(&mut *store.conn())?;
-    Ok(())
 }
 
 pub fn unconfirmed_chat_replies(
