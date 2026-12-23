@@ -328,11 +328,12 @@ export interface ComposerStash {
   picked: string[];
   missing: string[];
   goal: boolean;
+  plan: boolean | null;
   newProject: string | null;
 }
 
 export const EMPTY_COMPOSER_STASH: ComposerStash = {
-  draft: "", attachments: [], annotations: [], picked: [], missing: [], goal: false, newProject: null,
+  draft: "", attachments: [], annotations: [], picked: [], missing: [], goal: false, plan: null, newProject: null,
 };
 
 export interface SendAttempt {

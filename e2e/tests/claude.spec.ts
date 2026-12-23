@@ -220,6 +220,23 @@ test('a message sent after switching a running Claude chat to Plan mode waits fo
   expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
 })
 
+test('a refused /plan message still asks for a plan when it is sent again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-plan-again')
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  agent.script('Plan the ablation.', [{ say: 'Here is the ablation plan.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.route('**/api/chat/sessions/*/message', (route) => route.continue({ url: route.request().url().replace(/sessions\/[^/]+/, 'sessions/missing') }), { times: 1 })
+  await send(page, '/plan Plan the ablation.')
+  await expect(page.getByText(/^Message not sent/)).toBeVisible()
+  await expect(composer(page)).toContainText('Plan the ablation.')
+  await composer(page).press('Enter')
+  await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+})
+
 test.fail('a Claude steer the agent reads only after its turn ended is recorded once and never sent again (bug: the continuation turn never records it and it stays "steering" in the queue)', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-steer-late')

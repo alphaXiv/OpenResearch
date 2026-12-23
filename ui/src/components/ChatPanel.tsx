@@ -1874,7 +1874,7 @@ export function ChatPanel({
     }
     const planRequested = composerCommand?.name === "plan";
     const goalRequested = !answeringKey && (goalCommand || goalArmed);
-    const toggledPlanMode = !planActive;
+    const toggledPlanMode = source.plan ?? !planActive;
     const independentPlanMode = effectiveCommandPlanMode(
       acpMode ? undefined : planActivation,
       planRequested ? toggledPlanMode : undefined,
@@ -2032,7 +2032,13 @@ export function ChatPanel({
         id: clientTurnId,
         key: fromKey,
         sessionId: sid,
-        stash: { ...source, draft: starter ?? source.draft, attachments: pending, annotations: pendingAnnotations },
+        stash: {
+          ...source,
+          draft: starter ?? source.draft,
+          attachments: pending,
+          annotations: pendingAnnotations,
+          plan: planRequested ? toggledPlanMode : null,
+        },
         options: turnOpts,
       }, live !== source ? live : answeringKey ? { ...source, draft: "" } : EMPTY_COMPOSER_STASH);
       setAttachError(null);
