@@ -371,7 +371,7 @@ pub fn preflight(force: bool) -> Result<UpdateTarget> {
             return Err(anyhow!(
                 "orx was not installed by the installer script (no receipt at {}),\n\
                  so `orx update` won't touch it. Update it the way it was installed:\n\
-                 - cargo: cargo install --path . (or your original cargo install invocation)\n\
+                 - cargo: cargo install --path crates/orx (or your original cargo install invocation)\n\
                  - or reinstall with the installer: {}",
                 receipt_path().display(),
                 INSTALL_HINT

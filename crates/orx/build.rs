@@ -1,7 +1,7 @@
 fn main() {
-    if std::path::Path::new("../../ui/dist").exists() {
-        println!("cargo:rerun-if-changed=../../ui/dist");
-    }
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let root = manifest_dir.ancestors().nth(2).unwrap();
+    embed_ui(&root.join("ui").join("dist"));
 
     println!("cargo:rerun-if-env-changed=ORX_OFFICIAL_RELEASE_BUILD");
     println!("cargo:rerun-if-env-changed=ORX_DESKTOP_CANARY_TAG");
@@ -60,20 +60,31 @@ fn main() {
         println!("cargo:rustc-cfg=desktop_app");
     }
 
-    embed_windows_icon();
+    embed_windows_icon(&root.join("packaging").join("windows"));
 }
 
-fn embed_windows_icon() {
+fn embed_ui(dist: &std::path::Path) {
+    if dist.exists() {
+        println!("cargo:rerun-if-changed={}", dist.display());
+    }
+    std::fs::write(
+        std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ui_dist.rs"),
+        format!(
+            "#[derive(rust_embed::RustEmbed)]\n\
+             #[folder = {dist:?}]\n\
+             #[cfg_attr(debug_assertions, allow_missing = true)]\n\
+             pub(in crate::commands::up) struct UiDist;\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn embed_windows_icon(windows: &std::path::Path) {
     println!("cargo:rerun-if-changed=../../packaging/windows/OpenResearch.ico");
     println!("cargo:rerun-if-changed=../../packaging/windows/orx.manifest");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let windows = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
-        .join("..")
-        .join("..")
-        .join("packaging")
-        .join("windows");
     let icon = windows.join("OpenResearch.ico");
     let rc = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("icon.rc");
     let escape = |path: std::path::PathBuf| path.display().to_string().replace('\\', "\\\\");
