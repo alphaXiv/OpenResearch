@@ -100,6 +100,12 @@ function nativeOrxSkillPath(tool: string, skillName: string): string | null {
   return null;
 }
 
+const AUTO_REVIEWER_LABELS: Record<string, (() => string) | undefined> = {
+  denied: m.activity_auto_reviewer_denied,
+  timedOut: m.activity_auto_reviewer_timed_out,
+  aborted: m.activity_auto_reviewer_stopped,
+};
+
 const GUIDE_LABELS: Record<string, [done: () => string, progress: () => string] | undefined> = {
   "orx-agent-delegation": [m.activity_guide_delegation, m.activity_guide_delegation_progress],
   "orx-compute": [m.activity_guide_compute, m.activity_guide_compute_progress],
@@ -342,7 +348,12 @@ function computeToolActivity(part: ChatPart): ToolActivity {
     case "error":
       return { kind: "command", label: m.chat_panel_tool_failed() };
     case "approval_review":
-      return { kind: "command", icon: "stop", label: part.state?.title ?? m.chat_panel_tool_failed(), aside: true };
+      return {
+        kind: "command",
+        icon: "stop",
+        label: (AUTO_REVIEWER_LABELS[inputString(normalizedInput, "status") ?? ""] ?? m.activity_auto_reviewer_failed)(),
+        aside: true,
+      };
     case "importedchat":
       return { kind: "project", icon: "import", label: m.activity_imported_chat(), aside: true };
     case "contextcompaction":

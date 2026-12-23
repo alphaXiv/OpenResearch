@@ -238,7 +238,7 @@ test('an action the Codex auto-reviewer denied stays inside the work fold', asyn
   const rationale = page.getByText('Deleting checkpoints was not requested.')
   await expect(rationale).toBeHidden()
   await page.getByRole('button', { name: /^Worked for/ }).click()
-  await page.getByRole('button', { name: 'Show error details for Automatic approval review denied' }).click()
+  await page.getByRole('button', { name: 'Show error details for Auto reviewer denied an action' }).click()
   await expect(rationale).toBeVisible()
 })
 

@@ -327,12 +327,6 @@ fn guardian_review_failure(id: String, params: &Value) -> Option<WirePart> {
     if matches!(status, Some("inProgress") | Some("approved")) {
         return None;
     }
-    let title = match status {
-        Some("denied") => "Automatic approval review denied",
-        Some("timedOut") => "Automatic approval review timed out",
-        Some("aborted") => "Automatic approval review aborted",
-        _ => "Automatic approval review failed",
-    };
     let rationale = review
         .and_then(|value| value.get("rationale"))
         .and_then(Value::as_str)
@@ -342,7 +336,7 @@ fn guardian_review_failure(id: String, params: &Value) -> Option<WirePart> {
 
     let mut part = WirePart::tool(id, "approval_review", "error", rationale);
     if let Some(state) = part.state.as_mut() {
-        state.title = Some(title.into());
+        state.input = Some(serde_json::json!({ "status": status }));
     }
     Some(part)
 }
