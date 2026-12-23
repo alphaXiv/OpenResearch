@@ -243,9 +243,11 @@ test('a message whose chat was still being created comes back only by hand', asy
   await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
   await putBack.click()
   await expect(page.getByText('Send or clear your current draft first')).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeVisible()
+  const projectName = page.getByRole('textbox', { name: 'Project name (optional)' })
+  await expect(projectName).toBeVisible()
 
   await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await expect(projectName).toBeHidden()
   await putBack.click()
   await expect(notConfirmed(page)).toHaveCount(0)
   await expect(composer(page)).toHaveText('Load the corpus.')
