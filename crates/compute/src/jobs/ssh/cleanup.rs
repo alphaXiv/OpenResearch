@@ -142,10 +142,7 @@ fn host_script(
                     remove = sh_quote(&if run.deleted {
                         format!("rm -rf -- {}", sh_quote(dir))
                     } else {
-                        format!(
-                            "cd {} 2>/dev/null || exit 0; [ ! -d outputs ] || {{ rm -rf repo && echo dropped; }}",
-                            sh_quote(dir)
-                        )
+                        remote::ssh::drop_source_script(dir)
                     })
                 )
             },
@@ -183,6 +180,7 @@ fn host_script(
              else cf=; cerr=; if {container_failed}; then cf=1; fi; \
              if ! err=$({{ {remove}; }} 2>&1); then printf 'FAILED {id} %s\\n' \"$(printf '%s' \"$err\" | head -n 1)\"; \
              elif [ -n \"$cf\" ]; then printf 'FAILED {id} container: %s\\n' \"$(printf '%s' \"$cerr\" | head -n 1)\"; \
+             elif [ \"$cerr\" = busy ]; then echo 'BUSY {id}'; \
              else echo 'REMOVED {id}'; fi; fi\n",
             dir = shell_path(&run.dir),
             id = run.run_id,

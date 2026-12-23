@@ -18,7 +18,7 @@ report() { printf '::orx:: %s\n' "$1"; }
 
 # all the setup stuff
 # Shards, tokenizers and uv's cache are identical for every run, so runs share them and
-# only the first downloads and trains them. Checkpoints stay in the run's own outputs.
+# only the first downloads and trains them. Checkpoints stay in the run's own directory.
 CACHE="${ORX_CACHE_DIR:-$HOME/.cache/openresearch}"
 DATA="$CACHE/nanochat/climbmix-8"
 export NANOCHAT_BASE_DIR="${ORX_OUTPUT_DIR:-$PWD/.cache}/nanochat"

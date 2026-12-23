@@ -192,6 +192,22 @@ exit "$?"
     )
 }
 
+pub fn drop_source_script(run_dir: &str) -> String {
+    let directory = sh_quote(run_dir);
+    format!(
+        r#"{PROCESS_HELPERS}
+cd {directory} 2>/dev/null || exit 0
+[ -d outputs ] || exit 0
+read -r p started < identity || exit 1
+current=$(start_time "$p" 2>/dev/null)
+if [ -z "$current" ] || [ "$current" = "$started" ]; then
+    if group_alive 2>/dev/null; then echo busy; exit 0; fi
+fi
+rm -rf repo && echo dropped
+"#
+    )
+}
+
 fn cancel_script(run_dir: &str) -> String {
     let directory = sh_quote(run_dir);
     format!(

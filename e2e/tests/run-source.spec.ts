@@ -12,7 +12,7 @@ test('a local run takes its files from git, saves no archive, and keeps only its
 
   writeFileSync(path.join(repo, 'VERSION'), '$Format:%H$\n')
   writeFileSync(path.join(repo, 'internal.txt'), 'not for runs\n')
-  writeFileSync(path.join(repo, 'tool.sh'), '#!/bin/sh\ncat VERSION\nls -A | sort | tr "\\n" " "\n[ -L link.sh ] && echo linked\necho weights > "$ORX_OUTPUT_DIR/model.pt"\necho scratch > left.txt\n')
+  writeFileSync(path.join(repo, 'tool.sh'), '#!/bin/sh\ncat VERSION\nls -A | LC_ALL=C sort | tr "\\n" " "\n[ -L link.sh ] && echo linked\necho weights > "$ORX_OUTPUT_DIR/model.pt"\necho scratch > left.txt\n')
   chmodSync(path.join(repo, 'tool.sh'), 0o755)
   symlinkSync('tool.sh', path.join(repo, 'link.sh'))
   writeFileSync(path.join(repo, '.gitattributes'), 'VERSION export-subst\ninternal.txt export-ignore\n')
