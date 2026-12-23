@@ -49,6 +49,7 @@ pub(crate) mod compute_settings;
 mod data_dir;
 mod delete_project;
 mod env_vars;
+pub(crate) mod event_socket;
 mod event_stream;
 pub(crate) mod frozen;
 mod git_settings;
@@ -455,9 +456,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         (persistent_host || dual_remote_host).then(crate::commands::remote_host::instance_id);
     let remote_instance_id =
         persistent_host.then(|| host_instance_id.clone().expect("persistent instance id"));
+    let event_clients = api_v2::EventClients::default();
     let remote_sessions =
         remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
             runs: Some(runs.clone()),
+            event_clients: event_clients.clone(),
         }));
     terminals.adopt(keep::entries()?).await;
     if let Err(error) = remote_sessions.restore().await {
@@ -542,6 +545,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         ),
         turns.clone(),
         system::paths::data_dir(),
+        event_clients,
     )?);
 
     let state = Server {

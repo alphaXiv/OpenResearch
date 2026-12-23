@@ -1,7 +1,7 @@
 use projects::skills::{self, SkillSet};
 use system::error::{anyhow, Result};
 
-pub(crate) const SKILL_MD: &str = include_str!("../../SKILL.md");
+pub(crate) const SKILL_MD: &str = include_str!("../../shipped-prompts/ORX_CLI_SKILL.md");
 
 fn current_skill_set() -> SkillSet {
     if system::shell_env::in_local_session() {

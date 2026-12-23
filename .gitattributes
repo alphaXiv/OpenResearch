@@ -1,5 +1,5 @@
-# LF in the working tree on every platform. SYSTEM_PROMPT.md and the
-# agent-skills SKILL.md files are include_str!'d at build time, and a CRLF
+# LF in the working tree on every platform. The Markdown in
+# shipped-prompts/ is include_str!'d at build time, and a CRLF
 # checkout ships a binary whose own `\n`-boundary parsing of them fails.
 #
 # An existing clone keeps its CRLF working tree until each file next changes;

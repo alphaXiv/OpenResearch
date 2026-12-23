@@ -208,6 +208,7 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     if matches!(
         path,
         "/api/events"
+            | "/api/events/ws"
             | "/api/run-events"
             | "/api/v2/hello"
             | "/api/internal/permissions"

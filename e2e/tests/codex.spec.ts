@@ -200,10 +200,18 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   })
   await expect(page.getByTitle('curve.png', { exact: true })).toBeVisible()
   await composer(page).pressSequentially(' Check this loss curve.')
+  const shown = await page.evaluateHandle(() => {
+    const most = { pictures: 0 }
+    const count = () => { most.pictures = Math.max(most.pictures, document.querySelectorAll('img[alt="curve.png"]:not([src^="blob:"])').length) }
+    new MutationObserver(count).observe(document.body, { childList: true, subtree: true })
+    return most
+  })
   await composer(page).press('Enter')
 
   await expect(page.getByText('Queued', { exact: true })).toBeHidden()
-  await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.locator('.msg-steer').getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.locator('.msg-steer-pending')).toBeHidden()
+  expect(await shown.evaluate(({ pictures }) => pictures), 'a steered message is never on screen twice').toBe(1)
   await expect.poll(() => agent.steers().length).toBe(1)
   expect(agent.steers()[0]).toContain('Check this loss curve.')
   expect(agent.steers()[0]).toContain('curve.png')
@@ -226,6 +234,20 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
   await expect(page.getByText('Compare against cosine decay.', { exact: true })).toBeVisible()
   await expect(page.locator('[data-work-toggle]')).toHaveCount(2)
+})
+
+test('an action the Codex auto-reviewer denied stays inside the work fold', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-denied')
+  agent.script('Tune the learning rate.', [{ run: 'echo swept' }, { denied: 'Deleting checkpoints was not requested.' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const rationale = page.getByText('Deleting checkpoints was not requested.')
+  await expect(rationale).toBeHidden()
+  await page.getByRole('button', { name: /^Worked for/ }).click()
+  await page.getByRole('button', { name: 'Show error details for Auto reviewer denied an action' }).click()
+  await expect(rationale).toBeVisible()
 })
 
 for (const { title, name, restart } of [

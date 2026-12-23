@@ -44,6 +44,7 @@ function createMachine(queryClient: QueryClient, id: string, initialLocation = "
     `${id}:${crypto.randomUUID()}`,
     id === "local" ? "" : `/_orx/workspaces/${encodeURIComponent(id)}`,
     queryClient,
+    id,
   );
   const elementId = (name: string) => `${workspace.identity}-${name}`;
   return {

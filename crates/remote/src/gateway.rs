@@ -44,7 +44,7 @@ pub trait Laptop: Send + Sync {
     fn alphaxiv_access(&self) -> BoxFuture<'static, Result<Option<serde_json::Value>>>;
     fn spa(&self, uri: axum::http::Uri) -> BoxFuture<'static, Response>;
     fn workspace_routes(&self, session: Arc<RemoteSession>) -> Router;
-    fn guard_gateway(&self, router: Router) -> Router;
+    fn gateway_router(&self, workspace: Router, session: Arc<RemoteSession>) -> Router;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +189,34 @@ pub struct RemoteSession {
     generation: AtomicU64,
     dev_origin: Option<String>,
     expected_instance: std::sync::RwLock<Option<String>>,
+    closed: watch::Sender<bool>,
+}
+
+impl RemoteSession {
+    pub async fn closed(&self) {
+        let mut closed = self.closed.subscribe();
+        let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    pub(crate) async fn events_request(&self) -> Result<reqwest::RequestBuilder> {
+        let route = self.route.read().await.clone();
+        let route = route.ok_or_else(|| anyhow!("it is not connected"))?;
+        let origin = format!("http://127.0.0.1:{}", route.port);
+        let accept = (
+            header::ACCEPT,
+            HeaderValue::from_static("text/event-stream"),
+        );
+        let headers = sanitized_request_headers(
+            HeaderMap::from_iter([accept]),
+            &origin,
+            Some(&route.token),
+            self.laptop.build_id(),
+        );
+        Ok(self
+            .client
+            .get(format!("{origin}/api/events"))
+            .headers(headers))
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -391,6 +419,7 @@ impl RemoteSessionManager {
             generation: AtomicU64::new(0),
             dev_origin: validated_dev_origin(),
             expected_instance: std::sync::RwLock::new(saved.map(|saved| saved.instance)),
+            closed: watch::Sender::new(false),
         });
         registry.by_host.insert(host, id.clone());
         registry.by_id.insert(id, session.clone());
@@ -401,7 +430,7 @@ impl RemoteSessionManager {
         let task = tokio::spawn(async move {
             if let Err(error) = axum::serve(
                 listener,
-                laptop.guard_gateway(workspace_router(gateway_session)),
+                laptop.gateway_router(workspace_router(gateway_session.clone()), gateway_session),
             )
             .await
             {
@@ -457,7 +486,7 @@ impl RemoteSessionManager {
         Ok(())
     }
 
-    async fn session(&self, id: &str) -> Result<Arc<RemoteSession>> {
+    pub async fn session(&self, id: &str) -> Result<Arc<RemoteSession>> {
         self.registry
             .lock()
             .await
@@ -565,6 +594,7 @@ impl RemoteSessionManager {
 }
 
 async fn close_session(session: &Arc<RemoteSession>) -> Result<()> {
+    session.closed.send_replace(true);
     let disconnected = disconnect_session(session).await;
     if let Some(task) = session.gateway_task.lock().await.take() {
         task.abort();
