@@ -1,5 +1,5 @@
 /target
-/windows/launcher/target
+/packaging/windows/launcher/target
 # Built macOS .app bundle (scripts/build-macos-app.sh output).
 /dist
 *.log

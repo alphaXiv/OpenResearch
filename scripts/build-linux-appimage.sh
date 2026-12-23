@@ -76,14 +76,14 @@ echo "==> Deploying libraries with linuxdeploy"
 DEPLOY_GTK_VERSION=3 linuxdeploy \
   --appdir "$APPDIR" \
   --executable "$APPDIR/usr/bin/orx" \
-  --desktop-file "$ROOT/linux/OpenResearch.desktop" \
-  --icon-file "$ROOT/linux/OpenResearch.png" \
-  --custom-apprun "$ROOT/linux/AppRun" \
+  --desktop-file "$ROOT/packaging/linux/OpenResearch.desktop" \
+  --icon-file "$ROOT/packaging/linux/OpenResearch.png" \
+  --custom-apprun "$ROOT/packaging/linux/AppRun" \
   --plugin gtk
 
 # linuxdeploy wraps custom entry points with its hooks. AppRun must capture the
 # host environment before running those hooks itself, exactly once.
-install -m755 "$ROOT/linux/AppRun" "$APPDIR/AppRun"
+install -m755 "$ROOT/packaging/linux/AppRun" "$APPDIR/AppRun"
 rm -f "$APPDIR/AppRun.wrapped"
 
 # linuxdeploy leaves files below usr/lib looking beside themselves, so they

@@ -975,7 +975,7 @@ async fn install_matching_build(
     let host = ssh.host.clone();
     if dev_remote_registry().is_some() {
         return Err(anyhow!(
-            "Update OpenResearch on '{host}' with node dev.ts remote {host}."
+            "Update OpenResearch on '{host}' with node scripts/dev.ts remote {host}."
         ));
     }
     let installed = tokio::time::timeout(PREPARE_TIMEOUT, async {
@@ -2737,7 +2737,7 @@ fn dev_remote_paths(host: &str) -> Result<Option<RemoteInstallPaths>> {
     let raw = match std::fs::read(&entry) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(anyhow!(
-                "Install this worktree's OpenResearch on '{host}' with node dev.ts remote {host}."
+                "Install this worktree's OpenResearch on '{host}' with node scripts/dev.ts remote {host}."
             ));
         }
         result => result.with_context(|| {
@@ -2756,7 +2756,7 @@ fn dev_remote_paths(host: &str) -> Result<Option<RemoteInstallPaths>> {
         })?;
     if !is_posix_absolute(&root) || root == "/" {
         return Err(anyhow!(
-            "Invalid dev root for '{host}': {root}. Run node dev.ts remote {host} again."
+            "Invalid dev root for '{host}': {root}. Run node scripts/dev.ts remote {host} again."
         ));
     }
     Ok(Some(RemoteInstallPaths {
@@ -2778,7 +2778,7 @@ async fn discover(
             RemoteOrxProbe::Trusted(orx) => orx,
             RemoteOrxProbe::Rejected(rejection) => return Err(remote_orx_rejection_error(&host, &rejection)),
             RemoteOrxProbe::Missing => return Err(anyhow!(
-                "Could not find the dev build at {} on '{host}'. Run node dev.ts remote {host} again.",
+                "Could not find the dev build at {} on '{host}'. Run node scripts/dev.ts remote {host} again.",
                 paths.binary
             )),
         };
