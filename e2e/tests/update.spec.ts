@@ -102,7 +102,7 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
   await expect(page.getByRole('alertdialog', { name: 'Update not installed' })).toBeVisible()
 })
 
-test('Apply stops an agent that cannot carry over only once the user agrees', async ({ page, agent, launchOrx }) => {
+test('Apply stops an agent that cannot carry over once the user agrees, and it continues afterwards', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ appWindow: true })
   await orx.onboard()
   const project = await orx.createProject('just-started')
@@ -111,6 +111,7 @@ test('Apply stops an agent that cannot carry over only once the user agrees', as
   await project.open(page)
   await send(page, 'Log the run.')
   await agent.reached('starting')
+  agent.script('Log the run.', [{ say: 'The run is logged.' }])
 
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
   const asking = page.getByRole('dialog', { name: 'Work is still running' })
@@ -120,6 +121,7 @@ test('Apply stops an agent that cannot carry over only once the user agrees', as
   await asking.getByRole('button', { name: 'Apply', exact: true }).click()
   await expect(updating).toBeVisible()
   await expect(page.getByRole('alertdialog', { name: 'Update not installed' })).toBeVisible()
+  await expect(page.getByText('The run is logged.', { exact: true })).toBeVisible()
 })
 
 test('a queued message in a stopped chat does not hold an update and is still there after it', async ({ page, agent, launchOrx }) => {
