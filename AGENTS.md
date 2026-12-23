@@ -33,8 +33,6 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 ## What breaks if you get it wrong
 
-`agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are what orx tells its users' agents, compiled into the binary. They are not instructions for working on this repo.
-
 **State**
 
 - Only `orx up` opens the store, one server per data directory. Every other command asks it over `/api`.

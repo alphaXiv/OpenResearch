@@ -3,12 +3,12 @@ fn main() {
 }
 
 fn embed_agent_skills() {
-    println!("cargo:rerun-if-changed=../../agent-skills");
+    println!("cargo:rerun-if-changed=../../shipped-prompts/skills");
     let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
-        .join("../../agent-skills");
+        .join("../../shipped-prompts/skills");
 
     let mut dirs: Vec<_> = std::fs::read_dir(&root)
-        .expect("read agent-skills")
+        .expect("read shipped-prompts/skills")
         .map(|entry| entry.unwrap().path())
         .filter(|dir| dir.join("SKILL.md").is_file())
         .collect();

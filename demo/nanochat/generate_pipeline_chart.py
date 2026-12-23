@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parents[1] / "agent-skills/orx-figures/assets"))
+sys.path.insert(0, str(ROOT.parents[1] / "shipped-prompts/skills/orx-figures/assets"))
 from orx_chart import render_chart
 
 
