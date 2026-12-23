@@ -2,7 +2,7 @@
 version = "0.3.0"
 
 [workspace]
-members = ["crates/orx", "crates/orx-test-support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/user-env", "crates/system", "crates/host-binary", "crates/keep", "crates/store-sql", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents-contract", "crates/agents-shared", "crates/agents-codex", "crates/agents-claude", "crates/agents-opencode", "crates/agents-cursor", "crates/agents-acp", "crates/agents-antigravity", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
+members = ["crates/orx", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/user-env", "crates/system", "crates/host-binary", "crates/keep", "crates/store-sql", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents-contract", "crates/agents-shared", "crates/agents-codex", "crates/agents-claude", "crates/agents-opencode", "crates/agents-cursor", "crates/agents-acp", "crates/agents-antigravity", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
 resolver = "2"
 exclude = ["packaging/windows/launcher"]
 

@@ -10,7 +10,7 @@ license = "MIT"
 workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-orx-test-support = { path = "../orx-test-support" }
+tempfile = "3"
 
 [[example]]
 name = "gstorxprobe"

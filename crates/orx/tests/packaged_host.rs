@@ -3,11 +3,12 @@
 
 #[path = "common/home.rs"]
 mod home;
+mod support;
 
-use orx_test_support::{Process, Sshd};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::time::{Duration, Instant};
+use support::{Process, Sshd};
 
 #[test]
 #[ignore = "requires an orx built with embedded hosts; release CI supplies ORX_PACKAGED_BINARY"]
@@ -19,7 +20,7 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
     fs::create_dir_all(&local).unwrap();
     let data = local.join("data");
     let command = || {
-        let mut command = orx_test_support::command(&binary);
+        let mut command = system::process::command(&binary);
         home::isolate_home(&mut command, &local)
             .env("XDG_CONFIG_HOME", local.join("config"))
             .env("ORX_DATA_DIR", &data)
@@ -49,7 +50,7 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
         app
     };
     let stop = |mut app: Process| {
-        let signalled = orx_test_support::command("kill")
+        let signalled = system::process::command("kill")
             .args(["-TERM", &app.pid().to_string()])
             .status()
             .unwrap();
