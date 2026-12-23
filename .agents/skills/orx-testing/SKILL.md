@@ -47,4 +47,4 @@ WKWebView, WebKitGTK and WebView2 each break in their own ways (orx-look, "The d
 
 - **Capture with your browser tool** at the web URL: its screenshots and recordings show the page without the rest of the screen.
 - **Look at every frame before sending it,** for capture defects (devtools left open, a stray scrollbar, an offset, the wrong flow) and for product bugs you recorded without noticing. To check a video, extract its frames: `ffmpeg -i .shots/name.webm -vf fps=2 .shots/name-%03d.png`. `.shots/` is ignored.
-- **Report as `arc/contributing.md`, "Evidence", asks,** with the score from step 6.
+- **Report what you tested, where (platforms, real or virtual machines, agents) and what you did not,** with the score from step 6.

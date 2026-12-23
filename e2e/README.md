@@ -50,8 +50,8 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   set up what the test is not about, through the routes the dashboard calls; the journey itself
   clicks and types.
 - **Nothing leaves the machine unlisted.** A test fails on any request off the machine that
-  `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: list it in
-  [arc/storage.md](../arc/storage.md) first; a new host for a listed kind goes in `listedEgress` alone.
+  `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: ask
+  before adding it to `listedEgress`.
 
 `lint.ts` rejects the ways a spec hides a race or mocks the app, as alphaXiv's
 `no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline

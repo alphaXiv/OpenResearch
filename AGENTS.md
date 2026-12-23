@@ -4,14 +4,14 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 ## Rules that must hold
 
-- **The user's machine owns their research.** Code, experiments, runs, logs and chats never go to openresearch.sh unless the user publishes a project. Anything new that leaves the machine is a product decision: ask first, then list it in [storage](arc/storage.md).
+- **The user's machine owns their research.** Code, experiments, runs, logs and chats never go to openresearch.sh unless the user publishes a project. Anything new that leaves the machine is a product decision: ask first. The e2e suite fails on hosts that `listedEgress` in `e2e/src/outside.ts` doesn't name.
 - **Loopback by default.** `orx up` binds 127.0.0.1 with no login, so it checks the Host of every request and the Origin of every request that changes state. Never weaken either check.
-- **Agents are the user's own tools.** Never edit the user's agent configuration beyond the exceptions in [agents](arc/agents.md#isolation).
+- **Agents are the user's own tools.** Never edit their agent or SSH configuration; pass what orx adds on the command line or in orx's own files. The two exceptions are the `orx` skill shim in OpenCode's skills folder and removing an OpenCode provider the user asked to remove.
 - **Nothing is lost silently.** When orx cannot finish a turn, a queued message or a run, it says why and offers a way forward.
 - **Don't write compatibility code by default.** Change internal code, types and UI freely, and delete the old path. Compatibility matters only where two builds meet:
   - **openresearch.sh and update manifests:** installed apps depend on these, so only add to them.
   - **Unfinished runs and kept agents:** a new build must be able to pick up what the previous one started.
-  - **Laptop and remote:** if CI flags a breaking API change, avoid it or bump `DASHBOARD_PROTOCOL` on purpose ([remote](arc/remote.md#one-protocol-on-both-ends)).
+  - **Laptop and remote:** if CI flags a breaking API change, avoid it or bump `DASHBOARD_PROTOCOL` on purpose.
   - **Settings:** don't rename or repurpose a saved field without a strong reason. If you do, migrate the old value so no user's choice is lost.
   - **The store:** change it with a numbered migration that keeps the user's data.
 
@@ -38,7 +38,51 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 - Child processes, home folders and HTTP clients go through `crates/system`, raw SQL lives only in `crates/store-sql`, and each crate queries only its own tables.
 - `agent-skills/`, `SKILL.md` and `SYSTEM_PROMPT.md` are what orx tells its users' agents, compiled into the binary. They are not instructions for working on this repo.
 
-Before changing how a component works, read its document: [storage](arc/storage.md), [chats and agents](arc/agents.md), [experiments and compute](arc/experiments.md), [remote machines](arc/remote.md), [the dashboard](arc/dashboard.md), [desktop and releases](arc/desktop.md), [restarts](arc/restarts.md). Edit one only when your change makes it untrue.
+Three `FROZEN.md` files are contracts between builds: `crates/orx-host-proto/` (files and wire formats on run hosts), `crates/orx-keep/` (kept agents and terminals) and `src/commands/app/` (the window and its server). Read the one you touch before changing its code.
+
+## What breaks if you get it wrong
+
+**State**
+
+- Only `orx up` opens the store, one server per data directory. Every other command asks it over `/api`.
+- Write transactions stay short and do no network I/O.
+- Run output goes to files, never into the store.
+- Never delete or replace the user's data until the new copy is proven complete.
+- `~/.openresearch/env` reaches remote runs. A secret that must stay on this machine goes in the config directory.
+
+**Chats and agents**
+
+- Replay a prompt only if the agent never received it. Otherwise ask it to continue, or it may repeat work.
+- A permission request that times out, errors or outlives its turn is denied, never allowed.
+- Stop means stop: nothing starts a turn in a stopped chat until the user resumes it or writes to it.
+- A restart hands running agents and terminals to the next server; a quit stops them. Acknowledge an agent's output only once it is saved.
+
+**Runs**
+
+- A run ships the experiment's recorded commit, never the working tree.
+- Record a run before calling its backend. A run ends only on evidence, never on a timer or lost contact.
+- A run's wrapper, not `orx up`, owns its process, so restarting or closing the app must not affect it.
+- Delete remote files or release a machine only after the log is collected. The exception is a rental's bounded grace period: billing must stop even if the laptop is gone.
+- Watcher models get a bounded digest that has passed the credential scan, never a whole log.
+
+**Remote machines**
+
+- After an SSH authentication failure, only the user's Connect logs in again. Automatic retries lock accounts.
+- Tokens never go on a command line. The laptop lends a host its alphaXiv access token, never the refresh token, because two machines refreshing one sign-in retire each other's.
+- On Slurm, never judge from the login node whether a job is alive. Trust its receipt, then the scheduler.
+
+**Dashboard**
+
+- GET handlers must not change state: the Origin check doesn't cover them.
+- Serve project files through `src/commands/file_serve.rs`, which sandboxes them. They are untrusted content on the API's origin.
+- A write route that changes rendered data needs an event or an entry in `ui/src/queries/invalidation.ts`.
+- Work that waits on the network runs as a background operation the page polls, because WebKit drops a response after a minute of silence.
+
+**Desktop and releases**
+
+- Replace binaries by rename, never in place, and never under a running `orx up`.
+- `orx app [link]` is called by every installed Windows launcher, so it can't change.
+- Merging a version bump in `Cargo.toml` ships a release.
 
 ## Running it
 
@@ -84,4 +128,12 @@ node e2e/run.ts <spec>.spec.ts --workers=1
 
 ## Commits, issues and pull requests
 
-Before you commit, open an issue or pull request, or comment on GitHub, read and follow [arc/contributing.md](arc/contributing.md). If you can reach the ORX team in Linear, follow its [Linear](arc/contributing.md#linear) section before your first edit.
+- **Titles** start with `feat:` (a user-facing feature), `fix:` (a bug) or `chore:` (everything else), with no scope, in at most 50 characters. The release notes count them.
+- **Descriptions** say why, what is surprising, and any choice that is costly to undo. Don't list the diff.
+- **Credit** each model with `Assisted-by: <model>`, or the harness if you aren't told the model. Never add `Co-authored-by` or "Generated with" lines.
+- **Before starting,** search open PRs and issues for the same work. If someone else is on it, stop and say so.
+- **Visible changes** need screenshots or a short video in the PR, before and after for a fix. Look at each one before attaching it.
+- **Never merge.** Hand the PR back once CI is green and every review comment is answered.
+- **Show the user a GitHub comment before posting it,** unless they told you to post. Open it with a badge naming the model: `![comment written by Claude Opus 5](https://img.shields.io/badge/comment_written_by-Claude_Opus_5-8a63d2?style=flat-square)`.
+
+If you can reach the ORX team in Linear, work that changes code has an issue there. Without asking, take the matching one or create one assigned to the user, and move it to In Progress before your first edit and In Review when the PR opens. Keep follow-ups in the same issue, put `Fixes <url>` in the PR, and link every issue you mention.
