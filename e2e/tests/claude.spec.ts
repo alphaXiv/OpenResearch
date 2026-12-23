@@ -144,6 +144,7 @@ test('a message from a page that has not heard the Claude turn start still steer
 
   const unaware = await context.newPage()
   await unaware.route('**/api/events', (route) => route.abort())
+  await unaware.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
   await unaware.goto(page.url())
   await expect(unaware.getByText('Config loaded.')).toBeVisible()
 
@@ -170,6 +171,7 @@ test('a message from a page that has not heard a Claude question waits for the a
 
   const unaware = await context.newPage()
   await unaware.route('**/api/events', (route) => route.abort())
+  await unaware.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
   await unaware.goto(page.url())
   await expect(unaware.getByText('Config loaded.')).toBeVisible()
 

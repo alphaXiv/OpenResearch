@@ -1541,11 +1541,15 @@ fn ensure_follow_up_branches(repo: &Path) -> Result<()> {
                 for (name, content) in [
                     (
                         "orx-chart.html",
-                        include_str!("../../agent-skills/orx-figures/assets/orx-chart.html"),
+                        include_str!(
+                            "../../shipped-prompts/skills/orx-figures/assets/orx-chart.html"
+                        ),
                     ),
                     (
                         "orx_chart.py",
-                        include_str!("../../agent-skills/orx-figures/assets/orx_chart.py"),
+                        include_str!(
+                            "../../shipped-prompts/skills/orx-figures/assets/orx_chart.py"
+                        ),
                     ),
                 ] {
                     std::fs::write(repo.join("scripts").join(name), content)?;
@@ -1586,7 +1590,7 @@ fn build_worktree(root: &Path) -> Result<()> {
     write_assets::<ExperimentAssets>(root)?;
     std::fs::write(
         root.join("orx_run.py"),
-        include_str!("../../agent-skills/orx-compute/assets/orx_run.py"),
+        include_str!("../../shipped-prompts/skills/orx-compute/assets/orx_run.py"),
     )?;
     set_executable(root.join("runs/runcpu.sh"))?;
     git(root, &["add", "-A"])?;

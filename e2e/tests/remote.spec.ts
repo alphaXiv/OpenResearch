@@ -325,6 +325,8 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   writeFileSync(hook, `#!/bin/sh\nexec '${process.execPath}' -e 'fetch("${agent.url}/hold/checkout")'\n`, { mode: 0o755 })
   agent.script('Prepare the data', [{ say: 'Ready to train.' }])
   await page.route('**/api/events', (route) => route.abort())
+  let silent = true
+  await page.routeWebSocket('**/api/events/ws', (socket) => void (silent ? socket.close() : socket.connectToServer()))
   await project.open(page)
   const posted = page.waitForRequest('**/api/chat/sessions/*/message')
   await send(page, 'Prepare the data with /preprocess@project')
@@ -344,6 +346,7 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   await expect(sending).toBeHidden()
   await expect(page.getByRole('feed').getByText('Prepare the data')).toBeVisible()
   await page.unroute('**/api/events')
+  silent = false
   await page.reload()
   await expect(page.getByText('Ready to train.')).toBeVisible()
 })

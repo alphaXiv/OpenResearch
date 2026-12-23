@@ -715,7 +715,8 @@ impl TurnCtx {
 
     pub fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
         self.clear_retry_status();
-        let part = WirePart::from_steer(format!("steer-{}", uuid::Uuid::new_v4()), steer);
+        let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
+        let part = WirePart::from_steer(id, steer);
         let pos = index.min(self.assistant.parts.len());
         self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());

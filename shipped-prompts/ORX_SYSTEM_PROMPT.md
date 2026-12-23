@@ -7,7 +7,7 @@ developerInstructions, OpenCode via the config `instructions` list.
 
 Every chat reads all of it on every turn, so it holds only what every turn
 needs: project facts and state, routing to skills, and the reply contract.
-Procedures live in agent-skills/ and the detail files in agent-playbook/.
+Procedures live in shipped-prompts/skills/ and the detail files in agent-playbook/.
 This leading comment is stripped at render time.
 -->
 

@@ -6,9 +6,9 @@ use projects::git::Repo;
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
-const SYSTEM_PROMPT: &str = include_str!("../../../SYSTEM_PROMPT.md");
+const SYSTEM_PROMPT: &str = include_str!("../../../shipped-prompts/ORX_SYSTEM_PROMPT.md");
 const SWARM_DIRECTOR_SKILL: &str =
-    include_str!("../../../agent-skills/orx-swarm-director/SKILL.md");
+    include_str!("../../../shipped-prompts/skills/orx-swarm-director/SKILL.md");
 
 #[derive(Default)]
 pub struct ProjectState {

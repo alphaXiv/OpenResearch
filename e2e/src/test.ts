@@ -34,6 +34,8 @@ export const told = (state: ChatState, text: string) => ({
   steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
 })
 
+const RESIZE_NOTICE = 'ResizeObserver loop completed with undelivered notifications.'
+
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 const since = (file: string, offset: number) => (size(file) ? readFileSync(file).subarray(offset).toString() : '')
 
@@ -101,9 +103,9 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
       watched.add(target)
       target.on('console', (message) => browserLog.push(`[${message.type()}] ${message.text()}`))
       target.on('pageerror', (error) => {
-        const text = error.stack ?? error.message
+        const text = error.stack || error.message
         browserLog.push(`[pageerror] ${text}`)
-        pageErrors.push(`Uncaught page error: ${text}`)
+        if (browser.browserType().name() !== 'webkit' || error.message !== RESIZE_NOTICE) pageErrors.push(`Uncaught page error: ${text}`)
       })
     }
     watchPage(page)

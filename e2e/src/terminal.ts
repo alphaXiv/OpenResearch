@@ -1,6 +1,6 @@
 import type { Orx } from './orx.ts'
 
-const NodeWebSocket = WebSocket as unknown as new (url: URL, options: { headers: Record<string, string> }) => WebSocket
+export const NodeWebSocket = WebSocket as unknown as new (url: URL, options: { headers: Record<string, string> }) => WebSocket
 
 export async function openTerminal(orx: Orx, projectId: string, id: string) {
   const url = new URL(`/api/projects/${projectId}/terminal?terminalId=${id}`, orx.url.replace('http', 'ws'))
