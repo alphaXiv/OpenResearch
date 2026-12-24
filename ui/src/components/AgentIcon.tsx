@@ -10,6 +10,7 @@ import type { AgentIcon, AgentIconColor, ProjectIcon } from "../api";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { LOGOS, logoMark } from "./HarnessLogo";
+import { Picture } from "./Picture";
 import { Button, Input, SEGMENTED_CLASS_NAME, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 
@@ -68,7 +69,7 @@ export type FileUrl = (path: string) => string;
 
 function IconMark({ icon, brand, size, fileUrl }: { icon: ProjectIcon; brand: Logo; size: number; fileUrl?: FileUrl }) {
   if ("emoji" in icon) return <span className="text-tile-emoji leading-none">{icon.emoji}</span>;
-  if ("file" in icon) return <img alt="" draggable={false} className="size-full object-cover" src={fileUrl?.(icon.file)} />;
+  if ("file" in icon) return <Picture alt="" draggable={false} className="size-full object-cover" src={fileUrl?.(icon.file)} />;
   if ("image" in icon) return <img alt="" draggable={false} className="size-full object-cover" src={`data:${icon.image.type};base64,${icon.image.data}`} />;
   if ("brand" in icon) return brand(size);
   const Glyph = GLYPHS.find(([id]) => id === icon.glyph)?.[2] ?? BoxIcon;

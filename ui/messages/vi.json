@@ -222,6 +222,7 @@
   "media_preview_next_image": "Hình ảnh tiếp theo",
   "media_preview_download": "Tải xuống",
   "media_preview_this_browser_can_t_preview_this_media_format": "Trình duyệt này không thể xem trước định dạng phương tiện này.",
+  "media_preview_not_finished": "Tệp này chưa tải xong từ {host}. Hãy thử lại sau giây lát.",
   "model_picker_cli_configuration": " · Cấu hình CLI",
   "model_picker_default": "· Mặc định",
   "model_picker_detecting_harnesses": "Đang phát hiện agent…",

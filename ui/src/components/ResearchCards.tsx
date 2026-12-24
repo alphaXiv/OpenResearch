@@ -14,6 +14,7 @@ import { FileScopeContext } from "./FileReference";
 import { ImageMenu } from "./ImageMenu";
 import { fileNameOf } from "../download";
 import { LitSourceLogo, paperUrl, type LitSource } from "./LitSourceLogo";
+import { Picture } from "./Picture";
 import { StatusBadge } from "./StatusBadge";
 
 export function pluralMessage<T>(count: number, one: (params: T) => string, other: (params: T) => string) {
@@ -354,7 +355,7 @@ export function FigureReveal({ figures, src, onOpen, expansionState, expansionKe
                 disabled={!onOpen}
                 {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpen?.(path, intent))}
               >
-                <img className="block aspect-[4/3] w-full object-contain" src={src(path)} alt={fileNameOf(path)} loading="lazy" />
+                <Picture className="block aspect-[4/3] w-full object-contain" src={src(path)} alt={fileNameOf(path)} loading="lazy" />
               </button></ImageMenu>
             ))}
           </div>

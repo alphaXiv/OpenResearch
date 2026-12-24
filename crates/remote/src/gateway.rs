@@ -1,20 +1,25 @@
 use std::collections::HashMap;
+use std::future::Future;
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, RequestExt as _, Router};
-use futures::TryStreamExt as _;
+use futures::stream::{try_unfold, TryStreamExt as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{watch, Mutex, RwLock};
+use tokio::fs::File;
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+use tokio::sync::{watch, Mutex, RwLock, Semaphore};
 use tower::ServiceExt as _;
 
+use crate::events::relay::unless_silent;
 use crate::host::{
     ControlResponse, HostDescriptor, RestartReq, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
     RESTART_REFUSED,
@@ -23,7 +28,7 @@ use crate::ssh::{HostKeyPolicy, SshTarget};
 use crate::BoxFuture;
 use base64::Engine as _;
 use session::{LinkFailure, Record, Refused, Reply, Session, LOGIN_PATH_LIMIT};
-use system::error::{anyhow, Context, Result};
+use system::error::{anyhow, bail, Context, Error, Result};
 use system::process::sh_quote;
 
 mod session;
@@ -31,6 +36,11 @@ mod session;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const FILE_SILENT_TICKS: u32 = 10;
+const QUICK_ANSWER: Duration = Duration::from_secs(2);
+const PICTURES_AT_ONCE: usize = 6;
+const LATE_FILES_AT_ONCE: usize = 2;
+static LATE_FILES: Semaphore = Semaphore::const_new(LATE_FILES_AT_ONCE);
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -205,9 +215,52 @@ impl RemoteSessionInfo {
 }
 
 #[derive(Clone)]
+pub struct OverSocket;
+
+#[derive(Clone)]
+pub struct Upload {
+    pub file: Arc<Mutex<File>>,
+    pub sent: watch::Sender<u64>,
+}
+
+impl Upload {
+    fn body(&self) -> Body {
+        Body::from_stream(try_unfold((self.clone(), 0), |(upload, at)| async move {
+            upload.sent.send_replace(at);
+
+            let mut piece = vec![0; 64 * 1024];
+            let mut file = upload.file.lock().await;
+            file.seek(SeekFrom::Start(at)).await?;
+            let length = file.read(&mut piece).await?;
+            drop(file);
+
+            piece.truncate(length);
+            let next = (upload, at + length as u64);
+            Ok::<_, std::io::Error>((length > 0).then_some((piece, next)))
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Contact {
+    #[default]
+    Heard,
+    Asked,
+    Silent,
+}
+
+#[derive(Clone)]
 pub(crate) struct UpstreamRoute {
     port: u16,
     token: String,
+    contact: Arc<watch::Sender<Contact>>,
+}
+
+impl UpstreamRoute {
+    pub(crate) fn heard(&self) {
+        self.contact
+            .send_if_modified(|contact| std::mem::take(contact) != Contact::Heard);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -227,6 +280,8 @@ pub struct RemoteSession {
     pub target: SshTarget,
     client: reqwest::Client,
     pub info: RwLock<RemoteSessionInfo>,
+    pub pictures: Arc<Semaphore>,
+    late_files: Semaphore,
     pub(crate) upstream: watch::Sender<Upstream>,
     operation: Mutex<()>,
     connection: Mutex<Option<ConnectionControl>>,
@@ -241,6 +296,14 @@ impl RemoteSession {
     pub async fn closed(&self) {
         let mut closed = self.closed.subscribe();
         let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    fn is_current(&self, route: &UpstreamRoute) -> bool {
+        let current = self.upstream.borrow();
+        current
+            .route
+            .as_ref()
+            .is_some_and(|current| current.token == route.token)
     }
 
     pub(crate) fn events_request(&self, route: &UpstreamRoute) -> reqwest::RequestBuilder {
@@ -466,6 +529,8 @@ impl RemoteSessionManager {
             target: parse_remote_target(&host),
             client,
             info: RwLock::new(info.clone()),
+            pictures: Arc::new(Semaphore::new(PICTURES_AT_ONCE)),
+            late_files: Semaphore::new(LATE_FILES_AT_ONCE),
             upstream: watch::Sender::default(),
             operation: Mutex::new(()),
             connection: Mutex::new(None),
@@ -626,7 +691,13 @@ impl RemoteSessionManager {
             None => Ok(()),
         };
         crate::ssh::forget_route(&parse_remote_target(host));
-        closed
+
+        match tokio::fs::remove_dir_all(pictures().join(machine_key(host))).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("Couldn't delete the copied pictures of {host}"))
+            }
+            _ => closed,
+        }
     }
 
     pub async fn shutdown(&self) {
@@ -640,6 +711,14 @@ impl RemoteSessionManager {
             }
         }
     }
+}
+
+pub fn pictures() -> std::path::PathBuf {
+    system::paths::cache_root().join("pictures")
+}
+
+pub fn machine_key(host: &str) -> String {
+    format!("{:x}", Sha256::digest(host))
 }
 
 async fn close_session(session: &Arc<RemoteSession>) -> Result<()> {
@@ -2042,11 +2121,14 @@ async fn attach(
         let mut sink = tokio::io::sink();
         let _ = tokio::io::copy(&mut reader.into_inner().into_inner(), &mut sink).await;
     });
+    let route = UpstreamRoute {
+        port: local_port,
+        token: token.clone(),
+        contact: Arc::default(),
+    };
+    let route = &route;
     session.upstream.send_modify(|upstream| {
-        upstream.route = Some(UpstreamRoute {
-            port: local_port,
-            token: token.clone(),
-        });
+        upstream.route = Some(route.clone());
         upstream.instance.clone_from(&descriptor.instance_id);
     });
     let connected = update_session_if_current(session, generation, |info| {
@@ -2081,7 +2163,10 @@ async fn attach(
                 (system::clock::paced(Duration::from_secs(20)), String::new())
             };
             let failure = match tokio::time::timeout(deadline, health()).await {
-                Ok(Ok(())) => continue,
+                Ok(Ok(())) => {
+                    route.heard();
+                    continue;
+                }
                 Ok(Err(ConnectionEnd::Retryable(error))) => error,
                 Ok(Err(end)) => break end,
                 Err(_) => match crate::ssh::forward_responds(&session.target).await {
@@ -2434,48 +2519,243 @@ pub fn gateway_error(status: StatusCode, error: String) -> Response {
 
 async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Request) -> Response {
     let path = request.uri().path();
-    if path == "/api" || path.starts_with("/api/") {
-        let unavailable = || {
-            gateway_error(
-                StatusCode::BAD_GATEWAY,
-                "The remote OpenResearch connection is unavailable.".into(),
-            )
+    if path != "/api" && !path.starts_with("/api/") {
+        let Some(origin) = &session.dev_origin else {
+            return session.laptop.spa(request.uri().clone()).await;
         };
-        let Some(route) = session.upstream.borrow().route.clone() else {
+        let build_id = session.laptop.build_id();
+        return proxy_request(&session.client, build_id, request, origin, None)
+            .await
+            .unwrap_or_else(|error| gateway_error(StatusCode::BAD_GATEWAY, error.to_string()));
+    }
+
+    let unavailable = || {
+        gateway_error(
+            StatusCode::BAD_GATEWAY,
+            "The remote OpenResearch connection is unavailable.".into(),
+        )
+    };
+    let upload = request.extensions().get::<Upload>().cloned();
+    let streams_up = matches!(path, "/api/projects/import" | "/api/chat/attachments");
+    let over_socket = request.extensions().get::<OverSocket>().is_some();
+    let file = request.method() == Method::GET && !over_socket && serves_file(path);
+    let read = matches!(*request.method(), Method::GET | Method::HEAD)
+        && !request.headers().contains_key(header::UPGRADE);
+    let request = if streams_up {
+        request
+    } else {
+        request.with_limited_body()
+    };
+    let (parts, mut body) = request.into_parts();
+    loop {
+        let upstream = session.upstream.borrow().clone();
+        let Some(route) = &upstream.route else {
             return unavailable();
         };
-        let response = proxy_request(
+        let origin = format!("http://127.0.0.1:{}", route.port);
+        let body = match &upload {
+            Some(upload) => upload.body(),
+            None => std::mem::take(&mut body),
+        };
+        let sent = proxy_request(
             &session.client,
             session.laptop.build_id(),
-            request,
-            &format!("http://127.0.0.1:{}", route.port),
+            Request::from_parts(parts.clone(), body),
+            &origin,
             Some(&route.token),
-        )
-        .await;
-        if response.status() == StatusCode::UNAUTHORIZED
-            && (response.headers().contains_key(header::WWW_AUTHENTICATE)
-                || session
-                    .upstream
-                    .borrow()
-                    .route
-                    .as_ref()
-                    .is_none_or(|current| current.token != route.token))
-        {
-            return unavailable();
+        );
+        let answer = if streams_up {
+            Ok(sent.await.inspect(|_| route.heard()))
+        } else if file && *route.contact.borrow() == Contact::Silent {
+            drop(sent);
+            Err(anyhow!("it still answers nothing"))
+        } else {
+            let crowded = LATE_FILES.available_permits() == 0
+                && session.late_files.available_permits() < LATE_FILES_AT_ONCE;
+            let patience = if crowded { 0 } else { FILE_SILENT_TICKS };
+            unless_stuck(&session, &upstream, file.then_some(patience), sent).await
+        };
+
+        let (status, error) = match answer {
+            Ok(Ok(response)) => {
+                if response.status() == StatusCode::UNAUTHORIZED
+                    && (response.headers().contains_key(header::WWW_AUTHENTICATE)
+                        || !session.is_current(route))
+                {
+                    return unavailable();
+                }
+                if streams_up || response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                    return response;
+                }
+                let cut = file || !read && !over_socket;
+                let patience = cut.then_some(FILE_SILENT_TICKS);
+                let (head, body) = response.into_parts();
+                let source = (session, upstream, body.into_data_stream());
+                let body = try_unfold(source, move |(session, upstream, mut data)| async move {
+                    let next =
+                        unless_stuck(&session, &upstream, patience, data.try_next()).await??;
+                    Ok::<_, Error>(next.map(|chunk| (chunk, (session, upstream, data))))
+                });
+                return Response::from_parts(head, Body::from_stream(body));
+            }
+            Ok(Err(_))
+                if (upload.is_some() || read && !file)
+                    && session
+                        .upstream
+                        .borrow()
+                        .route
+                        .as_ref()
+                        .is_some_and(|current| current.token != route.token) =>
+            {
+                continue
+            }
+            Ok(Err(error)) => (StatusCode::BAD_GATEWAY, error.into()),
+            Err(_) if read && !file => continue,
+            Err(error) => (StatusCode::GATEWAY_TIMEOUT, error),
+        };
+        let host = &session.info.read().await.host;
+        eprintln!("orx: a request to {host} failed: {error:#}");
+        let text = if file && status == StatusCode::GATEWAY_TIMEOUT {
+            if *route.contact.borrow() == Contact::Silent {
+                format!("{host} isn't answering. Try again in a moment.")
+            } else {
+                format!("This file is taking too long to load from {host}. Try again in a moment.")
+            }
+        } else if read || upload.is_some() {
+            format!("The connection to {host} dropped. Try again.")
+        } else {
+            format!("The connection to {host} dropped before it answered. Check there before you try again.")
+        };
+        return gateway_error(status, text);
+    }
+}
+
+async fn unless_stuck<T, E>(
+    session: &Arc<RemoteSession>,
+    upstream: &Upstream,
+    patience: Option<u32>,
+    read: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<std::result::Result<T, E>> {
+    let stuck = async {
+        let take_place = || {
+            let shared = LATE_FILES.try_acquire().ok()?;
+            Some((shared, session.late_files.try_acquire().ok()?))
+        };
+        let mut patience = patience;
+        let mut place = None;
+        let mut waited = false;
+        loop {
+            still_answers(session, upstream, patience).await?;
+            patience = Some(FILE_SILENT_TICKS);
+            place = place.or_else(take_place);
+            if place.is_some() {
+                continue;
+            }
+
+            let quick = system::clock::paced(QUICK_ANSWER);
+            tokio::time::sleep(quick).await;
+            let asked = tokio::time::Instant::now();
+            let answer = ask_health(session, upstream).await;
+            if answer.is_err() {
+                patience = Some(0);
+            }
+            let is_line_quick = answer.is_ok() && asked.elapsed() < quick;
+            place = take_place();
+            if place.is_none() && (is_line_quick || waited) {
+                bail!("two late files are already waiting");
+            }
+            waited = true;
         }
-        return response;
+    };
+    tokio::select! {
+        biased;
+        read = unless_silent(session, upstream, None, read) => read,
+        stuck = stuck, if patience.is_some() => stuck,
     }
-    if let Some(origin) = &session.dev_origin {
-        return proxy_request(
-            &session.client,
-            session.laptop.build_id(),
-            request,
-            origin,
-            None,
-        )
-        .await;
+}
+
+async fn still_answers(
+    session: &Arc<RemoteSession>,
+    upstream: &Upstream,
+    patience: Option<u32>,
+) -> Result<()> {
+    let silence = std::future::pending::<Result<()>>();
+    let _ = unless_silent(session, upstream, patience, silence).await;
+
+    let route = upstream.route.as_ref().context("it is not connected")?;
+    if !session.is_current(route) {
+        bail!("its connection ended");
     }
-    session.laptop.spa(request.uri().clone()).await
+    let asks = route.contact.send_if_modified(|contact| {
+        let asks = *contact == Contact::Heard;
+        if asks {
+            *contact = Contact::Asked;
+        }
+        asks
+    });
+    let mut contact = route.contact.subscribe();
+    if asks {
+        let (session, upstream) = (session.clone(), upstream.clone());
+        let (route, mut heard) = (route.clone(), contact.clone());
+        tokio::spawn(async move {
+            let answer = tokio::select! {
+                biased;
+                _ = heard.changed() => return,
+                answer = ask_health(&session, &upstream) => answer,
+            };
+            if answer.is_err() {
+                route.contact.send_if_modified(|contact| {
+                    let silent =
+                        *contact == Contact::Asked && matches!(heard.has_changed(), Ok(false));
+                    if silent {
+                        *contact = Contact::Silent;
+                    }
+                    silent
+                });
+            }
+        });
+    }
+    let contact = contact.wait_for(|contact| *contact != Contact::Asked);
+    if *contact.await? == Contact::Silent {
+        bail!("it stopped answering");
+    }
+    Ok(())
+}
+
+async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<()> {
+    let route = upstream
+        .route
+        .as_ref()
+        .filter(|route| session.is_current(route))
+        .context("it is not connected")?;
+    let answer = async {
+        let request = session
+            .client
+            .get(format!("http://127.0.0.1:{}/api/health", route.port))
+            .bearer_auth(&route.token)
+            .timeout(HEALTH_TIMEOUT);
+        let sent = tokio::spawn(request.send()).await;
+        if !matches!(sent, Ok(Ok(answer)) if answer.status().is_success()) {
+            std::future::pending::<()>().await;
+        }
+        Ok::<_, Error>(())
+    };
+    unless_silent(session, upstream, Some(FILE_SILENT_TICKS), answer).await?
+}
+
+fn serves_file(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    matches!(
+        parts[..],
+        ["projects", _, "file", "raw"]
+            | ["projects", _, "files", "file"]
+            | ["projects", _, "file", "overleaf", "upload"]
+            | ["projects", _, "view", ..]
+            | ["files", "abs", "raw"]
+            | ["files", "abs", "view", ..]
+            | ["chat", "attachments", _, ..]
+            | ["runs", _, "media"]
+    )
 }
 
 async fn proxy_request(
@@ -2484,7 +2764,7 @@ async fn proxy_request(
     mut request: Request,
     origin: &str,
     bearer: Option<&str>,
-) -> Response {
+) -> reqwest::Result<Response> {
     let browser_origin = request
         .headers()
         .get(header::HOST)
@@ -2504,14 +2784,7 @@ async fn proxy_request(
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
-    let (parts, body) = if matches!(
-        path.split('?').next(),
-        Some("/api/projects/import" | "/api/chat/attachments")
-    ) {
-        request.into_parts()
-    } else {
-        request.with_limited_body().into_parts()
-    };
+    let (parts, body) = request.into_parts();
     let mut headers = sanitized_request_headers(parts.headers, origin, bearer, build_id);
     if websocket {
         headers.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
@@ -2521,25 +2794,18 @@ async fn proxy_request(
     if !websocket {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
-    let response = match upstream.send().await {
-        Ok(response) => response,
-        Err(error) => {
-            return gateway_error(
-                StatusCode::BAD_GATEWAY,
-                format!("Remote request failed: {error}"),
-            )
-        }
-    };
-    if websocket {
-        return proxy_websocket(
+    let response = upstream.send().await?;
+    Ok(if websocket {
+        proxy_websocket(
             response,
             downstream_upgrade.expect("upgrade present"),
             &browser_origin,
             origin,
         )
-        .await;
-    }
-    proxy_http_response(response, &browser_origin, origin)
+        .await
+    } else {
+        proxy_http_response(response, &browser_origin, origin)
+    })
 }
 
 fn connection_header_names(headers: &HeaderMap) -> Vec<HeaderName> {

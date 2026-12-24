@@ -62,7 +62,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'responses'; holdRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
+export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; stallRequest?: string; dropRequest?: string; breakAnswer?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -81,14 +81,22 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
   for await (const chunk of source) {
     if (direction === 'requests') {
       readShape()
-      if (chunk.includes('GET /api/events HTTP')) {
-        const streams = path.join(home, 'event-streams')
-        appendFileSync(streams, '+')
-        ;(source as Socket).once('close', () => appendFileSync(streams, '-'))
+      const count = (marks: string) => {
+        appendFileSync(file(marks), '+')
+        ;(source as Socket).once('close', () => appendFileSync(file(marks), '-'))
+      }
+      if (chunk.includes('GET /api/events HTTP')) count('event-streams')
+      if (chunk.includes('GET /api/health HTTP')) appendFileSync(file('health-checks'), '+')
+      if (shape.dropRequest && chunk.includes(shape.dropRequest)) {
+        ;(source as Socket).destroy()
+        return
       }
       if (shape.holdRequest && chunk.includes(shape.holdRequest)) {
         await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(shape.holdRequest)}`, { signal })
       }
+      const stalled = () => shape.stallRequest && chunk.includes(shape.stallRequest)
+      if (stalled()) count('stalled-requests')
+      while (stalled()) await once(changes, 'shape', { signal })
     }
     while (frozen()) await once(changes, 'shape', { signal })
     const { bytesPerSecond, latencyMs = 0 } = shape
@@ -98,6 +106,10 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
       await once(timer, 'abort', { signal })
     }
     while (frozen()) await once(changes, 'shape', { signal })
+    if (direction === 'responses' && shape.breakAnswer && chunk.includes(shape.breakAnswer)) {
+      yield chunk.subarray(0, chunk.indexOf('\r\n\r\n') + 5)
+      return
+    }
     if (direction === 'responses' && shape.health && chunk.includes('"dashboardProtocol"')) {
       const reply = chunk.toString()
       yield Buffer.from(shape.health === 'protocol'
@@ -201,12 +213,15 @@ async function listen(spec: string) {
       return
     }
     const upstream = connect(Number(remotePort), '127.0.0.1')
-    sockets.add(socket)
+    sockets.add(socket).add(upstream)
     const transfer = [pipeline(socket, shapeTraffic('requests'), upstream), pipeline(upstream, shapeTraffic('responses'), socket)]
     void Promise.all(transfer).catch(() => {
       socket.destroy()
       upstream.destroy()
-    }).finally(() => sockets.delete(socket))
+    }).finally(() => {
+      sockets.delete(socket)
+      sockets.delete(upstream)
+    })
   })
   server.listen(Number(localPort), '127.0.0.1')
   await once(server, 'listening')

@@ -61,6 +61,7 @@ pub(crate) mod lit_sources;
 mod network;
 mod onboarding;
 pub(crate) mod openresearch_settings;
+mod pictures;
 mod project_terminal;
 pub(crate) mod pty;
 mod publish;
@@ -73,6 +74,7 @@ mod telemetry_settings;
 mod terminals;
 pub(crate) mod trackio;
 pub(crate) mod ui_state;
+mod uploads;
 pub(crate) mod usage;
 
 mod server {
@@ -572,6 +574,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         trackio: Arc::default(),
         sign_ins: Arc::default(),
         terminals,
+        uploads: Arc::default(),
         mode: Mode {
             app_window: args.app_window,
             headless: args.headless,

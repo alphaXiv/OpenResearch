@@ -222,6 +222,7 @@
   "media_preview_next_image": "الصورة التالية",
   "media_preview_download": "تنزيل",
   "media_preview_this_browser_can_t_preview_this_media_format": "لا يستطيع هذا المتصفح معاينة صيغة الوسائط هذه.",
+  "media_preview_not_finished": "لم يكتمل تحميل هذا الملف من {host}. حاول مرة أخرى بعد قليل.",
   "model_picker_cli_configuration": " · إعداد واجهة سطر الأوامر",
   "model_picker_default": "· الافتراضي",
   "model_picker_detecting_harnesses": "جارٍ اكتشاف الوكلاء…",

@@ -222,6 +222,7 @@
   "media_preview_next_image": "తర్వాతి చిత్రం",
   "media_preview_download": "డౌన్‌లోడ్ చేయండి",
   "media_preview_this_browser_can_t_preview_this_media_format": "ఈ బ్రౌజర్ ఈ మీడియా ఫార్మాట్‌ను ప్రివ్యూ చేయలేదు.",
+  "media_preview_not_finished": "{host} నుండి ఈ ఫైల్ పూర్తిగా లోడ్ కాలేదు. కాసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.",
   "model_picker_cli_configuration": " · CLI కాన్ఫిగరేషన్",
   "model_picker_default": "· డిఫాల్ట్",
   "model_picker_detecting_harnesses": "ఏజెంట్‌లను గుర్తిస్తోంది…",
