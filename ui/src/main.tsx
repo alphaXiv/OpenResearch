@@ -9,6 +9,13 @@ const locale = getLocale();
 document.documentElement.lang = locale;
 document.documentElement.dir = "ltr";
 
+// WebKit cuts transitions of @property numbers short when a stylesheet is edited, which the terminal does on every resize.
+if ("registerProperty" in CSS) {
+  for (const name of ["--dock", "--slide", "--panel-open", "--panel-max"]) {
+    CSS.registerProperty({ name, syntax: "<number>", inherits: false, initialValue: "0" });
+  }
+}
+
 // A plain-HTTP LAN origin (`orx up --host 0.0.0.0`) is not a secure context, which has no randomUUID.
 if (!("randomUUID" in crypto)) {
   Object.defineProperty(crypto, "randomUUID", {

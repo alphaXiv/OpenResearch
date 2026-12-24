@@ -777,7 +777,7 @@ export function ComposerEditor({
       {/* Rides the top edge of the composer box, or of the answer field under a question. */}
       <ResizeHandle
         label={m.chat_resize_composer()}
-        height={cap ?? height}
+        size={cap ?? height}
         min={MIN_HEIGHT}
         max={heightLimit}
         measure={currentHeight}

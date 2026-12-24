@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
@@ -176,7 +177,6 @@ import { SkillMenu } from "./SkillMenu";
 import { MentionMenu, type MentionMatch } from "./MentionMenu";
 import { useDebouncedValue } from "./NewProjectForm";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "./ComposerEditor";
-import { SidebarToggle } from "./Header";
 import {
   defaultSelection,
   harnessLabel,
@@ -207,6 +207,7 @@ import { bashCommand, withoutBashPrefix } from "../bashCommand";
 import { loadReadDemoSessions } from "../demoSessionState";
 import type { TabOpenIntent } from "../tabPreview";
 import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
+import { cn } from "./ui/cn";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { EnvRequestDock } from "./EnvRequestCard";
 import { PaperTitle } from "./PaperTitle";
@@ -2722,13 +2723,11 @@ export function ChatPanel({
   useHotkey(appHotkeys["chat.find"], openFind, { enabled: mainView === "chat" && !contentInert && takesKeys, requireReset: true, ignoreInputs: false, capture: true, conflictBehavior: "allow" });
   useHotkey("Mod+Shift+Enter", newTask, { enabled: !embedded, requireReset: true, conflictBehavior: "allow" });
 
-  const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
-  const railReopen = !shell.railDocked && !embedded && (
-    <SidebarToggle open={false} onClick={shell.showRail} className="ms-2.5 max-md:ms-1 mac-titlebar:invisible mac-titlebar:ms-titlebar-inset" />
-  );
-  const railClosedControls = railReopen && (
-    <div className="flex items-center gap-1">
-      {railReopen}
+  const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 mx-[max(0px,var(--heading-gutter)_-_var(--rail)*var(--dock,0),(100%_-_var(--readable-col))_/_2)] transition-[--dock] duration-fold ease-fold [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
+  const railClosed = !shell.railDocked && !embedded;
+  const newChatButton = !embedded && (
+    <div inert={!railClosed} style={{ marginInlineStart: railClosed ? 0 : -shell.railWidth }}
+      className="absolute start-11.5 top-0 z-5 flex h-12 items-center transition-[margin] duration-fold ease-fold max-md:start-13 mac-titlebar:start-titlebar-sidebar-controls mac-titlebar:h-titlebar">
       <Tooltip interactive content={m.chat_panel_new_chat()} className="rounded-md">
         <IconButton aria-label={m.chat_panel_new_chat()} onClick={shell.newChat}><SquarePen size={16} /></IconButton>
       </Tooltip>
@@ -2739,8 +2738,9 @@ export function ChatPanel({
     return (
       <>
         <section inert={contentInert} className="chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0">
-          {mainView === "project" && !shell.railDocked && <div className="mac-titlebar-spacer flex h-12 mac-titlebar:h-titlebar shrink-0 items-center">{railClosedControls}</div>}
-          {mainView !== "project" && <SettingsHeader active={mainView} onSelect={onSelectMainView} onPreload={preloadSettingsTab} leading={railReopen} />}
+          {mainView === "project"
+            ? <div className={cn("mac-titlebar-spacer relative shrink-0 transition-[height] duration-fold ease-fold", railClosed ? "h-12 mac-titlebar:h-titlebar" : "h-0")}>{newChatButton}</div>
+            : <SettingsHeader active={mainView} onSelect={onSelectMainView} onPreload={preloadSettingsTab} />}
           {/* Keyed per view so no tab inherits the chat thread's or another tab's scroll offset. */}
           <div key={mainView} className="settings-view-scroll flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
             {contentError ? <div role="alert" className="p-6 text-subtext">{contentError}<Button onClick={onRetryContent}>{m.app_retry()}</Button></div>
@@ -2756,9 +2756,9 @@ export function ChatPanel({
       <section ref={sectionRef} inert={contentInert} data-side-chat={embedded || undefined} className="chat-pane relative flex-1 min-w-0 flex flex-col bg-background min-h-0">
         {/* Header — session title on the left, end-pane view switchers on the
           right, fading into the chat below (sessions live in the rail). */}
-        <div className={shell.railDocked || embedded ? "contents" : "chat-heading-row grid shrink-0 grid-cols-[4.875rem_minmax(0,1fr)_4.875rem] mac-titlebar:grid-cols-titlebar-chat items-center"}>
-          {railClosedControls}
-          <div className={headerClass}>
+        <div className="relative shrink-0 [--heading-gutter:4.875rem] max-md:[--heading-gutter:5.75rem] mac-titlebar:[--heading-gutter:calc(var(--spacing-titlebar-sidebar-controls)+2.25rem)]">
+          {newChatButton}
+          <div style={{ "--rail": `${shell.railWidth}px` } as CSSProperties} className={cn(headerClass, !railClosed && "[--dock:1]")}>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {activeSession && <>
               {parentTab && (

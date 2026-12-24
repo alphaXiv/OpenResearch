@@ -220,7 +220,7 @@ export function QuestionDock({
       {resizable && (
         <ResizeHandle
           label={m.chat_resize_question()}
-          height={height}
+          size={height}
           min={shortest}
           max={tallest}
           measure={() => root.current?.offsetHeight ?? MIN_PANEL_HEIGHT}

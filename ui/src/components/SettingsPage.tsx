@@ -5316,13 +5316,10 @@ const SETTINGS_TABS: SettingsTabItem[] = [
   { id: "environment", label: m.settings_page_environment, activeTabs: ["environment"], scope: "machine" },
 ];
 
-export function SettingsHeader({ active, onSelect, onPreload, leading }: { active: Tab; onSelect: (tab: Tab) => void; onPreload?: (tab: Tab) => void; leading: ReactNode }) {
+export function SettingsHeader({ active, onSelect, onPreload }: { active: Tab; onSelect: (tab: Tab) => void; onPreload?: (tab: Tab) => void }) {
   return (
     <header className="mx-auto flex w-full max-w-readable shrink-0 flex-col gap-2 px-8 pt-8">
-      <div className="flex items-center gap-2">
-        {leading}
-        <h1 tabIndex={-1} className="m-0 text-3xl font-semibold text-text">{m.settings_page_settings()}</h1>
-      </div>
+      <h1 tabIndex={-1} className="m-0 text-3xl font-semibold text-text">{m.settings_page_settings()}</h1>
       <div
         role="tablist"
         aria-label={m.settings_page_settings()}

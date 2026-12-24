@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
-import { Dialog } from "@base-ui/react/dialog";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useVirtualizer, defaultRangeExtractor } from "@tanstack/react-virtual";
@@ -11,7 +10,7 @@ import { errorText } from "../errorText";
 import { appHotkeys } from "../hotkeys";
 import { autoDir, ltr } from "../i18n";
 import { useMachines } from "../machineSelection";
-import { RAIL_DEFAULT_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel, sidebarFitsWithPanel } from "../panelLayout";
+import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel } from "../panelLayout";
 import { m } from "../paraglide/messages.js";
 import { mutDeleteChatSession, mutPatchChatSession, sortsAfter, useSidebarLists } from "../queries/chat";
 import { mutCreateScratchProject } from "../queries/projects";
@@ -21,14 +20,14 @@ import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sideb
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "../sidebarPrefs";
 import { useTitleReveals } from "../titleReveals";
 import { useWorkspace, WorkspaceContext } from "../workspace";
-import { WorkspaceDomContext } from "../WorkspaceDom";
 import { getTaskWorkspace, parseDestination, taskLocation } from "../workspaceState";
 import { defaultTaskWorkspace } from "../workspaceTabs";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { DesktopAppBanner } from "./DesktopAppBanner";
-import { RailHeader, SidebarToggle } from "./Header";
+import { RailHeader } from "./Header";
 import { projectLabel, showCreateProject } from "./NoProject";
 import { OfflineBanner } from "./OfflineBanner";
+import { RailDock, type RailDockProps } from "./RailDock";
 import { pluralMessage } from "./ResearchCards";
 import { SidebarHostRow } from "./SidebarHostRow";
 import { SidebarProjectFilter } from "./SidebarProjectFilter";
@@ -52,7 +51,6 @@ interface ShellLayout {
   railWidth: number;
   panelWidth: number;
   setPanelWidth: Dispatch<SetStateAction<number>>;
-  showRail: () => void;
   newChat: () => void;
   crowd: (closePanel: (() => void) | null) => void;
 }
@@ -141,7 +139,7 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
   const [crowding, setCrowding] = useState<{ close: () => void } | null>(null);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const mobile = windowWidth < 768;
-  const railTemporarilyHidden = crowding !== null && !sidebarFitsWithPanel(windowWidth, railWidth);
+  const railTemporarilyHidden = crowding !== null && railWidth > railWidthBesidePanel(windowWidth);
   const railVisible = sidebarShown && (mobile ? mobileRailOpen : railOpen && !railTemporarilyHidden);
   const newChatRef = useRef(() => {});
 
@@ -162,65 +160,19 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
   const { openRoute } = machines;
   useEffect(() => { setMobileRailOpen(false); }, [mobile, openRoute.machine, openRoute.pathname]);
 
-  const rootRef = useRef<HTMLDivElement>(null);
-  const focusAfterRailChange = useRef<"rail" | "show" | Element | null>(null);
-  const lastFocused = useRef<Element | null>(null);
   useEffect(() => {
-    const rememberFocus = (event: FocusEvent) => { lastFocused.current = event.target instanceof Element ? event.target : null; };
-    document.addEventListener("focusin", rememberFocus);
-    return () => document.removeEventListener("focusin", rememberFocus);
-  }, []);
-  useLayoutEffect(() => {
-    if (!railVisible && lastFocused.current?.closest(".session-rail") && !lastFocused.current.isConnected
-      && document.activeElement === document.body) focusAfterRailChange.current = "show";
-    const pendingFocus = focusAfterRailChange.current;
-    if (pendingFocus && pendingFocus !== "show" && railVisible) {
-      if (pendingFocus === "rail" || (document.activeElement === document.body && pendingFocus === lastFocused.current && !pendingFocus.isConnected)) {
-        const buttons = rootRef.current?.querySelectorAll<HTMLElement>(".session-rail button, .session-rail a");
-        [...(buttons ?? [])].find((button) => button.getClientRects().length > 0
-          && getComputedStyle(button).visibility !== "hidden")?.focus();
-      }
-      focusAfterRailChange.current = null;
-    } else if (focusAfterRailChange.current === "show" && !railVisible) {
-      const buttons = rootRef.current?.querySelectorAll<HTMLElement>("button[aria-label]");
-      [...(buttons ?? [])].find((button) => button.getAttribute("aria-label") === m.chat_panel_show_sidebar()
-        && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden")?.focus();
-      focusAfterRailChange.current = null;
-    }
-  }, [railVisible]);
-  useEffect(() => {
-    const onResize = () => {
-      const focused = document.activeElement;
-      if (railOpen && railTemporarilyHidden && sidebarFitsWithPanel(window.innerWidth, railWidth)
-        && focused?.closest(".chat-pane") && focused.getAttribute("aria-label") === m.chat_panel_show_sidebar()) {
-        focusAfterRailChange.current = focused;
-      } else if (focusAfterRailChange.current && typeof focusAfterRailChange.current !== "string") {
-        focusAfterRailChange.current = null;
-      }
-      setWindowWidth(window.innerWidth);
-    };
+    const onResize = () => setWindowWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [railOpen, railTemporarilyHidden, railWidth]);
+  }, []);
 
-  const showRail = useCallback(() => {
+  const toggleSidebar = () => {
     if (mobile) {
-      setMobileRailOpen(true);
+      setMobileRailOpen(!mobileRailOpen);
       return;
     }
-    focusAfterRailChange.current = "rail";
-    setRailOpen(true);
-    if (railTemporarilyHidden) crowding.close();
-  }, [mobile, railTemporarilyHidden, crowding]);
-  const hideRail = () => {
-    focusAfterRailChange.current = "show";
-    if (mobile) setMobileRailOpen(false);
-    else setRailOpen(false);
-  };
-  const toggleSidebar = () => {
-    if (mobile) setMobileRailOpen(!mobileRailOpen);
-    else if (railVisible) setRailOpen(false);
-    else showRail();
+    setRailOpen(!railVisible);
+    if (!railVisible && railTemporarilyHidden) crowding.close();
   };
   useHotkey(appHotkeys["sidebar.toggle"], toggleSidebar, { enabled: sidebarShown, requireReset: true, capture: true });
   useHotkey(appHotkeys["settings.open"], () => machines.openMachineSettings(null, "general"), { enabled: sidebarShown, requireReset: true, capture: true });
@@ -228,31 +180,6 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
   useEffect(() => {
     window.ipc?.postMessage(`menu:state:${JSON.stringify({ "sidebar.toggle": { checked: railVisible } })}`);
   }, [railVisible]);
-
-  const resizeRail = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const prevUserSelect = document.body.style.userSelect;
-    document.body.style.userSelect = "none";
-    const direction = getComputedStyle(handle).direction === "rtl" ? -1 : 1;
-    const startX = e.clientX;
-    const startWidth = railWidth;
-    const panelBesideRail = crowding !== null;
-    function stop() {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-      document.body.style.userSelect = prevUserSelect;
-    }
-    function onMove(ev: PointerEvent) {
-      const width = clampRailWidth(startWidth + direction * (ev.clientX - startX));
-      setRailWidth(panelBesideRail ? Math.min(width, railWidthBesidePanel(window.innerWidth)) : width);
-    }
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-  };
 
   const crowd = useCallback((close: (() => void) | null) => setCrowding(close && { close }), []);
   const newChat = useCallback(() => newChatRef.current(), []);
@@ -262,17 +189,13 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
     railWidth,
     panelWidth,
     setPanelWidth,
-    showRail,
     newChat,
     crowd,
-  }), [windowWidth, railVisible, mobile, railWidth, panelWidth, showRail, newChat, crowd]);
+  }), [windowWidth, railVisible, mobile, railWidth, panelWidth, newChat, crowd]);
 
   return (
     <ShellContext value={layout}>
-      <div ref={rootRef} className="app relative flex h-full flex-col">
-        {sidebarShown && <div className="titlebar-sidebar-toggle absolute start-titlebar-toggle top-0 z-10 hidden h-[calc(44px/min(1,var(--desktop-page-zoom,1)))] items-center mac-titlebar:flex">
-          <SidebarToggle open={railVisible} onClick={toggleSidebar} />
-        </div>}
+      <div className="app relative flex h-full flex-col">
         {runtime?.kind === "local" && <OfflineBanner hasSidebar={sidebarShown} />}
         {runtime?.kind === "local" && <UpdateBanner status={updateStatus} hasSidebar={sidebarShown} />}
         {runtime?.kind === "local" && <AnnouncementBanner hasSidebar={sidebarShown} />}
@@ -283,43 +206,31 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
             <RuntimeContext value={runtime}>
               <Sidebar
                 runtime={runtime}
-                visible={railVisible}
-                mobile={mobile}
-                width={railWidth}
-                onResize={resizeRail}
-                onCollapse={hideRail}
-                onCloseMobile={() => setMobileRailOpen(false)}
                 newChatRef={newChatRef}
+                open={railVisible}
+                mobile={mobile}
+                covered={mobile && crowding !== null}
+                ready={preferencesLoaded}
+                width={railWidth}
+                maxWidth={crowding ? Math.min(RAIL_MAX_WIDTH, railWidthBesidePanel(windowWidth)) : RAIL_MAX_WIDTH}
+                onWidth={setRailWidth}
+                onToggle={toggleSidebar}
               />
             </RuntimeContext>
           )}
-          <div className="relative min-w-0 flex-1">{children}</div>
+          <div className="relative min-w-0 flex-1 bg-background">{children}</div>
         </div>
       </div>
     </ShellContext>
   );
 }
 
-function Sidebar({
-  runtime,
-  visible,
-  mobile,
-  width,
-  onResize,
-  onCollapse,
-  onCloseMobile,
-  newChatRef,
-}: {
+function Sidebar({ runtime, newChatRef, ...dock }: {
   runtime: RuntimeInfo;
-  visible: boolean;
-  mobile: boolean;
-  width: number;
-  onResize: (event: React.PointerEvent) => void;
-  onCollapse: () => void;
-  onCloseMobile: () => void;
   newChatRef: RefObject<() => void>;
-}) {
-  const { portalContainer } = useContext(WorkspaceDomContext);
+} & Omit<RailDockProps, "children">) {
+  const { open, mobile, onToggle } = dock;
+  const mounted = open || !mobile;
   const workspace = useWorkspace();
   const { showConfirmDialog } = workspace.dialogs;
   const { captureUiEvent } = workspace.api;
@@ -552,7 +463,7 @@ function Sidebar({
   };
 
   const showOn = (machine: string, href: string, replace = false) => {
-    onCloseMobile();
+    if (open && mobile) onToggle();
     machineSelection.open(machine, href, replace).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
   };
   const openChat = (machine: SidebarMachine | null, projectId: string, sessionId: string | null) => {
@@ -891,7 +802,7 @@ function Sidebar({
       const focused = sidebarRows.findIndex((row) => sidebarRowKey(row) === focusedSidebarRow);
       return focused < 0 || indexes.includes(focused) ? indexes : [...indexes, focused].sort((a, b) => a - b);
     },
-    enabled: sidebarScrollable && visible,
+    enabled: sidebarScrollable && mounted,
   });
 
   let railTop = 0;
@@ -1042,13 +953,13 @@ function Sidebar({
   const listReachableRef = useRef(listReachable);
   listReachableRef.current = listReachable;
   useEffect(() => {
-    if (!visible || sidebarGrouping === "projects" || filteredProject) return;
+    if (!mounted || sidebarGrouping === "projects" || filteredProject) return;
     const page = (query: typeof flatSessions, end: number) => {
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
     if (!collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, openEnd); });
     if (doneExpanded) doneLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, sidebarRows.length); });
-  }, [sidebarGrouping, filteredProject, visible, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
+  }, [sidebarGrouping, filteredProject, mounted, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
   const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
   const toggleCollapsed = (group: string) => {
     const next = collapsedProjects.includes(group) ? collapsedProjects.filter((id) => id !== group) : [...collapsedProjects, group];
@@ -1311,13 +1222,9 @@ function Sidebar({
     );
   };
 
-  const rail = (
-    <aside style={mobile ? undefined : { width }} className="session-rail relative shrink-0 flex flex-col bg-background min-h-0 [&_.rail-body]:flex-1 [&_.rail-body]:min-h-0 [&_.rail-body]:pt-0 [&_.rail-body]:pb-0 [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 border-e border-e-border overflow-visible">
-      {!mobile && <div
-        className="rail-resizer absolute -end-1 top-0 bottom-0 w-1.5 z-30 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover"
-        onPointerDown={onResize}
-      />}
-      <RailHeader onCollapse={onCollapse} />
+  return (
+    <RailDock {...dock}>
+      <RailHeader />
       <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none">
         <Button variant="ghost" size="small" className="-ms-2 min-w-0 px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
           <SquarePen size={14} aria-hidden="true" />
@@ -1387,7 +1294,7 @@ function Sidebar({
           }
         }}>
       <div ref={setRailBody} tabIndex={-1}
-        className={`rail-body h-full overflow-x-hidden ${sidebarScrollable ? "overflow-y-auto" : "overflow-y-hidden"} data-pinned:mask-b-from-[calc(100%-var(--rail-pinned)-0.75rem)] data-pinned:mask-b-to-[calc(100%-var(--rail-pinned)+0.25rem)]`}>
+        className={`rail-body h-full overflow-x-hidden px-1 ${sidebarScrollable ? "overflow-y-auto" : "overflow-y-hidden"} data-pinned:mask-b-from-[calc(100%-var(--rail-pinned)-0.75rem)] data-pinned:mask-b-to-[calc(100%-var(--rail-pinned)+0.25rem)]`}>
         {allMachinesHidden ? (
           <div className="flex flex-col items-start gap-2 px-3 py-4 text-sm text-subtext">
             <p className="m-0">{m.machines_all_hidden()}</p>
@@ -1431,16 +1338,7 @@ function Sidebar({
       )}
       </div>
       <StatusStrip runtime={runtime} onDetails={() => machineSelection.openMachineSettings(null, "openresearch")} settingsOpen={settingsOpen} onSettings={() => machineSelection.openMachineSettings(null, "general")} />
-    </aside>
+    </RailDock>
   );
-
-  return mobile ? (
-    <Dialog.Root open={visible} onOpenChange={(open) => { if (!open) onCloseMobile(); }}>
-      <Dialog.Portal container={portalContainer}>
-        <Dialog.Backdrop className="fixed inset-0 z-70 bg-modal-backdrop" />
-        <Dialog.Popup aria-modal="true" aria-label={m.chat_panel_show_sidebar()} className="mobile-rail-dialog fixed inset-y-0 start-0 z-80 outline-none">{rail}</Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
-  ) : visible ? rail : null;
 }
 

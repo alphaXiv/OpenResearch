@@ -33,7 +33,7 @@ import {
   type TaskWorkspace,
 } from "./workspaceState";
 
-import { PANEL_MIN_WIDTH, panelMaxWidth, sideChatPanelWidth } from "./panelLayout";
+import { sideChatPanelWidth } from "./panelLayout";
 import {
   type FileViewDef,
   fileScrollKey,
@@ -119,6 +119,7 @@ import { CodeTab, type CodeView } from "./components/CodeTab";
 import { WorktreeTab, type WorktreeView } from "./components/WorktreeTab";
 import { ArtifactsTab, findArtifactEntry } from "./components/ArtifactsTab";
 import { ClosableTab } from "./components/ClosableTab";
+import { PanelDock } from "./components/PanelDock";
 import { PanelSplits, type PanelBody, type TabState } from "./components/PanelSplits";
 import { PlanTab } from "./components/PlanTab";
 import { CurrentTabContext } from "./currentTab";
@@ -243,9 +244,6 @@ function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | un
   if (tab.source === "artifacts" || tab.source === "abs") return undefined;
   return tab.ref ?? tab.branchLabel ?? baselineBranch;
 }
-
-const FULLSCREEN_SNAP_SLOP = 80;
-const FULLSCREEN_RESTORE_DRAG = 48;
 
 function useStableStringMap(next: Map<string, string>): Map<string, string> {
   const current = useRef(next);
@@ -490,13 +488,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [filesToggled, setFilesToggled] = useState<ReadonlySet<string>>(new Set());
   const [panelMax, setPanelMax] = useState(false);
   const shell = useShell();
-  const { windowWidth, railWidth, panelWidth, setPanelWidth } = shell;
+  const { panelWidth, setPanelWidth } = shell;
   const mainFind = useState<number | null>(null);
-  const mobile = windowWidth < 768;
+  const mobile = shell.windowWidth < 768;
   const panelCoversChat = panelOpen && (mobile || panelMax);
-  const railVisible = shell.railDocked;
-  const stackPanel = !mobile && mainView === "chat" && panelOpen && windowWidth < PANEL_MIN_WIDTH * 2;
-  const visiblePanelWidth = Math.min(panelWidth, panelMaxWidth(windowWidth, railVisible ? railWidth : 0));
   const stripTabs: StripTab[] = [...shownSwarmTabs, ...tabs];
   const stripKeys = stripTabs.map(stripTabKey);
   const usedSplits = new Set(stripKeys.map((key) => splitOf(openTabs, key)));
@@ -1554,46 +1549,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return () => crowd(null);
   }, [crowd, crowding]);
 
-  const resizePanel = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const prevUserSelect = document.body.style.userSelect;
-    document.body.style.userSelect = "none";
-    const startedMaximized = panelMax;
-    const startX = e.clientX;
-    let restoredFromMax = false;
-    function stop() {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-      document.body.style.userSelect = prevUserSelect;
-    }
-    function onMove(ev: PointerEvent) {
-      if (startedMaximized) {
-        const distance = ev.clientX - startX;
-        if (restoredFromMax || distance < FULLSCREEN_RESTORE_DRAG) return;
-        restoredFromMax = true;
-        setPanelMax(false);
-        window.removeEventListener("pointermove", onMove);
-        return;
-      }
-      const w = Math.round(window.innerWidth - ev.clientX);
-      const max = panelMaxWidth(window.innerWidth, railVisible ? railWidth : 0);
-      if (w > max + FULLSCREEN_SNAP_SLOP) {
-        setPanelMax(true);
-        return;
-      }
-      setPanelMax(false);
-      const clamped = Math.min(Math.max(w, Math.min(PANEL_MIN_WIDTH, max)), max);
-      setPanelWidth(clamped);
-    }
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-  };
-
-
   function onProjectCreated(project: Project, publicationError: string | null) {
     void router.navigate({ href: `/projects/${encodeURIComponent(project.id)}${publicationError ? "/settings/project" : ""}` });
     if (publicationError) {
@@ -2404,7 +2359,42 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   return (
     <div className="app-pane relative flex flex-col h-full">
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${showWorkspaceTools ? "has-workspace-tools" : ""}`}>
+      <PanelDock
+        bodyRef={bodyRef}
+        open={mainView === "chat" && panelOpen}
+        maximized={panelMax}
+        scene={mainView === "chat" && workspaceReady ? chatKey : null}
+        width={panelWidth}
+        onWidth={setPanelWidth}
+        onMaximized={setPanelMax}
+        className={showWorkspaceTools ? "has-workspace-tools" : undefined}
+        panel={
+          <PanelSplits
+            layout={workspaceReady ? chatKey : null}
+            tree={splitTree}
+            splits={splitIds(splitTree).map((id) => {
+              const shown = shownKeys.get(id) ?? (id === currentSplit ? activeTabKey : undefined);
+              return {
+                id,
+                tabs: tabsOf(id).map(stripTabKey),
+                shown,
+                beneath: shownIn(openTabs, id, stripKeys.filter((key) => key !== shown)),
+                tools: showWorkspaceTools && <WorkspaceTools placement={panelCoversChat && id === splitIds(splitTree)[0] ? "max" : "tabs"} current={id === currentSplit} {...workspaceToolProps} />,
+              };
+            })}
+            bodies={panelBodies.length ? panelBodies : [{ key: "loading", tabKey: activeTabKey, content: spinner }]}
+            renderTab={renderTab}
+            controls={panelControls}
+            current={currentSplit}
+            currentTab={activeTabKey}
+            canSplit={!mobile}
+            headerClassName={panelMax && !mobile && !shell.railDocked ? "ps-12 mac-titlebar:ps-titlebar-sidebar-controls" : undefined}
+            onFocusSplit={focusSplit}
+            onResize={(next) => setOpenTabs({ ...openTabsRef.current, splitTree: next })}
+            onDock={dockPanelTab}
+          />
+        }
+      >
         {projectId && (
           <SwarmScope detail={activeSwarmDetail} viewerSessionId={chatSessionId} onJumpToBoardPost={jumpToSwarmBoardPost}>
           <ChatPanel
@@ -2417,7 +2407,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             contentLoading={conversationLoading || swarmRouteLoading}
             contentError={conversationError || null}
             onRetryContent={retryConversation}
-            contentInert={mobile && panelOpen && mainView === "chat"}
+            contentInert={panelCoversChat && mainView === "chat"}
             onImportProject={openNewProject}
             mainView={mainView}
             onSelectMainView={selectMainView}
@@ -2505,44 +2495,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         {showWorkspaceTools && mobile && (
           <WorkspaceTools placement="mobile" {...workspaceToolProps} />
         )}
-        {mainView === "chat" && panelOpen && (
-          <aside
-            className={`right-pane relative shrink-0 min-w-0 flex flex-col bg-background [&.max]:fixed [&.max]:inset-0 [&.max]:z-40 [&.max]:border-s-0 overflow-hidden ${stackPanel ? "border-t border-t-border" : "border-s border-s-border"} ${panelMax ? "max" : ""}`}
-            style={mobile || panelMax ? undefined : stackPanel ? { width: "100%", height: "50%" } : { width: visiblePanelWidth }}
-            data-onboarding="experiments"
-          >
-            {!stackPanel && <div
-              className={`panel-resizer absolute start-0 top-0 bottom-0 w-1.5 z-30 [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover ${panelMax ? "cursor-e-resize" : "cursor-col-resize"}`}
-              title={panelMax ? m.app_drag_to_restore_panel() : m.app_drag_to_resize_panel()}
-              onPointerDown={resizePanel}
-            />}
-            <PanelSplits
-              layout={workspaceReady ? chatKey : null}
-              tree={splitTree}
-              splits={splitIds(splitTree).map((id) => {
-                const shown = shownKeys.get(id) ?? (id === currentSplit ? activeTabKey : undefined);
-                return {
-                  id,
-                  tabs: tabsOf(id).map(stripTabKey),
-                  shown,
-                  beneath: shownIn(openTabs, id, stripKeys.filter((key) => key !== shown)),
-                  tools: showWorkspaceTools && <WorkspaceTools placement={panelCoversChat && id === splitIds(splitTree)[0] ? "max" : "tabs"} current={id === currentSplit} {...workspaceToolProps} />,
-                };
-              })}
-              bodies={panelBodies.length ? panelBodies : [{ key: "loading", tabKey: activeTabKey, content: spinner }]}
-              renderTab={renderTab}
-              controls={panelControls}
-              current={currentSplit}
-              currentTab={activeTabKey}
-              canSplit={!mobile}
-              headerClassName={panelMax ? "mac-titlebar:ps-titlebar-controls" : undefined}
-              onFocusSplit={focusSplit}
-              onResize={(next) => setOpenTabs({ ...openTabsRef.current, splitTree: next })}
-              onDock={dockPanelTab}
-            />
-          </aside>
-        )}
-      </div>
+      </PanelDock>
       <EscapeScope enabled={scopeMenuOpen} onEscape={() => { setScopeMenuOpen(false); scopeTriggerRef.current?.focus(); }} />
     </div>
   );

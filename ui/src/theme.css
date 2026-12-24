@@ -127,7 +127,6 @@
   --spacing-win-caption: calc(2rem / min(1, var(--desktop-page-zoom, 1)));
   --spacing-win-controls: calc(9rem / min(1, var(--desktop-page-zoom, 1)));
   --spacing-titlebar: calc(2.75rem / min(1, var(--desktop-page-zoom, 1)));
-  --spacing-titlebar-inset: calc((var(--titlebar-lights) - 0.25rem) / min(1, var(--desktop-page-zoom, 1)));
   --spacing-titlebar-controls: calc(var(--titlebar-lights) / min(1, var(--desktop-page-zoom, 1)));
   --spacing-titlebar-sidebar-controls: calc((var(--titlebar-lights) + 2.5rem) / min(1, var(--desktop-page-zoom, 1)));
   --spacing-titlebar-toggle: calc((var(--titlebar-lights) + 0.15rem) / min(1, var(--desktop-page-zoom, 1)));
@@ -152,6 +151,7 @@
   --font-mono: var(--mono);
   --ease-standard: ease;
   --ease-fold: cubic-bezier(0.35, 0.35, 0, 1);
+  --transition-duration-fold: var(--fold);
   --animate-dialog-shake: dialog-shake 300ms ease;
   --container-readable: var(--readable-col);
 
@@ -172,9 +172,17 @@
   font-size: 54cqi;
 }
 
-/* Both sides hold the sidebar toggle and New chat, so the title stays centred. */
-@utility grid-cols-titlebar-chat {
-  grid-template-columns: calc(var(--spacing-titlebar-sidebar-controls) + 2.25rem) minmax(0, 1fr) calc(var(--spacing-titlebar-sidebar-controls) + 2.25rem);
+@utility rail-wipe {
+  --ramp: calc(64px * var(--floating));
+  --clear: calc(100% * (1 - var(--slide) + var(--dock)) - var(--ramp));
+  mask-image: linear-gradient(
+    to right,
+    transparent var(--clear),
+    rgb(0 0 0 / 15.6%) calc(var(--clear) + var(--ramp) * 0.25),
+    rgb(0 0 0 / 50%) calc(var(--clear) + var(--ramp) * 0.5),
+    rgb(0 0 0 / 84.4%) calc(var(--clear) + var(--ramp) * 0.75),
+    black calc(var(--clear) + var(--ramp))
+  );
 }
 
 :root {
@@ -191,6 +199,10 @@
   --material-border-variant: rgb(0 0 0 / 10%);
   --material-hover: color-mix(in srgb, var(--text) 6%, transparent);
   --material-selected: color-mix(in srgb, var(--text) 11%, transparent);
+  --rail-shadow: rgb(0 0 0 / 24%);
+  --rail-frost: rgb(248 248 248 / 92.1%);
+  --rail-blur: 20px;
+  --fold: 250ms;
   --highlight: #e5e5e5;
   --chat-annotation-highlight: #b8d4ff;
   --selection-background: #e3e3e3;
@@ -307,6 +319,12 @@
   --syntax-blue: #4078f2;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fold: 0s;
+  }
+}
+
 /* `full` trades the cap for a fixed side offset, so a wide pane widens the text and not the margins. */
 :root[data-chat-width="wide"] {
   --readable-col: var(--readable-wide);
@@ -314,33 +332,6 @@
 
 :root[data-chat-width="full"] {
   --readable-col: calc(100% - var(--readable-offset));
-}
-
-/* The header lives in a grid cell that reserves a rail gutter on each side, so it is measured against the row instead. */
-:root[data-chat-width="wide"] .chat-heading-row,
-:root[data-chat-width="full"] .chat-heading-row {
-  container-type: inline-size;
-}
-
-:root[data-chat-width="wide"] .chat-heading-row > .chat-header {
-  --chat-header-width: min(var(--readable-wide), 100cqi - var(--readable-offset));
-  width: var(--chat-header-width);
-  max-width: none;
-  margin-inline: calc((100% - var(--chat-header-width)) / 2);
-}
-
-:root[data-chat-width="full"] .chat-heading-row > .chat-header {
-  --chat-header-width: calc(100cqi - var(--readable-offset));
-  width: var(--chat-header-width);
-  max-width: none;
-  margin-inline: calc((100% - var(--chat-header-width)) / 2);
-}
-
-/* The header can reach into the rail toggle's gutter, so the toggle must paint above its z-4 background. */
-:root[data-chat-width="wide"] .chat-heading-row > .sidebar-toggle,
-:root[data-chat-width="full"] .chat-heading-row > .sidebar-toggle {
-  position: relative;
-  z-index: 5;
 }
 
 /* Outranks the bare `:root { color-scheme: light dark }` in PDF.js's stylesheet. */
@@ -352,6 +343,9 @@
   --material-veil: rgb(24 24 24 / 40%);
   --material-border: rgb(255 255 255 / 17%);
   --material-border-variant: rgb(255 255 255 / 10%);
+  --rail-shadow: rgb(0 0 0 / 42%);
+  --rail-frost: rgb(30 30 30 / 86.5%);
+  --rail-blur: 29px;
   --base: #181818;
   --canvas: #1c1c1c;
   --panel: #2b2b2b;

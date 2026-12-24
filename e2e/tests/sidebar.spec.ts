@@ -126,3 +126,70 @@ test('a chat saved by a newer version stays listed and asks for an update when u
   await sidebar.getByRole('button', { name: /^Plan the ablation/ }).click()
   await expect(page.getByRole('textbox', { name: 'Update OpenResearch to continue with ⁦gemini⁩' })).toBeVisible()
 })
+
+test('a hidden sidebar floats over the chat on hover and docks from its toggle', async ({ page, project, agent }) => {
+  agent.script('Sweep the learning rate.', [{ hold: 'sweeping' }, { say: 'The sweep is done.' }])
+  await project.open(page)
+  const sidebar = page.locator('.session-rail')
+  const newChat = sidebar.getByRole('button', { name: 'New Chat' })
+  const toggle = page.getByRole('button', { name: /^(Show|Hide) sidebar$/ })
+  const chatStart = async () => (await page.locator('.chat-pane').boundingBox())?.x
+  const docked = await chatStart()
+
+  await test.step('hiding it gives the chat its room and moves focus out to the toggle', async () => {
+    await newChat.focus()
+    await page.keyboard.press('ControlOrMeta+b')
+    await expect(sidebar).toBeHidden()
+    await expect(toggle).toBeFocused()
+    await expect.poll(chatStart).toBe(0)
+  })
+
+  await test.step('the window edge shows it over the chat until the pointer leaves', async () => {
+    await page.mouse.move(2, 400)
+    await newChat.hover()
+    expect(await chatStart()).toBe(0)
+    await page.mouse.move(900, 400)
+    await expect(sidebar).toBeHidden()
+  })
+
+  await test.step('Escape closes it without stopping the agent', async () => {
+    await send(page, 'Sweep the learning rate.')
+    await agent.reached('sweeping')
+    await toggle.hover()
+    await expect(newChat).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(sidebar).toBeHidden()
+    agent.release('sweeping')
+    await expect(page.getByText('The sweep is done.', { exact: true })).toBeVisible()
+  })
+
+  await test.step('clicking the toggle docks it', async () => {
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect.poll(chatStart).toBe(docked)
+  })
+
+  await test.step('its edge resizes it from the keyboard', async () => {
+    await page.getByRole('separator', { name: 'Resize sidebar' }).press('ArrowRight')
+    await expect.poll(chatStart).toBe((docked ?? 0) + 24)
+  })
+
+  await test.step('hiding it with a popup open keeps both until the popup closes', async () => {
+    await sidebar.getByRole('button', { name: 'Filter by project' }).click()
+    const search = page.getByRole('textbox', { name: 'Search projects' })
+    await expect(search).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+b')
+    await expect.poll(chatStart).toBe(0)
+    await expect(search).toBeVisible()
+    await composer(page).click()
+    await expect(sidebar).toBeHidden()
+    await expect(search).toBeHidden()
+  })
+
+  await test.step('docked again, it stays that way after a reload', async () => {
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await page.reload()
+    await expect(newChat).toBeVisible()
+  })
+})
