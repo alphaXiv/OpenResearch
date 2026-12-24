@@ -339,8 +339,16 @@ fn device_of(_path: &Path) -> Option<u64> {
     None
 }
 
+const RESERVE: u64 = 500_000_000;
+
+pub(crate) fn missing_bytes(path: &Path, size: u64) -> Option<u64> {
+    let needed = size.saturating_add(RESERVE);
+    let missing = needed.saturating_sub(available_bytes(path)?);
+    (missing > 0).then_some(missing)
+}
+
 #[cfg(unix)]
-pub(crate) fn available_bytes(path: &Path) -> Option<u64> {
+fn available_bytes(path: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -357,7 +365,7 @@ pub(crate) fn available_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(windows)]
-pub(crate) fn available_bytes(path: &Path) -> Option<u64> {
+fn available_bytes(path: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 

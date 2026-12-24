@@ -94,7 +94,7 @@ export function MediaPreview({
     if (host === null || !failure.stopped) return <DownloadFallback url={url} name={name} />;
     return (
       <div role="status" className="file-view-note flex flex-wrap items-center gap-2 py-2.5 px-4 text-sm text-muted">
-        {m.media_preview_machine_stopped({ host: autoDir(host) })}
+        {m.media_preview_not_finished({ host: autoDir(host) })}
         <Button size="small" onClick={() => setFailure(null)}>{m.chat_try_again()}</Button>
       </div>
     );

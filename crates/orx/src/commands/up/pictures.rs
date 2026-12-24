@@ -71,7 +71,7 @@ pub(super) async fn keep(
         Ok(held) => held,
         Err(error) => return not_kept(direct, &error),
     };
-    let _place = session.pictures.acquire().await;
+    let place = session.pictures.clone().acquire_owned().await;
     if let Some(etag) = held.as_ref().and_then(|held| held.etag.as_deref()) {
         if let Ok(etag) = etag.parse() {
             request.headers_mut().insert(header::IF_NONE_MATCH, etag);
@@ -93,6 +93,7 @@ pub(super) async fn keep(
     };
 
     let saved = blocking(move || {
+        let _place = place;
         let bytes = match fetched {
             Some(bytes) => bytes,
             None => {
@@ -219,6 +220,9 @@ fn save(path: &std::path::Path, head: &Head, bytes: &[u8]) -> Result<()> {
     let mut file = serde_json::to_vec(head)?;
     file.push(b'\n');
     file.extend_from_slice(bytes);
+    if crate::local::datadir::missing_bytes(path, file.len() as u64).is_some() {
+        return Err(anyhow!("this computer has too little free space"));
+    }
     system::paths::atomic_write_with_mode(path, &file, Some(0o600))?;
 
     let mut files = Vec::new();

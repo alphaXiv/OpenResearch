@@ -222,7 +222,7 @@
   "media_preview_next_image": "Następny obraz",
   "media_preview_download": "Pobierz",
   "media_preview_this_browser_can_t_preview_this_media_format": "Ta przeglądarka nie obsługuje podglądu tego formatu multimediów.",
-  "media_preview_machine_stopped": "{host} przestał odpowiadać, zanim plik się wczytał. Spróbuj ponownie za chwilę.",
+  "media_preview_not_finished": "Nie udało się wczytać całego pliku z {host}. Spróbuj ponownie za chwilę.",
   "model_picker_cli_configuration": " · Konfiguracja CLI",
   "model_picker_default": "· Domyślny",
   "model_picker_detecting_harnesses": "Wykrywanie agentów…",

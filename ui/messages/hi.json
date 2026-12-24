@@ -222,7 +222,7 @@
   "media_preview_next_image": "अगला चित्र",
   "media_preview_download": "डाउनलोड करें",
   "media_preview_this_browser_can_t_preview_this_media_format": "यह ब्राउज़र इस मीडिया फ़ॉर्मैट का प्रीव्यू नहीं दिखा सकता।",
-  "media_preview_machine_stopped": "फ़ाइल पूरी लोड होने से पहले {host} ने जवाब देना बंद कर दिया। थोड़ी देर बाद फिर कोशिश करें।",
+  "media_preview_not_finished": "{host} से यह फ़ाइल पूरी लोड नहीं हुई। थोड़ी देर बाद फिर कोशिश करें।",
   "model_picker_cli_configuration": " · CLI कॉन्फ़िगरेशन",
   "model_picker_default": "· डिफ़ॉल्ट",
   "model_picker_detecting_harnesses": "एजेंट पहचाने जा रहे हैं…",

@@ -222,7 +222,7 @@
   "media_preview_next_image": "Imagen siguiente",
   "media_preview_download": "Descargar",
   "media_preview_this_browser_can_t_preview_this_media_format": "Este navegador no puede mostrar este formato multimedia.",
-  "media_preview_machine_stopped": "{host} dejó de responder antes de que terminara de cargarse el archivo. Vuelve a intentarlo en un momento.",
+  "media_preview_not_finished": "Este archivo no terminó de cargarse desde {host}. Vuelve a intentarlo en un momento.",
   "model_picker_cli_configuration": " · Configuración de la CLI",
   "model_picker_default": "· Predeterminado",
   "model_picker_detecting_harnesses": "Detectando agentes…",

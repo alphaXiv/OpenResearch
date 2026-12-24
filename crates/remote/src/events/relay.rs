@@ -1,5 +1,4 @@
 use std::future::Future;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,7 +133,7 @@ pub(crate) async fn unless_silent<T, E>(
 
         if let Some(read) = read {
             if let (Ok(_), Some(route)) = (&read, &upstream.route) {
-                route.silent.store(false, Ordering::Relaxed);
+                route.heard();
             }
             return Ok(read);
         }

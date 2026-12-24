@@ -8,8 +8,8 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{oneshot, watch, Mutex};
 
 use super::*;
+use crate::local::datadir::missing_bytes;
 
-const RESERVE: u64 = 500_000_000;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 pub(super) type Waiting = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<File>>>>>;
@@ -76,7 +76,10 @@ pub(super) async fn receive(
 async fn store(announced: u64, parts: &mut BodyDataStream) -> Result<File> {
     let nameless = tokio::task::spawn_blocking(move || {
         let folder = system::paths::cache_root();
-        check_room(&folder, announced)?;
+        if let Some(missing) = missing_bytes(&folder, announced) {
+            let missing = system::output::human_bytes(missing);
+            return Err(no_room(&format!("about {missing}")).into());
+        }
         std::fs::create_dir_all(&folder)?;
         let path = folder.join(format!("upload-{}", uuid::Uuid::new_v4()));
 
@@ -97,22 +100,23 @@ async fn store(announced: u64, parts: &mut BodyDataStream) -> Result<File> {
 
     let (folder, file) = nameless.await??;
     let mut file = File::from_std(file);
+    let mut left = announced;
     while let Some(part) = parts.try_next().await? {
-        check_room(&folder, part.len() as u64)?;
+        let size = part.len() as u64;
+        if missing_bytes(&folder, left.max(size)).is_some() {
+            return Err(no_room("some space").into());
+        }
         file.write_all(&part).await?;
+        left = left.saturating_sub(size);
     }
     file.flush().await?;
+    if missing_bytes(&folder, 0).is_some() {
+        return Err(no_room("some space").into());
+    }
     Ok(file)
 }
 
-fn check_room(folder: &std::path::Path, size: u64) -> std::result::Result<(), ApiError> {
-    let needed = size.saturating_add(RESERVE);
-    match crate::local::datadir::available_bytes(folder) {
-        Some(free) if free < needed => {
-            let missing = system::output::human_bytes(needed - free);
-            let text = format!("This computer doesn't have enough free space to send this file. Free up about {missing}, then try again.");
-            Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, text))
-        }
-        _ => Ok(()),
-    }
+fn no_room(space: &str) -> ApiError {
+    let text = format!("This computer doesn't have enough free space to send this file. Free up {space}, then try again.");
+    ApiError(StatusCode::PAYLOAD_TOO_LARGE, text)
 }

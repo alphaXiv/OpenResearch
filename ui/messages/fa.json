@@ -222,7 +222,7 @@
   "media_preview_next_image": "تصویر بعدی",
   "media_preview_download": "بارگیری",
   "media_preview_this_browser_can_t_preview_this_media_format": "این مرورگر نمی‌تواند این قالب رسانه را پیش‌نمایش کند.",
-  "media_preview_machine_stopped": "{host} پیش از کامل شدن بارگیری فایل دیگر پاسخ نداد. کمی بعد دوباره امتحان کنید.",
+  "media_preview_not_finished": "بارگیری این فایل از {host} کامل نشد. کمی بعد دوباره امتحان کنید.",
   "model_picker_cli_configuration": " · پیکربندی CLI",
   "model_picker_default": "· پیش‌فرض",
   "model_picker_detecting_harnesses": "در حال شناسایی عامل‌ها…",

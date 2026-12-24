@@ -222,7 +222,7 @@
   "media_preview_next_image": "次の画像",
   "media_preview_download": "ダウンロード",
   "media_preview_this_browser_can_t_preview_this_media_format": "このブラウザーでは、このメディア形式をプレビューできません。",
-  "media_preview_machine_stopped": "ファイルの読み込みが終わる前に {host} が応答しなくなりました。しばらくしてからもう一度お試しください。",
+  "media_preview_not_finished": "{host} からこのファイルを最後まで読み込めませんでした。しばらくしてからもう一度お試しください。",
   "model_picker_cli_configuration": " · CLI 設定",
   "model_picker_default": "· 既定",
   "model_picker_detecting_harnesses": "エージェントを検出中…",

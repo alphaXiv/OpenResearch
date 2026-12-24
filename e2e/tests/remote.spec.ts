@@ -322,7 +322,7 @@ test('the gateway distinguishes a current attachment rejected by the host from a
     }).toBe(0)
     agent.release('current-token')
     const response = await held
-    expect(response.status()).toBe(503)
+    expect(response.status()).toBe(502)
     expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
     const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
     expect(remote.status).toBe('connected')
@@ -333,7 +333,7 @@ test('the gateway distinguishes a current attachment rejected by the host from a
   await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
 })
 
-test('requests on an expired attachment get a gateway 503, and ones whose connection drops name the machine', async ({ page, agent, launchOrx }) => {
+test('requests on an expired attachment get a gateway 502, and ones whose connection drops name the machine', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
@@ -361,13 +361,13 @@ test('requests on an expired attachment get a gateway 503, and ones whose connec
     return (await preview.json()).attachmentCount
   }).toBe(0)
   agent.release('before-reconnect')
-  expect((await disconnected).status()).toBe(503)
+  expect((await disconnected).status()).toBe(502)
 
   await expect(await page.request.post(`${workspace}/_orx/reconnect`, { headers })).toBeOK()
   await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
   agent.release('after-reconnect')
   const response = await rotated
-  expect(response.status()).toBe(503)
+  expect(response.status()).toBe(502)
   expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
 
   const read = hold('dropped-read')

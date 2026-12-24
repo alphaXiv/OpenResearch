@@ -222,7 +222,7 @@
   "media_preview_next_image": "Next image",
   "media_preview_download": "Download",
   "media_preview_this_browser_can_t_preview_this_media_format": "This browser can’t preview this media format.",
-  "media_preview_machine_stopped": "{host} stopped answering before the file finished loading. Try again in a moment.",
+  "media_preview_not_finished": "This file didn't finish loading from {host}. Try again in a moment.",
   "model_picker_cli_configuration": " · CLI configuration",
   "model_picker_default": "· Default",
   "model_picker_detecting_harnesses": "Detecting agents…",

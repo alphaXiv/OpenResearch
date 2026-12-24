@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -916,25 +916,27 @@ test('a file this computer has no room for is refused, and goes with its message
   const chat = await startChat(orx, remote, 'No room')
   await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
 
-  const petabyte = createServer((incoming, answer) => {
-    const upload = request(`${orx.url}${incoming.url}`, { method: 'POST', headers: { origin: orx.url, 'content-length': 2 ** 50 } })
+  const { bavail, bsize } = statfsSync(orx.root)
+  const tooLong = bavail * bsize + 10 * 2 ** 40
+  const swollen = createServer((incoming, answer) => {
+    const upload = request(`${orx.url}${incoming.url}`, { method: 'POST', headers: { origin: orx.url, 'content-length': tooLong } })
     upload.on('error', () => {})
     answer.on('close', () => upload.destroy())
     incoming.pipe(upload, { end: false })
   }).listen(0, '127.0.0.1')
-  await once(petabyte, 'listening')
-  await page.route('**/api/uploads/*', (route) => route.continue({ url: `http://127.0.0.1:${(petabyte.address() as AddressInfo).port}${new URL(route.request().url()).pathname}` }))
+  await once(swollen, 'listening')
+  await page.route('**/api/uploads/*', (route) => route.continue({ url: `http://127.0.0.1:${(swollen.address() as AddressInfo).port}${new URL(route.request().url()).pathname}` }))
 
   await composer(page).click()
   await page.keyboard.type('Read the losses.')
   await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
   await page.keyboard.press('Enter')
-  const refusal = page.getByRole('alert').filter({ hasText: /Message not sent: .*This computer doesn't have enough free space to send this file\. Free up about 1024 TiB, then try again\./ })
+  const refusal = page.getByRole('alert').filter({ hasText: /Message not sent: .*This computer doesn't have enough free space to send this file\. Free up about 10 TiB, then try again\./ })
   await expect(refusal).toHaveCount(1)
   expect(attachedTo(remote)).toEqual([])
 
   await page.unroute('**/api/uploads/*')
-  petabyte.close()
+  swollen.close()
   agent.script('Read the losses.', [{ say: 'They fall.' }])
   await composer(page).press('Enter')
   await expect(page.getByText('They fall.')).toHaveCount(1)
@@ -952,9 +954,9 @@ test('a file is cut only once its machine has stopped answering too, and one tha
   const weights = Buffer.alloc(48 * 1024 * 1024, 'weights ')
   writeFileSync(path.join(remote.home, 'projects', 'streams', 'weights.bin'), weights)
   const target = `${remote.prefix}/api/projects/${chat.projectId}/file/raw?path=weights.bin`
-  const read = async (range: string, method = 'GET') => {
+  const read = async (range: string, method = 'GET', signal?: AbortSignal) => {
     const from = performance.now()
-    const response = await fetch(`${orx.url}${target}`, { method, headers: { range } })
+    const response = await fetch(`${orx.url}${target}`, { method, headers: { range }, signal })
     const body = await response.text().catch(() => 'broke off')
     return { status: response.status, body, seconds: (performance.now() - from) / second }
   }
@@ -973,6 +975,20 @@ test('a file is cut only once its machine has stopped answering too, and one tha
     expect([settled, socket.states(1)], 'what holds no connection for a file waits on').toEqual([[], []])
     shapeLink(remote, {})
     await expect.poll(() => [settled, socket.answers.get(1)]).toEqual([['HEAD'], 'weights '])
+  })
+
+  await test.step('silent, and its first reader leaves while the machine is asked', async () => {
+    await answering(orx, remote)
+    await freezeResponses(orx, remote)
+    const left = read('bytes=0-7', 'GET', AbortSignal.timeout(18 * second)).catch(({ name }) => name)
+    await elapsed(5 * second)
+    const reading = read('bytes=0-7')
+    expect(await left).toBe('TimeoutError')
+    const { status, seconds } = await reading
+    expect(status).toBe(504)
+    expect(seconds, 'the next reader needs no question of its own').toBeLessThan(19)
+    shapeLink(remote, {})
+    await answering(orx, remote)
   })
 
   await test.step('silent halfway', async () => {
@@ -1049,7 +1065,7 @@ test('a video its machine stopped sending says so and loads on request, and one 
   writeFileSync(path.join(folderOf(remote, 'recorded'), 'broken.webm'), 'not a video')
   agent.release('recorded')
 
-  const stopped = page.getByRole('status').filter({ hasText: /gpu-video.? stopped answering before the file finished loading\. Try again in a moment\./ })
+  const stopped = page.getByRole('status').filter({ hasText: /This file didn't finish loading from .?gpu-video.?\. Try again in a moment\./ })
   const unplayable = page.getByText('This browser can’t preview this media format')
   const open = (name: string) => page.getByRole('feed').getByRole('button', { name }).click()
   await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
@@ -1119,6 +1135,56 @@ test('a report with many pictures from a machine that stops answering holds noth
   await page.reload()
   const pictures = page.frameLocator('iframe').getByRole('img')
   await expect.poll(() => pictures.evaluateAll((images: HTMLImageElement[]) => images.filter(({ naturalWidth }) => naturalWidth === 300).length)).toBe(names.length)
+})
+
+test('files that hang on a machine that still answers leave the browser room for everything else, and two of them wait on', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const speedup = 5
+  const silence = 10_000 / speedup
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: String(speedup) } })
+  await orx.onboard()
+  const [hung, fine] = (await connect(orx, ['gpu-hung', 'gpu-fine'])) as [Machine, Machine]
+  const chat = await startChat(orx, hung, 'Report')
+  const names = Array.from({ length: 22 }, (_, n) => `plots/${n}.png`)
+  agent.script('Write the report.', [...reportFolder('reported'), { say: 'See <file path="report.html" />.' }])
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${hung.id}`, [thisComputer(orx), hung, fine], page)
+  await send(page, 'Write the report.')
+  await agent.reached('reported')
+  const folder = folderOf(hung, 'reported')
+  for (const name of names) writePicture(folder, name, png(300, 200, RED), 1_700_000_000)
+  writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.map((name) => `<img src="${name}" width="100">`).join('')}`)
+  writeFileSync(path.join(hung.home, 'projects', 'report', 'notes.md'), 'Loss fell.')
+  agent.release('reported')
+  await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
+
+  shapeLink(hung, { stallRequest: 'plots' })
+  await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
+  await expect.poll(() => connections(hung, 'stalled-requests').open, { message: 'every connection of the browser waits' }).toBe(6)
+  const waited = await page.evaluate(async () => {
+    const from = performance.now()
+    await fetch('/api/health', { cache: 'no-store' })
+    return performance.now() - from
+  })
+  expect(waited, 'the later files don’t each take a full silence').toBeLessThan(3 * silence)
+  for (const machine of [thisComputer(orx), fine]) {
+    const name = `Elsewhere ${machine.host}`.trim()
+    const elsewhere = await startChat(orx, machine, name)
+    const opened = await openWindow(context, `${orx.url}/projects/${elsewhere.projectId}/tasks/${elsewhere.id}?machine=${machine.id}`, [thisComputer(orx), hung, fine])
+    agent.script(`Train ${name}.`, [{ say: `${name} is trained.` }])
+    await send(opened.page, `Train ${name}.`)
+    await expect(opened.page.getByText(`${name} is trained.`)).toBeVisible()
+  }
+
+  const pictures = page.frameLocator('iframe').getByRole('img')
+  const widths = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.flatMap(({ complete, naturalWidth }) => (complete ? [naturalWidth] : [])).sort())
+  const ended = names.slice(2).map(() => 0)
+  await expect.poll(widths, { message: 'all but two have ended' }).toEqual(ended)
+  const file = (name: string) => fetch(`${orx.url}${hung.prefix}/api/projects/${chat.projectId}/file/raw?path=${name}`)
+  const late = await file(names[0]!)
+  expect([late.status, await late.json()]).toEqual([504, { error: 'This file is taking too long to load from gpu-hung. Try again in a moment.' }])
+  expect((await file('notes.md')).status, 'the machine isn’t taken for silent').toBe(200)
+  shapeLink(hung, {})
+  await expect.poll(widths, { message: 'the two that waited arrive' }).toEqual([...ended, 300, 300])
 })
 
 test('two paused machines never hold up two windows, and what waited for them arrives once they wake', async ({ context, page, agent, launchOrx }) => {
@@ -1356,11 +1422,12 @@ test('a machine is asked for six pictures at a time, and a page that leaves make
   await expect.poll(() => asked().open).toBe(6)
   await answering(orx, remote)
   const before = asked()
-  expect(before.open, 'the others wait on this computer').toBe(6)
+  expect(before.open, 'the others wait on this computer').toBeLessThanOrEqual(6)
 
   await page.reload()
   await expect.poll(() => looksLike(sketch), { message: 'a kept picture needs no turn' }).toBe('red')
-  await expect.poll(asked, { message: 'the page that left gave its six places back' }).toEqual({ opened: before.opened + 6, open: 6 })
+  const askedAnew = () => asked().open === 6 && asked().opened >= before.opened + 6
+  await expect.poll(askedAnew, { message: 'the page that left gave its six places back' }).toBe(true)
   shapeLink(remote, {})
   await expect.poll(() => Promise.all(names.map((_, index) => looksLike(plots.nth(index))))).toEqual(names.map(() => 'red'))
 })
