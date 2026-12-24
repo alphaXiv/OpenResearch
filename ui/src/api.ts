@@ -791,6 +791,7 @@ export interface ChatMessage {
   completedAt?: number | null;
   parentId?: string | null;
   uploadIds?: number[];
+  submitted?: boolean;
 }
 
 export interface UploadedAttachment {

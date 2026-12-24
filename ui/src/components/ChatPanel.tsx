@@ -2002,9 +2002,10 @@ export function ChatPanel({
     }
 
     const showIdle = !busySend && !usageLimit && (!queued.length || paused) && mode === null;
-    const showUpload = busySend && composers.uploads.needsUpload(uploadIds);
+    const uploading = composers.uploads.needsUpload(uploadIds);
+    const showUpload = busySend && uploading;
     const local = {
-      id: `${showIdle ? LOCAL_PREFIX : LOCAL_UPLOAD_PREFIX}${clientTurnId}`,
+      id: `${showIdle && !uploading ? LOCAL_PREFIX : LOCAL_UPLOAD_PREFIX}${clientTurnId}`,
       text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
       attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
       annotations: pendingAnnotations,
@@ -2070,6 +2071,7 @@ export function ChatPanel({
           }
           assertNotCancelled(signal);
           markSubmitted();
+          if (showIdle) dispatch({ type: "submitLocal", sessionId: targetSessionId, messageId: local.id });
           return sendChatMessage(
             targetSessionId,
             text,
