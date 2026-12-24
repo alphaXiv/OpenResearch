@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 
 export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean }
 
-export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
+export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit'; tool?: true } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
   | { question: string; options: string[] }
@@ -16,7 +16,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { fail: string; wake: string }
   | { subagent: string }
 
-export type SteerFault = { hold?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
+export type SteerFault = { hold?: string; unread?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
 export type Fault = { hold?: string; error?: { code: number; message: string } }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }

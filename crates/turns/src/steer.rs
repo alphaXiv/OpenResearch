@@ -191,6 +191,10 @@ impl Turns {
                         .as_deref()
                         .map(|reason| format!(" ({reason})"))
                         .unwrap_or_default();
+                    message.parts.push(WirePart::from_steer(
+                        format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4()),
+                        steer,
+                    ));
                     message.parts.push(WirePart::tool(
                         format!("steer-unknown-{}", uuid::Uuid::new_v4()),
                         "error",
@@ -202,7 +206,7 @@ impl Turns {
                     ));
                 }
                 messages.save(session_id, message)?;
-                for steer in read {
+                for steer in read.iter().chain(unknown) {
                     self.owners.chats.consume_queued_steer(&store, &steer.id)?;
                 }
                 Ok(())
