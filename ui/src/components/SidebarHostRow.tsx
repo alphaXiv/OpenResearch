@@ -6,10 +6,11 @@ import { m } from "../paraglide/messages.js";
 import { usable } from "../RemoteRuntime";
 import type { SidebarRow } from "../sidebarLayout";
 import { useWorkspace } from "../workspace";
-import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
+import { machineStatus } from "./MachineStatus";
+import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { MachineIcon } from "./RemoteIcon";
 import { Button, showAlert, Tooltip } from "./ui";
-import { canUpdate, MachineOverflowMenu, MachineUpdateButton, remoteConnection } from "./WorkspaceConnection";
+import { canUpdate, MachineOverflowMenu, MachineUpdateButton } from "./WorkspaceConnection";
 
 export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kind: "host" }>; toggle?: () => void }) {
   const machines = useMachines();
@@ -17,15 +18,14 @@ export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kin
   const [connecting, setConnecting] = useState(false);
   const { host } = row;
   const name = machines.machineName(host ?? "local");
-  const needsSetup = sessionNeedsSetup(row.session);
-  const connection = remoteConnection(row.session?.status ?? "disconnected");
+  const { state, label: status, action } = machineStatus(row.session);
   const reachable = host === null || (row.session !== null && usable(row.session.status));
-  const setup = () => showRemoteHostDialog(dialogs, { initialHost: host ?? undefined });
   const reconnect = async () => {
     if (host === null) return;
     setConnecting(true);
     try {
-      if (sessionNeedsSetup(await machines.connectBackground(host))) setup();
+      const shown = await machines.connectBackground(host);
+      if (machineStatus(shown).action) showRemoteHostDialog(dialogs, { shown });
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -39,10 +39,10 @@ export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kin
     {row.workspace ? <MachineIcon workspace={row.workspace} host={name} fallback={fallback} /> : fallback}
     <Tooltip interactive content={name} className="min-w-0 text-text"><span dir="auto" className="truncate">{name}</span></Tooltip>
   </>;
-  const actionLabel = needsSetup ? m.remote_setup_action() : m.remote_reconnect();
-  const canAct = needsSetup || connection.state === "disconnected";
+  const actionLabel = action ?? m.remote_reconnect();
+  const canAct = action !== null || state === "disconnected";
   const act = () => {
-    if (needsSetup) setup();
+    if (action) showRemoteHostDialog(dialogs, { shown: row.session });
     else if (!connecting) void reconnect();
   };
   return (
@@ -59,10 +59,10 @@ export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kin
         <MachineOverflowMenu host={host} session={row.session} machineWorkspace={row.workspace}
           className="opacity-0 group-hover/host:opacity-100 group-focus-within/host:opacity-100 has-data-popup-open:opacity-100" />
       </> : <>
-        <span className="flex min-w-0 flex-1 items-center gap-2">{label}</span>
+        <span className="flex min-w-21 flex-1 items-center gap-2">{label}</span>
         <span className="truncate text-xs" role="status" data-sidebar-keyboard-row={canAct ? undefined : ""}
           tabIndex={canAct ? undefined : -1}>
-          {connecting ? m.remote_machine_connecting() : needsSetup ? m.remote_machine_needs_setup() : connection.label}
+          {connecting ? m.remote_machine_connecting() : status}
         </span>
         {canAct && (
           <Button data-sidebar-keyboard-row size="small" className="shrink-0" aria-disabled={connecting}

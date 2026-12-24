@@ -181,19 +181,12 @@
       "request": {
         "type": "object",
         "properties": {
-          "host": {
+          "session": {
             "type": "string"
-          },
-          "backend": {
-            "enum": [
-              "ssh",
-              "slurm"
-            ]
           }
         },
         "required": [
-          "host",
-          "backend"
+          "session"
         ]
       },
       "response": {
@@ -951,6 +944,13 @@
         "dashboardProtocol"
       ]
     },
+    "NeedsUser": {
+      "type": "string",
+      "enum": [
+        "signIn",
+        "hostKeyChanged"
+      ]
+    },
     "PendingAgent": {
       "type": "object",
       "properties": {
@@ -1158,6 +1158,16 @@
             "null"
           ]
         },
+        "needsUser": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsUser"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installPaths": {
           "anyOf": [
             {
@@ -1188,6 +1198,7 @@
         "gatewayUrl",
         "error",
         "repairCommand",
+        "needsUser",
         "installPaths",
         "uiPreferences",
         "canStartNewHost",

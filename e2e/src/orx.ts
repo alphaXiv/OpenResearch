@@ -32,13 +32,17 @@ type Peer = {
 
 export function sshLog(home: string) {
   const log = path.join(home, 'ssh.log')
-  const events: { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string }[] =
+  const events: { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string; seconds: number }[] =
     existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
   return {
     channels: events.filter((e) => e.event === 'channel'),
     connections: events.filter((e) => e.event === 'connection'),
     controls: events.filter((e) => e.event === 'control'),
     records: events.filter((e) => e.event === 'record').map((e) => e.line),
+    jumps: events.filter((e) => e.event === 'jump'),
+    prompts: events.filter((e) => e.event === 'asked'),
+    signIns: events.filter((e) => e.event === 'sign-in'),
+    wrongAnswers: events.filter((e) => e.event === 'wrong-answer'),
   }
 }
 

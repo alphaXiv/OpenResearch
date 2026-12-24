@@ -1210,6 +1210,11 @@ const OWNERS: store::Owners = store::Owners {
 };
 
 fn main() {
+    #[cfg(unix)]
+    if let Some(error) = remote::ssh::shell::stand_in() {
+        eprintln!("orx: could not start a shell for ssh: {error}");
+        std::process::exit(1);
+    }
     // Before any thread starts: a keeper forks to leave this process tree.
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(std::ffi::OsStr::new("keep")) {

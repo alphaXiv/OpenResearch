@@ -398,13 +398,7 @@ async fn raw(generator: &mut SchemaGenerator, refusal: &Value) -> Result<Vec<Val
             "GET",
             "/_orx/ssh/connect",
             GATEWAY,
-            object(
-                &[
-                    ("host", string()),
-                    ("backend", json!({ "enum": ["ssh", "slurm"] })),
-                ],
-                &[],
-            ),
+            object(&[("session", string())], &[]),
             json!({ "description": "WebSocket" }),
         ),
         route(

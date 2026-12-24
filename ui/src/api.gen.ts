@@ -512,6 +512,8 @@ export type NativeConfigurationInput = { optionId: string; value: string };
 
 export type NativePermissionChoice = { id: string; label: string; kind: string };
 
+export type NeedsUser = "signIn" | "hostKeyChanged";
+
 export type NudgeColors = { from: string; to: string; icon?: string | null };
 
 export type NudgeKind = "new" | "trial";
@@ -534,7 +536,7 @@ export type OpenResearchSettings = SignedOut | SignedIn;
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
-export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
+export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
 
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
@@ -712,7 +714,7 @@ export type RemoteHosts = { hosts: SshHost[] };
 
 export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
 
-export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
+export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
 
 export type RemoteSessionPath = { id: string };
 

@@ -65,22 +65,21 @@ function serverError(value: unknown): string | null {
 export function SshConnectTerminal({
   host,
   backend,
-  path = "/api/settings/ssh/connect",
   active = true,
   onComplete,
   onError,
 }: {
   host: string;
   backend: "ssh" | "slurm";
-  path?: string;
   active?: boolean;
   onComplete: (result: SshConnectResult) => void;
   onError?: (error: string) => void;
 }) {
   const query = new URLSearchParams({ host, backend });
   return <CommandTerminal
-    path={`${path}?${query}`}
+    path={`/api/settings/ssh/connect?${query}`}
     label={m.settings_ssh_connection_terminal({ host: ltr(host) })}
+    promptOnly
     active={active}
     onError={onError}
     onComplete={(value) => {
@@ -154,13 +153,14 @@ export function SettingsCommandTerminal({ path, label, className = "mt-4 overflo
   );
 }
 
-export function CommandTerminal({ path, label, command, heightClass = "h-40", frame = "card", palette = "dark", shellAfter = false, active = true, awaitingApproval = false, sendRef, onComplete, onError, onClosed }: {
+export function CommandTerminal({ path, label, command, heightClass = "h-40", frame = "card", palette = "dark", promptOnly = false, shellAfter = false, active = true, awaitingApproval = false, sendRef, onComplete, onError, onClosed }: {
   path: string;
   label: string;
   command?: string;
   heightClass?: string;
   frame?: "card" | "bare";
   palette?: TerminalPalette;
+  promptOnly?: boolean;
   shellAfter?: boolean;
   active?: boolean;
   awaitingApproval?: boolean;
@@ -186,6 +186,7 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
       if (command) terminal.writeln(`$ ${command}`);
       return mounted;
     }
+    if (promptOnly) terminal.attachCustomKeyEventHandler(({ key }) => key !== "Tab" && key !== "Escape");
     if (active) terminal.focus();
     const url = socketUrl(path);
     const socket = new WebSocket(url);

@@ -458,7 +458,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let event_clients = api_v2::EventClients::default();
     let remote_sessions =
         remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
-            runs: Some(runs.clone()),
             event_clients: event_clients.clone(),
         }));
     terminals.adopt(keep::entries()?).await;

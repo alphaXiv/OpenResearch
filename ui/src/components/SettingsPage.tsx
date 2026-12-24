@@ -141,8 +141,8 @@ import { useColoredMarkdown, useThemePreference, type ThemePreference } from "..
 import { useChatWidth, type ChatWidth } from "../chatWidth";
 import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { MachineIcon } from "./RemoteIcon";
-import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
-import { remoteConnection } from "./WorkspaceConnection";
+import { machineStatus, MachineStatus } from "./MachineStatus";
+import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { ComputeFleetSection } from "./machines/MachineViews";
 import { useAgentMachines } from "./machines/usage";
 import { m } from "../paraglide/messages.js";
@@ -185,7 +185,6 @@ import {
   SEGMENTED_CLASS_NAME,
   showAlert,
   Spinner,
-  StatusIndicator,
   Switch,
   Textarea,
   Tooltip,
@@ -5617,7 +5616,7 @@ function SettingsScopeBanner({ scope, projects }: {
   if (machines.oneMachine && scope !== "environment") return null;
 
   const options = [
-    { key: "local", host: null, workspace: machines.owner, connected: true },
+    { key: "local", host: null, workspace: machines.owner, session: null, connected: true },
     ...machines.savedHosts.map((saved) => {
       const session = machines.sessions.find((entry) => entry.host === saved.host) ?? null;
       const machine = machines.machines.find((entry) => entry.id === session?.id) ?? null;
@@ -5625,6 +5624,7 @@ function SettingsScopeBanner({ scope, projects }: {
         key: saved.host,
         host: saved.host,
         workspace: machine?.workspace ?? null,
+        session,
         connected: session !== null && usable(session.status),
       };
     }),
@@ -5649,7 +5649,7 @@ function SettingsScopeBanner({ scope, projects }: {
       >
         {mark(selected)}
         <span dir="auto" className="min-w-0 truncate">{machines.machineName(selected.key)}</span>
-        {!selected.connected && <span className="shrink-0 text-xs font-normal text-muted">{m.remote_machine_disconnected()}</span>}
+        {!selected.connected && <span className="shrink-0 text-xs font-normal text-muted">{machineStatus(selected.session).label}</span>}
         <ChevronDown size={12} className="shrink-0 text-subtext" aria-hidden="true" />
       </Menu.Trigger>
       <Menu.Portal container={portalContainer}>
@@ -5659,7 +5659,7 @@ function SettingsScopeBanner({ scope, projects }: {
               <Menu.Item key={option.key} nativeButton render={menuItem} onClick={() => machines.setSettingsMachine(option.host)}>
                 {mark(option)}
                 <span dir="auto" className="min-w-0 flex-1 truncate">{machines.machineName(option.key)}</span>
-                {!option.connected && <span className="shrink-0 text-xs text-muted">{m.remote_machine_disconnected()}</span>}
+                {!option.connected && <span className="shrink-0 text-xs text-muted">{machineStatus(option.session).label}</span>}
                 {option === selected && <Check size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
               </Menu.Item>
             ))}
@@ -5744,22 +5744,18 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
   const workspace = useWorkspace();
   const session = machines.sessions.find((entry) => entry.host === host) ?? null;
   const [connecting, setConnecting] = useState(false);
-  const needsSetup = sessionNeedsSetup(session);
-  const status = connecting ? "connecting" : (session?.status ?? "disconnected");
-  const { state, label } = remoteConnection(status);
+  const status = machineStatus(session, connecting);
 
   const handleConnect = async () => {
     if (connecting) return;
-    if (needsSetup) {
-      showRemoteHostDialog(workspace.dialogs, { initialHost: host });
+    if (status.action) {
+      showRemoteHostDialog(workspace.dialogs, { shown: session });
       return;
     }
     setConnecting(true);
     try {
-      const connected = await machines.connectBackground(host);
-      if (sessionNeedsSetup(connected)) {
-        showRemoteHostDialog(workspace.dialogs, { initialHost: host });
-      }
+      const shown = await machines.connectBackground(host);
+      if (machineStatus(shown).action) showRemoteHostDialog(workspace.dialogs, { shown });
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -5777,14 +5773,7 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span dir="auto" className="truncate text-base font-medium text-text">{machines.machineName(host)}</span>
-              <StatusIndicator
-                tone={needsSetup ? "warning" : state === "connected" ? "success" : state === "disconnected" ? "neutral" : "info"}
-                live={!needsSetup && state === "connecting"}
-                stale={!needsSetup && state === "disconnected"}
-                className="text-xs text-subtext"
-              >
-                {needsSetup ? m.remote_machine_needs_setup() : label}
-              </StatusIndicator>
+              <MachineStatus status={status} className="font-medium" />
             </div>
             <p className="mt-0.5 mb-0 text-sm text-subtext">
               {m.settings_machine_connect_description({ host: autoDir(machines.machineName(host)) })}
@@ -5792,8 +5781,8 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
           </div>
         </div>
         <Button type="button" variant="primary" disabled={connecting} onClick={() => void handleConnect()}>
-          {connecting ? <Spinner /> : <Plug size={14} aria-hidden="true" />}
-          {needsSetup ? m.settings_set_up() : m.settings_connect()}
+          {connecting ? <Spinner /> : !status.action && <Plug size={14} aria-hidden="true" />}
+          {status.action ?? m.settings_connect()}
         </Button>
       </div>
     </div>

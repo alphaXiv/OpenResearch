@@ -1,22 +1,30 @@
-import { fork, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, fork, spawn, spawnSync } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, watch, writeFileSync } from 'node:fs'
-import { createServer, connect, type Socket } from 'node:net'
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, symlinkSync, unlinkSync, watch, writeFileSync } from 'node:fs'
+import { createServer, connect, Socket } from 'node:net'
 import path from 'node:path'
+import { createInterface } from 'node:readline'
 import { pipeline } from 'node:stream/promises'
 
 const args = process.argv.slice(2)
 if (args.includes('-G') || args.includes('-V')) {
-  const real = spawnSync('/usr/bin/ssh', args, { stdio: 'inherit' })
+  const real = spawnSync('/usr/bin/ssh', args, { argv0: 'ssh', stdio: 'inherit' })
   process.exit(real.status ?? 1)
 }
 
-const separator = args.indexOf('--')
+const settings = args[args.indexOf('-F') + 1]
+if (args.includes('-F') && !existsSync(settings)) {
+  process.stderr.write(`Can't open user config file ${settings}: No such file or directory\n`)
+  process.exit(255)
+}
+
+const isJump = args.includes('-W')
+const separator = isJump ? args.length - 1 : args.indexOf('--')
 if (separator < 0) {
   process.stderr.write(`fake ssh: no destination in ${args.join(' ')}\n`)
   process.exit(255)
 }
-const [destination, command] = args.slice(separator + 1)
+const [destination, command] = args.slice(isJump ? separator : separator + 1)
 const forward = args.includes('-L') ? args[args.indexOf('-L') + 1] : undefined
 const home = path.join(process.env.ORX_E2E_REMOTES!, destination.split('@').pop()!)
 const file = (name: string) => path.join(home, name)
@@ -109,12 +117,68 @@ if (process.send || forward) {
 }
 
 const complain = (text: string) => { if (!faults.quiet) process.stderr.write(text) }
+const pause = async (at: 'prompt' | 'reuse') => {
+  if (faults.pauseAt === at) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${at}`)
+}
 const refusesLogin = nonce && faults.refuse && (!faults.forwardOnly || forward)
 
 const refuseLogin = () => new Promise<never>(() => {
-  const refusal = faults.refuse === true ? `Permission denied\n${'x'.repeat(20480)}` : faults.refuse
+  const refusal = faults.refuse === true ? `${destination}: Permission denied (publickey).\n${'x'.repeat(20480)}` : faults.refuse
   process.stderr.write(faults.quiet ? '' : refusal, () => process.exit(255))
 })
+
+let transport: ChildProcess | undefined
+
+async function signIn() {
+  const resolved = spawnSync('/usr/bin/ssh', ['-vv', '-G', ...args.slice(0, separator), destination, ...(command ? ['true'] : [])], { argv0: 'ssh', encoding: 'utf8' })
+  const setting = (name: string) => resolved.stdout.match(new RegExp(`^${name} (.*)$`, 'im'))?.[1] ?? 'none'
+  const patience = Number(process.env.ORX_E2E_SSH_PATIENCE) || Infinity
+  if (isJump) log('jump', { seconds: Number(setting('connecttimeout')), controlPath: setting('controlpath') })
+  const implicit = resolved.stderr.match(/^debug1: Setting implicit ProxyCommand from ProxyJump: (.*)$/m)?.[1]
+  const proxy = implicit?.replace(' -vv -W ', ' -W ') ?? setting('proxycommand')
+  if (proxy !== 'none') {
+    const line = `exec ${proxy.replaceAll('%h', setting('hostname')).replaceAll('%p', setting('port')).replaceAll('%n', destination.split('@').pop()!)}`
+    const hidesProxy = setting('controlpath') !== 'none' && setting('controlpersist') !== 'no'
+    transport = spawn(process.env.SHELL ?? '/bin/sh', ['-c', line], {
+      env: { ...process.env, ORX_E2E_SSH_PATIENCE: String(Math.min(patience, Number(setting('connecttimeout')) || Infinity)) },
+      stdio: ['pipe', 'pipe', hidesProxy ? 'ignore' : 'inherit'],
+    })
+    const [open] = await Promise.race([once(transport.stdout!, 'data'), once(transport, 'exit')])
+    if (!Buffer.isBuffer(open)) {
+      process.stderr.write('kex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535\n')
+      process.exit(255)
+    }
+  }
+  if (!faults.prompt) return
+  if (setting('batchmode') === 'yes') {
+    if (mux) log('connection')
+    if (!/QUIET|SILENT/.test(setting('loglevel'))) process.stderr.write(`${destination}: Permission denied (password).\n`)
+    process.exit(255)
+  }
+  let answer: string
+  if (args.includes('-M')) {
+    answer = spawnSync(process.env.SSH_ASKPASS!, [faults.prompt], { encoding: 'utf8' }).stdout.trim()
+  } else if (isJump) {
+    log('asked')
+    const terminal = openSync('/dev/tty', 'r+')
+    writeFileSync(terminal, faults.prompt)
+    const secondsToAnswer = 60
+    if (patience < secondsToAnswer) process.exit(255)
+    const line = Buffer.alloc(256)
+    answer = line.toString('utf8', 0, readSync(terminal, line)).trim()
+  } else {
+    process.stderr.write('Authorized use only\nWaiting for the gateway… ')
+    await pause('prompt')
+    log('asked')
+    process.stdout.write(faults.prompt)
+    ;[answer] = await once(createInterface({ input: process.stdin }), 'line')
+  }
+  if (answer !== 'fixture-answer') {
+    log('wrong-answer')
+    process.exit(255)
+  }
+  log('sign-in')
+}
 
 function openConfiguredForward() {
   if (!faults.busyForward) return
@@ -165,10 +229,18 @@ async function request(operation: string) {
     reply = ''
   }
   if (connected && !reply && args.includes('-O') && !args.includes('-oProxyCommand=false')) log('connection')
-  return reply === 'ok'
+  return reply.startsWith('ok') && reply
 }
 
-if (process.send) {
+if (isJump) {
+  log('connection')
+  if (faults.refuse) process.stderr.write(faults.refuse, () => process.exit(255))
+  else {
+    await signIn()
+    process.stdout.write('open\n')
+    process.stdin.on('end', () => process.exit(0)).resume()
+  }
+} else if (process.send) {
   const control = createServer({ allowHalfOpen: true }, async (socket) => {
     readShape()
     if (shape.leavingMaster === process.pid) {
@@ -209,23 +281,23 @@ if (process.send) {
       socket.end('refused')
       return
     }
-    socket.end('ok')
+    socket.end(`ok ${process.pid}`)
   })
   control.listen(controlPath)
   await once(control, 'listening')
   log('connection')
+  if (process.env.ORX_E2E_SSH_THROUGH) new Socket({ fd: 5 }).on('close', () => process.exit(0)).resume().unref()
   process.send('ready')
   process.disconnect?.()
 } else {
   if (faults.beforeForward && forward && !args.includes('-O')) spawnSync('/bin/sh', ['-c', faults.beforeForward], { cwd: home })
-  if (args.includes('-M')) {
-    log('interactive')
-    const answer = spawnSync(process.env.SSH_ASKPASS!, [faults.prompt], { encoding: 'utf8' })
-    if (answer.stdout?.trim() !== 'fixture-answer') process.exit(255)
-  } else if (args.includes('-S')) {
+  if (args.includes('-S') && !args.includes('-M')) {
+    spawnSync('/usr/bin/ssh', ['-G', ...args.slice(0, separator), destination], { argv0: 'ssh' })
     const operation = args.includes('-O') ? args[args.indexOf('-O') + 1] : 'session'
     log('control', { operation })
-    if (!await request(forward ? `${operation} ${forward}` : operation)) process.exit(255)
+    const reply = await request(forward ? `${operation} ${forward}` : operation)
+    if (!reply) process.exit(255)
+    if (operation === 'check') process.stderr.write(`Master running (pid=${reply.split(' ')[1]})\n`)
     if (operation !== 'session') process.exit(0)
   } else if (mux) {
     if (existsSync(file('win32'))) {
@@ -234,23 +306,32 @@ if (process.send) {
     }
   } else {
     log('connection')
-    if (faults.prompt) {
-      complain(`${destination}: Permission denied (password).\n`)
-      process.exit(255)
-    }
+    await signIn()
     openConfiguredForward()
   }
   if (mux && (!args.includes('-S') || args.includes('-M'))) {
+    const reuses = args.includes('-oProxyCommand=false')
+    if (reuses) await pause('reuse')
     if (!await request('check')) {
+      if (reuses) {
+        process.stderr.write('Connection closed by UNKNOWN port 65535\n')
+        process.exit(255)
+      }
       if (existsSync(controlPath)) unlinkSync(controlPath)
       if (refusesLogin) {
         log('connection')
         await refuseLogin()
       }
+      await signIn()
       openConfiguredForward()
-      const master = fork(import.meta.filename, [...args, home], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+      const master = fork(import.meta.filename, [...args, home], {
+        detached: true,
+        env: { ...process.env, ORX_E2E_SSH_THROUGH: transport ? '1' : '' },
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc', transport?.stdin ?? 'ignore', transport?.stdout ?? 'ignore'],
+      })
       master.unref()
-      await Promise.race([once(master, 'message'), once(master, 'exit').then(() => process.exit(255))])
+      const [outcome] = await Promise.race([once(master, 'message'), once(master, 'exit')])
+      if (outcome !== 'ready') process.exit(255)
     }
     if (args.includes('-M')) process.exit(0)
   }

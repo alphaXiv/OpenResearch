@@ -35,12 +35,12 @@ pub(super) async fn resolve(target: &SshTarget) -> Result<Resolved> {
     super::super::prepare_control_dir()?;
     #[cfg(unix)]
     if target.extra_opts.is_empty() {
-        super::super::prepared::prepare(target, false).await?;
+        super::super::prepared::prepare(target).await?;
     }
     let options = super::super::ssh_opts(target, true);
     let key = configuration_key(target, &options).await?;
     #[cfg(unix)]
-    let socket = Some(super::super::resolved_control_path(target).await?);
+    let socket = Some(super::super::control_path(target));
     #[cfg(not(unix))]
     let socket = None;
     let resolved = Resolved {

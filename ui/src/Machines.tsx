@@ -249,7 +249,7 @@ function MachineWorkspaces({
     });
     if (visible && key !== "local") {
       const existing = sessionsRef.current.find((entry) => entry.host === key);
-      if (!existing || (existing.status === "disconnected" && !existing.canStartNewHost)) {
+      if (!existing || (existing.status === "disconnected" && !existing.canStartNewHost && !existing.needsUser)) {
         await connectBackground(key);
       }
     }
@@ -300,7 +300,7 @@ function MachineWorkspaces({
 
   async function open(id: string, href: string, replace = false) {
     const session = sessions.find((entry) => entry.id === id);
-    if (session?.status === "disconnected") {
+    if (session?.status === "disconnected" && !session.needsUser) {
       const reconnected = await connectBackground(session.host, href);
       setOpenId(reconnected.id);
       return;
