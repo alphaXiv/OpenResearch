@@ -11,6 +11,7 @@ import { m } from "../paraglide/messages.js";
 import { IconButton, MENU_POPUP, MenuItem, Spinner, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 import { autoDir, fmtNumber } from "../i18n";
+import { mainChatId } from "../delegates";
 import { SwarmIcon } from "./swarm/SwarmIcon";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
@@ -84,7 +85,8 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
     );
   }
 
-  const sideChats = sessionId ? sessions.filter((session) => session.sideParentSessionId === sessionId && !session.delegate)
+  const sideChats = sessionId ? sessions
+    .filter((session) => session.sideParentSessionId && !session.delegate && session.id !== sessionId && mainChatId(sessions, session.id) === sessionId)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)) : [];
   const selectSideChat = opened("side_chat", onSelectSideChat);
   let history;
