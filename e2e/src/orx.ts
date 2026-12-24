@@ -1,7 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomInt } from 'node:crypto'
+import { once } from 'node:events'
 import { constants, existsSync, readFileSync, copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
@@ -54,10 +56,17 @@ function copyBuild(from: string, to: string) {
   return path.join(to, 'orx')
 }
 
-async function freePort() {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
+export async function freePort(): Promise<number> {
+  const first = 20_000 + Number(process.env.TEST_PARALLEL_INDEX) * 1_000
+  const port = randomInt(first, first + 1_000)
+  const server = createServer().listen(port, '127.0.0.1')
+  try {
+    await once(server, 'listening')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') return freePort()
+    throw error
+  }
+
   await new Promise((resolve) => server.close(resolve))
   return port
 }
@@ -138,7 +147,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   let port = 0
   let serves = 0
   const start = async () => {
-    if (appWindow && port === 0) port = await freePort()
+    if (port === 0) port = await freePort()
     const args = ['up', appWindow ? '--app-window' : headless ? '--headless' : '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
@@ -146,12 +155,14 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     started.stdout!.pipe(output, { end: false })
     started.once('close', () => output.end())
     const lines = createInterface({ input: started.stderr! })
+    const stderr: string[] = []
     const exited = new Promise<never>((_, reject) =>
-      started.once('exit', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving; see ${log}`))),
+      started.once('close', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving:\n${stderr.join('\n')}`))),
     )
     const serving = new Promise<number>((resolve) =>
       lines.on('line', (line) => {
         output.write(`${line}\n`)
+        stderr.push(line)
         const match = /^orx up: dashboard on http:\/\/127\.0\.0\.1:(\d+)$/.exec(line)
         if (!match) return
         serves += 1
