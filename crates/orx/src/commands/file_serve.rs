@@ -200,34 +200,39 @@ pub async fn disk_response(
         Ok(range) => range,
         Err(()) => return range_not_satisfiable(size),
     };
-    if method == Method::HEAD || (size == 0 && !framed) {
-        let mut result = response(type_path, framed, size, range, cache_control, Body::empty())?;
-        if let Ok(modified) = metadata.modified() {
-            let version = projects::artifacts::version(size, modified.max(std::time::UNIX_EPOCH));
-            result
-                .headers_mut()
-                .insert(header::ETAG, format!("W/\"{version}\"").parse()?);
-        }
-        return Ok(result);
-    }
-    use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
-    let selection = range.unwrap_or(ByteRange {
-        start: 0,
-        length: size,
+    let etag = metadata.modified().ok().map(|modified| {
+        let version = projects::artifacts::version(size, modified.max(std::time::UNIX_EPOCH));
+        format!("W/\"{version}\"")
     });
-    if selection.start > 0 {
-        file.seek(std::io::SeekFrom::Start(selection.start))
-            .await
-            .map_err(|error| anyhow!("seek failed: {error}"))?;
+    let whole = method == Method::GET && !framed && range.is_none();
+    let asked = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|tag| tag.to_str().ok());
+    let unchanged = whole && asked.is_some() && asked == etag.as_deref();
+
+    let body = if unchanged || method == Method::HEAD || (size == 0 && !framed) {
+        Body::empty()
+    } else {
+        use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+        let selection = range.unwrap_or(ByteRange {
+            start: 0,
+            length: size,
+        });
+        if selection.start > 0 {
+            file.seek(std::io::SeekFrom::Start(selection.start))
+                .await
+                .map_err(|error| anyhow!("seek failed: {error}"))?;
+        }
+        stream(file.take(selection.length), framed)
+    };
+    let mut result = response(type_path, framed, size, range, cache_control, body)?;
+    if unchanged {
+        *result.status_mut() = StatusCode::NOT_MODIFIED;
     }
-    response(
-        type_path,
-        framed,
-        size,
-        range,
-        cache_control,
-        stream(file.take(selection.length), framed),
-    )
+    if let Some(etag) = etag.filter(|_| whole || method == Method::HEAD) {
+        result.headers_mut().insert(header::ETAG, etag.parse()?);
+    }
+    Ok(result)
 }
 
 pub async fn git_response(

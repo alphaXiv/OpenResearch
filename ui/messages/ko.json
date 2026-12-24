@@ -222,6 +222,7 @@
   "media_preview_next_image": "다음 이미지",
   "media_preview_download": "다운로드",
   "media_preview_this_browser_can_t_preview_this_media_format": "이 브라우저는 이 미디어 형식의 미리보기를 지원하지 않습니다.",
+  "media_preview_not_finished": "{host}에서 이 파일을 끝까지 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
   "model_picker_cli_configuration": " · CLI 설정",
   "model_picker_default": "· 기본값",
   "model_picker_detecting_harnesses": "에이전트 감지 중…",

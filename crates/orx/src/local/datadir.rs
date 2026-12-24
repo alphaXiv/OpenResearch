@@ -339,16 +339,21 @@ fn device_of(_path: &Path) -> Option<u64> {
     None
 }
 
+const RESERVE: u64 = 500_000_000;
+
+pub(crate) fn missing_bytes(path: &Path, size: u64) -> Option<u64> {
+    let needed = size.saturating_add(RESERVE);
+    let missing = needed.saturating_sub(available_bytes(path)?);
+    (missing > 0).then_some(missing)
+}
+
 #[cfg(unix)]
 fn available_bytes(path: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
-    let mut p = path;
-    while !p.exists() {
-        p = p.parent()?;
-    }
-    let c = CString::new(p.as_os_str().as_bytes()).ok()?;
+    let existing = path.ancestors().find(|path| path.exists())?;
+    let c = CString::new(existing.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs is plain C data, for which all-zero bytes are a valid value.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` is a NUL-terminated path and `stat` a writable statvfs, both outliving the call.
@@ -359,7 +364,16 @@ fn available_bytes(path: &Path) -> Option<u64> {
     Some(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
-#[cfg(not(unix))]
-fn available_bytes(_path: &Path) -> Option<u64> {
-    None
+#[cfg(windows)]
+fn available_bytes(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let existing = path.ancestors().find(|path| path.is_dir())?;
+    let wide: Vec<u16> = existing.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    let unused = std::ptr::null_mut();
+    // SAFETY: `wide` is a NUL-terminated path and `free` a writable u64, both outliving the call.
+    let found = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, unused, unused) };
+    (found != 0).then_some(free)
 }

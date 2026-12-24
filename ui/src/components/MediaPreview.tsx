@@ -1,12 +1,17 @@
 import { m } from "../paraglide/messages.js";
-import { ltr } from "../i18n";
+import { autoDir, ltr } from "../i18n";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FilePresentation } from "../api.gen";
+import { useMachines } from "../machineSelection";
+import { isUnreachable } from "../queries/client";
+import { useRuntime } from "../RemoteRuntime";
+import { useWorkspace } from "../workspace";
 import { ImageMenu } from "./ImageMenu";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
-import { Spinner } from "./ui";
+import { Picture } from "./Picture";
+import { Button, Spinner } from "./ui";
 
 // PDF.js is large, so it loads with the first PDF rather than the dashboard. A
 // tab left open across an update asks for a chunk the new build doesn't have.
@@ -42,6 +47,12 @@ function DownloadFallback({ url, name, explain = true }: { url: string; name: st
   );
 }
 
+async function hasStopped(url: string, signal: AbortSignal) {
+  const answer = await fetch(url, { headers: { range: "bytes=0-0" }, cache: "no-store", signal }).catch(() => null);
+  void answer?.body?.cancel();
+  return answer === null || isUnreachable(answer);
+}
+
 export function MediaPreview({
   kind,
   url,
@@ -53,23 +64,47 @@ export function MediaPreview({
   name: string;
   download?: boolean;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<{ url: string; stopped: boolean } | null>(null);
   const toolbarSlot = useContext(MediaToolbarSlot);
   const image = useRef<HTMLImageElement>(null);
 
-  useEffect(() => setFailed(false), [kind, url]);
+  const runtime = useRuntime();
+  const { machineName } = useMachines();
+  const { storageScope } = useWorkspace();
+  const host = runtime.kind === "ssh" && url.startsWith(storageScope) ? machineName(runtime.session.host) : null;
+
+  const shown = useRef(new AbortController());
+  useEffect(() => {
+    shown.current = new AbortController();
+    return () => shown.current.abort();
+  }, [url]);
+
+  const fail = async (error?: MediaError | null, status?: number) => {
+    const { signal } = shown.current;
+    const stopped = host !== null && error?.code !== MediaError.MEDIA_ERR_DECODE
+      && (error?.code === MediaError.MEDIA_ERR_NETWORK || (status ? isUnreachable({ status }) : await hasStopped(url, signal)));
+    if (!signal.aborted) setFailure({ url, stopped });
+  };
 
   if ((kind === "video" || kind === "audio") && mediaUnavailable()) return <div>
     <MediaUnavailable /><DownloadFallback url={url} name={name} explain={false} />
   </div>;
 
-  if (failed) return <DownloadFallback url={url} name={name} />;
+  if (failure?.url === url) {
+    if (host === null || !failure.stopped) return <DownloadFallback url={url} name={name} />;
+    return (
+      <div role="status" className="file-view-note flex flex-wrap items-center gap-2 py-2.5 px-4 text-sm text-muted">
+        {m.media_preview_not_finished({ host: autoDir(host) })}
+        <Button size="small" onClick={() => setFailure(null)}>{m.chat_try_again()}</Button>
+      </div>
+    );
+  }
 
   let preview;
   if (kind === "image") {
     preview = (
       <div className="fpreview-image flex min-h-0 flex-1 items-start justify-center overflow-auto p-6 [&_img]:max-w-full [&_img]:h-auto [&_img]:border [&_img]:border-border [&_img]:rounded-sm">
-        <ImageMenu src={url} name={name}><img ref={image} src={url} alt={name} onError={() => setFailed(true)} /></ImageMenu>
+        <ImageMenu src={url} name={name}><Picture ref={image} src={url} alt={name} onError={() => void fail()} /></ImageMenu>
       </div>
     );
   } else if (kind === "audio") {
@@ -81,7 +116,7 @@ export function MediaPreview({
           preload="metadata"
           src={url}
           aria-label={name}
-          onError={() => setFailed(true)}
+          onError={(event) => void fail(event.currentTarget.error)}
        />
       </div>
     );
@@ -94,7 +129,7 @@ export function MediaPreview({
           preload="metadata"
           src={url}
           aria-label={name}
-          onError={() => setFailed(true)}
+          onError={(event) => void fail(event.currentTarget.error)}
        />
       </div>
     );
@@ -107,7 +142,7 @@ export function MediaPreview({
           </div>
         }
       >
-        <PdfPreview key={url} url={url} name={name} download={download} onError={() => setFailed(true)} />
+        <PdfPreview key={url} url={url} name={name} download={download} onError={(status) => void fail(null, status)} />
       </Suspense>
     );
   }

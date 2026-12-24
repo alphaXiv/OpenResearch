@@ -222,6 +222,7 @@
   "media_preview_next_image": "Sonraki görsel",
   "media_preview_download": "İndir",
   "media_preview_this_browser_can_t_preview_this_media_format": "Bu tarayıcı bu medya biçimini önizleyemiyor.",
+  "media_preview_not_finished": "Bu dosya {host} makinesinden tamamen yüklenemedi. Birazdan tekrar deneyin.",
   "model_picker_cli_configuration": " · CLI yapılandırması",
   "model_picker_default": "· Varsayılan",
   "model_picker_detecting_harnesses": "Ajanlar algılanıyor…",

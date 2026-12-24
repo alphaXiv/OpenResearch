@@ -215,7 +215,7 @@ export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns" | "spend"> & {
 };
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
-import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
+import { ConnectionLostError, isUnreachable, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
 
 import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
@@ -980,7 +980,7 @@ export function createApi(
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
       }
-      const ErrorType = [502, 504].includes(res.status) ? ConnectionLostError
+      const ErrorType = isUnreachable(res) ? ConnectionLostError
         : res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
@@ -1107,16 +1107,21 @@ export function createApi(
   const chatAttachmentUrl = (name: string) =>
     url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
-  const uploadChatAttachment = (
-    file: File,
-    opts: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
-  ): Promise<UploadedAttachment> =>
-    new Promise((resolve, reject) => {
+  type UploadOptions = { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal };
+
+  const uploadChatAttachment = async (file: File, opts: UploadOptions = {}) => {
+    const path = `/api/chat/attachments?name=${encodeURIComponent(file.name)}`;
+    const headers = { "content-type": file.type || "application/octet-stream" };
+    const response = await client.uploadToMachine(path, { method: "POST", headers, signal: opts.signal }, { file, onProgress: opts.onProgress });
+    return response ? json<UploadedAttachment>(response) : postAttachment(path, file, opts);
+  };
+
+  const postAttachment = (path: string, file: File, opts: UploadOptions) =>
+    new Promise<UploadedAttachment>((resolve, reject) => {
       if (opts.signal?.aborted) {
         reject(new DOMException("Upload aborted", "AbortError"));
         return;
       }
-      const target = url(`/api/chat/attachments?name=${encodeURIComponent(file.name)}`);
       const xhr = new XMLHttpRequest();
       const abort = () => xhr.abort();
       opts.signal?.addEventListener("abort", abort, { once: true });
@@ -1125,7 +1130,7 @@ export function createApi(
         opts.signal?.removeEventListener("abort", abort);
         unsubscribe();
       };
-      xhr.open("POST", target);
+      xhr.open("POST", url(path));
       xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.upload.onprogress = (event) => {
         const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
@@ -1735,19 +1740,21 @@ export function createApi(
     call("projects.github.push", { id: projectId }, null) as Promise<ProjectWithGit>;
 
   async function shareProject(projectId: string, options: ShareChoice) {
-    const res = await write(`/api/projects/${encodeURIComponent(projectId)}/share`, {
+    const init = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(options),
+    };
+    return client.download(`/api/projects/${encodeURIComponent(projectId)}/share`, init, async (res) => {
+      if (!res.ok) return json<never>(res);
+      const header = res.headers.get("x-orx-share");
+      const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
+      const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
+        ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
+        : [];
+      const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
+      return { file: await res.blob(), fileName, skipped };
     });
-    if (!res.ok) return json<never>(res);
-    const header = res.headers.get("x-orx-share");
-    const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
-    const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
-      ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
-      : [];
-    const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
-    return { file: await res.blob(), fileName, skipped };
   }
 
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
@@ -2076,8 +2083,11 @@ export function createApi(
     return Array.isArray(data) ? { runs: data } : data;
   };
 
-  const getRunMonitor = (runId: string, signal?: AbortSignal) =>
-    get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
+  const getRunMonitor = async (runId: string, held?: RunMonitor, signal?: AbortSignal) => {
+    const headers = held && { "if-none-match": `"${held.generation}:${held.rev}"` };
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/monitor`, { headers, signal });
+    return held && response.status === 304 ? held : json<RunMonitor>(response);
+  };
 
   const editRunChart = ({ runId, viewFrom }: Pick<RunMonitor, "runId" | "viewFrom">, block: number, edit: ChartEdit) => {
     const scope = workspaceScope();

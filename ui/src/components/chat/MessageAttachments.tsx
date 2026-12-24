@@ -21,6 +21,7 @@ import type { MediaPreviewKind } from "../MediaPreview";
 import { mediaUnavailable } from "../MediaUnavailable";
 import { FILE_CARD_CLASS, FileCardContent } from "../FileTypeIcon";
 import { ImageMenu } from "../ImageMenu";
+import { Picture } from "../Picture";
 import { AnnotationsPopover } from "./Annotations";
 
 export type SentAttachmentView = {
@@ -73,7 +74,7 @@ export function AttachmentGallery({ attachments }: { attachments: SentAttachment
           {images.map((a, i) => (
             <ImageMenu key={i} src={a.src} name={a.name}>
               <a href={a.src} target="_blank" rel="noreferrer">
-                <img src={a.src} alt={a.name} />
+                <Picture src={a.src} alt={a.name} />
               </a>
             </ImageMenu>
           ))}

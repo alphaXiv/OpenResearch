@@ -222,6 +222,7 @@
   "media_preview_next_image": "下一张图片",
   "media_preview_download": "下载",
   "media_preview_this_browser_can_t_preview_this_media_format": "此浏览器无法预览该媒体格式。",
+  "media_preview_not_finished": "未能从 {host} 加载完此文件。请稍后重试。",
   "model_picker_cli_configuration": " · CLI 配置",
   "model_picker_default": "· 默认",
   "model_picker_detecting_harnesses": "正在检测智能体…",

@@ -11,6 +11,7 @@ import {
 } from "../composerStash";
 import { fmtBytes, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
+import { useWorkspace } from "../workspace";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { ImageModal } from "./ImageModal";
 import { MediaPreview, type MediaPreviewKind } from "./MediaPreview";
@@ -26,6 +27,7 @@ export function AttachmentModal({
   sent?: { url: string; name: string; mediaKind: MediaPreviewKind };
   onClose: () => void;
 }) {
+  const workspace = useWorkspace();
   const dialog = useRef<HTMLDivElement>(null);
   const name = attachment ? (attachment.name ?? m.chat_pasted_image()) : (sent?.name ?? "");
   const url = attachment ? attachment.previewUrl : (sent?.url ?? "");
@@ -56,7 +58,7 @@ export function AttachmentModal({
     }
     let cancelled = false;
     setTextState({ loading: true, text: null, truncated: false });
-    void readAttachmentText(attachment, FILE_PREVIEW_BYTES).then(
+    void readAttachmentText(workspace, attachment, FILE_PREVIEW_BYTES).then(
       (text) => {
         if (!cancelled) setTextState({ loading: false, text, truncated: attachment.size > FILE_PREVIEW_BYTES });
       },
@@ -65,7 +67,7 @@ export function AttachmentModal({
       },
     );
     return () => { cancelled = true; };
-  }, [attachment, mediaKind]);
+  }, [attachment, mediaKind, workspace]);
 
   if (!attachment && !sent) return null;
   if (mediaKind === "image") {

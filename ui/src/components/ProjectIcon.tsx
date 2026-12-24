@@ -5,6 +5,7 @@ import type { Project, ProjectIcon } from "../api";
 import { m } from "../paraglide/messages.js";
 import { useWorkspace } from "../workspace";
 import { AgentIconTile, IconPicker, IconPickerButton, TILE_SIZES, type Logo } from "./AgentIcon";
+import { Picture } from "./Picture";
 import { Button, Input, Spinner, Tooltip } from "./ui";
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|ico)$/i;
@@ -119,7 +120,7 @@ function RepoImages({ projectId, selected, onPick }: { projectId: string; select
           <div role="radiogroup" aria-label={m.icon_tab_repo()} className="grid grid-cols-[repeat(auto-fill,minmax(2rem,1fr))] gap-1">
             {shown.map((path) => (
               <button key={path} type="button" role="radio" aria-checked={path === selected} aria-label={path} title={path} className={CELL} onClick={() => onPick(path)}>
-                <img alt="" draggable={false} loading="lazy" className="size-6 object-contain" src={projectFileUrl(projectId, path)} />
+                <Picture alt="" draggable={false} loading="lazy" className="size-6 object-contain" src={projectFileUrl(projectId, path)} />
               </button>
             ))}
           </div>

@@ -1,8 +1,11 @@
 import { QueryClient, type QueryFilters, type QueryKey, type DataTag } from "@tanstack/react-query";
 
+import { requestOverSocket, type SocketUpload } from "../eventSocket";
 import { m } from "../paraglide/messages.js";
 
 export class ConnectionLostError extends Error {}
+
+export const isUnreachable = ({ status }: { status: number }) => [502, 504].includes(status);
 
 export const createQueryClient = () =>
   new QueryClient({
@@ -44,16 +47,44 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
       : path;
   }
 
-  function request(path: string, init: RequestInit = {}) {
+  async function connected<T>(asked: AbortSignal | null | undefined, send: (signal: AbortSignal) => Promise<T>) {
     lifetime.signal.throwIfAborted();
-    const signal = init.signal
-      ? AbortSignal.any([init.signal, lifetime.signal])
-      : lifetime.signal;
-    // Browsers report a dropped connection as a bare TypeError ("Load failed", "Failed to fetch").
-    return fetch(url(path), { ...init, signal }).catch((error: unknown) => {
+    const signal = asked ? AbortSignal.any([asked, lifetime.signal]) : lifetime.signal;
+    try {
+      return await send(signal);
+    } catch (error) {
+      // Browsers report a dropped connection as a bare TypeError ("Load failed", "Failed to fetch").
       if (error instanceof TypeError && !signal.aborted) throw new ConnectionLostError(m.request_connection_lost(), { cause: error });
       throw error;
-    });
+    }
+  }
+
+  const request = (path: string, init: RequestInit = {}) => connected(init.signal, async (signal) => {
+    const target = url(path);
+    const { body = null, keepalive } = init;
+    if (isOnMachine(target) && !keepalive && (body === null || typeof body === "string")) {
+      const response = await requestOverSocket(target, { ...init, body, signal });
+      if (response) return response;
+    }
+    return fetch(target, { ...init, signal });
+  });
+
+  const download = <T>(path: string, init: RequestInit, read: (response: Response) => Promise<T>) =>
+    connected(init.signal, async (signal) => read(await fetch(url(path), { ...init, signal })));
+
+  const uploadToMachine = (path: string, init: RequestInit, upload: SocketUpload) => connected(init.signal, async (signal) => {
+    const target = url(path);
+    return isOnMachine(target) ? requestOverSocket(target, { ...init, body: null, signal }, { upload }) : null;
+  });
+
+  const isOnMachine = (target: string) => basePath !== "" && target.startsWith(`${basePath}/`);
+
+  async function pictureAddress(src: string, signal: AbortSignal) {
+    const response = await requestOverSocket(src, { signal: AbortSignal.any([signal, lifetime.signal]) }, { keep: true });
+    if (!response) return src;
+    const answer = await response.text();
+    if (isUnreachable(response)) throw new ConnectionLostError(answer);
+    return response.ok ? answer + new URL(src, location.href).hash : null;
   }
 
   function socketUrl(path: string) {
@@ -94,6 +125,10 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
     deletedSessionIds,
     url,
     request,
+    download,
+    uploadToMachine,
+    isOnMachine,
+    pictureAddress,
     socketUrl,
     cancelAndRemove,
     setScopedQueryData,

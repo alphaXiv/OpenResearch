@@ -7,6 +7,7 @@ import { ChevronRight, FolderPlus, SquarePen } from "lucide-react";
 import { isDemoProjectId, DEMO_EXPERIMENT_LABELS, DEMO_PROJECT_ID, fmtNumber, type ChatSession, type Project, type RuntimeInfo, type SidebarChatCursor, type Swarm } from "../api";
 import { chatStatus, chatStatusWorking } from "../chatStatus";
 import { markDemoSessionRead } from "../demoSessionState";
+import { errorText } from "../errorText";
 import { appHotkeys } from "../hotkeys";
 import { autoDir, ltr } from "../i18n";
 import { useMachines } from "../machineSelection";
@@ -426,7 +427,7 @@ function Sidebar({
   const allOtherActivity = useQueries({
     queries: allOtherMachines.map((machine, index) => ({
       ...machine.workspace.queries.listProjectActivityQuery(),
-      enabled: allOtherReachable[index] && sidebarGrouping === "projects",
+      enabled: allOtherReachable[index],
     })),
   });
   const allOtherShownRuns = useQueries({
@@ -576,21 +577,15 @@ function Sidebar({
       startChatIn(null, filteredProject.id);
       return;
     }
-    const listed = [
-      { machine: null as SidebarMachine | null, workspace },
-      ...reachableSidebarMachines.map((machine) => ({ machine, workspace: machine.workspace })),
-    ];
-    const activity = await Promise.allSettled(listed.map(({ workspace: listedWorkspace }) => queryClient.fetchQuery({ ...listedWorkspace.queries.listProjectActivityQuery(), staleTime: 0 })));
-    const failure = activity.find((result) => result.status === "rejected");
-    const latest = activity
-      .flatMap((result, index) => result.status === "fulfilled"
-        ? result.value.map((row) => ({ machine: listed[index].machine, projectId: row.projectId, at: row.lastActivityAt }))
-        : [])
+    const failure = await queryClient.fetchQuery({ ...listProjectActivityQuery(), staleTime: 0 }).then(() => null, (error: unknown) => error);
+    const latest = [{ machine: null, workspace }, ...reachableSidebarMachines.map((machine) => ({ machine, workspace: machine.workspace }))]
+      .flatMap(({ machine, workspace: { queries } }) => (queryClient.getQueryData(queries.listProjectActivityQuery().queryKey) ?? [])
+        .map((row) => ({ machine, projectId: row.projectId, at: row.lastActivityAt })))
       .reduce<{ machine: SidebarMachine | null; projectId: string; at: number } | null>((current, item) => !current || item.at > current.at ? item : current, null);
 
     if (latest) startChatIn(latest.machine, latest.projectId);
     else if (openProjectId) startChatIn(null, openProjectId);
-    else if (failure) showAlert(failure.reason instanceof Error ? failure.reason.message : String(failure.reason), "error");
+    else if (failure) showAlert(errorText(failure), "error");
     else startNewProject();
   };
   newChatRef.current = () => { void startNewTask(); };
