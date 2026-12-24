@@ -284,6 +284,32 @@ test('a remote reconnects on its own after the link freezes and thaws', async ({
   await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the shaped link').toBeOK()
 })
 
+test('a machine stays connected and answers other chats while a big file goes up a slow uplink', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  const { home, workspace, project } = await openRemoteChat(page, orx, 'gpu-uplink')
+  const master = readFileSync(path.join(home, 'tunnel.pid'), 'utf8')
+  const headers = { origin: orx.url }
+  const { session } = await (await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })).json()
+  const other = `${workspace}/api/chat/sessions/${session.id}`
+  agent.script('How far along?', [{ say: 'Halfway there.' }])
+  agent.script('Resume from this.', [{ say: 'Resumed.' }])
+
+  configureLink(home, { uplink: 64 * 1024 })
+  await composer(page).fill('Resume from this.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16 * 1024 * 1024) })
+  await page.keyboard.press('Enter')
+  const uploading = page.getByRole('progressbar', { name: /^Uploading [1-9]\d*%/ })
+  await expect(uploading).toBeVisible()
+  await expect(await page.request.post(`${other}/message`, { headers, data: { text: 'How far along?' }, timeout: 15_000 })).toBeOK()
+  await expect.poll(async () => (await page.request.get(`${other}/messages`)).text()).toContain('Halfway there.')
+  await expect(uploading).toBeVisible()
+
+  configureLink(home, {})
+  await expect(page.getByText('Resumed.')).toBeVisible({ timeout: 30_000 })
+  expect(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')).toBe(master)
+})
+
 for (const pauseAttach of [false, true]) {
   test(`a paused remote host keeps its tunnel and admits the pending send once${pauseAttach ? ' when attachment stdin also stalls' : ''}`, async ({ page, agent, launchOrx }) => {
     test.setTimeout(120_000)

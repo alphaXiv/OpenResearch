@@ -3,9 +3,9 @@ use std::future::Future;
 use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
-use tokio::sync::{watch, Mutex, RwLock, Semaphore};
+use tokio::sync::{watch, Mutex, OwnedMutexGuard, RwLock, Semaphore};
 use tower::ServiceExt as _;
 
 use crate::events::relay::unless_silent;
@@ -41,6 +41,7 @@ const QUICK_ANSWER: Duration = Duration::from_secs(2);
 const PICTURES_AT_ONCE: usize = 6;
 const LATE_FILES_AT_ONCE: usize = 2;
 static LATE_FILES: Semaphore = Semaphore::const_new(LATE_FILES_AT_ONCE);
+const UPLOAD_PIECE: usize = 64 * 1024;
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -228,7 +229,7 @@ impl Upload {
         Body::from_stream(try_unfold((self.clone(), 0), |(upload, at)| async move {
             upload.sent.send_replace(at);
 
-            let mut piece = vec![0; 64 * 1024];
+            let mut piece = vec![0; UPLOAD_PIECE];
             let mut file = upload.file.lock().await;
             file.seek(SeekFrom::Start(at)).await?;
             let length = file.read(&mut piece).await?;
@@ -254,6 +255,7 @@ pub(crate) struct UpstreamRoute {
     port: u16,
     token: String,
     contact: Arc<watch::Sender<Contact>>,
+    round: Arc<Mutex<f64>>,
 }
 
 impl UpstreamRoute {
@@ -2125,6 +2127,7 @@ async fn attach(
         port: local_port,
         token: token.clone(),
         contact: Arc::default(),
+        round: Arc::default(),
     };
     let route = &route;
     session.upstream.send_modify(|upstream| {
@@ -2557,6 +2560,11 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             Some(upload) => upload.body(),
             None => std::mem::take(&mut body),
         };
+        let body = if streams_up {
+            in_rounds(session.clone(), upstream.clone(), route.round.clone(), body)
+        } else {
+            body
+        };
         let sent = proxy_request(
             &session.client,
             session.laptop.build_id(),
@@ -2628,6 +2636,44 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
         };
         return gateway_error(status, text);
     }
+}
+
+fn in_rounds(
+    session: Arc<RemoteSession>,
+    upstream: Upstream,
+    round: Arc<Mutex<f64>>,
+    body: Body,
+) -> Body {
+    let turn: Option<(OwnedMutexGuard<f64>, Instant, f64)> = None;
+    let start = (body.into_data_stream(), Bytes::new(), turn);
+    let pieces = try_unfold(start, move |(mut data, mut rest, mut turn)| {
+        let (session, upstream, round) = (session.clone(), upstream.clone(), round.clone());
+        async move {
+            if let Some((mut round, began, sent)) =
+                turn.take_if(|(round, _, sent)| *sent >= **round)
+            {
+                let _ = ask_health(&session, &upstream).await;
+                let per_second = sent / began.elapsed().as_secs_f64();
+                *round = per_second.min(2.0 * sent);
+            }
+
+            while rest.is_empty() {
+                let Some(next) = data.try_next().await? else {
+                    return Ok(None);
+                };
+                rest = next;
+            }
+            let piece = rest.split_to(rest.len().min(UPLOAD_PIECE));
+
+            let (round, began, sent) = match turn {
+                Some(turn) => turn,
+                None => (round.lock_owned().await, Instant::now(), 0.0),
+            };
+            let turn = Some((round, began, sent + piece.len() as f64));
+            Ok::<_, axum::Error>(Some((piece, (data, rest, turn))))
+        }
+    });
+    Body::from_stream(pieces)
 }
 
 async fn unless_stuck<T, E>(

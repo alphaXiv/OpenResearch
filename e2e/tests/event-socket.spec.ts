@@ -860,7 +860,7 @@ test('files on their way to a machine that stops answering arrive whole and once
   const files = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ name: `epoch-${n}.bin`, bytes: 16 * 1024 * 1024 }))
 
   const before = masters(remote)
-  const crawl = { bytesPerSecond: 64 * 1024, master: before.at(-1)!.pid }
+  const crawl = { uplink: 1024 * 1024, master: before.at(-1)!.pid }
   shapeLink(remote, crawl)
   await composer(page).click()
   await page.keyboard.type('Compare these.')
