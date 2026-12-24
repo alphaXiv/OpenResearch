@@ -52,7 +52,8 @@ function copyBuild(from: string, to: string) {
 }
 
 export async function freePort(): Promise<number> {
-  const port = randomInt(20_000, 32_768)
+  const first = 20_000 + Number(process.env.TEST_PARALLEL_INDEX) * 1_000
+  const port = randomInt(first, first + 1_000)
   const server = createServer().listen(port, '127.0.0.1')
   try {
     await once(server, 'listening')
