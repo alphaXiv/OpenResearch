@@ -1231,6 +1231,28 @@ test('a connection comes back on the same login after its settings file is clean
   expect(sshLog(home).connections).toHaveLength(1)
 })
 
+test('changing a connected machine’s command opens the machine it names now and leaves the old connection running', async ({ page, launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const home = orx.addRemote('lab')
+  await (await orx.connect('lab')).wait('connected')
+  const before = Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8'))
+  await (await orx.createProject('Local')).open(page)
+
+  await page.getByRole('button', { name: 'Machines', exact: true }).click()
+  await page.getByRole('button', { name: /^Actions for \W?lab\W?$/ }).click()
+  await page.getByRole('menuitem', { name: 'Rename and change icon…', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'SSH connection' }).fill('ssh -p 2202 lab')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('connected')
+
+  expect(sshLog(home).connections, 'the new command opens a connection of its own').toHaveLength(2)
+  expect(process.kill(before, 0), 'work on the old machine keeps its connection').toBe(true)
+})
+
 test('a login that ends under an open chat waits for a click, and signing in brings the chat back with its draft', async ({ page, launchOrx }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx()

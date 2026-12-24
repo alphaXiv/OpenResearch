@@ -55,6 +55,13 @@ pub(super) fn cached(target: &SshTarget) -> Option<Prepared> {
         .cloned()
 }
 
+pub(super) fn forget(target: &SshTarget) {
+    CONNECTIONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&key(target));
+}
+
 pub(super) fn set_own_jumps(target: &SshTarget, own_jumps: bool) {
     let mut connections = CONNECTIONS
         .write()

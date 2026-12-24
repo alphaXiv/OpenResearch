@@ -616,15 +616,15 @@ impl RemoteSessionManager {
     pub async fn forget(&self, host: &str) -> Result<()> {
         let session = {
             let mut registry = self.registry.lock().await;
-            let Some(id) = registry.by_host.remove(host) else {
-                return Ok(());
-            };
-            registry.by_id.remove(&id)
+            let id = registry.by_host.remove(host);
+            id.and_then(|id| registry.by_id.remove(&id))
         };
-        match session {
+        let closed = match session {
             Some(session) => close_session(&session).await,
             None => Ok(()),
-        }
+        };
+        crate::ssh::forget_route(&parse_remote_target(host));
+        closed
     }
 
     pub async fn shutdown(&self) {
