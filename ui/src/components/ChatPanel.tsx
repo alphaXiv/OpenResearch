@@ -3,7 +3,6 @@ import { useMachines } from "../machineSelection";
 import { downloadFile } from "../download";
 import { flushSync } from "react-dom";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -30,7 +29,7 @@ import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
 import { machineStatus } from "./MachineStatus";
 import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
-import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf, type DelegateRow } from "../delegates";
+import { delegateStatus, delegatesOf, parentChat, type DelegateRow } from "../delegates";
 import { taskLocation } from "../workspaceState";
 import { useShell } from "./Shell";
 import { markLiveUpdate } from "../queries/live";
@@ -79,10 +78,10 @@ import { readClipboardImage } from "../clipboardImage";
 import { autoDir, fmtClock, ltr } from "../i18n";
 import {
   ArrowDown,
+  ArrowLeft,
   Bell,
   BookOpen,
   ChevronLeft,
-  ChevronRight,
   Clock,
   CornerDownLeft,
   FlaskConical,
@@ -184,7 +183,6 @@ import {
   usePopover,
   type ModelSelection,
 } from "./ModelPicker";
-import { useModelName } from "./pickerAgents";
 import { UsageMenu } from "./UsageMenu";
 import { renderNote } from "./agentNote";
 import {
@@ -508,7 +506,7 @@ export function ChatPanel({
   onLaunchSwarm?: (request: SwarmLaunchRequest) => void;
   onSwarmStarted?: (detail: SwarmDetail) => void;
   pendingSwarmSourceSessionId?: string | null;
-  onOpenDelegate?: (sessionId: string) => void;
+  onOpenDelegate?: (sessionId: string, projectId?: string) => void;
   children?: React.ReactNode;
 }) {
 
@@ -661,7 +659,6 @@ export function ChatPanel({
   }, [shownRuns, queryClient, listSidebarChatSessionsQuery]);
   const [state, dispatch, historyQuery] = useChatState(projectId, mainView === "chat" ? activeId : null);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(getHarnessesQuery());
-  const modelName = useModelName();
   const [selection, setSelection] = useState<ModelSelection | null>(preferredAgent);
   useEffect(() => setSelection(preferredAgent), [preferredAgent]);
   const preferredAgentRef = useRef(preferredAgent);
@@ -1264,7 +1261,7 @@ export function ChatPanel({
         return false;
       case "new":
         if (embedded) {
-          const parent = openSession?.sideParentSessionId ?? sideParentSessionId;
+          const parent = openSession?.id ?? sideParentSessionId;
           if (parent) onOpenSideChat?.(parent, "");
         } else startChatIn(projectId);
         return false;
@@ -1319,7 +1316,7 @@ export function ChatPanel({
   }
 
   function openSide(question: string) {
-    if (embedded) showAlert(m.side_chat_nested(), "info");
+    if (embedded) showAlert(m.side_chat_main_only(), "info");
     else if (!openSession || !onOpenSideChat) showAlert(m.side_chat_needs_a_chat(), "info");
     else onOpenSideChat(openSession.id, question);
   }
@@ -1558,12 +1555,13 @@ export function ChatPanel({
   const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
   const activeSession = openSession;
   const savesProject = !embedded && Boolean(activeSession?.pendingProject || currentProject?.scratch);
-  const ancestors = embedded || !onOpenDelegate ? [] : delegateAncestors(sessions, activeSession);
+  const parent = embedded ? parentChat(sessions, activeSession) : undefined;
+  const parentTab = parentChat(sessions, parent) && parent;
+  const backLabel = m.side_chat_back({ title: autoDir(parentTab?.title?.trim() || m.side_chat_open()) });
   const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
     || messages.some((message) => message.parts.some((part) =>
       (part.type === "steer" || (message.role === "user" && part.type === "text")) && Boolean(part.text) && !part.orx)));
   const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
-  const renamable = !embedded || (Boolean(activeSession?.sideParentSessionId) && !hideDelete);
   const savedTitle = activeSession?.title?.replace(/\s*\n\s*/g, " ").trim() || "";
 
   const pendingPlan = useMemo(() => {
@@ -2700,13 +2698,13 @@ export function ChatPanel({
       try {
         const session = await getChatSession(sessionId);
         if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
-        onActiveSessionChange(sessionId, { projectId: session.projectId });
+        onOpenDelegate?.(sessionId, session.projectId);
       } catch (error) {
         if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
         showAlert(error instanceof Error ? error.message : String(error), "error");
       }
     },
-    [onActiveSessionChange, getChatSession],
+    [onOpenDelegate, getChatSession],
   );
   const openSpawnedSessionInBackground = useCallback((sessionId: string) => { void openSpawnedSession(sessionId); }, [openSpawnedSession]);
   const recoverFailedTurnInBackground = useCallback((turnId: string, action: "retry" | "continue") => { void recoverFailedTurn(turnId, action); }, [recoverFailedTurn]);
@@ -2758,28 +2756,14 @@ export function ChatPanel({
           <div className={headerClass}>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {activeSession && <>
-              {ancestors.length > 0 && (
-                <nav aria-label={m.chat_parent_chats()} className="-me-1 flex min-w-0 shrink items-center gap-1">
-                  {ancestors.map((ancestor) => {
-                    const label = ancestor.title?.trim() || (ancestor.delegate ? delegateModelLabel(ancestor, modelName) : m.chat_untitled());
-                    return (
-                      <Fragment key={ancestor.id}>
-                        <button
-                          type="button"
-                          dir="auto"
-                          className="min-w-8 max-w-48 cursor-pointer truncate rounded-sm text-base text-subtext transition-colors duration-120 ease-standard hover:text-text focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
-                          title={label}
-                          onClick={() => onOpenDelegate?.(ancestor.id)}
-                        >
-                          {label}
-                        </button>
-                        <ChevronRight size={14} className="shrink-0 text-muted rtl:rotate-180" aria-hidden="true" />
-                      </Fragment>
-                    );
-                  })}
-                </nav>
+              {parentTab && (
+                <Tooltip interactive content={backLabel}>
+                  <IconButton aria-label={backLabel} onClick={() => onOpenDelegate?.(parentTab.id)} className="-ms-1.5">
+                    <ArrowLeft size={16} className="rtl:-scale-x-100" />
+                  </IconButton>
+                </Tooltip>
               )}
-              {renamable ? (
+              {!hideDelete ? (
                 <ChatTitleField
                   key={activeSession.id}
                   title={savedTitle}
@@ -2801,7 +2785,7 @@ export function ChatPanel({
               )}
             </>}
           </div>
-          {embedded && activeSession && !hideDelete && (
+          {embedded && activeSession?.sideParentSessionId && !hideDelete && (
             <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
             </IconButton>
