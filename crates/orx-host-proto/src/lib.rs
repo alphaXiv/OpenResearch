@@ -87,6 +87,7 @@ pub enum Request {
     SlurmQueue {
         names: Vec<RunId>,
     },
+    Sample {},
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,6 +144,9 @@ pub enum Response {
     },
     SlurmQueue {
         jobs: Vec<SlurmJob>,
+    },
+    Sample {
+        usage: orx_usage::MachineUsage,
     },
     Error {
         code: ErrorCode,

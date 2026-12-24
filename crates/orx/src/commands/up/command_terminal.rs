@@ -56,7 +56,6 @@ pub(super) async fn command_terminal(
         Err(unavailable) => return unavailable.into_response(),
     };
     ws.on_upgrade(move |mut socket| async move {
-        let _held = held;
         let mut size = DEFAULT_PTY_SIZE;
         let started = match program {
             Ok(program) => spawn_pty(program, args, env, size).await,
@@ -88,6 +87,7 @@ pub(super) async fn command_terminal(
         {
             return;
         }
+        drop(held);
         if shell_after {
             continue_in_shell(&mut socket, &mut size, Vec::new()).await;
         } else {

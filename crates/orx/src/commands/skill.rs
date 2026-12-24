@@ -1,15 +1,7 @@
-use projects::skills::{self, SkillSet};
+use projects::skills;
 use system::error::{anyhow, Result};
 
 pub(crate) const SKILL_MD: &str = include_str!("../../../../shipped-prompts/ORX_CLI_SKILL.md");
-
-fn current_skill_set() -> SkillSet {
-    if system::shell_env::in_local_session() {
-        SkillSet::Local
-    } else {
-        SkillSet::Full
-    }
-}
 
 fn capture_invocation(skill: &str) {
     let harness = system::shell_env::launching_chat_harness();
@@ -23,17 +15,17 @@ fn capture_invocation(skill: &str) {
 
 pub async fn run(args: crate::SkillArgs) -> Result<()> {
     if let Some(path) = args.path {
-        if let Some(skill) = skills::find(&path, current_skill_set()) {
+        if let Some(skill) = skills::find(&path) {
             println!("{}", skill.content.trim_end());
             capture_invocation(skill.name);
             return Ok(());
         }
-        if let Some((skill, resource)) = skills::find_resource(&path, current_skill_set()) {
+        if let Some((skill, resource)) = skills::find_resource(&path) {
             println!("{}", resource.content.trim_end());
             capture_invocation(skill.name);
             return Ok(());
         }
-        let available = skills::bundled(current_skill_set())
+        let available = skills::BUNDLED
             .iter()
             .map(|skill| skill.name)
             .collect::<Vec<_>>()
@@ -46,7 +38,7 @@ pub async fn run(args: crate::SkillArgs) -> Result<()> {
     println!("{SKILL_MD}");
 
     println!("\nBundled modules (orx skill <name>):");
-    for s in skills::bundled(current_skill_set()) {
+    for s in skills::BUNDLED {
         println!("  {:<20} {}", s.name, s.description());
     }
 

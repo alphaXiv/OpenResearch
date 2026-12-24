@@ -43,30 +43,29 @@ export function AttachmentModal({
               ? "pdf"
               : null
       : null;
-  const composerFile = attachment?.file ?? null;
   const [textState, setTextState] = useState<{ loading: boolean; text: string | null; truncated: boolean }>({
-    loading: Boolean(composerFile) && mediaKind === null,
+    loading: Boolean(attachment) && mediaKind === null,
     text: null,
     truncated: false,
   });
 
   useEffect(() => {
-    if (!composerFile || mediaKind !== null) {
+    if (!attachment || mediaKind !== null) {
       setTextState({ loading: false, text: null, truncated: false });
       return;
     }
     let cancelled = false;
     setTextState({ loading: true, text: null, truncated: false });
-    void readAttachmentText(composerFile, FILE_PREVIEW_BYTES).then(
+    void readAttachmentText(attachment, FILE_PREVIEW_BYTES).then(
       (text) => {
-        if (!cancelled) setTextState({ loading: false, text, truncated: composerFile.size > FILE_PREVIEW_BYTES });
+        if (!cancelled) setTextState({ loading: false, text, truncated: attachment.size > FILE_PREVIEW_BYTES });
       },
       () => {
         if (!cancelled) setTextState({ loading: false, text: null, truncated: false });
       },
     );
     return () => { cancelled = true; };
-  }, [composerFile, mediaKind]);
+  }, [attachment, mediaKind]);
 
   if (!attachment && !sent) return null;
   if (mediaKind === "image") {

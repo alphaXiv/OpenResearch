@@ -308,7 +308,6 @@ export function ModelPicker({
   nativeOptions = [],
   onSelectNativeOption,
   canNudge = false,
-  only,
   trigger,
 }: {
   value: ModelSelection | null;
@@ -327,7 +326,6 @@ export function ModelPicker({
   nativeOptions?: NativeOption[];
   onSelectNativeOption?: (optionId: string, value: string) => void;
   canNudge?: boolean;
-  only?: (harness: Harness, model: string) => boolean;
   trigger?: ReactElement;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -344,27 +342,21 @@ export function ModelPicker({
   const pickedHarness = value?.harness;
   const pickedProfile = value?.profile;
   const pickedModel = value?.model;
-  const { harnesses, agents, selectedHarness, selectedModel, selectedAgent, lines, selectedLine } = useMemo(() => {
-    const listed = pickerLines(
+  const { harnesses, agents, selectedHarness, selectedModel, selectedAgent, lines, selectedLine } = useMemo(
+    () => pickerLines(
       { catalog, providers, endpoints, hiddenModels: uiState?.hiddenModels ?? EMPTY_IDS },
       pickedHarness ? { harness: pickedHarness, profile: pickedProfile, model: pickedModel ?? null } : null,
       sessionHarness,
-    );
-    if (!only) return listed;
-
-    const lines = listed.lines.flatMap((line) => {
-      const offers = line.offers.filter((offer) => only(offer.tile.harness, offer.model.id));
-      return offers.length ? [{ ...line, offers }] : [];
-    });
-    return { ...listed, lines, selectedLine: lines.find((line) => line.key === listed.selectedLine?.key) };
-  }, [catalog, providers, endpoints, uiState?.hiddenModels, pickedHarness, pickedProfile, pickedModel, sessionHarness, only]);
+    ),
+    [catalog, providers, endpoints, uiState?.hiddenModels, pickedHarness, pickedProfile, pickedModel, sessionHarness],
+  );
   const favorites = useMemo(() => new Set(uiState?.favoriteModels ?? []), [uiState]);
   const releases = feed?.releases ?? NO_RELEASES;
   const released = newLines(lines, releases, Date.now());
   const [menu, setMenu] = useState<"model" | "effort" | "permissions" | null>(null);
   const [filter, setFilter] = useState("");
   const signIn = useAgentSignIn();
-  const signedOut = catalog.filter((h) => !only && listedSignedOut(h) && !h.off).flatMap((h) => {
+  const signedOut = catalog.filter((h) => listedSignedOut(h) && !h.off).flatMap((h) => {
     const name = h.profile?.name ?? harnessDisplayName(h);
     const open = signIn(h);
     return open && name.toLowerCase().includes(filter.trim().toLowerCase()) ? [{ h, name, open }] : [];

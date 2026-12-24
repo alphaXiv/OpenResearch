@@ -31,7 +31,6 @@ pub(crate) static SPEC: AgentSpec = {
         service_tiers: true,
         plan_reset: true,
         model_in_thread: true,
-        watcher_catalog: true,
         flagship: Some(agents_contract::Family::Sol),
         ..AgentCaps::NONE
     };

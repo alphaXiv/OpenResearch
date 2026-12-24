@@ -217,6 +217,15 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     ) {
         return next.run(request).await;
     }
+    let restarts = path == <self_update::RestartAfterUpdate as command::Command>::PATH;
+    let mut write = (!request.method().is_safe() && !restarts).then(|| PendingWrite {
+        request: format!("{} {}", request.method(), request.uri().path()),
+        session_id: request
+            .headers()
+            .get(caller::CHAT_HEADER)
+            .and_then(|chat| chat.to_str().ok())
+            .map(str::to_owned),
+    });
     let request = if request.uri().path() == "/api/internal/mcp" {
         let (parts, body) = request.into_parts();
         let Ok(bytes) = axum::body::to_bytes(body, 2 * 1024 * 1024).await else {
@@ -226,19 +235,24 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
             )
             .into_response();
         };
-        let waits = serde_json::from_slice::<Value>(&bytes)
-            .is_ok_and(|call| call["method"] == "tools/call" && call["params"]["name"] == "wait");
+        let call = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
         let request = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
-        if waits {
+        let tool = call["params"]["name"].as_str();
+        if call["method"] == "tools/call" && matches!(tool, Some("wait" | "request_env")) {
             return next.run(request).await;
+        }
+        if let Some(write) = &mut write {
+            write.session_id = call["sessionId"].as_str().map(str::to_owned);
+            if let Some(tool) = tool {
+                write.request = format!("{} {tool}", write.request);
+            }
         }
         request
     } else {
         request
     };
-    let write = !request.method().is_safe();
-    let described = format!("{} {}", request.method(), request.uri().path());
-    let Some(held) = admit(|| Hold::request(described.clone(), write), write).await else {
+    let drains = write.is_some();
+    let Some(held) = admit(|| Hold::request(write.clone()), drains).await else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     next.run(request)

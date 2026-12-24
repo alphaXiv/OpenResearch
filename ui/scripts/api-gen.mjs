@@ -6,6 +6,21 @@ const outFile = new URL("../src/api.gen.ts", import.meta.url);
 const check = process.argv.includes("--check");
 const baselineRef = process.argv.find((arg) => arg.startsWith("--baseline="))?.slice("--baseline=".length) ?? "origin/main";
 
+const deprecations = {
+  10: [
+    "chat.milestone",
+    "chats.report",
+    "chats.report.markRead",
+    "chats.report.models",
+    "chats.report.refresh",
+    "chats.report.setEnabled",
+    "chats.report.setModel",
+    "settings.uiState.get output.statusForNewChats",
+    "settings.uiState.set input.statusForNewChats",
+    'events{event="chat.report"}',
+  ],
+};
+
 const schema = JSON.parse(readFileSync(schemaFile, "utf8"));
 const defs = schema.$defs ?? {};
 
@@ -181,15 +196,21 @@ function removals(shipped) {
 
 const shipped = baseline();
 if (!Number.isInteger(schema.protocol)) throw new Error("api-gen: src/api.schema.json must record the dashboard protocol");
+const expired = Object.keys(deprecations).filter((protocol) => Number(protocol) !== schema.protocol);
+if (expired.length > 0) {
+  console.error(`api-gen: the dashboard protocol is ${schema.protocol}, so delete the deprecations for ${expired.join(", ")} from ui/scripts/api-gen.mjs.`);
+  process.exit(1);
+}
 if (shipped) {
-  const problems = removals(shipped);
+  const deprecated = new Set((deprecations[schema.protocol] ?? []).map((name) => `${name} was removed`));
+  const problems = removals(shipped).filter((problem) => !deprecated.has(problem));
   if (problems.length > 0) {
     const bumped = schema.protocol > (shipped.protocol ?? 0);
     const report = bumped ? console.warn : console.error;
     for (const problem of problems) report(`api-gen: ${problem}`);
     if (!bumped) {
       console.error(
-        `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility, or for a deliberate break bump DASHBOARD_PROTOCOL in crates/remote/src/gateway.rs so laptops and remotes on either side of it stop connecting.`,
+        `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility, list a removal in deprecations in ui/scripts/api-gen.mjs once every shipped dashboard on this protocol is known to cope without it, or for a deliberate break bump DASHBOARD_PROTOCOL in crates/remote/src/gateway.rs so laptops and remotes on either side of it stop connecting.`,
       );
       process.exit(1);
     }

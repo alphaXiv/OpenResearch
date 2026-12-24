@@ -108,6 +108,25 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
         .collect()
 }
 
+fn configured_model(models: &[ModelInfo]) -> Option<String> {
+    let home = system::paths::home_dir()?;
+    let settings =
+        agents_shared::detect::read_json(home.join(".gemini/antigravity-cli/settings.json"))?;
+    let configured = settings["model"].as_str()?;
+
+    if let Some(id) = agents_shared::models::selection::listed_model_id(models, configured) {
+        return Some(id);
+    }
+
+    let id = configured
+        .to_ascii_lowercase()
+        .split([' ', '(', ')'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    models.iter().any(|model| model.id == id).then_some(id)
+}
+
 pub(super) async fn read_plan(bin: &Path) -> Read {
     let mut cmd = system::process::tokio_command(bin);
     cmd.args(["usage", "--json"])
@@ -226,13 +245,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
                     info.authenticated = true;
                     info.auth_state = HarnessAuthState::Ready;
                     info.auth_method = Some("oauth");
-                    info.configured_model = system::paths::home_dir()
-                        .and_then(|home| {
-                            agents_shared::detect::read_json(
-                                home.join(".gemini/antigravity-cli/settings.json"),
-                            )
-                        })
-                        .and_then(|settings| settings["model"].as_str().map(str::to_owned));
+                    info.configured_model = configured_model(&models);
                     info = info.with_models(models);
                 }
                 Err(error) => {

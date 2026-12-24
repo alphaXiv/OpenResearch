@@ -140,10 +140,6 @@ enum Command {
     /// to its maintainers. Filed by the agent; see the `orx-feedback` skill.
     Feedback(FeedbackArgs),
 
-    /// Tell the status report orx keeps for the user that a result changed the plan. Runs from
-    /// an OpenResearch chat; orx writes the report itself.
-    Milestone(MilestoneArgs),
-
     /// Keep this chat researching between the user's messages, or stop. Runs from an
     /// OpenResearch chat.
     Research(ResearchArgs),
@@ -956,10 +952,8 @@ pub struct InstallSkillsArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Also install the full set of modular `orx` skills (~8 always-listed
-    /// skills) into the agent's global skills dir, not just the thin shim.
-    /// Intended for dedicated/orx-only environments. In a general-purpose setup
-    /// the always-on skills add noise, so the default is the shim alone.
+    /// Install every bundled skill in the agent's global skills directory.
+    /// By default, only the entry point for `orx skill` is installed.
     #[arg(long)]
     pub full: bool,
 }
@@ -1016,17 +1010,10 @@ pub enum ResearchCommand {
     /// End the reviews, once the goal is met, the ideas are exhausted, or only the user can
     /// unblock the work.
     Stop {
-        /// Why the work ends here, in at most 500 characters. The status report keeps it.
+        /// Why the work ends here, such as "beat the target" or "needs more seeds".
         #[arg(allow_hyphen_values = true)]
         why: String,
     },
-}
-
-#[derive(Args, Debug)]
-pub struct MilestoneArgs {
-    /// What changed, in at most 500 characters, such as "-0.3 BLEU against the baseline".
-    #[arg(allow_hyphen_values = true)]
-    pub note: String,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -1621,7 +1608,6 @@ fn command_name(command: &Command) -> &'static str {
         Command::Up(_) => "up",
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
-        Command::Milestone(_) => "milestone",
         Command::Research(_) => "research",
         Command::PlanGate => "plan-gate",
         Command::InvocationGate => "invocation-gate",
@@ -1705,7 +1691,6 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         }
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
-        Command::Milestone(args) => commands::milestone::run(args).await,
         Command::Research(args) => commands::research::run(args).await,
         Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => unreachable!("handled before dispatch"),

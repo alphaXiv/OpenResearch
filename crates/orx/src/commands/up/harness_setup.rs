@@ -29,7 +29,6 @@ pub(super) async fn connect(
         Err(unavailable) => return unavailable.into_response(),
     };
     ws.on_upgrade(move |socket| async move {
-        let _held = held;
         let attempt = SetupAttempt::new(
             &request.harness,
             request.action.label(),
@@ -67,6 +66,7 @@ pub(super) async fn connect(
         {
             return;
         }
+        drop(held);
         match follow_up {
             Some(env) if request.shell => {
                 super::continue_in_shell(&mut socket, &mut size, env).await

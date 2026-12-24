@@ -1,6 +1,6 @@
 import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
-import { askBeforeRestarting, stoppedByRestart } from "../closeDialog";
+import { askBeforeRestarting, refusesRestart, type RestartStops } from "../closeDialog";
 import { useMachines } from "../machineSelection";
 
 import { m } from "../paraglide/messages.js";
@@ -81,25 +81,31 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     const options = getUpdateStatusQuery();
     const retired = () => unmounted.current || !isCurrentScope(options.queryKey);
     asking.current = true;
-    void (async () => {
-      const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
-      const machine = machines.machines.find((entry) => entry.workspace === workspace)?.id ?? "local";
-      const open = (href: string) => void machines.open(machine, href);
-      const stops = work ? await askBeforeRestarting(dialogs, stoppedByRestart(work), { machine: workspace, open }) : { agents: [], sessions: [] };
-      asking.current = false;
-      if (!stops || retired()) return;
-
-      setRestarting(true);
-      setError(null);
-      const target = status?.installedVersion;
-      if (status && target) {
-        window.orxUpdateOverlay?.begin({
-          from: status.build,
-          to: target,
-          title: m.update_overlay_applying_title(),
-          body: m.update_overlay_applying_body(),
-        });
+    const pendingWork = () => queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
+    const machine = machines.machines.find((entry) => entry.workspace === workspace)?.id ?? "local";
+    const open = (href: string) => void machines.open(machine, href);
+    const accepted = async () => {
+      let work = await pendingWork();
+      let approved: RestartStops = { agents: [], sessions: [] };
+      for (;;) {
+        if (retired()) return false;
+        const stops = work ? await askBeforeRestarting(dialogs, work, approved, { machine: workspace, open }) : approved;
+        if (!stops || retired()) return false;
+        approved = stops;
+        setRestarting(true);
+        setError(null);
+        const stop = { stopAgents: stops.agents.length > 0, stopSessions: stops.sessions.length > 0 };
+        try {
+          await mutRestartApp.runAsHeadlessPromise(workspace, stop, {});
+          return true;
+        } catch (refusal) {
+          work = await pendingWork();
+          if (!work || !refusesRestart(work, stop)) throw refusal;
+          setRestarting(false);
+        }
       }
+    };
+    void (async () => {
       let stopped = false;
       const onStopped = () => {
         stopped = true;
@@ -108,9 +114,16 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
       const isStopped = () => stopped;
       const done = () => stopped || retired();
       try {
-        const stop = { stopAgents: stops.agents.length > 0, stopSessions: stops.sessions.length > 0 };
-        await mutRestartApp.runAsHeadlessPromise(workspace, stop, {});
-        if (done()) return;
+        if (!await accepted() || done()) return;
+        const target = status?.installedVersion;
+        if (status && target) {
+          window.orxUpdateOverlay?.begin({
+            from: status.build,
+            to: target,
+            title: m.update_overlay_applying_title(),
+            body: m.update_overlay_applying_body(),
+          });
+        }
         const deadline = Date.now() + RESTART_TIMEOUT_MS;
         while (Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, RESTART_POLL_MS));
@@ -130,6 +143,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         setError(e instanceof Error ? e.message : String(e));
         setRestarting(false);
       } finally {
+        asking.current = false;
         window.removeEventListener("orx:server-stopped", onStopped);
       }
     })();
@@ -141,6 +155,17 @@ const versionLabel = (version: string) => ltr(/^\d/.test(version) ? `v${version}
 
 const PROTOCOL_RELOAD = "orx:protocol-reload";
 
+function firstReloadFor(instance: string) {
+  try {
+    if (sessionStorage.getItem(PROTOCOL_RELOAD) === instance) return false;
+    sessionStorage.setItem(PROTOCOL_RELOAD, instance);
+    return true;
+  } catch (error) {
+    console.error("Could not record the reload for a new protocol", error);
+    return false;
+  }
+}
+
 export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
   const { data: status } = useQuery(workspace.queries.getUpdateStatusQuery());
   const build = useRef<string | null>(null);
@@ -148,8 +173,7 @@ export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
 
   useEffect(() => {
     if (!status) return;
-    if (status.dashboardProtocol !== dashboardProtocol && sessionStorage.getItem(PROTOCOL_RELOAD) !== status.instance) {
-      sessionStorage.setItem(PROTOCOL_RELOAD, status.instance);
+    if (status.dashboardProtocol !== dashboardProtocol && firstReloadFor(status.instance)) {
       window.location.reload();
       return;
     }

@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -5,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::answer::ensure_annotation_answer_display;
 use crate::db::TurnsDb;
+use crate::transcript::stored_parts;
 use crate::Turns;
 use agents::contract::PermissionDecision;
 use agents::transcript::WirePrompt;
@@ -94,6 +96,8 @@ impl Drop for PendingGuard {
 const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
 
 const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
+
+const ASKED_AGAIN_WAIT: Duration = Duration::from_secs(8);
 
 pub(crate) enum Posted {
     Held(HeldPermission),
@@ -245,7 +249,11 @@ impl Turns {
         prompt_id: String,
         prompt: WirePrompt,
     ) -> Result<HeldPermission> {
-        let held = self.hold_card(session_id, prompt_id.clone());
+        let held = self.hold_card(
+            &mut self.pending_permissions.lock().unwrap(),
+            session_id,
+            prompt_id.clone(),
+        );
         self.permissions()
             .post_card(session_id, &prompt_id, prompt)
             .await?;
@@ -254,13 +262,14 @@ impl Turns {
 
     pub(crate) fn hold_card(
         self: &Arc<Self>,
+        pending: &mut HashMap<String, PendingPermission>,
         session_id: &str,
         prompt_id: String,
     ) -> HeldPermission {
         static NEXT_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let held = NEXT_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.pending_permissions.lock().unwrap().insert(
+        pending.insert(
             prompt_id.clone(),
             PendingPermission {
                 session_id: session_id.to_string(),
@@ -350,6 +359,10 @@ impl Permissions<'_> {
         );
     }
 
+    pub async fn in_turn(&self, session_id: &str) -> Result<bool> {
+        self.0.turn_resuming(session_id).await
+    }
+
     pub async fn request_permission(
         &self,
         session_id: &str,
@@ -365,7 +378,7 @@ impl Permissions<'_> {
             Some(gate) if gate.value == token => (gate.plan_mode, gate.bypass),
             _ => return Err(anyhow!("unknown or stale gate token")),
         };
-        if !self.0.is_busy(session_id).await && !self.0.turn_resuming(session_id).await? {
+        if !self.in_turn(session_id).await? {
             return Ok(PermissionDecision::deny(TURN_ENDED));
         }
 
@@ -456,8 +469,62 @@ impl Permissions<'_> {
         prompt: WirePrompt,
         timeout: Duration,
     ) -> Result<Option<PermissionDecision>> {
-        let held = self.0.post_held_card(session_id, prompt_id, prompt).await?;
-        Ok(held.wait(timeout).await)
+        let Some((held, asked_at)) = self.claim_card(session_id, &prompt)? else {
+            let held = self.0.post_held_card(session_id, prompt_id, prompt).await?;
+            return Ok(held.wait(timeout).await);
+        };
+
+        let waited = system::now_ms().saturating_sub(asked_at);
+        let left = timeout.saturating_sub(Duration::from_millis(waited.try_into().unwrap_or(0)));
+        Ok(held.wait(left).await)
+    }
+
+    fn claim_card(
+        &self,
+        session_id: &str,
+        asking: &WirePrompt,
+    ) -> Result<Option<(HeldPermission, i64)>> {
+        let requested = |prompt: &WirePrompt| -> BTreeSet<(String, bool)> {
+            prompt
+                .variables
+                .iter()
+                .map(|var| (var.name.clone(), var.secret))
+                .collect()
+        };
+        let asking_for = requested(asking);
+        let mut pending = self.0.pending_permissions.lock().unwrap();
+        let messages = Turns::messages(&Store::open()?, session_id)?;
+
+        let unclaimed = messages.iter().rev().find_map(|message| {
+            let card = stored_parts(message).into_iter().find(|part| {
+                part.prompt.as_ref().is_some_and(|shown| {
+                    shown.kind == asking.kind
+                        && !shown.resolved
+                        && !pending.contains_key(&part.id)
+                        && requested(shown) == asking_for
+                })
+            })?;
+            Some((card.id, message.created_at))
+        });
+        Ok(unclaimed
+            .map(|(card, asked_at)| (self.0.hold_card(&mut pending, session_id, card), asked_at)))
+    }
+
+    pub async fn asked_again(&self, session_id: &str, prompt_id: &str) -> Result<bool> {
+        let deadline = tokio::time::Instant::now() + ASKED_AGAIN_WAIT;
+        while !self
+            .0
+            .pending_permissions
+            .lock()
+            .unwrap()
+            .contains_key(prompt_id)
+        {
+            if tokio::time::Instant::now() >= deadline || !self.in_turn(session_id).await? {
+                return Ok(false);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(true)
     }
 
     pub fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {

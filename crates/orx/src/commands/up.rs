@@ -36,7 +36,7 @@ use remote::host::HostDescriptor;
 use runs::is_terminal_status;
 use store::{SshHostTest, Store};
 use system::error::{anyhow, Context as _, Result};
-use system::holds::{Hold, PendingSession, SessionKind};
+use system::holds::{Hold, PendingSession, PendingWrite, SessionKind};
 use system::now_ms;
 
 pub(crate) mod agent_tools;
@@ -69,7 +69,6 @@ mod self_update;
 mod sidebar;
 pub(crate) mod sign_in;
 mod starter_prompts;
-mod system_metrics;
 mod telemetry_settings;
 mod terminals;
 pub(crate) mod trackio;
@@ -829,7 +828,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     state.turns.stop_admitting();
     drop(stop_monitoring);
-    state.chat.stop().await;
     for (name, task) in [
         ("run monitor", monitor),
         ("watcher", watcher),

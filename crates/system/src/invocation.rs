@@ -15,13 +15,12 @@ pub fn orx() -> &'static str {
 }
 
 pub fn follow_up(experiment_id: &str, run_id: &str, in_chat: bool) -> String {
-    let orx = orx();
     if in_chat {
-        format!(
-            "  Check reporting once with `{orx} exp view check {run_id}`, then end your turn. \
-             The result arrives in this chat. Follow `orx-experiment-runs` for the next steps."
-        )
+        "  Continue independent work within the agreed limits, then end your turn. \
+         The result wakes this chat when idle. Don't sleep, poll or call `wait` for a run."
+            .into()
     } else {
+        let orx = orx();
         format!("  Follow it with `{orx} exp wait {experiment_id}` or `{orx} logs {run_id}`.")
     }
 }

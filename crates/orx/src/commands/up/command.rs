@@ -259,7 +259,6 @@ pub(super) fn compute_wiring(
         openresearch_settings: || {
             Box::pin(super::openresearch_settings::openresearch_settings_value())
         },
-        live_runs: super::compute_settings::live_runs,
     }
 }
 
@@ -487,8 +486,9 @@ macro_rules! commands {
 }
 
 commands![
-    super::system_metrics::GetSystemMetrics,
-    compute::commands::gpus::ComputeGpus,
+    runs::commands::usage::GetSystemMetrics,
+    runs::commands::usage::GetComputeUsage,
+    runs::commands::usage::GetComputeGpus,
     super::api_v2::PendingWork,
     super::app_window::StopHeadlessIfIdle,
     super::app_window::QuitAppWindow,
@@ -519,8 +519,6 @@ commands![
     runs::commands::CancelRun,
     chats::commands::ChatActiveRuns,
     chats::commands::ChatMessagesList,
-    chats::commands::ChatReport,
-    chats::commands::ChatReportModels,
     chats::commands::ChatSessionExperiments,
     chats::commands::ChatShownRuns,
     chats::commands::ChatSubagent,
@@ -664,9 +662,8 @@ commands![
     runs::commands::engine::Look,
     projects::routes::files::ManageArtifactFile,
     projects::routes::files::ManageProjectFile,
-    chats::commands::MarkChatReportRead,
     chats::commands::swarm::MarkSwarmRead,
-    chats::commands::Milestone,
+    chats::commands::EndResearch,
     chats::commands::MoveChatToProject,
     agents::commands::opencode::OpenCodeSignInStatus,
     projects::routes::OpenProject,
@@ -688,7 +685,6 @@ commands![
     agents::commands::usage::RecordAntigravityInvocation,
     super::telemetry_settings::RecordUiEvent,
     chats::commands::RecoverChatTurn,
-    chats::commands::RefreshChatReport,
     super::usage::RefreshUsage,
     compute::commands::RemoveComputeHost,
     agents::commands::opencode::RemoveFoundProvider,
@@ -727,8 +723,6 @@ commands![
     chats::commands::SetChatConfiguration,
     chats::commands::SetChatLimitTimer,
     chats::commands::SetChatLitSources,
-    chats::commands::SetChatReportEnabled,
-    chats::commands::SetChatReportModel,
     compute::commands::SetComputeDefault,
     super::ui_state::SetDashboardLocale,
     super::data_dir::SetDataDir,

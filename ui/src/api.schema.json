@@ -422,27 +422,6 @@
       }
     },
     {
-      "name": "chat.milestone",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/milestone",
-      "agent": {
-        "tool": null,
-        "cli": true
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/MilestoneRequest"
-      },
-      "output": {
-        "$ref": "#/$defs/MilestoneNoted"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
       "name": "chats.activeRuns",
       "method": "GET",
       "path": "/api/chat/active-runs",
@@ -608,6 +587,27 @@
       },
       "output": {
         "$ref": "#/$defs/Dismissed"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.endResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/end-research",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -965,167 +965,6 @@
       },
       "output": {
         "$ref": "#/$defs/Submitted"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report",
-      "method": "GET",
-      "path": "/api/chat/sessions/{id}/report",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.markRead",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/read",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/ReportReadReq"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.models",
-      "method": "GET",
-      "path": "/api/chat/sessions/{id}/report/models",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "$ref": "#/$defs/ReportRoutes"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.refresh",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/refresh",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.setEnabled",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/enabled",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/ReportEnabledReq"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "chats.report.setModel",
-      "method": "POST",
-      "path": "/api/chat/sessions/{id}/report/model",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/SessionPath"
-      },
-      "input": {
-        "$ref": "#/$defs/ReportModelReq"
-      },
-      "output": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/ReportView"
-          },
-          {
-            "type": "null"
-          }
-        ]
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -1617,6 +1456,27 @@
       },
       "output": {
         "$ref": "#/$defs/HostView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "compute.usage",
+      "method": "GET",
+      "path": "/api/compute/usage",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/UsageQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ComputeUsage"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -5911,7 +5771,7 @@
         "type": "null"
       },
       "output": {
-        "$ref": "#/$defs/SystemMetrics"
+        "$ref": "#/$defs/MachineUsage"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -6237,7 +6097,7 @@
         "type": "null"
       },
       "input": {
-        "$ref": "#/$defs/UsageQuery"
+        "$ref": "#/$defs/UsageQuery2"
       },
       "output": {
         "$ref": "#/$defs/UsageReport"
@@ -6280,7 +6140,7 @@
         "type": "null"
       },
       "input": {
-        "$ref": "#/$defs/UsageQuery"
+        "$ref": "#/$defs/UsageQuery2"
       },
       "output": {
         "$ref": "#/$defs/UsageReport"
@@ -6844,6 +6704,56 @@
       "required": [
         "running",
         "agents"
+      ]
+    },
+    "Allocation": {
+      "type": "object",
+      "properties": {
+        "gpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "memoryBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "others": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "gpus",
+        "model",
+        "memoryBytes",
+        "runs",
+        "others"
       ]
     },
     "AlphaXivFolders": {
@@ -8810,6 +8720,32 @@
         "ray",
         "vercel",
         "openresearch"
+      ]
+    },
+    "ComputeUsage": {
+      "type": "object",
+      "properties": {
+        "sampledAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsageTarget"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsageRun"
+          }
+        }
+      },
+      "required": [
+        "sampledAt",
+        "targets",
+        "runs"
       ]
     },
     "ConfiguredBackend": {
@@ -10904,6 +10840,52 @@
         "gpus"
       ]
     },
+    "GpuProcess": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "memoryBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "user",
+        "command",
+        "runId",
+        "memoryBytes"
+      ]
+    },
     "GpuReport": {
       "type": "object",
       "properties": {
@@ -10935,6 +10917,94 @@
         "machines",
         "gaps",
         "flavors"
+      ]
+    },
+    "GpuUsage": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sharedMemory": {
+          "type": "boolean"
+        },
+        "utilization": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "memoryUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "temperatureC": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "powerWatts": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "powerLimitWatts": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/GpuProcess"
+          }
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "uuid",
+        "sharedMemory",
+        "utilization",
+        "memoryUsedBytes",
+        "memoryTotalBytes",
+        "temperatureC",
+        "powerWatts",
+        "powerLimitWatts",
+        "processes"
       ]
     },
     "GpuUse": {
@@ -12542,6 +12612,170 @@
         "sent"
       ]
     },
+    "MachineUsage": {
+      "type": "object",
+      "properties": {
+        "sampledAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpuPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "cpuCores": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "cpuLimit": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "cpuBrand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "perCoreCpu": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "loadAvg": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "memUsedBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memTotalBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "memCachedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memAvailableBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "swapUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "swapTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diskUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diskTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diskReadBytesPerSec": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "diskWriteBytesPerSec": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessUsage"
+          }
+        },
+        "gpus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GpuUsage"
+          },
+          "default": []
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "sampledAt",
+        "cpuPercent",
+        "cpuCores",
+        "memUsedBytes",
+        "memTotalBytes",
+        "memPercent",
+        "processes"
+      ]
+    },
     "ManageFileReq": {
       "type": "object",
       "properties": {
@@ -12795,51 +13029,6 @@
       "required": [
         "report",
         "target"
-      ]
-    },
-    "MilestoneNoted": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "noted": {
-              "type": "boolean"
-            },
-            "why": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "noted",
-            "why"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "noted": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "noted"
-          ]
-        }
-      ]
-    },
-    "MilestoneRequest": {
-      "type": "object",
-      "properties": {
-        "note": {
-          "type": "string"
-        },
-        "stop": {
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "required": [
-        "note"
       ]
     },
     "ModalSettings": {
@@ -13176,17 +13365,6 @@
         "id",
         "label",
         "kind"
-      ]
-    },
-    "NeedsModel": {
-      "type": "object",
-      "properties": {
-        "same": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "same"
       ]
     },
     "NudgeColors": {
@@ -14365,11 +14543,34 @@
             "$ref": "#/$defs/PendingSession"
           },
           "default": []
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingWrite"
+          }
         }
       },
       "required": [
         "agents",
         "runs"
+      ]
+    },
+    "PendingWrite": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "request"
       ]
     },
     "PickedFolder": {
@@ -14742,7 +14943,7 @@
         "baseUrl"
       ]
     },
-    "ProcessSample": {
+    "ProcessUsage": {
       "type": "object",
       "properties": {
         "pid": {
@@ -16091,174 +16292,6 @@
       "required": [
         "owner",
         "repo"
-      ]
-    },
-    "ReportEnabledReq": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "enabled"
-      ]
-    },
-    "ReportError": {
-      "type": "object",
-      "properties": {
-        "message": {
-          "type": "string"
-        },
-        "at": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        }
-      },
-      "required": [
-        "message",
-        "at"
-      ]
-    },
-    "ReportModelReq": {
-      "type": "object",
-      "properties": {
-        "same": {
-          "type": "boolean",
-          "default": false
-        },
-        "harness": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "profile": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "model": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      }
-    },
-    "ReportReadReq": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "integer",
-          "format": "int64"
-        }
-      },
-      "required": [
-        "version"
-      ]
-    },
-    "ReportRoute": {
-      "type": "object",
-      "properties": {
-        "harness": {
-          "$ref": "#/$defs/HarnessId"
-        },
-        "profile": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "model": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "harness",
-        "model"
-      ]
-    },
-    "ReportRoutes": {
-      "type": "object",
-      "properties": {
-        "models": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ReportRoute"
-          }
-        }
-      },
-      "required": [
-        "models"
-      ]
-    },
-    "ReportView": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "version": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        },
-        "read": {
-          "type": "boolean"
-        },
-        "updatedAt": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "writing": {
-          "type": "boolean"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReportError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "needsModel": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NeedsModel"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "body",
-        "version",
-        "read",
-        "updatedAt",
-        "enabled",
-        "writing",
-        "error",
-        "needsModel"
       ]
     },
     "RepositoryState": {
@@ -18168,12 +18201,6 @@
           ]
         },
         "runWatching": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "statusForNewChats": {
           "type": [
             "boolean",
             "null"
@@ -20632,143 +20659,6 @@
         "syncedEnv"
       ]
     },
-    "SystemMetrics": {
-      "type": "object",
-      "properties": {
-        "cpuPercent": {
-          "type": "number",
-          "format": "double"
-        },
-        "cpuCores": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "cpuBrand": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "perCoreCpu": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          }
-        },
-        "loadAvg": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "memUsedBytes": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "memTotalBytes": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "memPercent": {
-          "type": "number",
-          "format": "double"
-        },
-        "memCachedBytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
-        },
-        "memAvailableBytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
-        },
-        "swapUsedBytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
-        },
-        "swapTotalBytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
-        },
-        "diskUsedBytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
-        },
-        "diskTotalBytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0
-        },
-        "diskReadBytesPerSec": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "diskWriteBytesPerSec": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "processes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ProcessSample"
-          }
-        },
-        "sampledAt": {
-          "type": "integer",
-          "format": "int64"
-        }
-      },
-      "required": [
-        "cpuPercent",
-        "cpuCores",
-        "memUsedBytes",
-        "memTotalBytes",
-        "memPercent",
-        "processes",
-        "sampledAt"
-      ]
-    },
     "TakeOverChatReq": {
       "type": "object",
       "properties": {
@@ -21640,40 +21530,6 @@
           "properties": {
             "event": {
               "type": "string",
-              "const": "chat.report"
-            },
-            "data": {
-              "type": "object",
-              "properties": {
-                "sessionId": {
-                  "type": "string"
-                },
-                "report": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/$defs/ReportView"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "sessionId"
-              ]
-            }
-          },
-          "required": [
-            "event",
-            "data"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "event": {
-              "type": "string",
               "const": "chat.sidebar"
             },
             "data": {
@@ -22142,9 +21998,6 @@
           ],
           "format": "int64"
         },
-        "statusForNewChats": {
-          "type": "boolean"
-        },
         "keepResearching": {
           "type": "boolean"
         },
@@ -22180,7 +22033,6 @@
         "runBanner",
         "runWatching",
         "seenNudges",
-        "statusForNewChats",
         "keepResearching",
         "machineNames"
       ]
@@ -22508,7 +22360,112 @@
         "resetAt"
       ]
     },
+    "UsageMachine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allocation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Allocation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpus": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/GpuUsage"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "usage",
+        "allocation",
+        "gap"
+      ]
+    },
+    "UsagePlace": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "target",
+        "gpus",
+        "usage",
+        "gap"
+      ]
+    },
     "UsageQuery": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "UsageQuery2": {
       "type": "object",
       "properties": {
         "chat": {
@@ -22583,6 +22540,94 @@
       },
       "required": [
         "outcome"
+      ]
+    },
+    "UsageRun": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "requested": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsagePlace"
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "runId",
+        "backend",
+        "requested",
+        "spend",
+        "places",
+        "note"
+      ]
+    },
+    "UsageTarget": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sampledAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "gap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsageMachine"
+          }
+        }
+      },
+      "required": [
+        "backend",
+        "target",
+        "name",
+        "sampledAt",
+        "gap",
+        "machines"
       ]
     },
     "UserSkillList": {
