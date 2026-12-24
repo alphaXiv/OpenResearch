@@ -79,10 +79,10 @@ export function MediaPreview({
     return () => shown.current.abort();
   }, [url]);
 
-  const fail = async (error?: MediaError | null) => {
+  const fail = async (error?: MediaError | null, status?: number) => {
     const { signal } = shown.current;
     const stopped = host !== null && error?.code !== MediaError.MEDIA_ERR_DECODE
-      && (error?.code === MediaError.MEDIA_ERR_NETWORK || await hasStopped(url, signal));
+      && (error?.code === MediaError.MEDIA_ERR_NETWORK || (status ? isUnreachable({ status }) : await hasStopped(url, signal)));
     if (!signal.aborted) setFailure({ url, stopped });
   };
 
@@ -142,7 +142,7 @@ export function MediaPreview({
           </div>
         }
       >
-        <PdfPreview key={url} url={url} name={name} download={download} onError={() => void fail()} />
+        <PdfPreview key={url} url={url} name={name} download={download} onError={(status) => void fail(null, status)} />
       </Suspense>
     );
   }

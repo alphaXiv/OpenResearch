@@ -5,7 +5,7 @@ import { m } from "../paraglide/messages.js";
 
 export class ConnectionLostError extends Error {}
 
-export const isUnreachable = ({ status }: Response) => [502, 504].includes(status);
+export const isUnreachable = ({ status }: { status: number }) => [502, 504].includes(status);
 
 export const createQueryClient = () =>
   new QueryClient({

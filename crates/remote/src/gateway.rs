@@ -37,9 +37,10 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const FILE_SILENT_TICKS: u32 = 10;
-const CROWDED_FILE_SILENT_TICKS: u32 = 2;
+const QUICK_ANSWER: Duration = Duration::from_secs(2);
 const PICTURES_AT_ONCE: usize = 6;
-static LATE_FILES: Semaphore = Semaphore::const_new(2);
+const LATE_FILES_AT_ONCE: usize = 2;
+static LATE_FILES: Semaphore = Semaphore::const_new(LATE_FILES_AT_ONCE);
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -260,16 +261,6 @@ impl UpstreamRoute {
         self.contact
             .send_if_modified(|contact| std::mem::take(contact) != Contact::Heard);
     }
-
-    fn turn(&self, from: Contact, to: Contact) -> bool {
-        self.contact.send_if_modified(|contact| {
-            let turns = *contact == from;
-            if turns {
-                *contact = to;
-            }
-            turns
-        })
-    }
 }
 
 #[derive(Clone, Default)]
@@ -290,6 +281,7 @@ pub struct RemoteSession {
     client: reqwest::Client,
     pub info: RwLock<RemoteSessionInfo>,
     pub pictures: Arc<Semaphore>,
+    late_files: Semaphore,
     pub(crate) upstream: watch::Sender<Upstream>,
     operation: Mutex<()>,
     connection: Mutex<Option<ConnectionControl>>,
@@ -304,6 +296,14 @@ impl RemoteSession {
     pub async fn closed(&self) {
         let mut closed = self.closed.subscribe();
         let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    fn is_current(&self, route: &UpstreamRoute) -> bool {
+        let current = self.upstream.borrow();
+        current
+            .route
+            .as_ref()
+            .is_some_and(|current| current.token == route.token)
     }
 
     pub(crate) fn events_request(&self, route: &UpstreamRoute) -> reqwest::RequestBuilder {
@@ -530,6 +530,7 @@ impl RemoteSessionManager {
             client,
             info: RwLock::new(info.clone()),
             pictures: Arc::new(Semaphore::new(PICTURES_AT_ONCE)),
+            late_files: Semaphore::new(LATE_FILES_AT_ONCE),
             upstream: watch::Sender::default(),
             operation: Mutex::new(()),
             connection: Mutex::new(None),
@@ -2569,12 +2570,9 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             drop(sent);
             Err(anyhow!("it still answers nothing"))
         } else {
-            let crowded = LATE_FILES.available_permits() == 0;
-            let patience = if crowded {
-                CROWDED_FILE_SILENT_TICKS
-            } else {
-                FILE_SILENT_TICKS
-            };
+            let crowded = LATE_FILES.available_permits() == 0
+                && session.late_files.available_permits() < LATE_FILES_AT_ONCE;
+            let patience = if crowded { 0 } else { FILE_SILENT_TICKS };
             unless_stuck(&session, &upstream, file.then_some(patience), sent).await
         };
 
@@ -2582,12 +2580,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             Ok(Ok(response)) => {
                 if response.status() == StatusCode::UNAUTHORIZED
                     && (response.headers().contains_key(header::WWW_AUTHENTICATE)
-                        || session
-                            .upstream
-                            .borrow()
-                            .route
-                            .as_ref()
-                            .is_none_or(|current| current.token != route.token))
+                        || !session.is_current(route))
                 {
                     return unavailable();
                 }
@@ -2644,12 +2637,26 @@ async fn unless_stuck<T, E>(
     read: impl Future<Output = std::result::Result<T, E>>,
 ) -> Result<std::result::Result<T, E>> {
     let stuck = async {
-        still_answers(session, upstream, patience).await?;
-        let _place = LATE_FILES
-            .try_acquire()
-            .context("two late files are already waiting")?;
+        let mut patience = patience;
+        let mut place = None;
         loop {
             still_answers(session, upstream, patience).await?;
+            patience = Some(FILE_SILENT_TICKS);
+            place = place.or_else(|| {
+                let shared = LATE_FILES.try_acquire().ok()?;
+                Some((shared, session.late_files.try_acquire().ok()?))
+            });
+            if place.is_some() {
+                continue;
+            }
+
+            let quick = system::clock::paced(QUICK_ANSWER);
+            tokio::time::sleep(quick).await;
+            let asked = tokio::time::Instant::now();
+            let answer = ask_health(session, upstream).await;
+            if answer.is_ok() && asked.elapsed() < quick {
+                bail!("two late files are already waiting");
+            }
         }
     };
     tokio::select! {
@@ -2668,24 +2675,35 @@ async fn still_answers(
     let _ = unless_silent(session, upstream, patience, silence).await;
 
     let route = upstream.route.as_ref().context("it is not connected")?;
-    let asks = route.turn(Contact::Heard, Contact::Asked);
+    if !session.is_current(route) {
+        bail!("its connection ended");
+    }
+    let asks = route.contact.send_if_modified(|contact| {
+        let asks = *contact == Contact::Heard;
+        if asks {
+            *contact = Contact::Asked;
+        }
+        asks
+    });
     let mut contact = route.contact.subscribe();
     if asks {
         let (session, upstream) = (session.clone(), upstream.clone());
-        let (route, mut contact) = (route.clone(), contact.clone());
+        let (route, mut heard) = (route.clone(), contact.clone());
         tokio::spawn(async move {
-            let health = session
-                .client
-                .get(format!("http://127.0.0.1:{}/api/health", route.port))
-                .bearer_auth(&route.token)
-                .send();
             let answer = tokio::select! {
                 biased;
-                _ = contact.changed() => return,
-                answer = unless_silent(&session, &upstream, Some(FILE_SILENT_TICKS), health) => answer,
+                _ = heard.changed() => return,
+                answer = ask_health(&session, &upstream) => answer,
             };
-            if !matches!(answer, Ok(Ok(_))) {
-                route.turn(Contact::Asked, Contact::Silent);
+            if answer.is_err() {
+                route.contact.send_if_modified(|contact| {
+                    let silent =
+                        *contact == Contact::Asked && matches!(heard.has_changed(), Ok(false));
+                    if silent {
+                        *contact = Contact::Silent;
+                    }
+                    silent
+                });
             }
         });
     }
@@ -2694,6 +2712,23 @@ async fn still_answers(
         bail!("it stopped answering");
     }
     Ok(())
+}
+
+async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<()> {
+    let route = upstream.route.as_ref().context("it is not connected")?;
+    let answer = async {
+        let request = session
+            .client
+            .get(format!("http://127.0.0.1:{}/api/health", route.port))
+            .bearer_auth(&route.token)
+            .timeout(HEALTH_TIMEOUT);
+        let sent = tokio::spawn(request.send()).await;
+        if !matches!(sent, Ok(Ok(answer)) if answer.status().is_success()) {
+            std::future::pending::<()>().await;
+        }
+        Ok::<_, Error>(())
+    };
+    unless_silent(session, upstream, Some(FILE_SILENT_TICKS), answer).await?
 }
 
 fn serves_file(path: &str) -> bool {

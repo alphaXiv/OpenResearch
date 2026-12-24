@@ -217,6 +217,9 @@ fn read(path: &std::path::Path) -> Result<(Head, std::fs::File)> {
 }
 
 fn save(path: &std::path::Path, head: &Head, bytes: &[u8]) -> Result<()> {
+    static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _saving = SAVING.blocking_lock();
+
     let mut file = serde_json::to_vec(head)?;
     file.push(b'\n');
     file.extend_from_slice(bytes);

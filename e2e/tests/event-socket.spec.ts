@@ -73,7 +73,7 @@ function shapeLink({ home }: Machine, shape: LinkShape) {
   renameSync(`${link}.tmp`, link)
 }
 
-function connections({ home }: Machine, name: 'event-streams' | 'stalled-requests') {
+function connections({ home }: Machine, name: 'event-streams' | 'health-checks' | 'stalled-requests') {
   const marks = readFileSync(path.join(home, name), { encoding: 'utf8', flag: 'a+' })
   const opened = marks.split('+').length - 1
   return { opened, open: opened - (marks.split('-').length - 1) }
@@ -1014,6 +1014,19 @@ test('a file is cut only once its machine has stopped answering too, and one tha
     shapeLink(remote, {})
   })
 
+  await test.step('11 seconds to open, while the question to its machine breaks off', async () => {
+    await answering(orx, remote)
+    const { opened } = connections(remote, 'health-checks')
+    await expect.poll(() => connections(remote, 'health-checks').opened, { message: 'the regular check is just over', intervals: [20] }).toBeGreaterThan(opened)
+    shapeLink(remote, { holdRequest: 'bytes=8-15', dropRequest: '/api/health' })
+    const reading = read('bytes=8-15')
+    await agent.reached('bytes=8-15')
+    await elapsed(11 * second)
+    shapeLink(remote, {})
+    agent.release('bytes=8-15')
+    expect(await reading).toMatchObject({ status: 206, body: 'weights ' })
+  })
+
   await test.step('slow for 40 seconds', async () => {
     await answering(orx, remote)
     shapeLink(remote, { bytesPerSecond: 64 * 1024 })
@@ -1056,13 +1069,14 @@ test('a video its machine stopped sending says so and loads on request, and one 
   padding.writeUInt8(0xec)
   padding.writeBigUInt64BE((1n << 56n) + BigInt(padding.length - 9), 1)
   const rollout = Buffer.concat([short.subarray(0, 36), padding, short.subarray(36)])
-  agent.script('Record a rollout.', [...reportFolder('recorded'), { say: 'See <file path="rollout.webm" />, not <file path="broken.webm" />.' }])
+  agent.script('Record a rollout.', [...reportFolder('recorded'), { say: 'See <file path="rollout.webm" />, not <file path="broken.webm" />, and <file path="paper.pdf" />.' }])
   const address = `/projects/${chat.projectId}/tasks/${chat.id}`
   await openWindow(context, `${orx.url}${address}?machine=${remote.id}`, [thisComputer(orx), remote], page)
   await send(page, 'Record a rollout.')
   await agent.reached('recorded')
   writeFileSync(path.join(folderOf(remote, 'recorded'), 'rollout.webm'), rollout)
   writeFileSync(path.join(folderOf(remote, 'recorded'), 'broken.webm'), 'not a video')
+  writeFileSync(path.join(folderOf(remote, 'recorded'), 'paper.pdf'), '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n')
   agent.release('recorded')
 
   const stopped = page.getByRole('status').filter({ hasText: /This file didn't finish loading from .?gpu-video.?\. Try again in a moment\./ })
@@ -1089,6 +1103,19 @@ test('a video its machine stopped sending says so and loads on request, and one 
   }
   await stopsAndLoads()
   await answering(orx, remote)
+  await test.step('a PDF that is cut says so too, also if it would load by then', async () => {
+    shapeLink(remote, { stallRequest: `GET /api/projects/${chat.projectId}/file/raw` })
+    const late = ['rollout.webm', 'broken.webm'].map((name) => fetch(`${orx.url}${remote.prefix}/api/projects/${chat.projectId}/file/raw?sessionId=${chat.id}&path=${name}`))
+    await elapsed(20_000 / SPEEDUP)
+    const cut = page.waitForResponse((response) => response.url().includes('paper.pdf') && response.status() === 504)
+    await open('paper.pdf')
+    await cut
+    shapeLink(remote, {})
+    await expect(stopped).toBeVisible()
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.getByRole('document', { name: 'paper.pdf' }).locator('.page')).toHaveCount(1)
+    for (const file of late) await (await file).arrayBuffer()
+  })
   await test.step('also on the page of `orx up --remote`', async () => {
     await openWindow(context, `${remote.gatewayUrl}${address}`, [thisComputer(orx)], page)
     await stopsAndLoads()
@@ -1097,28 +1124,33 @@ test('a video its machine stopped sending says so and loads on request, and one 
 
 test('a report with many pictures from a machine that stops answering holds nothing up, and shows them once it is back', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(120_000)
-  const speedup = 5
+  const speedup = 2
   const silence = 10_000 / speedup
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: String(speedup) } })
   await orx.onboard()
   const [remote] = (await connect(orx, ['gpu-report'])) as [Machine]
   const chat = await startChat(orx, remote, 'Report')
   const names = Array.from({ length: 30 }, (_, n) => `plots/${n}.png`)
-  agent.script('Write the report.', [...reportFolder('reported'), { say: 'See <file path="report.html" />.' }])
+  agent.script('Write the report.', [...reportFolder('reported'), { say: 'See <file path="report.html" /> and <file path="paused.html" />.' }])
   await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
   await send(page, 'Write the report.')
   await agent.reached('reported')
   const folder = folderOf(remote, 'reported')
   for (const name of names) writePicture(folder, name, png(300, 200, RED), 1_700_000_000)
   writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.map((name) => `<img src="${name}" width="100">`).join('')}`)
+  for (const name of names) writePicture(folder, `paused/${name}`, Buffer.concat([png(300, 200, BLUE), randomBytes(8 * 1024)]), 1_700_000_000)
+  writeFileSync(path.join(folder, 'paused.html'), `<!doctype html>${names.map((name) => `<img src="paused/${name}" width="100">`).join('')}`)
   agent.release('reported')
   await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
 
-  shapeLink(remote, { latencyMs: 300 })
-  const asked = page.waitForRequest((request) => request.url().includes('/plots/'))
-  await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
-  await asked
-  shapeLink(remote, { frozen: 'responses' })
+  const openAndFreeze = async (name: string) => {
+    shapeLink(remote, { latencyMs: 300 })
+    const asked = page.waitForRequest((request) => request.url().includes('/plots/'))
+    await page.getByRole('feed').getByRole('button', { name }).click()
+    await asked
+    shapeLink(remote, { frozen: 'responses' })
+  }
+  await openAndFreeze('report.html')
   const longest = await page.evaluate(async (until) => {
     const from = performance.now()
     let longest = 0
@@ -1134,7 +1166,17 @@ test('a report with many pictures from a machine that stops answering holds noth
   shapeLink(remote, {})
   await page.reload()
   const pictures = page.frameLocator('iframe').getByRole('img')
-  await expect.poll(() => pictures.evaluateAll((images: HTMLImageElement[]) => images.filter(({ naturalWidth }) => naturalWidth === 300).length)).toBe(names.length)
+  const loaded = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.filter(({ naturalWidth }) => naturalWidth === 300).length)
+  await expect.poll(loaded).toBe(names.length)
+
+  await test.step('and after a pause of 12 seconds they all arrive without a reload', async () => {
+    await answering(orx, remote)
+    await openAndFreeze('paused.html')
+    await elapsed(1.2 * silence)
+    shapeLink(remote, { bytesPerSecond: 96 * 1024 })
+    await expect(pictures.first()).toHaveAttribute('src', /^paused/)
+    await expect.poll(loaded).toBe(names.length)
+  })
 })
 
 test('files that hang on a machine that still answers leave the browser room for everything else, and two of them wait on', async ({ context, page, agent, launchOrx }) => {
@@ -1179,12 +1221,33 @@ test('files that hang on a machine that still answers leave the browser room for
   const widths = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.flatMap(({ complete, naturalWidth }) => (complete ? [naturalWidth] : [])).sort())
   const ended = names.slice(2).map(() => 0)
   await expect.poll(widths, { message: 'all but two have ended' }).toEqual(ended)
-  const file = (name: string) => fetch(`${orx.url}${hung.prefix}/api/projects/${chat.projectId}/file/raw?path=${name}`)
-  const late = await file(names[0]!)
+  const file = ({ prefix }: Machine, { projectId }: Chat, name: string) => fetch(`${orx.url}${prefix}/api/projects/${projectId}/file/raw?path=${name}`)
+  const late = await file(hung, chat, names[0]!)
   expect([late.status, await late.json()]).toEqual([504, { error: 'This file is taking too long to load from gpu-hung. Try again in a moment.' }])
-  expect((await file('notes.md')).status, 'the machine isn’t taken for silent').toBe(200)
+  expect((await file(hung, chat, 'notes.md')).status, 'the machine isn’t taken for silent').toBe(200)
+
+  const other = await startChat(orx, fine, 'Other')
+  writeFileSync(path.join(fine.home, 'projects', 'other', 'slow.md'), 'Loss fell.')
+  shapeLink(fine, { holdRequest: 'slow.md' })
+  const slow = file(fine, other, 'slow.md')
+  await agent.reached('slow.md')
+  await elapsed(0.35 * silence)
+  agent.release('slow.md')
+  expect((await slow).status, 'a file of another machine has the full time to open').toBe(200)
+
   shapeLink(hung, {})
   await expect.poll(widths, { message: 'the two that waited arrive' }).toEqual([...ended, 300, 300])
+
+  await test.step('and none waits for a machine that was disconnected or forgotten', async () => {
+    for (const machine of [hung, fine]) shapeLink(machine, { stallRequest: '/file/raw' })
+    const settled: number[] = []
+    for (const waiting of [file(hung, chat, 'notes.md'), file(fine, other, 'slow.md')]) void waiting.then(({ status }) => settled.push(status))
+    await elapsed(1.5 * silence)
+    await orx.api(`/api/remote/sessions/${hung.id}/disconnect`, {})
+    await orx.api(`/api/remote/hosts/${fine.host}`, undefined, 'DELETE')
+    expect(settled).toEqual([])
+    await expect.poll(() => settled, { timeout: 3 * silence }).toEqual([504, 504])
+  })
 })
 
 test('two paused machines never hold up two windows, and what waited for them arrives once they wake', async ({ context, page, agent, launchOrx }) => {

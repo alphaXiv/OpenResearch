@@ -369,7 +369,7 @@ fn available_bytes(path: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-    let existing = path.ancestors().find(|path| path.exists())?;
+    let existing = path.ancestors().find(|path| path.is_dir())?;
     let wide: Vec<u16> = existing.as_os_str().encode_wide().chain([0]).collect();
     let mut free = 0;
     let unused = std::ptr::null_mut();

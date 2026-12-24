@@ -86,6 +86,7 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
         ;(source as Socket).once('close', () => appendFileSync(file(marks), '-'))
       }
       if (chunk.includes('GET /api/events HTTP')) count('event-streams')
+      if (chunk.includes('GET /api/health HTTP')) appendFileSync(file('health-checks'), '+')
       if (shape.dropRequest && chunk.includes(shape.dropRequest)) {
         ;(source as Socket).destroy()
         return
