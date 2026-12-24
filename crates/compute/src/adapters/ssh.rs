@@ -228,34 +228,34 @@ impl Ssh {
         let mut archive = source.archive("tar").map_err(rejected)?;
         let mut hash = Sha256::new();
         let mut offset = 0;
+        let put = |offset, bytes, end| {
+            self.launch_request(Request::PutSource {
+                run: run.into(),
+                offset,
+                bytes,
+                end,
+            })
+        };
         loop {
-            let next = match cancelled() {
+            let chunk = match cancelled() {
                 true => Err(interrupted(CANCELLED)),
                 false => archive.chunk().await.map_err(rejected),
             };
-            let (bytes, end) = match &next {
-                Ok(bytes) if !bytes.is_empty() => (bytes.clone(), None),
-                Ok(_) => {
-                    let sha = format!("{:x}", hash.clone().finalize());
-                    (Vec::new(), Some(SourceEnd::Complete { sha }))
+            let bytes = match chunk {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let _ = put(offset, Vec::new(), Some(SourceEnd::Abandon)).await;
+                    return Err(error);
                 }
-                Err(_) => (Vec::new(), Some(SourceEnd::Abandon)),
             };
             hash.update(&bytes);
-            let (at, last) = (offset, end.is_some());
-            offset += bytes.len() as u64;
-            let answer = self
-                .launch_request(Request::PutSource {
-                    run: run.into(),
-                    offset: at,
-                    bytes,
-                    end,
-                })
-                .await;
-            next?;
-            match answer? {
+            let sent = bytes.len() as u64;
+            let end = (sent == 0).then(|| SourceEnd::Complete {
+                sha: format!("{:x}", hash.clone().finalize()),
+            });
+            match put(offset, bytes, end).await? {
                 Response::PutSource { delivered: true } => return Ok(()),
-                Response::PutSource { delivered: false } if !last => {}
+                Response::PutSource { delivered: false } if sent > 0 => offset += sent,
                 _ => return Err(rejected(UNEXPECTED)),
             }
         }

@@ -112,12 +112,6 @@ pub struct BackendDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_size: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root: Option<String>,
     /// Fields a newer orx wrote, kept so an older supervisor's rewrite doesn't drop them.
     #[serde(flatten)]

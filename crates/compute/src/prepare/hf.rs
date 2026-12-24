@@ -26,7 +26,7 @@ pub async fn launch_spec(spec: &RunSpec, run_id: &str, command: &str) -> Result<
         command: vec![
             "bash".to_string(),
             "-c".to_string(),
-            crate::snapshot_script("/orx-source/source.tar", command),
+            format!("set -eo pipefail; mkdir -p repo; tar -xf /orx-source/source.tar -C repo; cd repo; {command}"),
         ],
         docker_image: image,
         flavor,

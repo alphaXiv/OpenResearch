@@ -334,7 +334,11 @@ fn unpack(dir: &Path) -> io::Result<()> {
     if result.code != Some(0) {
         return Err(crate::delivery::tar_failure(
             &result.stderr,
-            &format!("{:?}", result.code.or(result.signal)),
+            &result
+                .code
+                .or(result.signal)
+                .unwrap_or_default()
+                .to_string(),
         ));
     }
     fs::rename(part, dir.join("repo"))?;

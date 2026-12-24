@@ -61,6 +61,7 @@ impl Account for HfAccount {
             &self.namespace,
             &spec,
             &source,
+            &intent.run.id,
             Some(fence),
         )
         .await

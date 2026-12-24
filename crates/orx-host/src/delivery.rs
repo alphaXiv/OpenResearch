@@ -26,7 +26,8 @@ impl Delivery {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| io::Error::other(format!("could not run tar: {error}")))?;
         let input = tar.stdin.take();
         let errors = tar.stderr.take().map(|mut stderr| {
             std::thread::spawn(move || {
@@ -106,9 +107,12 @@ pub fn fresh_part(dir: &Path) -> io::Result<PathBuf> {
         let path = entry?.path();
         if path
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("repo.part"))
+            .is_some_and(|name| name.to_string_lossy().starts_with("repo."))
         {
-            let _ = fs::remove_dir_all(path);
+            let retired = dir.join(format!("repo.old.{}", crate::nonce()?));
+            if fs::rename(&path, &retired).is_ok() {
+                let _ = fs::remove_dir_all(retired);
+            }
         }
     }
     let part = dir.join(format!("repo.part.{}", crate::nonce()?));
@@ -120,6 +124,6 @@ pub fn tar_failure(stderr: &[u8], status: &str) -> io::Error {
     let stderr = String::from_utf8_lossy(stderr);
     io::Error::other(match stderr.lines().find(|line| !line.trim().is_empty()) {
         Some(line) => line.trim().to_owned(),
-        None => format!("tar exited with {status}"),
+        None => format!("tar failed ({status})"),
     })
 }

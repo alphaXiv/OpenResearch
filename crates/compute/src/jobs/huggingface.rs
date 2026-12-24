@@ -13,7 +13,7 @@ use crate::backend::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
-import contextlib, hashlib, json, os, sys, tempfile
+import contextlib, json, os, shutil, sys
 from huggingface_hub import HfApi
 
 def attempt(step, call):
@@ -27,23 +27,26 @@ def attempt(step, call):
 
 spec = json.load(sys.stdin)
 api = HfApi(endpoint=spec["endpoint"], token=spec["token"])
-# sync_job_volume prints its sync plan to stdout, which must carry only the job JSON.
 def stage():
     # sync_job_volume uploads a folder, so the archive has to be a file while it runs.
-    with tempfile.TemporaryDirectory() as folder:
-        digest = hashlib.sha256()
+    folder = spec["folder"]
+    shutil.rmtree(folder, ignore_errors=True)
+    os.mkdir(folder, 0o700)
+    try:
         with open(os.path.join(folder, "source.tar"), "wb") as archive:
             for chunk in _source(spec):
-                digest.update(chunk)
                 archive.write(chunk)
         return api.sync_job_volume(
             folder,
             "/orx-source",
             namespace=spec["namespace"],
-            remote_name="orx-" + digest.hexdigest(),
+            remote_name="orx-" + spec["revision"],
             read_only=True,
         )
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
+# sync_job_volume prints its sync plan to stdout, which must carry only the job JSON.
 with contextlib.redirect_stdout(sys.stderr):
     volume = attempt("staging", stage)
     job = attempt("job", lambda: api.run_job(
@@ -427,6 +430,7 @@ pub async fn run_job_with_source(
     namespace: &str,
     spec: &JobSubmission,
     source: &crate::Source,
+    run: &str,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
@@ -435,6 +439,8 @@ pub async fn run_job_with_source(
         "token": token,
         "namespace": namespace,
         "source": source.command("tar"),
+        "revision": source.revision,
+        "folder": std::env::temp_dir().join(format!("orx-source-{run}")),
         "image": spec.docker_image,
         "command": spec.command,
         "environment": super::default_python_env(&spec.environment),

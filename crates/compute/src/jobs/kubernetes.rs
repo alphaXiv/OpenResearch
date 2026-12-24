@@ -365,7 +365,6 @@ fn refused(error: system::error::Error) -> system::error::Error {
 
 pub(crate) struct Inbox {
     receive: &'static str,
-    publish: String,
     ready: &'static str,
 }
 
@@ -374,12 +373,10 @@ impl Inbox {
         match spec.source_archive {
             None => Self {
                 receive: crate::RECEIVE_SOURCE,
-                publish: format!("touch {}", crate::SOURCE_READY),
                 ready: crate::SOURCE_READY,
             },
             Some(_) => Self {
-                receive: "cd /tmp/orx-source; if [ -e source.tar.ready ]; then wc -c; else tee source.tar | wc -c; fi",
-                publish: "touch /tmp/orx-source/source.tar.ready".into(),
+                receive: "set -e; cd /tmp/orx-source; if [ -e source.tar.ready ]; then wc -c; else tee source.tar | wc -c; fi",
                 ready: "/tmp/orx-source/source.tar.ready",
             },
         }
@@ -435,25 +432,21 @@ pub(crate) async fn stage_source(
     let (sent, received) = tokio::join!(send, receiver.wait_with_output());
     let (sent, received) = (sent?, received?);
     let count = String::from_utf8_lossy(&received.stdout);
-    if !received.status.success() || count.trim().parse() != Ok(sent) {
+    if !received.status.success() {
         return Err(anyhow!(
-            "Could not copy the source into pod {namespace}/{pod}: {} of {sent} bytes arrived. {}",
-            count.trim(),
+            "Could not copy the source into pod {namespace}/{pod}: {}",
             String::from_utf8_lossy(&received.stderr).trim()
+        ));
+    }
+    if count.trim().parse() != Ok(sent) {
+        return Err(anyhow!(
+            "Could not copy the source into pod {namespace}/{pod}: {} of {sent} bytes arrived.",
+            count.trim()
         ));
     }
     kubectl(
         context,
-        &[
-            "exec",
-            "-n",
-            namespace,
-            pod,
-            "--",
-            "sh",
-            "-c",
-            &inbox.publish,
-        ],
+        &["exec", "-n", namespace, pod, "--", "touch", inbox.ready],
         None,
     )
     .await

@@ -51,18 +51,7 @@ pub enum Handle {
     },
 }
 
-pub fn backend_json(
-    run_id: &str,
-    handle: Option<&Handle>,
-    metadata: &BackendDescriptor,
-) -> Result<serde_json::Value> {
-    let metadata = match handle {
-        Some(Handle::Legacy { descriptor } | Handle::OpenResearch { descriptor }) => {
-            descriptor.as_ref()
-        }
-        _ => metadata,
-    };
-
+pub fn backend_json(run_id: &str, handle: Option<&Handle>) -> Result<serde_json::Value> {
     let job_id = match handle {
         None => None,
         Some(
@@ -86,15 +75,6 @@ pub fn backend_json(
     let mut value = serde_json::json!({ "kind": "engine" });
     if let Some(job_id) = job_id {
         value["jobId"] = job_id.into();
-    }
-    if let Some(digest) = &metadata.source_digest {
-        value["sourceDigest"] = digest.clone().into();
-    }
-    if let Some(path) = &metadata.source_path {
-        value["sourcePath"] = path.clone().into();
-    }
-    if let Some(size) = metadata.source_size {
-        value["sourceSize"] = size.into();
     }
     if let Some(handle) = handle {
         value["handle"] = serde_json::to_value(handle)?;

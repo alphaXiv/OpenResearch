@@ -331,7 +331,13 @@ async fn stage(
     let inbox = k8s::Inbox::of(&spec);
     if !k8s::source_staged(context, namespace, &pod, &inbox).await {
         let source = ledger.source(run)?;
-        k8s::stage_source(context, namespace, &pod, &inbox, &source).await?;
+        let staged = k8s::stage_source(context, namespace, &pod, &inbox, &source).await;
+        if let Err(error) = staged {
+            return match error.downcast::<crate::jobs::Refused>() {
+                Ok(refused) => Ok(Copied::Unstartable(refused.message)),
+                Err(error) => Err(error),
+            };
+        }
     }
     Ok(Copied::Staged)
 }

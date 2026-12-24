@@ -352,9 +352,15 @@ impl Host {
             } => {
                 let dir = run_dir(&self.root, &run)?;
                 Ok(Response::PutSource {
-                    delivered: self
-                        .put_source(&run, &dir, offset, &bytes, end)
-                        .map_err(|error| staging(error, "unpacking the source into", &dir))?,
+                    delivered: self.put_source(&run, &dir, offset, &bytes, end).map_err(
+                        |error| match error.kind() {
+                            io::ErrorKind::Other => io::Error::other(format!(
+                                "unpacking the source into {}: {error}",
+                                dir.display()
+                            )),
+                            _ => staging(error, "unpacking the source into", &dir),
+                        },
+                    )?,
                 })
             }
             Request::SlurmSubmit { intent, directives } => {
@@ -758,7 +764,7 @@ impl Host {
         };
         delivery.write(bytes)?;
         let Some(SourceEnd::Complete { sha }) = end else {
-            deliveries()?.insert(run.into(), delivery);
+            deliveries()?.entry(run.into()).or_insert(delivery);
             return Ok(false);
         };
         delivery.finish(&sha)?;

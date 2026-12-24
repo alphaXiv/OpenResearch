@@ -142,15 +142,20 @@ impl Archive {
             let status = self.git.wait().await?;
             if !status.success() {
                 let stderr = (&mut self.errors).await?;
-                return Err(anyhow!(
-                    "git archive failed for {}: {}",
-                    self.revision,
-                    system::git::failure_detail(&std::process::Output {
-                        status,
-                        stdout: Vec::new(),
-                        stderr,
-                    })
-                ));
+                let output = std::process::Output {
+                    status,
+                    stdout: Vec::new(),
+                    stderr,
+                };
+                return Err(jobs::Refused {
+                    status: None,
+                    message: format!(
+                        "git archive failed for {}: {}",
+                        self.revision,
+                        system::git::failure_detail(&output)
+                    ),
+                }
+                .into());
             }
         }
         Ok(chunk)
@@ -162,22 +167,14 @@ const ARCHIVE_CHUNK: usize = 256 * 1024;
 // Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
 const ARCHIVE: [&str; 5] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive"];
 
-pub fn snapshot_script(archive_path: &str, command: &str) -> String {
-    format!(
-        "set -eo pipefail; mkdir -p repo; tar -xf {} -C repo; cd repo; {}",
-        shell_quote(archive_path),
-        command
-    )
-}
-
-pub fn checkout_script(repo: &Path, revision: &str, command: &str) -> String {
-    let git = system::shell_env::find("git").unwrap_or_else(|| "git".into());
-    format!(
-        "set -eo pipefail; mkdir -p repo; {} -C {} {} --format=tar {revision} | tar -xf - -C repo; cd repo; {command}",
-        shell_quote(&system::process::bash_path(&git)),
-        shell_quote(&system::process::bash_path(repo)),
-        ARCHIVE.join(" "),
-    )
+pub fn checkout_script(source: &Source, command: &str) -> String {
+    let git = source
+        .command("tar")
+        .iter()
+        .map(|arg| shell_quote(&system::process::bash_path(Path::new(arg))))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("set -eo pipefail; mkdir -p repo; {git} | tar -xf - -C repo; cd repo; {command}")
 }
 
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
@@ -266,9 +263,9 @@ backend_adapter!(
     "git",
     preflight | _spec | ready(),
     prepare | spec,
-    source,
+    _source,
     _run_id,
-    command | prepare::localrun::launch_spec(spec, source, command, "local_job")
+    _command | prepare::localrun::launch_spec(spec, "local_job")
 );
 
 backend_adapter!(
@@ -284,9 +281,9 @@ backend_adapter!(
         ready()
     },
     prepare | spec,
-    source,
+    _source,
     _run_id,
-    command | prepare::localrun::launch_spec(spec, source, command, "tinker_job")
+    _command | prepare::localrun::launch_spec(spec, "tinker_job")
 );
 
 backend_adapter!(

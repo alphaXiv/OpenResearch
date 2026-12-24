@@ -90,7 +90,7 @@ def submit():
             sent += len(chunk)
         received, errors = unpack.communicate()
         if unpack.returncode != 0 or int(received) != sent:
-            raise RuntimeError("its source did not arrive whole: %s" % errors.strip())
+            raise RuntimeError(errors.strip() or "its source did not arrive whole")
         # A script of its own, so even a parse error in it is logged after the pid is written.
         box.fs.write_text(SCRIPT, spec["script"], mode=0o600)
         wrapper = (
@@ -341,8 +341,8 @@ pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     name: "vercel",
     label: "Vercel Sandbox",
     min_python: (3, 10),
-    requirement: "vercel>=0.12",
-    ready_check: "from vercel.sandbox import sync, SandboxResources; \
+    requirement: "vercel>=0.12.1",
+    ready_check: "from vercel.sandbox import sync, SandboxResources, SandboxStdinError; \
                   assert hasattr(sync, 'create_sandbox') and hasattr(sync, 'get_sandbox')",
     override_var: Some("ORX_VERCEL_PYTHON"),
 };
