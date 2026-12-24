@@ -802,14 +802,6 @@ impl ChatsDb<'_> {
         Ok(())
     }
 
-    pub fn set_chat_watch_route(self, chat: &str, route: Option<&str>) -> Result<()> {
-        use schema::chat_sessions;
-        diesel::update(chat_sessions::table.find(chat))
-            .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
     pub fn record_chat_delegate(self, child: &str, parent: &str, may_delegate: bool) -> Result<()> {
         use schema::chat_sessions as c;
         let parents = diesel::alias!(schema::chat_sessions as parents);

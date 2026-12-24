@@ -99,6 +99,8 @@ pub struct PendingWork {
     pub runs: Vec<PendingRun>,
     #[serde(default)]
     pub sessions: Vec<system::holds::PendingSession>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writes: Vec<system::holds::PendingWrite>,
 }
 
 impl PendingWork {
@@ -258,6 +260,7 @@ impl RunsDb<'_> {
             agents,
             runs,
             sessions,
+            writes: Vec::new(),
         })
     }
 

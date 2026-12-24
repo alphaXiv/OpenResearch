@@ -3044,7 +3044,7 @@ fn with_cost(text: String, cost: Option<&Value>, last_seen: bool) -> String {
     }
 }
 
-pub fn short(ms: i64) -> String {
+pub(crate) fn short(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     let (minutes, hours) = (seconds / 60, seconds / 3600);
     match (hours, minutes) {
@@ -3060,7 +3060,7 @@ pub fn clock_text(ms: i64) -> String {
     format!("{} UTC", &iso[11..16])
 }
 
-pub fn value_text(value: &Value, spec: &Value) -> String {
+pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
     let raw = match value {
         Value::Number(n) => n.as_f64().map(|n| n.to_string()),
         Value::String(text) => Some(text.clone()),

@@ -375,6 +375,106 @@ pub(crate) async fn inspect_job_with_times(
     ))
 }
 
+pub async fn node_usage(address: &str) -> Result<Vec<orx_usage::MachineUsage>> {
+    #[derive(Deserialize)]
+    struct Reply {
+        data: Data,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        summary: Vec<Node>,
+    }
+    #[derive(Deserialize)]
+    struct Node {
+        hostname: Option<String>,
+        cpu: Option<f64>,
+        cpus: Option<(usize, usize)>,
+        mem: Option<(u64, u64, f64, u64)>,
+        #[serde(default)]
+        disk: HashMap<String, Disk>,
+        #[serde(default)]
+        gpus: Vec<Gpu>,
+        #[serde(default)]
+        raylet: Raylet,
+    }
+    #[derive(Deserialize)]
+    struct Disk {
+        total: u64,
+        used: u64,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Gpu {
+        index: u32,
+        name: Option<String>,
+        uuid: Option<String>,
+        #[serde(alias = "utilization_gpu")]
+        utilization_gpu: Option<f64>,
+        #[serde(alias = "memory_used")]
+        memory_used: Option<f64>,
+        #[serde(alias = "memory_total")]
+        memory_total: Option<f64>,
+    }
+    #[derive(Deserialize, Default)]
+    struct Raylet {
+        state: Option<String>,
+    }
+    const MIB: f64 = 1024.0 * 1024.0;
+
+    let res = http()
+        .get(format!("{address}/nodes"))
+        .query(&[("view", "summary")])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| anyhow!("Could not reach the Ray dashboard at {address}: {e}"))?;
+    let reply: Reply = check(res, "node summary").await?.json().await?;
+    Ok(reply
+        .data
+        .summary
+        .into_iter()
+        .filter(|node| node.raylet.state.as_deref() != Some("DEAD"))
+        .map(|node| {
+            let (total, available, _, _) = node.mem.unwrap_or_default();
+            let used = total.saturating_sub(available);
+            let disk = node.disk.get("/");
+            orx_usage::MachineUsage {
+                sampled_at: system::now_ms(),
+                hostname: node.hostname,
+                cpu_percent: node.cpu.unwrap_or(0.0).clamp(0.0, 100.0),
+                cpu_cores: node.cpus.map_or(1, |(logical, _)| logical.max(1)),
+                mem_used_bytes: used,
+                mem_total_bytes: total,
+                mem_percent: if total == 0 {
+                    0.0
+                } else {
+                    (used as f64 / total as f64 * 1000.0).round() / 10.0
+                },
+                disk_used_bytes: disk.map(|disk| disk.used),
+                disk_total_bytes: disk.map(|disk| disk.total),
+                gpus: node
+                    .gpus
+                    .into_iter()
+                    .map(|gpu| orx_usage::GpuUsage {
+                        index: gpu.index,
+                        name: gpu.name.unwrap_or_default(),
+                        uuid: gpu.uuid,
+                        shared_memory: false,
+                        utilization: gpu.utilization_gpu,
+                        memory_used_bytes: gpu.memory_used.map(|mib| (mib * MIB) as u64),
+                        memory_total_bytes: gpu.memory_total.map(|mib| (mib * MIB) as u64),
+                        temperature_c: None,
+                        power_watts: None,
+                        power_limit_watts: None,
+                        processes: None,
+                    })
+                    .collect(),
+                ..orx_usage::MachineUsage::default()
+            }
+        })
+        .collect())
+}
+
 pub async fn stop_job(address: &str, submission_id: &str) -> Result<()> {
     let res = http()
         .post(format!("{address}/api/jobs/{submission_id}/stop"))

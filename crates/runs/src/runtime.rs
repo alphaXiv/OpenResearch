@@ -88,6 +88,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type HostCell = Arc<OnceCell<HostConn>>;
 
+pub(crate) enum LiveHost {
+    Alias { alias: String, slurm: bool },
+    Rental(String),
+}
+
 pub(crate) struct Runtime {
     engine: Arc<Engine>,
     compute: Arc<compute::commands::Wiring>,
@@ -1609,6 +1614,54 @@ impl super::Runs {
             .collect();
         states.sort_by(|a, b| a.0.cmp(&b.0));
         states
+    }
+
+    pub(crate) fn live_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = lock(&self.runtime.conns)
+            .iter()
+            .filter(|(_, cell)| {
+                cell.get()
+                    .is_some_and(|conn| conn.state().borrow().status == Status::Live)
+            })
+            .map(|((alias, _), _)| alias.clone())
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
+    pub(crate) async fn request_live(
+        &self,
+        host: LiveHost,
+        body: orx_host_proto::Request,
+    ) -> Result<Option<orx_host_proto::Response>> {
+        let key = match host {
+            LiveHost::Rental(run) => {
+                let alias = RunsDb(&*self.runtime.store()?)
+                    .get_run(&run)?
+                    .as_ref()
+                    .and_then(box_of);
+                let Some(alias) = alias else {
+                    return Ok(None);
+                };
+                (alias, DEFAULT_ROOT.to_owned())
+            }
+            LiveHost::Alias { alias, slurm } => {
+                let key = Runtime::host_key(&alias, slurm)?;
+                let (Key::Ssh { root, .. } | Key::Slurm { root, .. }) = &key else {
+                    bail!("{alias} isn't an SSH host");
+                };
+                (alias, root.clone())
+            }
+        };
+        let conn = lock(&self.runtime.conns)
+            .get(&key)
+            .and_then(|cell| cell.get().cloned())
+            .filter(|conn| conn.state().borrow().status == Status::Live);
+        match conn {
+            Some(conn) => conn.request(body).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     pub(crate) async fn retry_host(&self, alias: &str) {

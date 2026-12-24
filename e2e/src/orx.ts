@@ -82,8 +82,13 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     const gemini = [{ window: 'weekly', remaining_fraction: 0.57, reset_time: resets(96) }, { window: '5h', remaining_fraction: 0.93, reset_time: resets(3) }]
     const others = [{ window: 'weekly', remaining_fraction: 1 }, { window: '5h', remaining_fraction: 1 }]
     const quota = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: gemini }, { name: 'Claude and GPT models', buckets: others }] } } })
+    const models = `gemini-4-neon-2 Gemini Neon 2
+gemini-4-neon-medium Gemini Neon (Medium)
+gemini-4-neon-high Gemini Neon (High)
+gemini-pro-orchestrator-neon Orchestrator (Neon)
+gemini-pro-orchestrator Orchestrator (Carbon)`
     const usage = `[ -f "$HOME/agy-usage.sh" ] && . "$HOME/agy-usage.sh"; echo '${quota}'`
-    const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo 'agy-e2e Antigravity E2E' ;;\n  usage) ${usage} ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
+    const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo '${models}' ;;\n  usage) ${usage} ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
     writeFileSync(path.join(bin, 'agy'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
   }
   if (opencode) {

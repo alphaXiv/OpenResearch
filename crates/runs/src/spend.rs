@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -156,6 +156,15 @@ pub fn compute_spend_usd(
         }
     }
     Ok(spend)
+}
+
+pub fn live_costs(store: &Store, now: i64) -> Result<HashMap<String, Cost>> {
+    Ok(RunsDb(store)
+        .billed_runs::<Quote>(&compute::handle::BILLED, now, None)?
+        .into_iter()
+        .filter(|run| !run.finished)
+        .filter_map(|run| Some((run.id.clone(), run_cost(&run, now)?)))
+        .collect())
 }
 
 fn run_cost(run: &BilledRun<Quote>, now: i64) -> Option<Cost> {
