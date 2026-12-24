@@ -660,6 +660,24 @@ test('a plan another window asked for can be answered while a file is still uplo
   agent.script('Read the seeds.', [{ say: 'Three seeds.' }])
   await upload.continue()
   await expect(page.getByText('Three seeds.')).toBeVisible()
+
+  await test.step('and is gone once this window answers it with a file', async () => {
+    agent.script('Plan it again.', [{ say: 'Sweep three learning rates.' }])
+    await send(page, '/plan Plan it again.')
+    const revise = page.getByRole('button', { name: 'Revise…' })
+    await expect(revise).toBeVisible()
+    const uploading = Promise.withResolvers<Route>()
+    await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+    await composer(page).fill('Use these rates.')
+    await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'rates.csv', mimeType: 'text/csv', buffer: Buffer.from('rate\n0.1\n') })
+    const upload = await uploading.promise
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('progressbar', { name: /upload/i })).toBeVisible()
+    await expect(revise).toBeHidden()
+    agent.script('Use these rates.', [{ say: 'Three rates it is.' }])
+    await upload.continue()
+    await expect(page.getByText('Three rates it is.').first()).toBeVisible()
+  })
 })
 
 test('a Claude turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {

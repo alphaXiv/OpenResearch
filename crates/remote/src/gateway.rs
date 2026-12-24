@@ -2562,6 +2562,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
     };
     let (parts, mut body) = request.into_parts();
     loop {
+        let generation = session.generation.load(Ordering::SeqCst);
         let upstream = session.upstream.borrow().clone();
         let Some(route) = &upstream.route else {
             return unavailable();
@@ -2594,6 +2595,14 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             let patience = if crowded { 0 } else { FILE_SILENT_TICKS };
             unless_stuck(&session, &upstream, file.then_some(patience), sent).await
         };
+
+        if upload.is_some() && matches!(answer, Ok(Err(_))) && !session.is_current(route) {
+            let mut upstream = session.upstream.subscribe();
+            let settled = upstream.wait_for(|upstream| {
+                upstream.route.is_some() || session.generation.load(Ordering::SeqCst) != generation
+            });
+            let _ = tokio::time::timeout(HEALTH_TIMEOUT, settled).await;
+        }
 
         let (status, error) = match answer {
             Ok(Ok(response)) => {
@@ -2672,6 +2681,10 @@ fn in_rounds(session: Arc<RemoteSession>, upstream: Upstream, body: Body) -> Bod
 async fn join_round(session: &Arc<RemoteSession>, upstream: &Upstream, piece: f64) -> Result<()> {
     let route = upstream.route.as_ref().context("it is not connected")?;
     let mut round = route.round.lock().await;
+    if !session.is_current(route) {
+        bail!("its SSH connection was replaced");
+    }
+
     let mut size = FIRST_ROUND;
     let recent = round.as_mut().filter(|it| it.used.elapsed() < ROUND_KEPT);
     if let Some(recent) = recent {
@@ -2682,6 +2695,7 @@ async fn join_round(session: &Arc<RemoteSession>, upstream: &Upstream, piece: f6
         }
 
         size = 0.0;
+        tokio::task::yield_now().await;
         if let Ok(last) = ask_health(session, upstream).await {
             if let Ok(Ok(first)) = (&mut recent.first_answer).await {
                 let per_second = recent.sent / (last - first).as_secs_f64();
@@ -2690,12 +2704,6 @@ async fn join_round(session: &Arc<RemoteSession>, upstream: &Upstream, piece: f6
         }
     }
 
-    if !session.is_current(route) {
-        let mut upstream = session.upstream.subscribe();
-        let reconnected = upstream.wait_for(|upstream| upstream.route.is_some());
-        let _ = tokio::time::timeout(HEALTH_TIMEOUT, reconnected).await;
-        bail!("its SSH connection was replaced");
-    }
     let (session, upstream) = (session.clone(), upstream.clone());
     *round = Some(UploadRound {
         size,

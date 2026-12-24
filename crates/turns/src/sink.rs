@@ -572,10 +572,6 @@ impl TurnHost for TurnCtx {
         self.host.bridge_prompted(&self.session_id)
     }
 
-    fn take_prompted(&mut self) -> bool {
-        self.host.take_bridge_prompted(&self.session_id)
-    }
-
     fn answers(&self) -> PromptAnswers {
         PromptAnswers::new(&self.session_id, self.host.prompt_answered.subscribe())
     }

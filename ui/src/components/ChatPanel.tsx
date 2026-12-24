@@ -1566,7 +1566,7 @@ export function ChatPanel({
 
   const pendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].id.startsWith(LOCAL_UPLOAD_PREFIX)) continue;
+      if (messages[i].id.startsWith(LOCAL_UPLOAD_PREFIX) && messages[i].parentId !== messages[i - 1]?.id) continue;
       if (messages[i].role === "user" && !shellExchangePart(messages[i])) break;
       for (const part of messages[i].parts) {
         if (part.type === "prompt" && part.prompt?.kind === "plan" && !part.prompt.resolved) {

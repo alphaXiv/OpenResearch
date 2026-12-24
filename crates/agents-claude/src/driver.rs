@@ -621,7 +621,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         break;
     }
 
-    let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
+    let saw_prompt = state.saw_prompt || ctx.sink.prompted();
     if plan_mode && !saw_prompt && !state.turn_errored && !state.last_text.trim().is_empty() {
         let plan = std::mem::take(&mut state.last_text);
         let card = agents_shared::plan_card(ctx.sink.view().message_id, &plan, true);
