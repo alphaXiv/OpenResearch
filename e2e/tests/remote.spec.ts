@@ -4,8 +4,10 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1350,8 +1352,16 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
     configureLink(home, { frozen: true })
     await expect.poll(reusing, { message: 'the retry goes through the typed login', timeout: 30_000 }).toBeGreaterThan(before)
   }
-  for (const restarted of [false, true]) {
-    if (restarted) {
+  const saved = path.join(orx.data, 'remote-sessions')
+  const record = path.join(saved, readdirSync(saved).find((name) => name.endsWith('.signed-in'))!)
+  for (const change of ['none', 'unreadable record', 'restart']) {
+    if (change === 'unreadable record') {
+      renameSync(record, `${record}.kept`)
+      mkdirSync(record)
+    }
+    if (change === 'restart') {
+      rmdirSync(record)
+      renameSync(`${record}.kept`, record)
       await orx.restart()
       await orx.api('/api/remote/sessions', { host: 'typed' })
       await expect.poll(status, { timeout: 30_000 }).toBe('connected')

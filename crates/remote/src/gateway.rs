@@ -1676,7 +1676,7 @@ async fn typed_login(session: &RemoteSession) -> bool {
                 "orx: could not check the SSH login to {}: {error:#}",
                 session.target.dest
             );
-            false
+            true
         })
 }
 
