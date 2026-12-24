@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::io::SeekFrom;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
-use tokio::sync::{watch, Mutex, RwLock};
+use tokio::sync::{watch, Mutex, RwLock, Semaphore};
 use tower::ServiceExt as _;
 
 use crate::events::relay::unless_silent;
@@ -36,6 +37,7 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const FILE_SILENT_TICKS: u32 = 10;
+const PICTURES_AT_ONCE: usize = 6;
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -260,6 +262,7 @@ pub struct RemoteSession {
     pub target: SshTarget,
     client: reqwest::Client,
     pub info: RwLock<RemoteSessionInfo>,
+    pub pictures: Semaphore,
     pub(crate) upstream: watch::Sender<Upstream>,
     operation: Mutex<()>,
     connection: Mutex<Option<ConnectionControl>>,
@@ -498,6 +501,7 @@ impl RemoteSessionManager {
             target: parse_remote_target(&host),
             client,
             info: RwLock::new(info.clone()),
+            pictures: Semaphore::new(PICTURES_AT_ONCE),
             upstream: watch::Sender::default(),
             operation: Mutex::new(()),
             connection: Mutex::new(None),
@@ -2087,13 +2091,15 @@ async fn attach(
         let mut sink = tokio::io::sink();
         let _ = tokio::io::copy(&mut reader.into_inner().into_inner(), &mut sink).await;
     });
+    let route = UpstreamRoute {
+        port: local_port,
+        token: token.clone(),
+        silent: Arc::default(),
+        check: Arc::default(),
+    };
+    let silent = &route.silent;
     session.upstream.send_modify(|upstream| {
-        upstream.route = Some(UpstreamRoute {
-            port: local_port,
-            token: token.clone(),
-            silent: Arc::default(),
-            check: Arc::default(),
-        });
+        upstream.route = Some(route.clone());
         upstream.instance.clone_from(&descriptor.instance_id);
     });
     if !set_session_state_if_current(session, generation, RemoteSessionStatus::Connected, None)
@@ -2125,7 +2131,10 @@ async fn attach(
                 (system::clock::paced(Duration::from_secs(20)), String::new())
             };
             let failure = match tokio::time::timeout(deadline, health()).await {
-                Ok(Ok(())) => continue,
+                Ok(Ok(())) => {
+                    silent.store(false, Ordering::Relaxed);
+                    continue;
+                }
                 Ok(Err(ConnectionEnd::Retryable(error))) => error,
                 Ok(Err(end)) => break end,
                 Err(_) => match crate::ssh::forward_responds(&session.target).await {
@@ -2497,8 +2506,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
     let upload = request.extensions().get::<Upload>().cloned();
     let streams_up = matches!(path, "/api/projects/import" | "/api/chat/attachments");
     let over_socket = request.extensions().get::<OverSocket>().is_some();
-    let limit = (request.method() == Method::GET && !over_socket && serves_file(path))
-        .then_some(FILE_SILENT_TICKS);
+    let file = request.method() == Method::GET && !over_socket && serves_file(path);
     let read = matches!(*request.method(), Method::GET | Method::HEAD)
         && !request.headers().contains_key(header::UPGRADE);
     let request = if streams_up {
@@ -2526,18 +2534,11 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
         );
         let answer = if streams_up {
             Ok(sent.await)
+        } else if file && route.silent.load(Ordering::Relaxed) {
+            drop(sent);
+            Err(anyhow!("it still answers nothing"))
         } else {
-            async {
-                let _only_one = match limit {
-                    Some(_) if route.silent.load(Ordering::Relaxed) => {
-                        let check = route.check.try_lock();
-                        Some(check.context("it is silent, and another request waits for it")?)
-                    }
-                    _ => None,
-                };
-                unless_silent(&session, &upstream, limit, sent).await
-            }
-            .await
+            unless_stuck(&session, &upstream, file, sent).await
         };
 
         let (status, error) = match answer {
@@ -2556,17 +2557,17 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
                 if streams_up || response.status() == StatusCode::SWITCHING_PROTOCOLS {
                     return response;
                 }
-                let limit = limit.or((!read && !over_socket).then_some(FILE_SILENT_TICKS));
+                let cut = file || !read && !over_socket;
                 let (head, body) = response.into_parts();
                 let source = (session, upstream, body.into_data_stream());
                 let body = try_unfold(source, move |(session, upstream, mut data)| async move {
-                    let next = unless_silent(&session, &upstream, limit, data.try_next()).await??;
+                    let next = unless_stuck(&session, &upstream, cut, data.try_next()).await??;
                     Ok::<_, Error>(next.map(|chunk| (chunk, (session, upstream, data))))
                 });
                 return Response::from_parts(head, Body::from_stream(body));
             }
             Ok(Err(_))
-                if (upload.is_some() || read && limit.is_none())
+                if (upload.is_some() || read && !file)
                     && session
                         .upstream
                         .borrow()
@@ -2577,12 +2578,12 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
                 continue
             }
             Ok(Err(error)) => (StatusCode::BAD_GATEWAY, error.into()),
-            Err(_) if read && limit.is_none() => continue,
+            Err(_) if read && !file => continue,
             Err(error) => (StatusCode::GATEWAY_TIMEOUT, error),
         };
         let host = &session.info.read().await.host;
         eprintln!("orx: a request to {host} failed: {error:#}");
-        let text = if limit.is_some() && status == StatusCode::GATEWAY_TIMEOUT {
+        let text = if file && status == StatusCode::GATEWAY_TIMEOUT {
             format!("{host} isn't answering. Try again in a moment.")
         } else if read || upload.is_some() {
             format!("The connection to {host} dropped. Try again.")
@@ -2590,6 +2591,43 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             format!("The connection to {host} dropped before it answered. Check there before you try again.")
         };
         return gateway_error(status, text);
+    }
+}
+
+async fn unless_stuck<T, E>(
+    session: &RemoteSession,
+    upstream: &Upstream,
+    cut: bool,
+    read: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<std::result::Result<T, E>> {
+    let stuck = async {
+        let Some(route) = &upstream.route else {
+            return;
+        };
+        loop {
+            let silence = std::future::pending::<Result<()>>();
+            let _ = unless_silent(session, upstream, Some(FILE_SILENT_TICKS), silence).await;
+
+            let _one_at_a_time = route.check.lock().await;
+            if route.silent.load(Ordering::Relaxed) {
+                return;
+            }
+            let health = session
+                .client
+                .get(format!("http://127.0.0.1:{}/api/health", route.port))
+                .bearer_auth(&route.token)
+                .send();
+            let answer = unless_silent(session, upstream, Some(FILE_SILENT_TICKS), health).await;
+            if !matches!(answer, Ok(Ok(_))) {
+                route.silent.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        read = unless_silent(session, upstream, None, read) => read,
+        () = stuck, if cut => Err(anyhow!("it stopped answering")),
     }
 }
 

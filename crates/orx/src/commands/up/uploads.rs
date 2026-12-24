@@ -1,4 +1,4 @@
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream, HttpBody as _};
 use axum::extract::Request;
 use futures::TryStreamExt as _;
 use remote::events::frames::ServerFrame;
@@ -9,6 +9,7 @@ use tokio::sync::{oneshot, watch, Mutex};
 
 use super::*;
 
+const RESERVE: u64 = 500_000_000;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
 pub(super) type Waiting = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Result<File>>>>>;
@@ -65,13 +66,17 @@ pub(super) async fn receive(
 ) -> std::result::Result<StatusCode, ApiError> {
     let sender = state.uploads.lock().unwrap().remove(&token);
     let sender = sender.ok_or_else(|| not_found("upload"))?;
-    let _ = sender.send(store(body).await);
+    let announced = body.size_hint().lower();
+    let mut parts = body.into_data_stream();
+    let _ = sender.send(store(announced, &mut parts).await);
+    while let Ok(Some(_)) = parts.try_next().await {}
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn store(body: Body) -> Result<File> {
-    let nameless = tokio::task::spawn_blocking(|| {
+async fn store(announced: u64, parts: &mut BodyDataStream) -> Result<File> {
+    let nameless = tokio::task::spawn_blocking(move || {
         let folder = system::paths::cache_root();
+        check_room(&folder, announced)?;
         std::fs::create_dir_all(&folder)?;
         let path = folder.join(format!("upload-{}", uuid::Uuid::new_v4()));
 
@@ -87,14 +92,27 @@ async fn store(body: Body) -> Result<File> {
         let file = options.open(path.as_path())?;
         #[cfg(unix)]
         std::fs::remove_file(path)?;
-        std::io::Result::Ok(file)
+        Ok::<_, system::error::Error>((folder, file))
     });
 
-    let mut file = File::from_std(nameless.await??);
-    let mut parts = body.into_data_stream();
+    let (folder, file) = nameless.await??;
+    let mut file = File::from_std(file);
     while let Some(part) = parts.try_next().await? {
+        check_room(&folder, part.len() as u64)?;
         file.write_all(&part).await?;
     }
     file.flush().await?;
     Ok(file)
+}
+
+fn check_room(folder: &std::path::Path, size: u64) -> std::result::Result<(), ApiError> {
+    let needed = size.saturating_add(RESERVE);
+    match crate::local::datadir::available_bytes(folder) {
+        Some(free) if free < needed => {
+            let missing = system::output::human_bytes(needed - free);
+            let text = format!("This computer doesn't have enough free space to send this file. Free up about {missing}, then try again.");
+            Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, text))
+        }
+        _ => Ok(()),
+    }
 }

@@ -73,11 +73,13 @@ function shapeLink({ home }: Machine, shape: LinkShape) {
   renameSync(`${link}.tmp`, link)
 }
 
-function upstreams({ home }: Machine) {
-  const marks = readFileSync(path.join(home, 'event-streams'), 'utf8')
+function connections({ home }: Machine, name: 'event-streams' | 'stalled-requests') {
+  const marks = readFileSync(path.join(home, name), { encoding: 'utf8', flag: 'a+' })
   const opened = marks.split('+').length - 1
   return { opened, open: opened - (marks.split('-').length - 1) }
 }
+
+const upstreams = (machine: Machine) => connections(machine, 'event-streams')
 
 const answering = (orx: Orx, { host, prefix }: Machine) =>
   expect.poll(async () => (await fetch(`${orx.url}${prefix}/api/health`)).ok, { message: `${host} answers`, timeout: 30_000 }).toBe(true)
@@ -906,7 +908,40 @@ test('a reload ends an upload on its way to a machine, and the page asks for the
   expect(attachedTo(remote).map(({ size }) => size)).toEqual([losses.bytes])
 })
 
-test('a file that stops coming is cut after ten seconds awake, and one that still moves or isn’t read never is', async ({ launchOrx }) => {
+test('a file this computer has no room for is refused, and goes with its message once there is', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-room'])) as [Machine]
+  const chat = await startChat(orx, remote, 'No room')
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+
+  const petabyte = createServer((incoming, answer) => {
+    const upload = request(`${orx.url}${incoming.url}`, { method: 'POST', headers: { origin: orx.url, 'content-length': 2 ** 50 } })
+    upload.on('error', () => {})
+    answer.on('close', () => upload.destroy())
+    incoming.pipe(upload, { end: false })
+  }).listen(0, '127.0.0.1')
+  await once(petabyte, 'listening')
+  await page.route('**/api/uploads/*', (route) => route.continue({ url: `http://127.0.0.1:${(petabyte.address() as AddressInfo).port}${new URL(route.request().url()).pathname}` }))
+
+  await composer(page).click()
+  await page.keyboard.type('Read the losses.')
+  await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
+  await page.keyboard.press('Enter')
+  const refusal = page.getByRole('alert').filter({ hasText: /Message not sent: .*This computer doesn't have enough free space to send this file\. Free up about 1024 TiB, then try again\./ })
+  await expect(refusal).toHaveCount(1)
+  expect(attachedTo(remote)).toEqual([])
+
+  await page.unroute('**/api/uploads/*')
+  petabyte.close()
+  agent.script('Read the losses.', [{ say: 'They fall.' }])
+  await composer(page).press('Enter')
+  await expect(page.getByText('They fall.')).toHaveCount(1)
+  expect(attachedTo(remote).map(({ size }) => size)).toEqual([1_000])
+})
+
+test('a file is cut only once its machine has stopped answering too, and one that opens late, moves slowly or isn’t read arrives whole', async ({ agent, launchOrx }) => {
   test.setTimeout(180_000)
   const speedup = 5
   const second = 1_000 / speedup
@@ -933,8 +968,8 @@ test('a file that stops coming is cut after ten seconds awake, and one that stil
     socket.send({ type: 'request', id: 1, method: 'GET', path: target, headers: { range: 'bytes=0-7' } })
     const { status, body, seconds } = await read('bytes=0-7')
     expect([status, body]).toEqual([504, JSON.stringify({ error: 'gpu-streams isn\'t answering. Try again in a moment.' })])
-    expect(seconds).toBeGreaterThan(9)
-    expect(seconds).toBeLessThan(14)
+    expect(seconds).toBeGreaterThan(19)
+    expect(seconds).toBeLessThan(25)
     expect([settled, socket.states(1)], 'what holds no connection for a file waits on').toEqual([[], []])
     shapeLink(remote, {})
     await expect.poll(() => [settled, socket.answers.get(1)]).toEqual([['HEAD'], 'weights '])
@@ -947,8 +982,19 @@ test('a file that stops coming is cut after ten seconds awake, and one that stil
     shapeLink(remote, { frozen: 'responses' })
     const { status, body, seconds } = await reading
     expect([status, body]).toEqual([206, 'broke off'])
-    expect(seconds).toBeGreaterThan(12)
-    expect(seconds).toBeLessThan(18)
+    expect(seconds).toBeGreaterThan(22)
+    expect(seconds).toBeLessThan(28)
+    shapeLink(remote, {})
+  })
+
+  await test.step('45 seconds to open, on a machine that answers', async () => {
+    await answering(orx, remote)
+    shapeLink(remote, { holdRequest: 'weights.bin' })
+    const reading = read('bytes=0-7')
+    await agent.reached('weights.bin')
+    await elapsed(45 * second)
+    agent.release('weights.bin')
+    expect(await reading).toMatchObject({ status: 206, body: 'weights ' })
     shapeLink(remote, {})
   })
 
@@ -1066,8 +1112,8 @@ test('a report with many pictures from a machine that stops answering holds noth
       longest = Math.max(longest, performance.now() - at)
     }
     return longest
-  }, 4 * silence)
-  expect(longest, 'this computer waits for one silence at most').toBeLessThan(2 * silence)
+  }, 5 * silence)
+  expect(longest, 'this computer waits for one silence and one question at most').toBeLessThan(3 * silence)
 
   shapeLink(remote, {})
   await page.reload()
@@ -1282,6 +1328,41 @@ test('a picture that failed many times shows as soon as its machine is back', as
   await expect.poll(back).toEqual([1])
   await expect.poll(() => looksLike(page.getByAltText('loss.png')), { timeout: 3_000 }).toBe('red')
   expect(tries()).toEqual([502, 502, 502, 502, 502, 200])
+})
+
+test('a machine is asked for six pictures at a time, and a page that leaves makes room for the next', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-gallery'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Gallery')
+  const names = Array.from({ length: 20 }, (_, n) => `plots/${n}.png`)
+  agent.script('Plot the losses.', [...reportFolder('plotted'), { say: names.map((name) => `Next:\n\n![${name}](${name})`).join('\n\n') }])
+  await sendPicture(orx, remote, chat, 'Plot the losses.', 'sketch.png', png(400, 100, RED))
+  await agent.reached('plotted')
+  for (const name of names) writePicture(folderOf(remote, 'plotted'), name, png(300, 200, RED), 1_700_000_000)
+
+  await page.setViewportSize({ width: 1_280, height: 10_000 })
+  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  const sketch = page.getByAltText('sketch.png')
+  const plots = page.getByAltText(/^plots/)
+  await expect.poll(() => looksLike(sketch)).toBe('red')
+
+  const asked = () => connections(remote, 'stalled-requests')
+  const waiting = () => window.toMachines.filter(({ path, waiting }) => waiting && path.includes('plots')).length
+  shapeLink(remote, { stallRequest: 'plots' })
+  agent.release('plotted')
+  await expect.poll(waiting, { message: 'the page wants them all' }).toBe(names.length)
+  await expect.poll(() => asked().open).toBe(6)
+  await answering(orx, remote)
+  const before = asked()
+  expect(before.open, 'the others wait on this computer').toBe(6)
+
+  await page.reload()
+  await expect.poll(() => looksLike(sketch), { message: 'a kept picture needs no turn' }).toBe('red')
+  await expect.poll(asked, { message: 'the page that left gave its six places back' }).toEqual({ opened: before.opened + 6, open: 6 })
+  shapeLink(remote, {})
+  await expect.poll(() => Promise.all(names.map((_, index) => looksLike(plots.nth(index))))).toEqual(names.map(() => 'red'))
 })
 
 test('while its machine is fine, a failed picture loads again, refused uploads and half an answer say what happened, and a shared project that goes silent ends', async ({ context, page, agent, launchOrx }) => {

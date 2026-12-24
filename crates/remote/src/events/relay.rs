@@ -107,21 +107,16 @@ async fn forward(
     }
 }
 
-pub(crate) async fn unless_silent<T>(
+pub(crate) async fn unless_silent<T, E>(
     session: &RemoteSession,
     upstream: &Upstream,
     limit: Option<u32>,
-    read: impl Future<Output = T>,
-) -> Result<T> {
+    read: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<std::result::Result<T, E>> {
     let second = paced(Duration::from_secs(1));
     let mut tick = interval_at(Instant::now() + second, second);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     tokio::pin!(read);
-    let mark = |silent| {
-        if let Some(route) = &upstream.route {
-            route.silent.store(silent, Ordering::Relaxed);
-        }
-    };
     let mut silent = 0;
     let mut replaced = 0;
     while limit != Some(silent) {
@@ -138,7 +133,9 @@ pub(crate) async fn unless_silent<T>(
         replaced += u32::from(current.route.is_some() && current.stalls != upstream.stalls);
 
         if let Some(read) = read {
-            mark(false);
+            if let (Ok(_), Some(route)) = (&read, &upstream.route) {
+                route.silent.store(false, Ordering::Relaxed);
+            }
             return Ok(read);
         }
         if replaced == REPLACED_TICKS {
@@ -146,6 +143,5 @@ pub(crate) async fn unless_silent<T>(
         }
         silent += 1;
     }
-    mark(true);
     bail!("it sent nothing for {silent} seconds")
 }

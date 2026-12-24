@@ -71,6 +71,7 @@ pub(super) async fn keep(
         Ok(held) => held,
         Err(error) => return not_kept(direct, &error),
     };
+    let _place = session.pictures.acquire().await;
     if let Some(etag) = held.as_ref().and_then(|held| held.etag.as_deref()) {
         if let Ok(etag) = etag.parse() {
             request.headers_mut().insert(header::IF_NONE_MATCH, etag);
@@ -194,7 +195,7 @@ async fn collect(
         return Ok(None);
     }
 
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(declared.unwrap_or(0));
     let mut parts = body.into_data_stream();
     while let Some(part) = parts.next().await {
         bytes.extend_from_slice(&part?);
