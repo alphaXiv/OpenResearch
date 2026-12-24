@@ -239,7 +239,6 @@ export const DEMO_EXPERIMENT_LABELS: Record<string, string> = {
   [DEMO_FIGURE_SESSION_ID]: "figures",
   [DEMO_LITERATURE_SESSION_ID]: "literature",
 };
-export const DEMO_OVERVIEW_ARTIFACT = "cpu-apple-silicon-pipeline-results.md";
 export const DEMO_SEEDED_LEAF_IDS: Record<string, string> = {
   [DEMO_MAIN_SESSION_ID]: "msg_demo_nanochat_assistant_v1",
   [DEMO_FIGURE_SESSION_ID]: "msg_demo_nanochat_figures_assistant_v1",

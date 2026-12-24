@@ -1,7 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { type ChatSession, type WorkspacePane, timeAgo } from "../api";
 import { WorkspaceDomContext } from "../WorkspaceDom";
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Ellipsis, FlaskConical, FolderOpen, Package, Cpu, MessageSquarePlus, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { Menu } from "@base-ui/react/menu";
@@ -23,6 +23,7 @@ type WorkspaceTool = {
   menuKey?: string;
   onClick: () => void;
   shortcut?: Parameters<typeof formatForDisplay>[0] | null;
+  showShortcut?: boolean;
   pressed?: boolean;
 };
 
@@ -53,10 +54,10 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   const sideChat = onSideChat && opened("side_chat", onSideChat);
 
   const tools: WorkspaceTool[] = [
-    { id: "terminal", label: m.workspace_terminal(), Icon: Terminal, menuKey: "T", onClick: opened("terminal", onTerminal), shortcut: appHotkeys["terminal.open"].hotkey, pressed: activeView === "terminal" },
+    { id: "experiments", label: m.app_progress(), Icon: FlaskConical, menuKey: "P", onClick: opened("experiments", onExperiments), shortcut: appHotkeys["experiments.open"].hotkey, showShortcut: true, pressed: activeView === "experiments" },
+    { id: "artifacts", label: m.app_artifacts(), Icon: Package, menuKey: "A", onClick: opened("artifacts", onArtifacts), shortcut: appHotkeys["artifacts.open"].hotkey, showShortcut: true, pressed: activeView === "artifacts" },
+    { id: "terminal", label: m.workspace_terminal(), Icon: Terminal, menuKey: "T", onClick: opened("terminal", onTerminal), pressed: activeView === "terminal" },
     { id: "files", label: m.app_files(), Icon: FolderOpen, menuKey: "F", onClick: opened("files", onFiles), shortcut: appHotkeys["files.open"].hotkey, pressed: activeView === "files" },
-    { id: "artifacts", label: m.app_artifacts(), Icon: Package, menuKey: "A", onClick: opened("artifacts", onArtifacts), shortcut: appHotkeys["artifacts.open"].hotkey, pressed: activeView === "artifacts" },
-    { id: "experiments", label: m.app_progress(), Icon: FlaskConical, menuKey: "P", onClick: opened("experiments", onExperiments), shortcut: appHotkeys["experiments.open"].hotkey, pressed: activeView === "experiments" },
   ];
   if (onBoard) tools.push({ id: "board", label: m.swarm_board_tab(), Icon: SwarmIcon, menuKey: "B", onClick: onBoard });
   if (sideChat) tools.push({ id: "side_chat", label: m.side_chat_new(), Icon: MessagesSquare, menuKey: "S", onClick: sideChat });
@@ -128,43 +129,50 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
     if (!triggerRef.current?.offsetParent || triggerRef.current.closest('[aria-hidden="true"], [inert]')) return;
     if (event.ctrlKey && !event.metaKey && event.target instanceof Element && event.target.closest(".xterm")) return;
     event.preventDefault();
-    if (open) {
-      returnFocus.current = true;
-      setOpen(false);
-      return;
-    }
+    if (open) return;
     opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setOpen(true);
   }, { requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
   const item = <MenuItem className="data-highlighted:bg-surface last:after:top-auto last:after:bottom-[calc(100%_+_6px)]" />;
-  const runMenuKey = (event: React.KeyboardEvent) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+  const runMenuKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing) return;
+    const modified = event.metaKey || event.ctrlKey;
     const key = /^[a-z]$/i.test(event.key) ? event.key.toUpperCase() : /^\p{L}$/u.test(event.key) ? event.code.replace(/^Key/, "") : null;
-    const tool = tools.find((candidate) => candidate.menuKey === key);
+    if (key && modified && (event.shiftKey || event.altKey)) {
+      setOpen(false);
+      return;
+    }
+    const tool = event.altKey ? undefined : tools.find((candidate) => candidate.menuKey === key);
     if (!tool) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     setOpen(false);
     tool.onClick();
-  };
+  });
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => runMenuKey(event);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open]);
   return (
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open={open} onOpenChange={(next, { reason }) => { if (next) opener.current = null; returnFocus.current = !next && reason === "escape-key"; setOpen(next); }} modal={false} loopFocus>
         <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["tab.new"].hotkey ?? [])})`} disabled={open}>
-          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : undefined} />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
+          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : undefined} />} aria-label={label}>
             <Plus size={14} aria-hidden="true" />
           </Menu.Trigger>
         </Tooltip>
         <Menu.Portal container={portalContainer}>
           <Menu.Positioner className="z-70" side="bottom" align="end" sideOffset={6} collisionPadding={8} positionMethod="fixed">
             <Menu.Popup aria-label={label} finalFocus={() => returnFocus.current && (opener.current ?? true)}
-              onKeyDownCapture={runMenuKey}
               className={cn(MENU_POPUP, "w-max min-w-[min(15rem,var(--available-width))] max-w-(--available-width) max-h-(--available-height) p-1.5")}>
-              {tools.map(({ id, label: toolLabel, Icon, menuKey, onClick, shortcut }) => (
+              {tools.map(({ id, label: toolLabel, Icon, menuKey, onClick, shortcut, showShortcut }) => (
                 <Menu.Item key={id} nativeButton render={item} aria-keyshortcuts={menuKey?.toLowerCase()} onClick={onClick}
-                  data-tip={shortcut ? formatForDisplay(shortcut) : undefined}>
+                  data-tip={shortcut && !showShortcut ? formatForDisplay(shortcut) : undefined}>
                   <span className="flex min-w-0 items-center gap-3"><Icon size={16} className="shrink-0" aria-hidden="true" /><span className="truncate">{toolLabel}</span></span>
-                  <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-sans text-xs text-subtext" aria-hidden="true">{menuKey}</kbd>
+                  <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-sans text-xs text-subtext" aria-hidden="true">{shortcut && showShortcut ? formatForDisplay(shortcut) : menuKey}</kbd>
                 </Menu.Item>
               ))}
             </Menu.Popup>

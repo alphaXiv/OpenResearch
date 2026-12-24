@@ -29,6 +29,7 @@ import {
   restoreWorkspace,
   rightTabKey,
   fileScrollKey,
+  isFileTab,
   type RightPaneSessionState,
 } from "./workspaceTabs";
 
@@ -139,7 +140,7 @@ export function createProjectPersistence(
   }
 
   function snapshot(props: Pick<Props, "state" | "pane" | "getScroll" | "sourceModes">, projectId: string, taskKey: string): TaskWorkspace {
-    const keys = new Set(props.state.fileTabs.map((tab) => fileScrollKey(projectId, taskKey === "new" ? null : taskKey, tab)));
+    const keys = new Set(props.state.tabs.filter(isFileTab).map((tab) => fileScrollKey(projectId, taskKey === "new" ? null : taskKey, tab)));
     const scroll = Object.fromEntries(Object.entries(props.getScroll()).filter(([key]) => keys.has(key)));
     const sourceModes = Object.fromEntries(Object.entries(props.sourceModes).filter(([key]) => keys.has(key)));
     const task = rememberWorkspace(props.state, scroll, sourceModes);
