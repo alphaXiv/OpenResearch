@@ -537,7 +537,7 @@ impl RemoteSessionManager {
             .connect_timeout(Duration::from_secs(5))
             .http1_only();
         #[cfg(target_os = "linux")]
-        let client = client.tcp_user_timeout(None);
+        let client = client.tcp_user_timeout(Duration::from_secs(120));
         let client = client.build()?;
         let session = Arc::new(RemoteSession {
             laptop: self.laptop.clone(),
