@@ -193,3 +193,28 @@ test('a hidden sidebar floats over the chat on hover and docks from its toggle',
     await expect(newChat).toBeVisible()
   })
 })
+
+test('turning Animations off in Settings stops the interface moving, and a reload keeps it off', async ({ page, project }) => {
+  await page.addInitScript(() => {
+    document.addEventListener('transitionrun', () => document.documentElement.setAttribute('data-moved', ''))
+  })
+  const progress = page.getByRole('region', { name: 'Progress' })
+  const moved = page.locator('html[data-moved]')
+
+  await project.open(page)
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
+  await expect(progress).toBeVisible()
+  await expect(moved).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('tab', { name: 'Appearance' }).click()
+  await page.getByRole('switch', { name: 'Animations' }).click()
+
+  await page.reload()
+  await page.getByRole('button', { name: 'New Chat' }).click()
+  await expect(progress).toBeVisible()
+  await page.getByRole('button', { name: 'Close panel' }).click()
+  await expect(progress).toBeHidden()
+  await expect(moved).toHaveCount(0)
+})

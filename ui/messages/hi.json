@@ -324,6 +324,8 @@
   "settings_appearance_heading": "रूप-रंग",
   "settings_colored_markdown_heading": "रंगीन मार्कडाउन",
   "settings_colored_markdown_description": "चैट में बोल्ड और इटैलिक टेक्स्ट को रंग दें ताकि ज़ोर साफ़ दिखे। बोल्ड इटैलिक लाल हाइलाइट में दिखता है।",
+  "settings_animations_heading": "एनिमेशन",
+  "settings_animations_description": "पैनल, टैब और मेन्यू खिसककर और धीरे-धीरे उभरकर अपनी जगह आते हैं। जब आपका सिस्टम मोशन कम करने पर सेट हो, तो ये हमेशा बंद रहते हैं।",
   "settings_chat_width_heading": "चैट की चौड़ाई",
   "settings_chat_width_description": "चैट, सेटिंग्स और दस्तावेज़ों में टेक्स्ट कॉलम की चौड़ाई तय करता है। पूरी चौड़ाई में दोनों ओर थोड़ा हाशिया रहता है और ज़ूम करने पर यह पैनल के साथ बदलती है।",
   "settings_chat_width_balanced": "संतुलित",

@@ -10,6 +10,7 @@ import { errorText } from "../errorText";
 import { appHotkeys } from "../hotkeys";
 import { autoDir, ltr } from "../i18n";
 import { useMachines } from "../machineSelection";
+import { reducedMotion } from "../motion";
 import { RAIL_DEFAULT_WIDTH, RAIL_MAX_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel } from "../panelLayout";
 import { m } from "../paraglide/messages.js";
 import { mutDeleteChatSession, mutPatchChatSession, sortsAfter, useSidebarLists } from "../queries/chat";
@@ -811,7 +812,7 @@ function Sidebar({ runtime, newChatRef, ...dock }: {
   const railCommitted = useRef<{ grouping: SidebarGrouping; filter: string; layout: typeof railLayout; scrollTop: number } | null>(null);
   const railGhosts = useRef(new Map<string, { row: SidebarRow; top: number }>());
   const [, setRailGhostsSettled] = useState(0);
-  const railReducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const railReducedMotion = reducedMotion();
   const railFilter = `${filteredProject?.id ?? ""}\0${allMachineKeys.filter(machineSelection.isMachineVisible).join("\0")}`;
   const railSameList = railCommitted.current?.grouping === sidebarGrouping && railCommitted.current.filter === railFilter && sidebarScrollable && !railReducedMotion;
   if (!railSameList) railGhosts.current.clear();

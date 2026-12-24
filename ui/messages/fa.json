@@ -324,6 +324,8 @@
   "settings_appearance_heading": "ظاهر",
   "settings_colored_markdown_heading": "مارک‌داون رنگی",
   "settings_colored_markdown_description": "متن پررنگ و مورب در گفتگو رنگی نمایش داده می‌شود تا تأکید بهتر دیده شود. متن پررنگ و مورب با هایلایت قرمز نشان داده می‌شود.",
+  "settings_animations_heading": "پویانمایی‌ها",
+  "settings_animations_description": "پنل‌ها، زبانه‌ها و منوها با لغزش و محو شدن سر جای خود قرار می‌گیرند. وقتی سیستم شما روی کاهش حرکت تنظیم شده باشد، همیشه خاموش است.",
   "settings_chat_width_heading": "عرض گفتگو",
   "settings_chat_width_description": "پهنای ستون‌های متن را در گفتگو، تنظیمات و اسناد تعیین می‌کند. حالت تمام‌عرض حاشیهٔ کوچکی در دو طرف نگه می‌دارد و با بزرگ‌نمایی، پهنای پنل را دنبال می‌کند.",
   "settings_chat_width_balanced": "متعادل",

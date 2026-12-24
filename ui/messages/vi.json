@@ -324,6 +324,8 @@
   "settings_appearance_heading": "Giao diện",
   "settings_colored_markdown_heading": "Markdown có màu",
   "settings_colored_markdown_description": "Tô màu văn bản in đậm và in nghiêng trong cuộc trò chuyện để làm nổi bật sự nhấn mạnh. Chữ in nghiêng đậm thể hiện như một điểm nhấn màu đỏ.",
+  "settings_animations_heading": "Hiệu ứng chuyển động",
+  "settings_animations_description": "Ngăn, thẻ và menu trượt và hiện dần vào vị trí. Luôn tắt khi hệ thống của bạn được đặt để giảm chuyển động.",
   "settings_chat_width_heading": "Chiều rộng trò chuyện",
   "settings_chat_width_description": "Đặt độ rộng của cột văn bản trong trò chuyện, cài đặt và tài liệu. Chế độ toàn chiều rộng chỉ chừa một lề nhỏ hai bên và bám theo khung khi thu phóng.",
   "settings_chat_width_balanced": "Cân bằng",

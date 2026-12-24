@@ -324,6 +324,8 @@
   "settings_appearance_heading": "Apariencia",
   "settings_colored_markdown_heading": "Markdown en color",
   "settings_colored_markdown_description": "Colorea la negrita y la cursiva en el chat para que el énfasis destaque. La negrita cursiva se muestra resaltada en rojo.",
+  "settings_animations_heading": "Animaciones",
+  "settings_animations_description": "Los paneles, las pestañas y los menús se deslizan y aparecen gradualmente. Siempre desactivadas cuando tu sistema está configurado para reducir el movimiento.",
   "settings_chat_width_heading": "Ancho del chat",
   "settings_chat_width_description": "Define el ancho de las columnas de texto en el chat, los ajustes y los documentos. El ancho completo mantiene un margen pequeño a cada lado y sigue al panel al hacer zoom.",
   "settings_chat_width_balanced": "Equilibrado",

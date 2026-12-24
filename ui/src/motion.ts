@@ -1,8 +1,18 @@
+import { savedSwitch } from "./savedSwitch";
+
 export const FOLD = { duration: 250, easing: "cubic-bezier(0.35, 0.35, 0, 1)" };
 
 const FRAME = 1000 / 60;
 
-export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const system = matchMedia("(prefers-reduced-motion: reduce)");
+
+export const useAnimations = savedSwitch("orx:animations", true, (on) => {
+  const apply = () => document.documentElement.toggleAttribute("data-reduced-motion", !on || system.matches);
+  system.onchange = apply;
+  apply();
+});
+
+export const reducedMotion = () => document.documentElement.hasAttribute("data-reduced-motion");
 
 export function holdUntilDrawn() {
   const starting = document.getAnimations().filter(({ pending, playState }) => pending && playState === "running");

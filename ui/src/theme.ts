@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { syncDesktopAppearance } from "./desktopTitlebar";
+import { savedSwitch } from "./savedSwitch";
 
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -64,36 +65,9 @@ function subscribeResolved(listener: () => void): () => void {
   return () => observer.disconnect();
 }
 
-const COLORED_MARKDOWN_KEY = "orx:colored-markdown";
-
-function readColoredMarkdown(): boolean {
-  try {
-    return localStorage.getItem(COLORED_MARKDOWN_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
-
-let coloredMarkdown = readColoredMarkdown();
-document.documentElement.dataset.coloredMarkdown = coloredMarkdown ? "on" : "off";
-
-export function useColoredMarkdown(): [boolean, (next: boolean) => void] {
-  const value = useSyncExternalStore(
-    subscribe,
-    () => coloredMarkdown,
-    () => false,
-  );
-  const set = (next: boolean) => {
-    coloredMarkdown = next;
-    try {
-      localStorage.setItem(COLORED_MARKDOWN_KEY, next ? "on" : "off");
-    } catch {
-    }
-    document.documentElement.dataset.coloredMarkdown = next ? "on" : "off";
-    for (const listener of listeners) listener();
-  };
-  return [value, set];
-}
+export const useColoredMarkdown = savedSwitch("orx:colored-markdown", false, (on) => {
+  document.documentElement.dataset.coloredMarkdown = on ? "on" : "off";
+});
 
 export function useResolvedTheme(): "light" | "dark" {
   return useSyncExternalStore(

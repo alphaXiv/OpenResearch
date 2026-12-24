@@ -324,6 +324,8 @@
   "settings_appearance_heading": "Görünüm",
   "settings_colored_markdown_heading": "Renkli markdown",
   "settings_colored_markdown_description": "Vurgunun öne çıkması için sohbette kalın ve italik metni renklendirin. Kalın italik kırmızı bir vurgu olarak görünür.",
+  "settings_animations_heading": "Animasyonlar",
+  "settings_animations_description": "Paneller, sekmeler ve menüler kayarak ve belirerek yerine yerleşir. Sisteminiz hareketi azaltacak şekilde ayarlıysa her zaman kapalıdır.",
   "settings_chat_width_heading": "Sohbet genişliği",
   "settings_chat_width_description": "Sohbet, ayarlar ve belgelerde metin kolonlarının ne kadar geniş akacağını belirler. Tam genişlik iki yanda küçük bir boşluk bırakır ve yakınlaştırdıkça paneli izler.",
   "settings_chat_width_balanced": "Dengeli",

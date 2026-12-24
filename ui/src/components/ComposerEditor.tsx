@@ -51,6 +51,7 @@ import {
 } from "../composerStash";
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
+import { reducedMotion } from "../motion";
 import { m } from "../paraglide/messages.js";
 import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
@@ -731,7 +732,7 @@ export function ComposerEditor({
           setHovered(chip);
         } else if (scroll !== undefined) {
           event.preventDefault();
-          document.getElementById(previewId)?.scrollBy({ top: scroll, behavior: "smooth" });
+          document.getElementById(previewId)?.scrollBy({ top: scroll, behavior: reducedMotion() ? "auto" : "smooth" });
         }
       }}
       onCopy={(event) => {
