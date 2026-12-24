@@ -155,6 +155,17 @@ const versionLabel = (version: string) => ltr(/^\d/.test(version) ? `v${version}
 
 const PROTOCOL_RELOAD = "orx:protocol-reload";
 
+function firstReloadFor(instance: string) {
+  try {
+    if (sessionStorage.getItem(PROTOCOL_RELOAD) === instance) return false;
+    sessionStorage.setItem(PROTOCOL_RELOAD, instance);
+    return true;
+  } catch (error) {
+    console.error("Could not record the reload for a new protocol", error);
+    return false;
+  }
+}
+
 export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
   const { data: status } = useQuery(workspace.queries.getUpdateStatusQuery());
   const build = useRef<string | null>(null);
@@ -162,8 +173,7 @@ export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
 
   useEffect(() => {
     if (!status) return;
-    if (status.dashboardProtocol !== dashboardProtocol && sessionStorage.getItem(PROTOCOL_RELOAD) !== status.instance) {
-      sessionStorage.setItem(PROTOCOL_RELOAD, status.instance);
+    if (status.dashboardProtocol !== dashboardProtocol && firstReloadFor(status.instance)) {
       window.location.reload();
       return;
     }

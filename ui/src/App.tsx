@@ -21,7 +21,7 @@ import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "./q
 import { mutUpdateUiState } from "./queries/settings";
 import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
 import { LOCAL_PREFIX } from "./queries/chatState";
-import { EMPTY_COMPOSER_STASH, turnSignature } from "./composerStash";
+import { EMPTY_COMPOSER_STASH } from "./composerStash";
 
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -88,6 +88,7 @@ import {
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
   isDemoProjectId,
+  RejectedResponseError,
   UnconfirmedSendError,
   type FirstAction,
   type AgentSelection,
@@ -1446,21 +1447,34 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       return;
     }
     const scope = workspaceScope();
+    const { composers } = workspace;
+    const clientTurnId = `ct_${crypto.randomUUID()}`;
+    composers.begin({
+      id: clientTurnId,
+      key: parentSessionId,
+      sessionId: null,
+      stash: { ...EMPTY_COMPOSER_STASH, draft: `/side ${question}` },
+    }, { ...composers.stashOf(parentSessionId), draft: "" });
     let session;
     try {
       session = await openSideChat(parentSessionId);
     } catch (error) {
-      showAlert(m.side_chat_open_failed({ error: errorText(error) }), "error");
+      const returned = composers.fail(clientTurnId, error instanceof RejectedResponseError ? "refused" : "unconfirmed", errorText(error));
+      if (returned) showAlert(m.side_chat_open_failed({ error: errorText(error) }), "error");
       return;
     }
     const { id: sessionId, projectId } = session;
     const active = () => isCurrentScope(scope) && !deletedSessionIds.has(sessionId) && !deletedSessionIds.has(parentSessionId);
     if (!active()) return;
+    composers.update(clientTurnId, {
+      key: `side:${sessionId}`,
+      sessionId,
+      stash: { ...EMPTY_COMPOSER_STASH, draft: question },
+    });
     setScopedQueryData(listChatSessionsQuery(projectId).queryKey, (current) =>
       current && [session, ...current.filter((row) => row.id !== sessionId)]);
     if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(sessionId);
 
-    const clientTurnId = `ct_${crypto.randomUUID()}`;
     const messageId = `${LOCAL_PREFIX}${clientTurnId}`;
     try {
       await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
@@ -1469,17 +1483,18 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         type: "optimisticUser", sessionId, id: messageId, text: question, attachments: [], annotations: [],
       });
       const response = await sendChatMessage(sessionId, question, clientTurnId);
+      composers.settle(clientTurnId);
       if (!active()) return;
       const refresh = "turn" in response && (response.turn.queued || response.turn.existing);
       workspace.chat.dispatchChat(projectId, { type: refresh ? "removeLocal" : "confirmLocal", sessionId, messageId });
       if (refresh) await refreshChatMessages(sessionId).catch(() => {});
     } catch (error) {
       if (!active()) return;
-      const accepted = error instanceof UnconfirmedSendError
-        ? await workspace.api.getChatSubmission(sessionId, clientTurnId, active)
-        : false;
+      const unconfirmed = error instanceof UnconfirmedSendError;
+      const accepted = unconfirmed && await workspace.api.awaitChatSubmission(sessionId, clientTurnId, active);
       if (accepted === undefined) return;
       if (accepted) {
+        composers.settle(clientTurnId);
         workspace.chat.dispatchChat(projectId, { type: "confirmLocal", sessionId, messageId });
         await refreshChatMessages(sessionId).catch(() => {});
         if (!active()) return;
@@ -1487,15 +1502,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       workspace.chat.dispatchChat(projectId, { type: "removeLocal", sessionId, messageId });
       if (accepted) return;
 
-      const key = `${scope[1]}:side:${sessionId}`;
-      if (error instanceof UnconfirmedSendError && !workspace.composers.pendingClientTurns.has(key)) {
-        workspace.composers.pendingClientTurns.set(key, { signature: turnSignature(question), id: clientTurnId, mode: null, options: {} });
+      if (composers.fail(clientTurnId, unconfirmed ? "unconfirmed" : "refused", errorText(error))) {
+        workspace.chat.dispatchChat(projectId, { type: "localError", sessionId, text: m.chat_message_not_sent({ error: errorText(error) }) });
       }
-      workspace.composers.restoreFailed(key, {
-        ...EMPTY_COMPOSER_STASH,
-        draft: question,
-        unconfirmedSend: error instanceof Error ? error.message : String(error),
-      });
     }
   }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, queryClient, getChatMessagesQuery, sendChatMessage, workspace, refreshChatMessages]);
 
