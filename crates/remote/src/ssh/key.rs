@@ -83,9 +83,13 @@ pub fn login_args(target: &SshTarget, host: &str) -> Result<Vec<String>> {
     if system::settings::read()?.uses_ssh_key(host, &account) != Some(true) {
         return Ok(Vec::new());
     }
+    let file = key_file()?;
+    if matches!(file.try_exists(), Ok(false)) {
+        return Ok(Vec::new());
+    }
     Ok(vec![
         "-i".into(),
-        key_file()?.to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
         "-oIdentitiesOnly=yes".into(),
         "-oAddKeysToAgent=no".into(),
         "-oPubkeyAuthentication=yes".into(),
@@ -237,6 +241,13 @@ async fn check(account: &Account<'_>, file: &Path) -> Login {
 
     let mut own = said.lines().filter(|line| !line.starts_with("debug1:"));
     if output.status.code() == Some(255) {
+        let skipped = said
+            .lines()
+            .filter_map(|line| line.strip_prefix("debug1: "))
+            .find(|line| line.contains(" - corresponding algo"));
+        if let Some(reason) = skipped {
+            return Login::Unknown(reason.to_owned());
+        }
         if said.contains("with partial success") {
             return Login::WantsMore;
         }
@@ -279,8 +290,9 @@ pub async fn set_up(
 ) -> Option<SshKeySetUp> {
     let route = prepared::cached(target)?;
     let to = Account::of(&route).filter(|to| to.name() == account)?;
+    let changed = || *closed.borrow() || self::account(target).as_deref() != Some(account);
 
-    let failed = |step: Option<SshKeyStep>, reason, public_key, may_remain| SshKeySetUp {
+    let failed = |step, reason, public_key, may_remain| SshKeySetUp {
         result: SshKeyResult::Failed,
         step,
         reason: Some(reason),
@@ -303,6 +315,9 @@ pub async fn set_up(
             Ok(_) => Some("The connection closed. Reconnect and try again.".into()),
             Err(error) => Some(format!("{error:#}")),
         };
+        if changed() {
+            return None;
+        }
         if let Some(reason) = gone {
             return Some(failed(None, reason, Some(line), false));
         }
@@ -317,37 +332,55 @@ pub async fn set_up(
         login = check(&to, &file).await;
     }
 
-    let (result, may_remain) = match login {
-        Login::Works => (SshKeyResult::Done, false),
-        Login::WantsMore => (SshKeyResult::WantsMore, true),
-        Login::Refused { .. } => (SshKeyResult::Refused, adding),
+    if changed() {
+        let reason = format!(
+            "'{host}' was changed or removed during the setup, so OpenResearch won't use the key."
+        );
+        return adding.then(|| failed(None, reason, Some(line), true));
+    }
+
+    let (result, may_remain, refusal) = match login {
+        Login::Works => (SshKeyResult::Done, false, None),
+        Login::WantsMore => (
+            SshKeyResult::WantsMore,
+            true,
+            Some("asks for more than a key"),
+        ),
+        Login::Refused { .. } => (SshKeyResult::Refused, adding, Some("didn't accept the key")),
         Login::Unknown(reason) => {
             return Some(failed(Some(SshKeyStep::Check), reason, Some(line), adding));
         }
     };
-    if *closed.borrow() || self::account(target).as_deref() != Some(account) {
-        return None;
-    }
-
-    let works = result == SshKeyResult::Done;
-    if works {
-        let saved = system::settings::update(|settings| {
+    let saved = system::settings::update(|settings| {
+        if refusal.is_none() {
             settings.ssh_keys.insert(host.into(), account.into());
-        });
-        if let Err(error) = saved {
-            let reason = format!("{error:#}");
-            return Some(failed(Some(SshKeyStep::Save), reason, Some(line), true));
+        } else {
+            settings.decline_ssh_key(host, account, false);
         }
+    });
+    if let Err(error) = saved {
+        return Some(match refusal {
+            None => failed(
+                Some(SshKeyStep::Save),
+                format!("{error:#}"),
+                Some(line),
+                true,
+            ),
+            Some(refusal) => {
+                let reason = format!(
+                    "'{host}' {refusal}. OpenResearch couldn't save that and may still try it: {error:#}"
+                );
+                failed(None, reason, Some(line), may_remain)
+            }
+        });
+    }
+    if refusal.is_none() {
         match std::fs::remove_file(sign_in_marker(&route.path)) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 eprintln!("orx: could not forget the typed login to {host}: {error}");
             }
             _ => {}
         }
-    } else if let Err(error) =
-        system::settings::update(|settings| settings.decline_ssh_key(host, account, false))
-    {
-        eprintln!("orx: could not save that {host} doesn't use the key: {error:#}");
     }
 
     Some(SshKeySetUp {

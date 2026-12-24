@@ -1800,13 +1800,13 @@ test('a machine that wants a code after the key says so, stops using the key it 
   await (await orx.createProject('Local')).open(page)
   const dialog = await addRemote(page, 'strict')
   await answer(dialog, 'fixture-answer')
-  const hearsOfTheCode = async (leave: string) => {
-    await dialog.getByRole('button', { name: 'Set up key' }).click({ timeout: 60_000 })
+  const hearsOfTheCode = async (start: string, leave: string) => {
+    await dialog.getByRole('button', { name: start }).click({ timeout: 60_000 })
     await expect(dialog.getByRole('heading', { name: /^\W?strict\W? asks for more than a key$/ })).toBeVisible({ timeout: 30_000 })
     await expect(dialog).toContainText(orxKeys(home)[0]!.slice(-'12345678 openresearch'.length))
     await dialog.getByRole('button', { name: leave, exact: true }).click()
   }
-  await hearsOfTheCode('Continue')
+  await hearsOfTheCode('Set up key', 'Continue')
   await expect(agentsStep(dialog)).toBeVisible()
   await dialog.getByRole('button', { name: 'Done' }).click()
 
@@ -1820,7 +1820,12 @@ test('a machine that wants a code after the key says so, stops using the key it 
     await answer(dialog, 'fixture-answer')
   }
   await signIn()
-  await hearsOfTheCode('Done')
+  chmodSync(orx.config, 0o500)
+  await dialog.getByRole('button', { name: 'Set up key' }).click({ timeout: 60_000 })
+  await expect(dialog.getByRole('alert')).toContainText(/asks for more than a key\. OpenResearch couldn't save that and may still try it: Could not save .*settings\.json/, { timeout: 30_000 })
+  expect((await remoteSession(page, orx)).sshKey).toMatchObject({ inUse: true })
+  chmodSync(orx.config, 0o700)
+  await hearsOfTheCode('Try again', 'Done')
   expect((await remoteSession(page, orx)).sshKey).toMatchObject({ inUse: false, offer: false })
   await signIn()
   await expect(dialog).toBeHidden({ timeout: 60_000 })
@@ -1994,6 +1999,76 @@ test('a key setup that ends late undoes neither “Stop using” nor the answer 
 
   expect(await setUpElsewhere(() => orx.api('/api/remote/hosts/late', { command: 'ssh someone@late', keepMatched: false }, 'PUT'))).toBe(409)
   expect(saved()).toEqual({ late: false })
+})
+
+test('a key setup whose machine gets a new address after the line was added says that the line is there', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '2' } })
+  await orx.onboard()
+  const home = asksForPassword(orx, 'moved', { keys: true, pauseAt: 'check' })
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'moved')
+  await answer(dialog, 'fixture-answer')
+  await dialog.getByRole('button', { name: 'Set up key' }).click({ timeout: 60_000 })
+  await agent.reached('check')
+  agent.release('check')
+  await expect.poll(() => existsSync(path.join(home, '.ssh', 'authorized_keys')), { timeout: 30_000 }).toBe(true)
+  await agent.reached('check')
+  await orx.api('/api/remote/hosts/moved', { command: 'ssh someone@moved', keepMatched: false }, 'PUT')
+  agent.release('check')
+  await expect(dialog.getByRole('alert')).toContainText("'moved' was changed or removed during the setup, so OpenResearch won't use the key.", { timeout: 30_000 })
+  await expect(dialog).toContainText(orxKeys(home)[0]!.slice(-'12345678 openresearch'.length))
+  expect(JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8')).sshKeys ?? {}).toEqual({})
+})
+
+for (const state of ['reconnecting', 'disconnected']) {
+  test(`a key that logs in but may not forward can be stopped while the machine is ${state}, and the person’s own login comes back`, async ({ page, launchOrx }) => {
+    test.setTimeout(120_000)
+    const orx = await launchOrx()
+    await orx.onboard()
+    const home = asksForPassword(orx, 'narrow', { keys: 'locksForwards' })
+    await (await orx.createProject('Local')).open(page)
+    const dialog = await addRemote(page, 'narrow')
+    await answer(dialog, 'fixture-answer')
+    await expect(keyOffer(dialog)).toBeVisible({ timeout: 60_000 })
+    await setUpKey(dialog, 'Continue')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+
+    await dropLogin(home)
+    const status = async () => (await remoteSession(page, orx)).status
+    const tries = () => sshLog(home).channels.filter(({ forward }) => forward).length
+    const tried = tries()
+    await expect.poll(tries, { timeout: 30_000 }).toBeGreaterThan(tried + 2)
+    if (state === 'disconnected') await orx.api(`/api/remote/sessions/${(await remoteSession(page, orx)).id}/disconnect`, undefined, 'POST')
+    expect(await status()).toBe(state)
+
+    const edit = await editMachine(page, 'narrow')
+    await expect(edit.getByText('In use', { exact: true })).toBeVisible()
+    await edit.getByRole('button', { name: 'Stop using' }).click()
+    await expect(edit.getByRole('status')).toContainText(orxKeys(home)[0]!.slice(-'12345678 openresearch'.length))
+    await expect(edit.getByText('Not in use', { exact: true })).toBeVisible()
+    await expect(edit.getByRole('button', { name: 'Set up…' }), 'only a connected machine can get a key').toHaveCount(0)
+
+    if (state === 'disconnected') await edit.getByRole('button', { name: 'Connect', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: /^Sign in \W?narrow\W?$/ }).click({ timeout: 30_000 })
+    await answer(dialog, 'fixture-answer')
+    await expect.poll(status, { timeout: 60_000 }).toBe('connected')
+    expect(sshLog(home).signIns).toHaveLength(2)
+  })
+}
+
+test('a key that this computer’s own ssh settings rule out is never added to the machine', async ({ page, launchOrx }) => {
+  const orx = await launchOrx()
+  await orx.onboard()
+  const home = asksForPassword(orx, 'picky', { keys: true })
+  writeSshConfig(orx, 'Host picky\n  PubkeyAcceptedAlgorithms -ssh-ed25519\n')
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'picky')
+  await answer(dialog, 'fixture-answer')
+  await dialog.getByRole('button', { name: 'Set up key' }).click({ timeout: 60_000 })
+  await expect(dialog.getByRole('alert')).toContainText(/ssh-ed25519 key .* not in PubkeyAcceptedAlgorithms/, { timeout: 30_000 })
+  expect(existsSync(path.join(home, '.ssh', 'authorized_keys'))).toBe(false)
 })
 
 test('a key that a machine doesn’t need, doesn’t take or can’t work with is never called set up', async ({ page, launchOrx }) => {

@@ -211,7 +211,7 @@ function EditMachineDialog({
             <p className="m-0 text-xs text-subtext">{m.machine_edit_ssh_hint()}</p>
           </div>
         )}
-        {session && sshKey && (
+        {session && sshKey && (connected || sshKey.inUse || stoppedKey) && (
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <span className="block text-sm font-medium text-text">{m.machine_key_label()}</span>
@@ -222,7 +222,7 @@ function EditMachineDialog({
                 {stoppingKey && <Spinner />}
                 {m.machine_key_stop()}
               </Button>
-            ) : (
+            ) : connected && (
               <Button type="button" size="small" disabled={isDisabled} onClick={() => {
                 cancel();
                 showRemoteHostDialog(dialogs, { shown: session, offerKey: true });

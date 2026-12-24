@@ -232,7 +232,6 @@ impl RemoteSessionInfo {
         self.error = error;
         self.repair_command = None;
         self.needs_user = None;
-        self.ssh_key = None;
     }
 
     fn fail(&mut self, error: &system::error::Error) {
@@ -280,6 +279,7 @@ pub struct RemoteSession {
     dev_origin: Option<String>,
     expected_instance: std::sync::RwLock<Option<String>>,
     refused_without_key: AtomicBool,
+    key_change: Mutex<()>,
     closed: watch::Sender<bool>,
 }
 
@@ -521,6 +521,7 @@ impl RemoteSessionManager {
             dev_origin: validated_dev_origin(),
             expected_instance: std::sync::RwLock::new(saved.map(|saved| saved.instance)),
             refused_without_key: AtomicBool::new(false),
+            key_change: Mutex::new(()),
             closed: watch::Sender::new(false),
         });
         registry.by_host.insert(host, id.clone());
@@ -766,6 +767,9 @@ async fn update_session_if_current(
         return false;
     }
     update(&mut info);
+    if info.status != RemoteSessionStatus::Connected {
+        info.ssh_key = ssh_key(session, &info.host);
+    }
     true
 }
 
@@ -1854,21 +1858,17 @@ async fn typed_login(session: &RemoteSession) -> bool {
         })
 }
 
-async fn ssh_key(session: &RemoteSession, host: &str) -> Option<RemoteSshKey> {
+fn ssh_key(session: &RemoteSession, host: &str) -> Option<RemoteSshKey> {
     let account = crate::ssh::account(&session.target)?;
-    let known = async {
-        let answer = system::settings::read()?.uses_ssh_key(host, &account);
-        let offer = answer != Some(false)
-            && session.refused_without_key.load(Ordering::SeqCst)
-            && crate::ssh::signed_in(&session.target).await?;
-        Ok::<_, system::error::Error>((answer, offer))
-    };
-    match known.await {
-        Ok((answer, offer)) => Some(RemoteSshKey {
-            account,
-            offer,
-            in_use: answer == Some(true),
-        }),
+    match system::settings::read() {
+        Ok(settings) => {
+            let answer = settings.uses_ssh_key(host, &account);
+            Some(RemoteSshKey {
+                account,
+                offer: answer != Some(false) && session.refused_without_key.load(Ordering::SeqCst),
+                in_use: answer == Some(true),
+            })
+        }
         Err(error) => {
             eprintln!("orx: could not check whether {host} uses the SSH key: {error:#}");
             None
@@ -1876,13 +1876,15 @@ async fn ssh_key(session: &RemoteSession, host: &str) -> Option<RemoteSshKey> {
     }
 }
 
+async fn offered_ssh_key(session: &RemoteSession, host: &str) -> Option<RemoteSshKey> {
+    let mut key = ssh_key(session, host)?;
+    key.offer = key.offer && typed_login(session).await;
+    Some(key)
+}
+
 async fn refresh_ssh_key(session: &RemoteSession, host: &str) {
-    let fresh = ssh_key(session, host).await;
-    let mut info = session.info.write().await;
-    let account = |key: &Option<RemoteSshKey>| key.as_ref().map(|key| key.account.clone());
-    if account(&info.ssh_key) == account(&fresh) {
-        info.ssh_key = fresh;
-    }
+    let fresh = offered_ssh_key(session, host).await;
+    session.info.write().await.ssh_key = fresh;
 }
 
 pub async fn set_up_ssh_key(
@@ -1891,7 +1893,7 @@ pub async fn set_up_ssh_key(
     account: String,
 ) -> Result<Option<SshKeySetUp>> {
     let set_up = async move {
-        let _operation = session.operation.lock().await;
+        let _change = session.key_change.lock().await;
         let set_up =
             crate::ssh::set_up_key(&session.target, &host, &account, &session.closed).await?;
         if set_up.result == SshKeyResult::Done {
@@ -1909,22 +1911,30 @@ pub async fn stop_ssh_key(
     account: &str,
     only_if_not_in_use: bool,
 ) -> Result<Option<SshKeyStopped>> {
-    let _operation = if only_if_not_in_use {
+    let _change = if only_if_not_in_use {
         None
     } else {
-        Some(session.operation.lock().await)
+        Some(session.key_change.lock().await)
     };
     if crate::ssh::account(&session.target).as_deref() != Some(account) {
         return Ok(None);
     }
+    let mut declined = false;
     system::settings::update(|settings| {
-        settings.decline_ssh_key(host, account, only_if_not_in_use);
+        declined = settings.decline_ssh_key(host, account, only_if_not_in_use);
     })?;
-    refresh_ssh_key(session, host).await;
-
     if only_if_not_in_use {
+        if declined {
+            refresh_ssh_key(session, host).await;
+        }
         return Ok(Some(SshKeyStopped { public_key: None }));
     }
+
+    let connected = session.info.read().await.status == RemoteSessionStatus::Connected;
+    if !connected && !crate::ssh::signed_in(&session.target).await? {
+        crate::ssh::stop_master(&session.target).await?;
+    }
+    refresh_ssh_key(session, host).await;
     let public_key = crate::ssh::public_key().await.unwrap_or_else(|error| {
         eprintln!("orx: could not read the public SSH key: {error:#}");
         None
@@ -2181,7 +2191,7 @@ async fn attach(
         });
         upstream.instance.clone_from(&descriptor.instance_id);
     });
-    let ssh_key = ssh_key(session, &host).await;
+    let ssh_key = offered_ssh_key(session, &host).await;
     let connected = update_session_if_current(session, generation, |info| {
         info.set_status(RemoteSessionStatus::Connected, None);
         info.ssh_key = ssh_key;

@@ -179,10 +179,12 @@ impl Settings {
         }
     }
 
-    pub fn decline_ssh_key(&mut self, host: &str, account: &str, only_if_not_in_use: bool) {
-        if !only_if_not_in_use || self.uses_ssh_key(host, account) != Some(true) {
+    pub fn decline_ssh_key(&mut self, host: &str, account: &str, only_if_not_in_use: bool) -> bool {
+        let declines = !only_if_not_in_use || self.uses_ssh_key(host, account) != Some(true);
+        if declines {
             self.ssh_keys.insert(host.into(), false.into());
         }
+        declines
     }
 
     pub fn ssh(&self) -> Result<SshSettings> {

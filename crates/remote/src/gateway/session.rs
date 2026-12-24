@@ -380,7 +380,9 @@ impl Session {
         else {
             return Err(first);
         };
-        eprintln!("orx: {host} refused the OpenResearch key; logging in without it: {refused}");
+        eprintln!(
+            "orx: the login to {host} with the key was refused; logging in without it: {refused}"
+        );
 
         let second = Self::start(target, host, nonce, &args, deadline).await;
         let again = second
@@ -388,7 +390,7 @@ impl Session {
             .err()
             .and_then(|error| error.downcast_ref::<Refused>());
         if refused.needs_user == Some(NeedsUser::SignIn)
-            && again.is_some_and(|refused| refused.needs_user.is_none())
+            && again.is_some_and(|refused| refused.is_login() && refused.needs_user.is_none())
         {
             return Err(first);
         }

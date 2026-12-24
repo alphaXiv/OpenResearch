@@ -156,7 +156,9 @@ async function signIn() {
     log('identities', { identities })
     const accepted = [...(faults.keys === 'website' ? [] : ['.ssh/authorized_keys']), 'website-keys'].flatMap((name) => read(name).split(/\s+/))
     const agent = setting('identitiesonly') === 'yes' ? {} : faults.agent ?? {}
-    const known = agent.accepted || identities.some((identity) => {
+    const skipped = !setting('pubkeyacceptedalgorithms').split(',').includes('ssh-ed25519')
+    if (skipped && args.includes('-v')) process.stderr.write(`debug1: Skipping ssh-ed25519 key ${identities[0]} - corresponding algorithm not in PubkeyAcceptedAlgorithms\n`)
+    const known = agent.accepted || !skipped && identities.some((identity) => {
       const key = spawnSync('/usr/bin/ssh-keygen', ['-y', '-P', '', '-f', identity], { encoding: 'utf8' }).stdout.split(' ')[1]
       return key && accepted.includes(key)
     })
@@ -218,7 +220,7 @@ async function listen(spec: string) {
   const [, localPort, , remotePort] = spec.split(':')
   const server = createServer((socket) => {
     readShape()
-    if (shape.drop) {
+    if (shape.drop || faults.keys === 'locksForwards' && process.env.ORX_E2E_SSH_METHOD === 'publickey') {
       socket.destroy()
       return
     }
@@ -350,7 +352,7 @@ if (isJump) {
       openConfiguredForward()
       const master = fork(import.meta.filename, [...args, home], {
         detached: true,
-        env: { ...process.env, ORX_E2E_SSH_THROUGH: transport ? '1' : '' },
+        env: { ...process.env, ORX_E2E_SSH_THROUGH: transport ? '1' : '', ORX_E2E_SSH_METHOD: method },
         stdio: ['ignore', 'ignore', 'ignore', 'ipc', transport?.stdin ?? 'ignore', transport?.stdout ?? 'ignore'],
       })
       master.unref()
