@@ -21,7 +21,7 @@ report() { printf '::orx:: %s\n' "$1"; }
 # only the first downloads and trains them. Checkpoints stay in the run's own directory.
 CACHE="${ORX_CACHE_DIR:-$HOME/.cache/openresearch}"
 DATA="$CACHE/nanochat/climbmix-8"
-export NANOCHAT_BASE_DIR="$PWD/.cache/nanochat"
+export NANOCHAT_BASE_DIR="${ORX_OUTPUT_DIR:-$PWD/.cache}/nanochat"
 export UV_CACHE_DIR="$CACHE/uv"
 export PYTHONUNBUFFERED=1
 mkdir -p "$NANOCHAT_BASE_DIR" "$UV_CACHE_DIR" "$DATA"

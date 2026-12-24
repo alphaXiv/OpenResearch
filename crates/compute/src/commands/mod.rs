@@ -1224,7 +1224,7 @@ async fn ssh_settings(wiring: &Arc<Wiring>) -> Answer<SshSettings> {
                 .unwrap_or_default();
             host["container"] = json!(options.container);
             host["remoteRoot"] = json!(options.remote_root);
-            host["keepRemoteRuns"] = json!(options.keep_remote_runs);
+            host["keepRemoteRuns"] = json!(false);
             host["masterRunning"] = json!(host["host"]
                 .as_str()
                 .map(|host| master_running(&wiring, host)));
@@ -1275,7 +1275,7 @@ pub struct SaveSshSettingsReq {
     host: String,
     container: Option<String>,
     remote_root: Option<String>,
-    keep_remote_runs: Option<bool>,
+    pub keep_remote_runs: Option<bool>,
 }
 
 async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
@@ -1294,7 +1294,6 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
                 Some(root) => Some(root.trim().to_string()).filter(|root| !root.is_empty()),
                 None => saved.remote_root,
             },
-            keep_remote_runs: req.keep_remote_runs.unwrap_or(saved.keep_remote_runs),
             ..Default::default()
         };
         system::settings::validate_host_options(&options).map_err(bad_request)?;
@@ -1692,7 +1691,7 @@ fn slurm_settings_view() -> SlurmSettings {
         cpus_per_task: settings.cpus_per_task,
         mem: settings.mem,
         remote_root: settings.remote_root,
-        keep_remote_runs: settings.keep_remote_runs,
+        keep_remote_runs: false,
         sbatch_args: settings.sbatch_args,
         request_one_task: settings.request_one_task != Some(false),
         hosts: list_ssh_hosts(),
@@ -1749,7 +1748,7 @@ pub struct SetSlurmSettingsReq {
     cpus_per_task: Option<u32>,
     mem: Option<String>,
     remote_root: Option<String>,
-    keep_remote_runs: Option<bool>,
+    pub keep_remote_runs: Option<bool>,
     sbatch_args: Option<Vec<String>>,
     request_one_task: Option<bool>,
 }
@@ -1873,9 +1872,6 @@ async fn set_slurm_settings(
             {
                 reject("remoteRoot", error);
             }
-        }
-        if let Some(keep) = req.keep_remote_runs {
-            settings.keep_remote_runs = keep;
         }
         if let Some(one_task) = req.request_one_task {
             settings.request_one_task = (!one_task).then_some(false);
@@ -2548,7 +2544,7 @@ async fn configure(wiring: &Arc<Wiring>, backend: String, body: Value) -> Answer
             if let Some(host) = body.get("defaultHost").and_then(Value::as_str) {
                 require_configured_ssh_host(host).await?;
             }
-            if ["container", "remoteRoot", "keepRemoteRuns"]
+            if ["container", "remoteRoot"]
                 .iter()
                 .any(|key| body.get(*key).is_some())
             {
@@ -2564,10 +2560,8 @@ async fn configure(wiring: &Arc<Wiring>, backend: String, body: Value) -> Answer
                     }
                 };
                 let mut req = json!({"host": body["host"], "container": container});
-                for key in ["remoteRoot", "keepRemoteRuns"] {
-                    if let Some(value) = body.get(key) {
-                        req[key] = value.clone();
-                    }
+                if let Some(root) = body.get("remoteRoot") {
+                    req["remoteRoot"] = root.clone();
                 }
                 save_ssh_settings(parsed(req)?).await?;
             }

@@ -951,7 +951,7 @@ pub async fn run_job(
     let body = json!({
         "name": spec.name,
         "image": spec.image,
-        "script": crate::staged_script(command),
+        "script": format!("{} {}", crate::OUTPUT_DIR_EXPORT, crate::staged_script(command)),
         "vcpus": spec.vcpus,
         "env": env,
         "killAfter": spec.timeout_seconds,

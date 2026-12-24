@@ -39,7 +39,7 @@ fn probe_uv() -> String {
     };
     format!(
         "printf '::orx:: %s\\n' '{{\"phase\":\"install\",\"step\":0,\"of\":1,\"unit\":\"environments\"}}' \
-         && export NANOCHAT_BASE_DIR=\"$PWD/.cache/nanochat\" UV_CACHE_DIR=\"${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}/uv\" PYTHONUNBUFFERED=1 \
+         && export NANOCHAT_BASE_DIR=\"$ORX_OUTPUT_DIR/nanochat\" UV_CACHE_DIR=\"${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}/uv\" PYTHONUNBUFFERED=1 \
          && mkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\" \
          && {{ command -v uv >/dev/null || {{ {install_uv} && export PATH=\"$HOME/.local/bin:$PATH\"; }}; }}"
     )
@@ -948,7 +948,7 @@ fn assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
                 "file_path": "runs/runcpu.sh",
                 "filePath": "runs/runcpu.sh",
                 "old_string": "export NANOCHAT_BASE_DIR=\"$HOME/.cache/nanochat\"\nmkdir -p $NANOCHAT_BASE_DIR",
-                "new_string": "CACHE=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}\"\nDATA=\"$CACHE/nanochat/climbmix-8\"\nexport NANOCHAT_BASE_DIR=\"$PWD/.cache/nanochat\"\nexport UV_CACHE_DIR=\"$CACHE/uv\"\nexport PYTHONUNBUFFERED=1\nmkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\" \"$DATA\"\nreport '{\"phase\":\"install\"}'"
+                "new_string": "CACHE=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}\"\nDATA=\"$CACHE/nanochat/climbmix-8\"\nexport NANOCHAT_BASE_DIR=\"${ORX_OUTPUT_DIR:-$PWD/.cache}/nanochat\"\nexport UV_CACHE_DIR=\"$CACHE/uv\"\nexport PYTHONUNBUFFERED=1\nmkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\" \"$DATA\"\nreport '{\"phase\":\"install\"}'"
             }),
             "Bash",
         ),

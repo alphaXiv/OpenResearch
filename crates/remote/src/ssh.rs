@@ -5,7 +5,7 @@ mod prepared;
 pub mod service;
 #[cfg(unix)]
 pub mod sharing;
-pub use container::{resolve as resolve_container, ContainerRun};
+pub use container::{drop_source_script, resolve as resolve_container, ContainerRun};
 
 #[cfg(unix)]
 use std::path::PathBuf;
