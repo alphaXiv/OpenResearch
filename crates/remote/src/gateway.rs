@@ -2637,15 +2637,17 @@ async fn unless_stuck<T, E>(
     read: impl Future<Output = std::result::Result<T, E>>,
 ) -> Result<std::result::Result<T, E>> {
     let stuck = async {
+        let take_place = || {
+            let shared = LATE_FILES.try_acquire().ok()?;
+            Some((shared, session.late_files.try_acquire().ok()?))
+        };
         let mut patience = patience;
         let mut place = None;
+        let mut waited = false;
         loop {
             still_answers(session, upstream, patience).await?;
             patience = Some(FILE_SILENT_TICKS);
-            place = place.or_else(|| {
-                let shared = LATE_FILES.try_acquire().ok()?;
-                Some((shared, session.late_files.try_acquire().ok()?))
-            });
+            place = place.or_else(take_place);
             if place.is_some() {
                 continue;
             }
@@ -2654,9 +2656,15 @@ async fn unless_stuck<T, E>(
             tokio::time::sleep(quick).await;
             let asked = tokio::time::Instant::now();
             let answer = ask_health(session, upstream).await;
-            if answer.is_ok() && asked.elapsed() < quick {
+            if answer.is_err() {
+                patience = Some(0);
+            }
+            let is_line_quick = answer.is_ok() && asked.elapsed() < quick;
+            place = take_place();
+            if place.is_none() && (is_line_quick || waited) {
                 bail!("two late files are already waiting");
             }
+            waited = true;
         }
     };
     tokio::select! {
@@ -2715,7 +2723,11 @@ async fn still_answers(
 }
 
 async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<()> {
-    let route = upstream.route.as_ref().context("it is not connected")?;
+    let route = upstream
+        .route
+        .as_ref()
+        .filter(|route| session.is_current(route))
+        .context("it is not connected")?;
     let answer = async {
         let request = session
             .client

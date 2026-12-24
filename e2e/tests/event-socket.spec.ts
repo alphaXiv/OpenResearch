@@ -781,11 +781,15 @@ test('requests left on a frozen connection settle once a new one is up, and what
   const ask = (url: string, method = 'GET', body?: string) => {
     let outcome: unknown = 'waiting'
     fetch(`${orx.url}${url}`, { method, body, headers: { origin: orx.url, ...(body && { 'content-type': 'application/json' }) } })
-      .then(async (response) => { outcome = [response.status, await response.text()] })
+      .then(async (response) => {
+        outcome = 'answered'
+        outcome = [response.status, await response.text()]
+      })
       .catch(() => { outcome = 'broke off' })
     return () => outcome
   }
   const events = ask(`${lost.prefix}/api/events`)
+  await expect.poll(events).toBe('answered')
   const before = { lost: masters(lost), slow: masters(slow), gone: masters(gone) }
   const crawl = { bytesPerSecond: 64 * 1024, master: before.slow.at(-1)!.pid }
   shapeLink(slow, crawl)
@@ -1180,7 +1184,7 @@ test('a report with many pictures from a machine that stops answering holds noth
 })
 
 test('files that hang on a machine that still answers leave the browser room for everything else, and two of them wait on', async ({ context, page, agent, launchOrx }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(180_000)
   const speedup = 5
   const silence = 10_000 / speedup
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: String(speedup) } })
@@ -1202,12 +1206,10 @@ test('files that hang on a machine that still answers leave the browser room for
   shapeLink(hung, { stallRequest: 'plots' })
   await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
   await expect.poll(() => connections(hung, 'stalled-requests').open, { message: 'every connection of the browser waits' }).toBe(6)
-  const waited = await page.evaluate(async () => {
-    const from = performance.now()
-    await fetch('/api/health', { cache: 'no-store' })
-    return performance.now() - from
-  })
-  expect(waited, 'the later files don’t each take a full silence').toBeLessThan(3 * silence)
+  const answersWithin = (limit: number) => page.evaluate(async (limit) => {
+    await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(limit) })
+  }, limit)
+  await answersWithin(3 * silence)
   for (const machine of [thisComputer(orx), fine]) {
     const name = `Elsewhere ${machine.host}`.trim()
     const elsewhere = await startChat(orx, machine, name)
@@ -1237,6 +1239,16 @@ test('files that hang on a machine that still answers leave the browser room for
 
   shapeLink(hung, {})
   await expect.poll(widths, { message: 'the two that waited arrive' }).toEqual([...ended, 300, 300])
+
+  await test.step('and none holds a connection for good over a line that answers slowly', async () => {
+    writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.slice(0, 10).map((name) => `<img src="${name}" width="100">`).join('')}`)
+    const { opened } = connections(hung, 'stalled-requests')
+    shapeLink(hung, { stallRequest: 'plots', latencyMs: 300 })
+    await page.reload()
+    await expect.poll(() => connections(hung, 'stalled-requests').opened).toBe(opened + 6)
+    await answersWithin(12 * silence)
+    shapeLink(hung, {})
+  })
 
   await test.step('and none waits for a machine that was disconnected or forgotten', async () => {
     for (const machine of [hung, fine]) shapeLink(machine, { stallRequest: '/file/raw' })
@@ -1769,7 +1781,7 @@ test('live updates and a busy terminal go on over a machine’s new connection, 
 
 test('live updates stay with a host that answers again, and leave it once a new one takes its place', async ({ agent, launchOrx }) => {
   test.setTimeout(120_000)
-  const orx = await launchOrx()
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
   await orx.onboard()
   const [remote] = await connect(orx, ['gpu-moved'])
   const { id, home, prefix } = remote!
@@ -1807,7 +1819,7 @@ test('live updates stay with a host that answers again, and leave it once a new 
 
   await loseHost()
   await startHost()
-  await expect.poll(() => socket.states(1), { message: 'the old host still prints', timeout: 5_000 }).toEqual(['ready', 'down', 'ready'])
+  await expect.poll(() => socket.states(1), { message: 'the old host still prints', timeout: 30_000 }).toEqual(['ready', 'down', 'ready'])
   await orx.onboard(prefix)
   const moved = await startChat(orx, remote!, 'Moved')
   await expect.poll(() => events('chat.session')).toContainEqual({ session: expect.objectContaining({ id: moved.id, title: 'Moved' }) })
