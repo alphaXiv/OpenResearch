@@ -214,7 +214,8 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
             | "/api/internal/permissions"
             | "/api/headless/stop-if-idle"
             | "/api/headless/hand-off"
-    ) {
+    ) || path.starts_with("/api/uploads/")
+    {
         return next.run(request).await;
     }
     let restarts = path == <self_update::RestartAfterUpdate as command::Command>::PATH;

@@ -66,9 +66,19 @@ async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "typ
   const answer: Answer = { settle: () => {} };
   const settled = new Promise<Outcome>((resolve) => { answer.settle = resolve; });
   const cancel = () => answer.settle("aborted");
+  const handover = new AbortController();
   if (upload) {
     const { file, onProgress } = upload;
-    answer.onReady = () => { fetch(`/api/uploads/${request.upload}`, { method: "POST", body: file, signal }).catch(cancel); };
+    answer.onReady = () => {
+      fetch(`/api/uploads/${request.upload}`, { method: "POST", body: file, redirect: "error", signal: handover.signal })
+        .then(async (received) => {
+          if (received.status === 204) return;
+          const refusal = new Response(await received.text(), received);
+          send({ type: "unsubscribe", id });
+          answer.settle(refusal);
+        })
+        .catch(cancel);
+    };
     answer.onProgress = (loaded) => onProgress?.(loaded, file.size);
   }
   answers.set(id, answer);
@@ -76,6 +86,7 @@ async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "typ
   send({ type: "request", id, ...request });
 
   const outcome = await settled;
+  handover.abort();
   answers.delete(id);
   signal.removeEventListener("abort", cancel);
   if (outcome === "aborted") {

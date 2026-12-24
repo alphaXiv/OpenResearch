@@ -767,8 +767,8 @@ test('requests left on a frozen connection settle once a new one is up, and what
   test.setTimeout(180_000)
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
   await orx.onboard()
-  const remotes = await connect(orx, ['gpu-lost', 'gpu-slow'])
-  const [lost, slow] = remotes as [Machine, Machine]
+  const remotes = await connect(orx, ['gpu-lost', 'gpu-slow', 'gpu-gone'])
+  const [lost, slow, gone] = remotes as [Machine, Machine, Machine]
   const chat = await startChat(orx, lost, 'Overnight')
   const other = await startChat(orx, slow, 'Elsewhere')
   const weights = Buffer.alloc(512 * 1024, 'weights ')
@@ -783,7 +783,7 @@ test('requests left on a frozen connection settle once a new one is up, and what
     return () => outcome
   }
   const events = ask(`${lost.prefix}/api/events`)
-  const before = { lost: masters(lost), slow: masters(slow) }
+  const before = { lost: masters(lost), slow: masters(slow), gone: masters(gone) }
   const crawl = { bytesPerSecond: 64 * 1024, master: before.slow.at(-1)!.pid }
   shapeLink(slow, crawl)
   const socket = await openRawSocket(orx.url)
@@ -801,6 +801,7 @@ test('requests left on a frozen connection settle once a new one is up, and what
   await fetch(`${orx.url}/api/uploads/loss`, { method: 'POST', body: 'step,loss', headers: { origin: orx.url } })
   await expect.poll(() => attachedTo(lost), { message: 'only the answer to the upload is missing' }).toHaveLength(1)
   for (const machine of remotes) freeze(machine, true)
+  const projects = ask(`${gone.prefix}/api/projects`)
 
   const settles = async () => {
     await reconnected(orx, lost, before.lost.length)
@@ -823,7 +824,14 @@ test('requests left on a frozen connection settle once a new one is up, and what
     shapeLink(slow, crawl)
     await expect.poll(() => socket.answers.get(1) === weights.toString(), { message: 'the file is complete', timeout: 30_000 }).toBe(true)
   }
-  await Promise.all([settles(), arrives()])
+  const goesAgain = async () => {
+    await reconnected(orx, gone, before.gone.length)
+    const answers = () => fetch(`${orx.url}${gone.prefix}/api/health`, { headers: { origin: orx.url }, signal: AbortSignal.timeout(500) }).then(({ ok }) => ok, () => false)
+    await expect.poll(answers, { message: 'the new connection answers', timeout: 30_000, intervals: [50] }).toBe(true)
+    shapeLink(gone, { drop: true, master: before.gone.at(-1)!.pid })
+    await expect.poll(projects, { message: 'the old connection drops, and the read goes again' }).toEqual([200, expect.any(String)])
+  }
+  await Promise.all([settles(), arrives(), goesAgain()])
   socket.close()
 })
 
@@ -1180,6 +1188,45 @@ test('pictures of a machine that stops answering keep loading and hold nothing u
     await expect.poll(() => looksLike(plots.nth(1)), { message: 'a changed picture shows its new version' }).toBe('blue')
     expect(await looksLike(plots.nth(0)), 'the same size and time mean the same picture, so its bytes were not sent').toBe('red')
   })
+})
+
+test('while its machine is fine, a failed picture loads again, a refused upload can be sent again, and a saved project stays off the socket', async ({ context, page, agent, launchOrx }) => {
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-fine'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Fine')
+  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+
+  agent.script('Show the loss.', [...reportFolder('shown'), { say: '![loss.png](loss.png)' }])
+  await send(page, 'Show the loss.')
+  await agent.reached('shown')
+  writePicture(folderOf(remote, 'shown'), 'loss.png', png(300, 200, RED), 1_700_000_000)
+  shapeLink(remote, { dropRequest: 'loss.png' })
+  agent.release('shown')
+  await expect.poll(() => window.toMachines.some(({ path, status }) => path.includes('loss.png') && status === 502)).toBe(true)
+  shapeLink(remote, {})
+  await expect.poll(() => looksLike(page.getByAltText('loss.png'))).toBe('red')
+  expect(window.states(remote.id)).toEqual(['ready'])
+
+  await page.route('**/api/uploads/*', (route) => route.continue({ url: `${orx.url}/api/uploads/unknown` }), { times: 1 })
+  agent.script('Read the losses.', [{ say: 'They fall.' }])
+  await composer(page).click()
+  await page.keyboard.type('Read the losses.')
+  await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert').filter({ hasText: 'Message not sent' })).toContainText('Lost the connection to OpenResearch')
+  await composer(page).press('Enter')
+  await expect(page.getByText('They fall.')).toBeVisible()
+  expect(attachedTo(remote).map(({ size }) => size)).toEqual([1_000])
+
+  await page.getByRole('button', { name: /^Fine/ }).last().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Share project' }).click()
+  const [saved] = await Promise.all([
+    page.waitForRequest((request) => request.url() === `${orx.url}${remote.prefix}/api/projects/${chat.projectId}/share`),
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Save .orx file' }).click(),
+  ])
+  expect((await saved.response())!.status()).toBe(200)
 })
 
 test('copies of a machine’s pictures gain no rights, are the user’s alone, and go with the machine', async ({ context, page, agent, launchOrx }) => {

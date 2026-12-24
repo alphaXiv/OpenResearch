@@ -1734,19 +1734,21 @@ export function createApi(
     call("projects.github.push", { id: projectId }, null) as Promise<ProjectWithGit>;
 
   async function shareProject(projectId: string, options: ShareChoice) {
-    const res = await write(`/api/projects/${encodeURIComponent(projectId)}/share`, {
+    const init = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(options),
+    };
+    return client.download(`/api/projects/${encodeURIComponent(projectId)}/share`, init, async (res) => {
+      if (!res.ok) return json<never>(res);
+      const header = res.headers.get("x-orx-share");
+      const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
+      const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
+        ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
+        : [];
+      const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
+      return { file: await res.blob(), fileName, skipped };
     });
-    if (!res.ok) return json<never>(res);
-    const header = res.headers.get("x-orx-share");
-    const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
-    const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
-      ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
-      : [];
-    const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
-    return { file: await res.blob(), fileName, skipped };
   }
 
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>

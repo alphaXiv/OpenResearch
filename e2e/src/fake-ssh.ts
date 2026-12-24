@@ -62,7 +62,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
+export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; dropRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -85,6 +85,10 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
         const streams = path.join(home, 'event-streams')
         appendFileSync(streams, '+')
         ;(source as Socket).once('close', () => appendFileSync(streams, '-'))
+      }
+      if (shape.dropRequest && chunk.includes(shape.dropRequest)) {
+        ;(source as Socket).destroy()
+        return
       }
       if (shape.holdRequest && chunk.includes(shape.holdRequest)) {
         await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(shape.holdRequest)}`, { signal })

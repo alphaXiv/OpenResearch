@@ -2542,6 +2542,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
                 if streams_up || response.status() == StatusCode::SWITCHING_PROTOCOLS {
                     return response;
                 }
+                let limit = limit.or((!read && !over_socket).then_some(FILE_SILENT_TICKS));
                 let (head, body) = response.into_parts();
                 let source = (session, upstream, body.into_data_stream());
                 let body = try_unfold(source, move |(session, upstream, mut data)| async move {
@@ -2551,7 +2552,13 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
                 return Response::from_parts(head, Body::from_stream(body));
             }
             Ok(Err(_))
-                if upload.is_some() && session.upstream.borrow().stalls != upstream.stalls =>
+                if (upload.is_some() || read && limit.is_none())
+                    && session
+                        .upstream
+                        .borrow()
+                        .route
+                        .as_ref()
+                        .is_some_and(|current| current.token != route.token) =>
             {
                 continue
             }
@@ -2578,6 +2585,7 @@ fn serves_file(path: &str) -> bool {
         parts[..],
         ["projects", _, "file", "raw"]
             | ["projects", _, "files", "file"]
+            | ["projects", _, "file", "overleaf", "upload"]
             | ["projects", _, "view", ..]
             | ["files", "abs", "raw"]
             | ["files", "abs", "view", ..]

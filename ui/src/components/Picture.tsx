@@ -12,12 +12,13 @@ export function Picture({ ref, src = "", className, loading, onLoad, onError, ..
   const onMachine = isOnMachine(src);
   const [element, setElement] = useState<HTMLImageElement | null>(null);
   const [near, setNear] = useState(loading !== "lazy");
-  const askedAgain = useRef(false);
+  const askedAgain = useRef("");
 
   const copy = useQuery({
     queryKey: workspaceKey("picture", src),
     queryFn: ({ signal }) => pictureAddress(src, signal),
     enabled: onMachine && near,
+    retry: true,
     staleTime: 0,
     gcTime: Infinity,
     refetchOnWindowFocus: false,
@@ -35,7 +36,7 @@ export function Picture({ ref, src = "", className, loading, onLoad, onError, ..
 
   if (!onMachine) return <img {...props} ref={ref} src={src || undefined} className={className} loading={loading} onLoad={onLoad} onError={onError} />;
 
-  const waiting = copy.data === undefined;
+  const waiting = copy.data === undefined || (copy.data === null && (!near || copy.isFetching));
   return (
     <img
       {...props}
@@ -49,13 +50,14 @@ export function Picture({ ref, src = "", className, loading, onLoad, onError, ..
       className={cn(className, waiting && "bg-surface motion-safe:animate-pulse")}
       onLoad={waiting ? undefined : onLoad}
       onError={(event) => {
-        if (!copy.data || askedAgain.current) {
+        if (!copy.data || askedAgain.current === src) {
           onError?.(event);
           return;
         }
-        askedAgain.current = true;
+        askedAgain.current = src;
         const image = event.currentTarget;
-        void copy.refetch().then(({ data }) => { if (data) image.src = data; });
+        const failed = image.src;
+        void copy.refetch().then(({ data }) => { if (data && image.src === failed) image.src = data; });
       }}
     />
   );

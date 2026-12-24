@@ -79,7 +79,13 @@ async fn store(body: Body) -> Result<File> {
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let file = options.open(&path)?;
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(
+            &mut options,
+            windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE,
+        );
+        let file = options.open(path.as_path())?;
+        #[cfg(unix)]
         std::fs::remove_file(path)?;
         std::io::Result::Ok(file)
     });

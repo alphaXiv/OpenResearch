@@ -228,30 +228,48 @@ async fn answer(
     request: axum::http::Result<axum::extract::Request>,
     frames: Frames,
 ) -> Relayed {
+    let safe_to_repeat = request.as_ref().is_ok_and(|request| {
+        matches!(*request.method(), Method::GET | Method::HEAD)
+            || request.extensions().get::<uploads::Announced>().is_some()
+    });
     let response = match request {
         Ok(request) => workspaces.oneshot(request).await.into_response(),
         Err(error) => bad_request(error.to_string()).into_response(),
     };
     let (head, body) = response.into_parts();
     let mut body = body.into_data_stream();
-    let content = match (&mut body).try_collect().await {
-        Ok(content) => content,
+    let (status, headers, content) = match (&mut body).try_collect().await {
+        Ok(content) => {
+            let headers = head
+                .headers
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((name.to_string(), value.to_str().ok()?.to_owned()))
+                })
+                .collect();
+            (head.status, headers, content)
+        }
         Err(error) => {
             eprintln!("orx up: an answer over the socket broke off: {error}");
-            return frames.send(ServerFrame::Down { id }).await;
+            if safe_to_repeat {
+                return frames.send(ServerFrame::Down { id }).await;
+            }
+            let lost = json!({
+                "error": "The connection dropped before the whole answer arrived. Check whether it worked before you try again.",
+            });
+            let json = ("content-type".to_owned(), "application/json".to_owned());
+            (
+                StatusCode::BAD_GATEWAY,
+                BTreeMap::from([json]),
+                vec![lost.to_string().into()],
+            )
         }
     };
 
-    let headers = head
-        .headers
-        .iter()
-        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
-        .collect();
-    let status = head.status.as_u16();
     frames
         .send(ServerFrame::Response {
             id,
-            status,
+            status: status.as_u16(),
             headers,
         })
         .await?;

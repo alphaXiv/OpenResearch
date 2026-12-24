@@ -69,6 +69,9 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
     return fetch(target, { ...init, signal });
   });
 
+  const download = <T>(path: string, init: RequestInit, read: (response: Response) => Promise<T>) =>
+    connected(init.signal, async (signal) => read(await fetch(url(path), { ...init, signal })));
+
   const uploadToMachine = (path: string, init: RequestInit, upload: SocketUpload) => connected(init.signal, async (signal) => {
     const target = url(path);
     return isOnMachine(target) ? requestOverSocket(target, { ...init, body: null, signal }, { upload }) : null;
@@ -121,6 +124,7 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
     deletedSessionIds,
     url,
     request,
+    download,
     uploadToMachine,
     isOnMachine,
     pictureAddress,

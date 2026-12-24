@@ -95,8 +95,12 @@ pub(super) async fn keep(
         let bytes = match fetched {
             Some(bytes) => bytes,
             None => {
+                let (head, mut file) = read(&path)?;
+                if held.as_ref() != Some(&head) {
+                    return Ok(head.content);
+                }
                 let mut bytes = Vec::new();
-                read(&path)?.1.read_to_end(&mut bytes)?;
+                file.read_to_end(&mut bytes)?;
                 bytes
             }
         };
@@ -218,6 +222,9 @@ fn save(path: &std::path::Path, head: &Head, bytes: &[u8]) -> Result<()> {
 
     let mut files = Vec::new();
     for folder in std::fs::read_dir(remote::gateway::pictures())?.flatten() {
+        if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(folder.path()) else {
             continue;
         };
