@@ -1,8 +1,9 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useHotkeys } from "@tanstack/react-hotkeys";
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useContext, useLayoutEffect, useState, type RefObject } from "react";
 import { fmtNumber } from "../i18n";
 import { m } from "../paraglide/messages.js";
+import { CurrentTabContext } from "../currentTab";
 import { EscapeScope } from "./EscapeScope";
 import { IconButton, Input } from "./ui";
 
@@ -73,6 +74,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
   inputRef: RefObject<HTMLInputElement | null>;
   active: boolean;
 }) {
+  const currentTab = useContext(CurrentTabContext);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [matches, setMatches] = useState<Range[]>([]);
@@ -106,7 +108,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
     { hotkey: "F3", callback: () => move(1) },
     { hotkey: "Mod+Shift+G", callback: () => move(-1) },
     { hotkey: "Shift+F3", callback: () => move(-1) },
-  ], { enabled: active, ignoreInputs: false });
+  ], { enabled: active, ignoreInputs: false, conflictBehavior: "allow" });
 
   useLayoutEffect(() => { inputRef.current?.focus(); }, [inputRef]);
 
@@ -128,7 +130,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (!body || !matches.length || !("highlights" in CSS)) return;
+    if (!currentTab || !body || !matches.length || !("highlights" in CSS)) return;
     const viewport = body.querySelector("textarea.file-view-editarea") ?? body;
     let frame = 0;
     const paint = () => {
@@ -155,16 +157,16 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
       body.removeEventListener("scroll", schedule, true);
       CSS.highlights.delete("file-find");
     };
-  }, [bodyRef, matches]);
+  }, [bodyRef, matches, currentTab]);
 
   useLayoutEffect(() => {
     const range = matches.at(current);
-    if (!range || !("highlights" in CSS)) return;
+    if (!currentTab || !range || !("highlights" in CSS)) return;
     const highlight = new Highlight(range);
     highlight.priority = 1;
     CSS.highlights.set("file-find-current", highlight);
     return () => { CSS.highlights.delete("file-find-current"); };
-  }, [current, matches]);
+  }, [current, matches, currentTab]);
 
   return <EscapeScope enabled={active} onEscape={close} exclusive={false}>
     <div role="search" aria-label={m.pdf_preview_find()} className="flex items-center gap-1 border-b border-border-variant px-3 py-1"

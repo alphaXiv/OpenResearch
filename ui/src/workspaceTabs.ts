@@ -4,6 +4,7 @@ import type { WorktreeView } from "./components/WorktreeTab";
 import { DEMO_MAIN_SESSION_ID, type SwarmMember } from "./api";
 import type { TabOpenIntent } from "./tabPreview";
 import type { Pane, TaskWorkspace } from "./workspaceState";
+import { MAIN_SPLIT, openSplit, pruneSplits, splitIds, type DockTarget, type SplitTree } from "./panelSplits";
 
 export function tabPane(tab: RightTab, runId?: string | null): Pane {
   if (typeof tab === "string") return { kind: "home", view: tab };
@@ -38,7 +39,8 @@ export function rememberWorkspace(state: RightPaneSessionState, scroll: TaskWork
   return { tabs, active: state.panelOpen ? tabPane(state.rightTab, state.selectedRunId) : null,
     previewKey: state.previewKey, history: state.history,
     expanded, scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
-    ...(state.tabs.includes("terminal") && state.terminalId ? { terminalId: state.terminalId } : {}) };
+    ...(state.tabs.includes("terminal") && state.terminalId ? { terminalId: state.terminalId } : {}),
+    ...(typeof state.splitTree === "string" ? {} : { splitTree: state.splitTree, splits: state.splits }) };
 }
 
 export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | undefined): RightPaneSessionState {
@@ -52,15 +54,18 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
       const tab = paneTab(item);
       return isCodeTab(tab) ? { ...tab, toggled: new Set(saved.expanded[rightTabKey(tab)] ?? []) } : tab;
     });
+    state.splitTree = saved.splitTree ?? MAIN_SPLIT;
+    state.splits = saved.splits ?? {};
     const open = new Set(state.tabs.map(rightTabKey));
-    state.history = saved.history.filter((key) => open.has(key));
+    state.history = saved.history.filter((key) => open.has(key) || isSwarmKey(key));
     state.previewKey = saved.previewKey && open.has(saved.previewKey) ? saved.previewKey : null;
   }
   state.rightTab = pane ? paneTab(pane) : saved?.active ? paneTab(saved.active) : "experiments";
   state.panelOpen = pane !== undefined;
   state.selectedRunId = pane?.kind === "experiment" ? pane.runId ?? null : null;
   if (state.tabs.includes("terminal")) state.terminalId = saved?.terminalId ?? crypto.randomUUID();
-  return applyPane(state, pane);
+  const shown = state.history.filter((key) => !isSwarmKey(key)).at(-1);
+  return pane && shown === rightTabKey(paneTab(pane)) ? { ...state, tabs: putTab(state.tabs, paneTab(pane)) } : applyPane(state, pane);
 }
 
 export interface ExpViewDef {
@@ -102,6 +107,7 @@ export interface SubagentViewDef {
 export interface SideChatViewDef {
   kind: "side";
   sessionId: string | null;
+  mountKey?: string;
 }
 
 export interface CodeTabDef {
@@ -138,6 +144,11 @@ export const isPlanTab = (tab: StripTab): tab is PlanViewDef => typeof tab === "
 export const isSubagentTab = (tab: StripTab): tab is SubagentViewDef => typeof tab === "object" && "spawnPartId" in tab;
 export const isSwarmTab = (tab: StripTab): tab is SwarmTab => typeof tab === "object" && "swarmId" in tab;
 
+const SWARM_KEY = "swarm:";
+export const SWARM_BOARD_TAB = `${SWARM_KEY}board`;
+export const swarmMemberKey = (sessionId: string) => `${SWARM_KEY}member:${sessionId}`;
+export const isSwarmKey = (key: string) => key.startsWith(SWARM_KEY);
+
 export const stripTabKey = (tab: StripTab) => isSwarmTab(tab) ? tab.key : rightTabKey(tab);
 
 export function rightTabKey(tab: RightTab): string {
@@ -155,6 +166,25 @@ export interface OpenTabs {
   tabs: RightTab[];
   previewKey: string | null;
   history: string[];
+  splitTree: SplitTree;
+  splits: Record<string, string>;
+}
+
+export const NO_TABS: OpenTabs = { tabs: [], previewKey: null, history: [], splitTree: MAIN_SPLIT, splits: {} };
+
+export function splitOf({ splitTree, splits }: OpenTabs, key: string | undefined): string {
+  const ids = splitIds(splitTree);
+  const split = key === undefined ? undefined : splits[key];
+  return split !== undefined && ids.includes(split) ? split : ids[0];
+}
+
+export function touchTab(state: OpenTabs, key: string): OpenTabs {
+  return { ...state, history: [...state.history.filter((item) => item !== key), key] };
+}
+
+export function shownIn(state: OpenTabs, split: string, keys: string[]): string | undefined {
+  const own = keys.filter((key) => splitOf(state, key) === split);
+  return [...state.history].reverse().find((key) => own.includes(key)) ?? own.at(-1);
 }
 
 function putTab(tabs: RightTab[], tab: RightTab): RightTab[] {
@@ -166,28 +196,56 @@ function putTab(tabs: RightTab[], tab: RightTab): RightTab[] {
   return tabs.map((item) => item === open ? next : item);
 }
 
-export function openTab(state: OpenTabs, tab: RightTab, intent: TabOpenIntent): OpenTabs {
+export function openTab(state: OpenTabs, tab: RightTab, intent?: TabOpenIntent): OpenTabs {
   const key = rightTabKey(tab);
-  if (state.tabs.some((item) => rightTabKey(item) === key)) {
+  const open = state.tabs.some((item) => rightTabKey(item) === key);
+  const replaced = open || intent !== "preview" ? undefined : state.tabs.find((item) => rightTabKey(item) === state.previewKey);
+  if (!replaced) {
     const promoted = intent === "keepOpen" && state.previewKey === key;
-    return { ...state, tabs: putTab(state.tabs, tab), previewKey: promoted ? null : state.previewKey };
+    const previewKey = !open && intent === "preview" ? key : promoted ? null : state.previewKey;
+    const splits = open ? state.splits : { ...state.splits, [key]: splitOf(state, state.history.at(-1)) };
+    return touchTab({ ...state, tabs: putTab(state.tabs, tab), previewKey, splits }, key);
   }
-  if (intent === "keepOpen") return { ...state, tabs: [...state.tabs, tab] };
 
-  const replaced = state.tabs.find((item) => rightTabKey(item) === state.previewKey);
-  return {
-    tabs: replaced ? state.tabs.map((item) => item === replaced ? tab : item) : [...state.tabs, tab],
+  const replacedKey = rightTabKey(replaced);
+  const { [replacedKey]: _, ...splits } = state.splits;
+  return touchTab({
+    ...state,
+    tabs: state.tabs.map((item) => item === replaced ? tab : item),
     previewKey: key,
-    history: state.history.filter((item) => item !== state.previewKey),
-  };
+    history: state.history.filter((item) => item !== replacedKey),
+    splits: { ...splits, [key]: splitOf(state, replacedKey) },
+  }, key);
 }
 
 export function closeTabs(state: OpenTabs, closing: ReadonlySet<string>): OpenTabs {
   return {
+    ...state,
     tabs: state.tabs.filter((tab) => !closing.has(rightTabKey(tab))),
     previewKey: state.previewKey && closing.has(state.previewKey) ? null : state.previewKey,
     history: state.history.filter((key) => !closing.has(key)),
+    splits: Object.fromEntries(Object.entries(state.splits).filter(([key]) => !closing.has(key))),
   };
+}
+
+export function placeBefore<T extends StripTab>(tabs: T[], key: string, before: string | undefined): T[] {
+  const tab = tabs.find((item) => stripTabKey(item) === key);
+  if (!tab) return tabs;
+  const rest = tabs.filter((item) => item !== tab);
+  const index = rest.findIndex((item) => stripTabKey(item) === before);
+  return index < 0 ? [...rest, tab] : [...rest.slice(0, index), tab, ...rest.slice(index)];
+}
+
+export function dockTab(state: OpenTabs, key: string, target: DockTarget, before: string | undefined, keys: string[]): OpenTabs {
+  const used = new Set(keys.map((item) => splitOf(state, item)));
+  const splitTree = pruneSplits(state.splitTree, used) ?? state.splitTree;
+  const splits = Object.fromEntries(keys.map((item) => [item, splitOf(state, item)]));
+  if ("index" in target) {
+    return touchTab({ ...state, tabs: placeBefore(state.tabs, key, before), splitTree, splits: { ...splits, [key]: target.split } }, key);
+  }
+
+  const id = crypto.randomUUID();
+  return touchTab({ ...state, splitTree: openSplit(splitTree, target, id), splits: { ...splits, [key]: id } }, key);
 }
 
 export interface RightPaneSessionState extends OpenTabs {
@@ -207,9 +265,9 @@ export function initialRightPaneSessionState(
 ): RightPaneSessionState {
   const showProgress = sessionId === DEMO_MAIN_SESSION_ID && firstDemoOpen;
   return {
+    ...NO_TABS,
     rightTab: "experiments",
     tabs: showProgress ? ["experiments"] : [],
-    previewKey: null,
     history: showProgress ? [rightTabKey("experiments")] : [],
     terminalId: null,
     filesView: "files",
@@ -229,11 +287,9 @@ export function defaultTaskWorkspace(sessionId: string | undefined, firstDemoOpe
 export function applyPane(state: RightPaneSessionState, pane: Pane | undefined): RightPaneSessionState {
   if (!pane) return state;
   const tab = paneTab(pane);
-  const key = rightTabKey(tab);
   return {
     ...state,
-    tabs: putTab(state.tabs, tab),
-    history: [...state.history.filter((item) => item !== key), key],
+    ...openTab(state, tab),
     terminalId: tab === "terminal" ? state.terminalId ?? crypto.randomUUID() : state.terminalId,
   };
 }

@@ -20,7 +20,7 @@ import {
   Pencil,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { FILE_PREVIEW_BYTES, FileChangedError } from "../api";
 import type { ArtifactEntry } from "../api.gen";
@@ -50,6 +50,7 @@ import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
 import { FileFind } from "./FileFind";
 import { appHotkeys } from "../hotkeys";
+import { CurrentTabContext } from "../currentTab";
 import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { findArtifactEntry } from "./ArtifactsTab";
@@ -435,7 +436,8 @@ export function FileViewer({
   const canSelectContents = canCopyContents && !showingEditor && !showingMarkdownPreview && (!(isHtml || isCsv) || showSource);
   const findInput = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const region = useSyncExternalStore(subscribeCommandRegion, commandRegion);
+  const currentTab = useContext(CurrentTabContext);
+  const takesKeys = useSyncExternalStore(subscribeCommandRegion, commandRegion) === "right" && currentTab;
   const openFind = () => {
     latex.setShowPdf(false);
     if ((isHtml || isCsv) && !showSource) onShowSourceChange?.(true);
@@ -447,7 +449,7 @@ export function FileViewer({
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFindOpen(true);
   };
-  useHotkey(appHotkeys["chat.find"], openFind, { enabled: canCopyContents && region === "right", capture: true, ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
+  useHotkey(appHotkeys["chat.find"], openFind, { enabled: canCopyContents && takesKeys, capture: true, ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
 
   const onDraftChange = (next: string) => {
     const current = bufferSession.getSnapshot() ?? (
@@ -888,7 +890,7 @@ export function FileViewer({
         </div>
       )}
       {findOpen && (
-        <FileFind bodyRef={bodyRef} inputRef={findInput} active={region === "right"} onClose={() => {
+        <FileFind bodyRef={bodyRef} inputRef={findInput} active={takesKeys} onClose={() => {
           setFindOpen(false);
           const target = returnFocus.current;
           target?.focus({ preventScroll: true });

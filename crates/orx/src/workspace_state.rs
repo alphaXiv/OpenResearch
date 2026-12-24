@@ -41,6 +41,48 @@ pub struct TaskWorkspace {
     tree_viewport: Option<TreeViewport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     terminal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    split_tree: Option<SplitTree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    splits: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(untagged)]
+enum SplitTree {
+    Split(String),
+    Group {
+        direction: SplitDirection,
+        children: Vec<SplitChild>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum SplitDirection {
+    Row,
+    Column,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SplitChild {
+    size: f64,
+    tree: SplitTree,
+}
+
+impl SplitTree {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Split(id) => !id.is_empty(),
+            Self::Group { children, .. } => {
+                children.len() > 1
+                    && children.iter().all(|child| {
+                        child.size.is_finite() && child.size > 0.0 && child.tree.valid()
+                    })
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
@@ -215,6 +257,7 @@ impl WorkspaceState {
                     || !task.tabs.iter().all(Pane::valid)
                     || !task.active.as_ref().is_none_or(Pane::valid)
                     || !task.terminal_id.as_deref().is_none_or(valid_terminal_id)
+                    || !task.split_tree.as_ref().is_none_or(SplitTree::valid)
                     || task.tree_viewport.as_ref().is_some_and(|viewport| {
                         !viewport.x.is_finite()
                             || !viewport.y.is_finite()
