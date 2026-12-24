@@ -87,11 +87,7 @@ impl RunsDb<'_> {
     }
 
     pub(super) fn validate_run_artifact_roots(self) -> Result<()> {
-        for name in RUN_ARTIFACTS
-            .iter()
-            .map(|(root, _)| *root)
-            .chain([compute::SOURCE_DELIVERIES])
-        {
+        for name in RUN_ARTIFACTS.iter().map(|(root, _)| *root) {
             let path = self.data_dir().join(name);
             match std::fs::metadata(&path) {
                 Ok(metadata) if !metadata.file_type().is_dir() => {
@@ -157,31 +153,16 @@ impl RunsDb<'_> {
         let mut pass = OrphanPass::default();
         self.validate_run_artifact_roots()?;
         let mut retained_runs = std::collections::HashSet::new();
-        let mut undelivered = std::collections::HashSet::new();
         let mut deleted_runs = std::collections::HashSet::new();
-        let mut keep_all_deliveries = false;
         let stored = schema::runs::table
-            .select((
-                schema::runs::id,
-                schema::runs::backend_json,
-                schema::runs::status,
-                schema::runs::contact.is_not_null(),
-            ))
-            .load::<(String, serde_json::Value, String, bool)>(&mut *self.conn())?;
-        for (id, json, status, unsettled) in stored {
+            .select(schema::runs::id)
+            .load::<String>(&mut *self.conn())?;
+        for id in stored {
             if deleting_runs.is_some_and(|ids| ids.contains(&id)) {
                 deleted_runs.insert(id);
                 continue;
             }
             retained_runs.insert(id);
-            if is_terminal_status(&status) && !unsettled || compute::handle::source_delivered(&json)
-            {
-                continue;
-            }
-            match compute::jobs::BackendDescriptor::from_value(&json) {
-                Ok(backend) => undelivered.extend(backend.source_digest),
-                Err(_) => keep_all_deliveries = true,
-            }
         }
         let mut candidates = deleted_runs.clone();
         for (root, suffix) in RUN_ARTIFACTS {
@@ -262,15 +243,6 @@ impl RunsDb<'_> {
             if deleting_runs.is_none() && remaining > 0 && started.elapsed() >= ORPHAN_PASS_BUDGET {
                 pass.more = true;
                 return Ok(pass);
-            }
-        }
-        if !keep_all_deliveries {
-            for entry in artifact_entries(&self.data_dir().join(compute::SOURCE_DELIVERIES))? {
-                let name = entry.file_name();
-                let digest = name.to_str().and_then(|name| name.split_once('.'));
-                if !digest.is_some_and(|(digest, _)| undelivered.contains(digest)) {
-                    remove_run_artifact(&entry.path())?;
-                }
             }
         }
         Ok(pass)

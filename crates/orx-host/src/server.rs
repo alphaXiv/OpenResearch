@@ -1,3 +1,4 @@
+use crate::delivery::Delivery;
 use crate::{
     exec, legacy, lock, log, platform, publish, publish_bytes, read_json, run_dir, wrapper,
 };
@@ -7,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,14 +27,15 @@ pub struct Host {
     binary: PathBuf,
     binary_sha: String,
     stop: Arc<AtomicBool>,
-    blobs: Mutex<()>,
+    deliveries: Mutex<HashMap<RunId, Delivery>>,
     signal_pages: crate::signals_rpc::Pages,
     recovery: Mutex<HashMap<RunId, (Instant, Duration, u32)>>,
+    usage: Mutex<orx_usage::Sampler>,
 }
 
 impl Host {
     pub fn new(root: PathBuf, binary: PathBuf) -> io::Result<Self> {
-        for path in [&root, &root.join("runs"), &root.join("sources")] {
+        for path in [&root, &root.join("runs")] {
             fs::create_dir_all(path)?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
         }
@@ -43,9 +45,10 @@ impl Host {
             binary,
             binary_sha,
             stop: Arc::default(),
-            blobs: Mutex::new(()),
+            deliveries: Mutex::default(),
             signal_pages: Default::default(),
             recovery: Mutex::new(HashMap::new()),
+            usage: Mutex::new(orx_usage::Sampler::new(|program| Command::new(program))),
         })
     }
 
@@ -341,25 +344,25 @@ impl Host {
                     )?,
                 })
             }
-            Request::HasBlob { sha, len } => Ok(Response::HasBlob {
-                present: self.has_blob(&sha, len).map_err(|error| {
-                    staging(error, "checking the source in", &self.root.join("sources"))
-                })?,
-            }),
-            Request::PinSource { run, sha } => {
-                check_sha(&sha)?;
+            Request::PutSource {
+                run,
+                offset,
+                bytes,
+                end,
+            } => {
                 let dir = run_dir(&self.root, &run)?;
-                Ok(Response::PinSource {
-                    pinned: self
-                        .pin(&dir, &sha)
-                        .map_err(|error| staging(error, "copying the source into", &dir))?,
+                Ok(Response::PutSource {
+                    delivered: self.put_source(&run, &dir, offset, &bytes, end).map_err(
+                        |error| match error.kind() {
+                            io::ErrorKind::Other => io::Error::other(format!(
+                                "unpacking the source into {}: {error}",
+                                dir.display()
+                            )),
+                            _ => staging(error, "unpacking the source into", &dir),
+                        },
+                    )?,
                 })
             }
-            Request::PutBlob { sha, offset, bytes } => Ok(Response::PutBlob {
-                len: self.put_blob(&sha, offset, &bytes).map_err(|error| {
-                    staging(error, "writing the source to", &self.root.join("sources"))
-                })?,
-            }),
             Request::SlurmSubmit { intent, directives } => {
                 let run = intent.run.clone();
                 let dir = run_dir(&self.root, &run)?;
@@ -461,6 +464,13 @@ impl Host {
                 Ok(Response::SlurmSubmit { job })
             }
             Request::SlurmQueue { names } => self.slurm_queue(&names),
+            Request::Sample {} => Ok(Response::Sample {
+                usage: self
+                    .usage
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sample(),
+            }),
         }
     }
 
@@ -718,43 +728,46 @@ impl Host {
         Ok(true)
     }
 
-    fn has_blob(&self, hash: &str, len: u64) -> io::Result<bool> {
-        check_sha(hash)?;
-        let _ownership = self
-            .blobs
-            .lock()
-            .map_err(|_| io::Error::other("blob lock poisoned"))?;
-        let Some(_file_lock) = lock(&self.root.join("sources").join(format!("{hash}.lock")))?
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "blob is being staged",
-            ));
+    fn put_source(
+        &self,
+        run: &str,
+        dir: &Path,
+        offset: u64,
+        bytes: &[u8],
+        end: Option<SourceEnd>,
+    ) -> io::Result<bool> {
+        if bytes.len() > 256 * 1024 {
+            return invalid("invalid source chunk");
+        }
+        let deliveries = || {
+            self.deliveries
+                .lock()
+                .map_err(|_| io::Error::other("source deliveries poisoned"))
         };
-        let path = self.root.join("sources").join(hash);
-        if path.try_exists()? {
-            return Ok(fs::metadata(&path)?.len() == len && file_sha(&path)? == hash);
+        let active = deliveries()?.remove(run);
+        if dir.join("repo").try_exists()? || dir.join("launch.json").try_exists()? {
+            return Ok(true);
         }
-        let part = path.with_extension("part");
-        if !part.try_exists()? || fs::metadata(&part)?.len() != len {
+        let mut delivery = match active {
+            _ if end == Some(SourceEnd::Abandon) => return Ok(false),
+            active if offset == 0 => {
+                drop(active);
+                Delivery::begin(dir)?
+            }
+            Some(active) if active.len() == offset => active,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the source delivery was interrupted",
+                ))
+            }
+        };
+        delivery.write(bytes)?;
+        let Some(SourceEnd::Complete { sha }) = end else {
+            deliveries()?.entry(run.into()).or_insert(delivery);
             return Ok(false);
-        }
-        if file_sha(&part)? != hash {
-            fs::remove_file(part)?;
-            return Ok(false);
-        }
-        File::open(&part)?.sync_all()?;
-        fs::rename(part, &path)?;
-        File::open(
-            path.parent()
-                .ok_or_else(|| io::Error::other("missing sources"))?,
-        )?
-        .sync_all()?;
-        Ok(true)
-    }
-
-    fn pin(&self, dir: &Path, sha: &str) -> io::Result<bool> {
-        fs::create_dir_all(dir)?;
+        };
+        delivery.finish(&sha)?;
         let mutex = crate::run_mutex(dir)?;
         let _local = mutex
             .lock()
@@ -765,70 +778,11 @@ impl Host {
                 "launch is being staged",
             ));
         };
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-        pin_source(
-            &self.root.join("sources"),
-            sha,
-            dir,
-            |blob, target| fs::hard_link(blob, target),
-            PIN_SLICE,
-        )
-    }
-
-    fn put_blob(&self, hash: &str, offset: u64, bytes: &[u8]) -> io::Result<u64> {
-        check_sha(hash)?;
-        if bytes.len() > 256 * 1024 || offset.checked_add(bytes.len() as u64).is_none() {
-            return invalid("invalid upload chunk");
+        if !dir.join("repo").try_exists()? {
+            fs::rename(delivery.part(), dir.join("repo"))?;
+            File::open(dir)?.sync_all()?;
         }
-        let _ownership = self
-            .blobs
-            .lock()
-            .map_err(|_| io::Error::other("blob lock poisoned"))?;
-        let Some(_file_lock) = lock(&self.root.join("sources").join(format!("{hash}.lock")))?
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "blob is being staged",
-            ));
-        };
-        let path = self.root.join("sources").join(hash);
-        let complete = path.try_exists()?;
-        let path = if complete {
-            path
-        } else {
-            path.with_extension("part")
-        };
-        let file = OpenOptions::new()
-            .read(true)
-            .write(!complete)
-            .create(!complete)
-            .truncate(false)
-            .mode(0o600)
-            .open(path)?;
-        let len = file.metadata()?.len();
-        if offset > len {
-            return invalid("upload offset exceeds staged length");
-        }
-        let overlap = (len - offset).min(bytes.len() as u64) as usize;
-        let mut existing = vec![0; overlap];
-        file.read_exact_at(&mut existing, offset)?;
-        if existing != bytes[..overlap] {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "upload retry differs from staged bytes",
-            ));
-        }
-        if complete && overlap < bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "completed blob is immutable",
-            ));
-        }
-        if overlap < bytes.len() {
-            file.write_all_at(&bytes[overlap..], offset + overlap as u64)?;
-        }
-        file.sync_data()?;
-        Ok(file.metadata()?.len())
+        Ok(true)
     }
 
     fn slurm_queue(&self, names: &[RunId]) -> io::Result<Response> {
@@ -1362,70 +1316,6 @@ fn write_response(writer: &mut impl Write, response: &Message<Response>) -> io::
     }
     writer.write_all(&frame)?;
     writer.flush()
-}
-
-const PIN_SLICE: Duration = Duration::from_secs(5);
-
-fn pin_source(
-    sources: &Path,
-    sha: &str,
-    dir: &Path,
-    link: impl Fn(&Path, &Path) -> io::Result<()>,
-    budget: Duration,
-) -> io::Result<bool> {
-    let target = dir.join("source.tar");
-    if target.try_exists()? {
-        return Ok(true);
-    }
-    let blob = sources.join(sha);
-    match link(&blob, &target) {
-        Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {}
-        result => return result.map(|()| true),
-    }
-    let part = dir.join(format!("source.tar.{sha}.part"));
-    let synced = dir.join(format!("source.tar.{sha}.synced"));
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let name = path.file_name().and_then(|name| name.to_str());
-        let ours = path == part || path == synced;
-        if !ours && name.is_some_and(|name| name.starts_with("source.tar.")) {
-            fs::remove_file(path)?;
-        }
-    }
-    let source = File::open(&blob)?;
-    let total = source.metadata()?.len();
-    let mut len = fs::read_to_string(&synced)
-        .ok()
-        .and_then(|len| len.parse::<u64>().ok())
-        .unwrap_or(0)
-        .min(total);
-    let copy = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&part)?;
-    copy.set_len(len)?;
-    let mut buffer = vec![0; 1 << 20];
-    let started = Instant::now();
-    while len < total {
-        let step = (total - len).min(buffer.len() as u64) as usize;
-        source.read_exact_at(&mut buffer[..step], len)?;
-        copy.write_all_at(&buffer[..step], len)?;
-        len += step as u64;
-        if started.elapsed() >= budget {
-            break;
-        }
-    }
-    copy.sync_all()?;
-    if len < total {
-        crate::publish_bytes(&synced, len.to_string().as_bytes())?;
-        return Ok(false);
-    }
-    fs::rename(&part, &target)?;
-    let _ = fs::remove_file(&synced);
-    File::open(dir)?.sync_all()?;
-    Ok(true)
 }
 
 pub fn serve(root: PathBuf, binary: PathBuf) -> io::Result<()> {

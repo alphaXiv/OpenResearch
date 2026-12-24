@@ -898,6 +898,7 @@ dependencies = [
  "orx-host",
  "orx-host-proto",
  "orx-signals",
+ "orx-usage",
  "remote",
  "reqwest",
  "schemars 1.2.2",
@@ -907,7 +908,6 @@ dependencies = [
  "store",
  "system",
  "tokio",
- "tokio-util",
  "toml 0.8.2",
  "uuid",
  "windows-sys 0.61.2",
@@ -3290,6 +3290,7 @@ dependencies = [
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
+ "orx-usage",
  "serde",
  "serde_json",
  "sha2",
@@ -3302,6 +3303,7 @@ name = "orx-host-proto"
 version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
+ "orx-usage",
  "serde",
  "serde_json",
 ]
@@ -3326,6 +3328,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "orx-usage"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "schemars 1.2.2",
+ "serde",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4065,6 +4077,7 @@ dependencies = [
  "once_cell",
  "orx-host-proto",
  "orx-signals",
+ "orx-usage",
  "projects",
  "regex",
  "remote",

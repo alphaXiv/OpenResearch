@@ -14,7 +14,6 @@ mod observer;
 mod playbook;
 mod project_move;
 mod queue;
-mod report;
 mod research;
 mod run_notices;
 mod settings;
@@ -31,7 +30,6 @@ pub mod wire {
         stays_in_attachments_dir, UploadedAttachment,
     };
     pub use crate::queue::legacy_opening_message;
-    pub use crate::report::{after_turn as report_after_launch, ReportView};
     pub use crate::swarm::admit_swarm_run;
     pub use crate::view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
     pub use crate::SendMessageResult;
@@ -415,10 +413,6 @@ pub enum ChatEvent {
         session_id: String,
         active_leaf_id: Option<String>,
     },
-    ChatReport {
-        session_id: String,
-        report: Option<report::ReportView>,
-    },
     SwarmUpdated {
         swarm_id: String,
         session_id: String,
@@ -453,8 +447,6 @@ pub struct Deps {
     pub owners: store::Owners,
 }
 
-type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
-
 pub struct Chats {
     turns: Arc<Turns>,
     forward: Arc<dyn Fn(ChatEvent) + Send + Sync>,
@@ -483,7 +475,6 @@ pub struct Chats {
     news_waiters: std::sync::Mutex<NewsWaiters>,
     next_waiter_id: std::sync::atomic::AtomicU64,
     swarm_coordinator: swarm::SwarmCoordinatorHandle,
-    reporter: std::sync::Mutex<Option<Reporter>>,
     owners: store::Owners,
 }
 
@@ -964,21 +955,8 @@ impl Chats {
             chat.runs.events(),
             chat.lease_gate.clone(),
         ));
-        let (stop, stopped) = tokio::sync::watch::channel(());
-        let task = tokio::spawn(report::keep_reporting(chat.clone(), stopped));
-        *chat.reporter.lock().unwrap() = Some((stop, task));
         let turns = chat.turns.clone();
         Ok((chat, turns))
-    }
-
-    pub async fn stop(&self) {
-        let Some((stop, task)) = self.reporter.lock().unwrap().take() else {
-            return;
-        };
-        drop(stop);
-        if let Err(error) = task.await {
-            eprintln!("orx up: shutting down the report writer: {error}");
-        }
     }
 
     fn new(deps: Deps) -> Arc<Self> {
@@ -1037,7 +1015,6 @@ impl Chats {
             news_waiters: std::sync::Mutex::new(HashMap::new()),
             next_waiter_id: std::sync::atomic::AtomicU64::new(1),
             swarm_coordinator: swarm::SwarmCoordinatorHandle::new(),
-            reporter: std::sync::Mutex::new(None),
             owners: deps.owners,
         })
     }

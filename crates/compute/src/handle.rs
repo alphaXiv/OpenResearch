@@ -51,18 +51,7 @@ pub enum Handle {
     },
 }
 
-pub fn backend_json(
-    run_id: &str,
-    handle: Option<&Handle>,
-    metadata: &BackendDescriptor,
-) -> Result<serde_json::Value> {
-    let metadata = match handle {
-        Some(Handle::Legacy { descriptor } | Handle::OpenResearch { descriptor }) => {
-            descriptor.as_ref()
-        }
-        _ => metadata,
-    };
-
+pub fn backend_json(run_id: &str, handle: Option<&Handle>) -> Result<serde_json::Value> {
     let job_id = match handle {
         None => None,
         Some(
@@ -87,15 +76,6 @@ pub fn backend_json(
     if let Some(job_id) = job_id {
         value["jobId"] = job_id.into();
     }
-    if let Some(digest) = &metadata.source_digest {
-        value["sourceDigest"] = digest.clone().into();
-    }
-    if let Some(path) = &metadata.source_path {
-        value["sourcePath"] = path.clone().into();
-    }
-    if let Some(size) = metadata.source_size {
-        value["sourceSize"] = size.into();
-    }
     if let Some(handle) = handle {
         value["handle"] = serde_json::to_value(handle)?;
     }
@@ -115,14 +95,6 @@ pub fn handle_of(run: &StoredRun) -> Option<Handle> {
     descriptor.job_id.is_some().then(|| Handle::Legacy {
         descriptor: Box::new(descriptor),
     })
-}
-
-pub fn source_delivered(backend: &serde_json::Value) -> bool {
-    match backend.get("handle").map(Handle::deserialize) {
-        Some(Ok(Handle::Ssh { .. } | Handle::Slurm { .. })) => true,
-        Some(Ok(Handle::Api { provider, .. })) => provider != "k8s_job",
-        _ => false,
-    }
 }
 
 pub const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];

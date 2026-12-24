@@ -27,11 +27,7 @@ fn deadline() -> Duration {
 
 const HOST_WORK: Duration = Duration::from_secs(80);
 
-const BLOB_WORK: Duration = Duration::from_secs(320);
-
-fn hash_time(len: u64) -> Duration {
-    Duration::from_secs(len / (16 << 20))
-}
+const SOURCE_WORK: Duration = Duration::from_secs(320);
 
 fn reply_deadline(body: &Request) -> Duration {
     deadline()
@@ -40,19 +36,18 @@ fn reply_deadline(body: &Request) -> Duration {
             Request::Changes { wait_ms, .. } => {
                 Duration::from_millis(u64::from(*wait_ms)) + HOST_WORK
             }
-            Request::HasBlob { len, .. } => BLOB_WORK + hash_time(*len),
-            Request::PutBlob { .. } => BLOB_WORK,
+            Request::PutSource { .. } => SOURCE_WORK,
             Request::Launch(_)
             | Request::SlurmSubmit { .. }
             | Request::SlurmQueue { .. }
-            | Request::PinSource { .. }
             | Request::Cancel { .. }
             | Request::Cleanup { .. } => HOST_WORK,
             Request::Hello { .. }
             | Request::Inspect { .. }
             | Request::ReadLog { .. }
             | Request::ReadSignals { .. }
-            | Request::ConfigureSignals { .. } => Duration::ZERO,
+            | Request::ConfigureSignals { .. }
+            | Request::Sample {} => Duration::ZERO,
         }
 }
 const CHUNK: usize = 256 * 1024;
@@ -249,6 +244,8 @@ impl HostConn {
             incoming,
             unsupported: None,
             signals_advertised: signals_advertised.clone(),
+            #[cfg(windows)]
+            current: true,
         };
         tokio::spawn(actor.run(action_rx));
         Ok(Self {
@@ -269,7 +266,7 @@ impl HostConn {
 
     pub async fn request(&self, body: Request) -> Result<Response> {
         match &body {
-            Request::PutBlob { bytes, .. } if bytes.len() > CHUNK => {
+            Request::PutSource { bytes, .. } if bytes.len() > CHUNK => {
                 bail!("Upload chunks must be at most 256 KiB")
             }
             Request::ReadLog { range, .. }
@@ -330,13 +327,15 @@ struct Actor {
     incoming: mpsc::Receiver<Call>,
     unsupported: Option<String>,
     signals_advertised: Arc<AtomicBool>,
+    #[cfg(windows)]
+    current: bool,
 }
 
 fn lane(body: &Request) -> usize {
     match body {
         Request::Changes { .. } | Request::SlurmQueue { .. } => 1,
-        Request::ReadLog { .. } | Request::ReadSignals { .. } => 2,
-        Request::PutBlob { .. } | Request::HasBlob { .. } | Request::PinSource { .. } => 3,
+        Request::ReadLog { .. } | Request::ReadSignals { .. } | Request::Sample {} => 2,
+        Request::PutSource { .. } => 3,
         _ => 0,
     }
 }
@@ -645,10 +644,13 @@ impl Actor {
         };
         #[cfg(unix)]
         let deadline = deadline();
+        #[cfg(windows)]
+        let mut current = true;
         let result = tokio::time::timeout(deadline, async {
             #[cfg(windows)]
             if resuming {
-                return session.resume().await;
+                current = session.resume(self.config.binary_dir.as_deref()).await?;
+                return Ok(());
             }
             let (os, arch) = session.handshake().await?;
             if askpass
@@ -678,6 +680,10 @@ impl Actor {
                     self.auth.update(&self.store, &self.config.alias, |state| {
                         state.blocked = None;
                     })?;
+                }
+                #[cfg(windows)]
+                {
+                    self.current = current;
                 }
                 self.state.status = Status::Live;
                 self.state.failures = 0;
@@ -854,6 +860,14 @@ impl Actor {
                     {
                         let _ = call.reply.send(Err(anyhow!(
                             "Current orx-host connection has not advertised signals"
+                        )));
+                        continue;
+                    }
+                    #[cfg(windows)]
+                    if matches!(call.body, Request::Sample {}) && !self.current {
+                        let _ = call.reply.send(Err(anyhow!(
+                            "{} still runs an older orx-host from before orx was updated, so its usage appears after you press Connect.",
+                            self.config.alias
                         )));
                         continue;
                     }

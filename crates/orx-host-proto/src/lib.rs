@@ -2,7 +2,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 pub const MAX_FRAME_LEN: usize = 8 * 1024 * 1024;
 pub const MAX_PAGE_LEN: u64 = 1024 * 1024;
 pub const MAX_WAIT_MS: u32 = 30_000;
@@ -66,19 +66,12 @@ pub enum Request {
         stdin: Vec<u8>,
         timeout_ms: u32,
     },
-    HasBlob {
-        sha: Sha,
-        len: u64,
-    },
-    PinSource {
+    PutSource {
         run: RunId,
-        sha: Sha,
-    },
-    PutBlob {
-        sha: Sha,
         offset: u64,
         #[serde(with = "bytes")]
         bytes: Vec<u8>,
+        end: Option<SourceEnd>,
     },
     SlurmSubmit {
         intent: LaunchIntent,
@@ -87,6 +80,14 @@ pub enum Request {
     SlurmQueue {
         names: Vec<RunId>,
     },
+    Sample {},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceEnd {
+    Complete { sha: Sha },
+    Abandon,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,20 +130,17 @@ pub enum Response {
     Exec {
         result: ExecResult,
     },
-    HasBlob {
-        present: bool,
-    },
-    PinSource {
-        pinned: bool,
-    },
-    PutBlob {
-        len: u64,
+    PutSource {
+        delivered: bool,
     },
     SlurmSubmit {
         job: String,
     },
     SlurmQueue {
         jobs: Vec<SlurmJob>,
+    },
+    Sample {
+        usage: orx_usage::MachineUsage,
     },
     Error {
         code: ErrorCode,

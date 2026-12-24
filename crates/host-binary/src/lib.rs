@@ -30,12 +30,18 @@ pub fn local_binary(root: &Path) -> Result<PathBuf> {
     } else {
         "Linux"
     };
-    let directory: Option<PathBuf> = None;
+    let host_os = if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let embedded = EMBEDDED_HOSTS
+        .iter()
+        .any(|(embedded_os, embedded_arch, _, _)| {
+            *embedded_os == host_os && *embedded_arch == std::env::consts::ARCH
+        });
     let mut native = None;
-    if cfg!(debug_assertions)
-        && directory.is_none()
-        && std::env::var_os("ORX_HOST_BIN_DIR").is_none()
-    {
+    if (cfg!(debug_assertions) || !embedded) && std::env::var_os("ORX_HOST_BIN_DIR").is_none() {
         let executable = std::env::current_exe()?;
         if let Some(parent) = executable.parent() {
             let candidate = parent.join("orx-host");
@@ -50,7 +56,7 @@ pub fn local_binary(root: &Path) -> Result<PathBuf> {
     }
     let binary = match native {
         Some(binary) => binary,
-        None => binary(directory.as_deref(), os, std::env::consts::ARCH)?,
+        None => binary(None, os, std::env::consts::ARCH)?,
     };
     let cache = root
         .parent()
@@ -104,7 +110,11 @@ pub fn binary(directory: Option<&Path>, os: &str, arch: &str) -> Result<Binary> 
         let (_, _, sha, bytes) = EMBEDDED_HOSTS
             .iter()
             .find(|(host_os, host_arch, _, _)| *host_os == os && *host_arch == arch)
-            .ok_or_else(|| anyhow!(Unsupported(format!("No orx-host for {os}-{arch}. Release builds embed hosts; for development, run node scripts/build-host.mjs and set ORX_HOST_BIN_DIR to its output directory"))))?;
+            .ok_or_else(|| {
+                anyhow!(Unsupported(format!(
+                    "No orx-host for {os}-{arch}. Release builds embed hosts; for local development, keep orx-host beside orx. For SSH or other machines, run node scripts/build-host.mjs and set ORX_HOST_BIN_DIR to its output directory"
+                )))
+            })?;
         return Ok(Binary {
             sha: (*sha).into(),
             bytes: bytes.to_vec(),

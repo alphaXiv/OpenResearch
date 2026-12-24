@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -7,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orx_host_proto::{self as proto, *};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use sha2::{Digest, Sha256};
 
 use super::hosted::interrupted;
 use crate::backend::Contact;
@@ -15,7 +14,6 @@ use crate::backend::{
     Backend, Fence, Fold, Folded, Handle, LaunchError, Observation, Recovery, Release, RunIntent,
     Stop, StopProof, WatchedRun,
 };
-use crate::jobs::BackendDescriptor;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};
 use system::error::{anyhow, bail, Result};
 use system::process::sh_quote;
@@ -180,7 +178,7 @@ impl Ssh {
             ));
         }
         let submitting = matches!(&request, Request::Launch(_) | Request::SlurmSubmit { .. });
-        let pinning = matches!(&request, Request::PinSource { .. });
+        let delivering = matches!(&request, Request::PutSource { .. });
         match self.conn.request(request).await {
             Ok(Response::Error {
                 code: ErrorCode::Busy,
@@ -191,7 +189,7 @@ impl Ssh {
             Ok(Response::Error {
                 code: ErrorCode::NotFound,
                 ..
-            }) if pinning => Err(LaunchError::Blocked {
+            }) if delivering => Err(LaunchError::Blocked {
                 contact: Contact::Live,
             }),
             Ok(Response::Error { message, .. }) if !submitting => Err(rejected(format!(
@@ -221,98 +219,43 @@ impl Ssh {
         }
     }
 
-    pub async fn stage_blob(
-        &self,
-        sha: &str,
-        path: &Path,
-        len: u64,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<(), LaunchError> {
-        if let Response::HasBlob { present: true } = self
-            .launch_request(Request::HasBlob {
-                sha: sha.into(),
-                len,
-            })
-            .await?
-        {
-            return Ok(());
-        }
-        let unreadable = |error| {
-            rejected(format!(
-                "Couldn't read the source snapshot {}: {error}",
-                path.display()
-            ))
-        };
-        let mut file = tokio::fs::File::open(path).await.map_err(unreadable)?;
-        if file.metadata().await.map_err(unreadable)?.len() != len {
-            return Err(rejected("Source snapshot length changed"));
-        }
-        let mut offset = 0;
-        let mut bytes = vec![0; 256 * 1024];
-        loop {
-            if cancelled() {
-                return Err(interrupted(CANCELLED));
-            }
-            let read = file.read(&mut bytes).await.map_err(unreadable)?;
-            if read == 0 && len != 0 {
-                break;
-            }
-            match self
-                .launch_request(Request::PutBlob {
-                    sha: sha.into(),
-                    offset,
-                    bytes: bytes[..read].to_vec(),
-                })
-                .await?
-            {
-                Response::PutBlob { len: remote }
-                    if remote >= offset + read as u64 && remote <= len =>
-                {
-                    offset = remote;
-                    file.seek(std::io::SeekFrom::Start(offset))
-                        .await
-                        .map_err(unreadable)?;
-                }
-                _ => return Err(rejected(UNEXPECTED)),
-            }
-            if offset == len {
-                break;
-            }
-        }
-        if offset != len
-            || !matches!(
-                self.launch_request(Request::HasBlob {
-                    sha: sha.into(),
-                    len
-                })
-                .await?,
-                Response::HasBlob { present: true }
-            )
-        {
-            return Err(rejected("Source snapshot digest or length differs"));
-        }
-        Ok(())
-    }
-
-    pub(super) async fn pin_source(
+    async fn deliver_source(
         &self,
         run: &str,
-        sha: &str,
+        source: &crate::Source,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), LaunchError> {
+        let mut archive = source.archive("tar").map_err(rejected)?;
+        let mut hash = Sha256::new();
+        let mut offset = 0;
+        let put = |offset, bytes, end| {
+            self.launch_request(Request::PutSource {
+                run: run.into(),
+                offset,
+                bytes,
+                end,
+            })
+        };
         loop {
-            if cancelled() {
-                return Err(interrupted(CANCELLED));
-            }
-            match self
-                .launch_request(Request::PinSource {
-                    run: run.into(),
-                    sha: sha.into(),
-                })
-                .await?
-            {
-                Response::PinSource { pinned: true } => return Ok(()),
-                Response::PinSource { pinned: false } => {}
+            let chunk = match cancelled() {
+                true => Err(interrupted(CANCELLED)),
+                false => archive.chunk().await.map_err(rejected),
+            };
+            let bytes = match chunk {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let _ = put(offset, Vec::new(), Some(SourceEnd::Abandon)).await;
+                    return Err(error);
+                }
+            };
+            hash.update(&bytes);
+            let sent = bytes.len() as u64;
+            let end = (sent == 0).then(|| SourceEnd::Complete {
+                sha: format!("{:x}", hash.clone().finalize()),
+            });
+            match put(offset, bytes, end).await? {
+                Response::PutSource { delivered: true } => return Ok(()),
+                Response::PutSource { delivered: false } if sent > 0 => offset += sent,
                 _ => return Err(rejected(UNEXPECTED)),
             }
         }
@@ -332,19 +275,9 @@ impl Ssh {
         let options: LaunchOptions =
             serde_json::from_value(intent.launch.options.clone()).map_err(rejected)?;
         let mut env = crate::launch_env(intent).map_err(rejected)?;
-        let metadata = BackendDescriptor::from_value(&intent.run.backend_json).map_err(rejected)?;
-        if let Some(sha) = &metadata.source_digest {
-            let path = metadata
-                .source_path
-                .as_deref()
-                .ok_or_else(|| rejected("Source path missing"))?;
-            let len = metadata
-                .source_size
-                .ok_or_else(|| rejected("Source length missing"))?;
-            self.stage_blob(sha, Path::new(path), len, cancelled)
-                .await?;
-            self.pin_source(&intent.run.id, sha, cancelled).await?;
-        }
+        let source = (intent.env.source)(&intent.run).map_err(rejected)?;
+        self.deliver_source(&intent.run.id, &source, cancelled)
+            .await?;
         env.extend(options.env);
         let env: BTreeMap<_, _> = crate::jobs::default_python_env(&env).into_iter().collect();
         let run_sh = options.run_sh.unwrap_or_else(|| intent.run.command.clone());
@@ -355,9 +288,8 @@ impl Ssh {
                     .map(|(key, value)| format!("export {key}={}", sh_quote(value)))
                     .collect::<Vec<_>>()
                     .join("\n");
-                let source = metadata.source_digest.is_some().then_some("source.tar");
                 (
-                    container.engine_run_sh(&exports, &run_sh, source),
+                    container.engine_run_sh(&exports, &run_sh),
                     BTreeMap::new(),
                     Some(container.engine_cancel_sh()),
                 )
@@ -369,7 +301,7 @@ impl Ssh {
             digest: intent.spec_digest.clone(),
             run_sh,
             env,
-            source: metadata.source_digest,
+            source: None,
             cancel_sh,
         })
     }

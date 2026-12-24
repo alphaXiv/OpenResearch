@@ -239,7 +239,7 @@ pub struct ConfigureArgs {
     host: Option<String>,
     #[arg(long)]
     container: Option<String>,
-    /// Absolute remote dir for runs and the source cache (SSH per host, or Slurm); default ~/.orx.
+    /// Absolute remote dir for runs (SSH per host, or Slurm); default ~/.orx.
     #[arg(long)]
     remote_root: Option<String>,
     #[arg(long)]

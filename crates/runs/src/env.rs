@@ -3,9 +3,24 @@ use compute::backend::RunEnv;
 use system::error::{Context, Result};
 
 pub(crate) const RUN_ENV: RunEnv = RunEnv {
+    source: run_source,
     saved: saved_run_env,
     context: run_context_env,
 };
+
+pub(crate) fn run_source(run: &compute::StoredRun) -> Result<compute::Source> {
+    let project = store::Store::open()
+        .and_then(|store| ::projects::get_local_project(&store, &run.project_id))?
+        .with_context(|| format!("Run {}'s project no longer exists.", run.id))?;
+    let revision = run
+        .commit_sha
+        .clone()
+        .with_context(|| format!("Run {} has no recorded commit.", run.id))?;
+    Ok(compute::Source {
+        repo: project.repo_path.into(),
+        revision,
+    })
+}
 
 fn saved_run_env(run: &compute::StoredRun) -> Result<std::collections::HashMap<String, String>> {
     store::Store::open()

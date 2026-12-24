@@ -1,4 +1,4 @@
-use chats::commands::{SessionPath, StartResearch, StartResearchRequest};
+use chats::commands::{EndResearch, SessionPath, StartResearch, StartResearchRequest};
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ResearchArgs) -> Result<()> {
@@ -14,14 +14,10 @@ pub async fn run(args: crate::ResearchArgs) -> Result<()> {
             .await?;
             "Continuous research is on. After each of your turns, orx asks you to have a fresh reviewer check your progress and decide the next step. Run `orx research stop \"<why>\"` when the work is done.".to_owned()
         }
-        crate::ResearchCommand::Stop { why } => {
-            super::milestone::record(
-                chat,
-                &why,
-                true,
-                "Continuous research is off. End this turn with what you found and, if something blocks the work, what would unblock it.",
-            )
-            .await?
+        crate::ResearchCommand::Stop { .. } => {
+            crate::plane::local_plane::invoke::<EndResearch>(&SessionPath { id: chat }, &())
+                .await?;
+            "Continuous research is off. End this turn with what you found and, if something blocks the work, what would unblock it.".to_owned()
         }
     };
     println!("{told}");

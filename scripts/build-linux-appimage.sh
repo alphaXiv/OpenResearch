@@ -13,6 +13,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="$(uname -m)"
 TRIPLET="$ARCH-linux-gnu"
 WEBKIT_DIR="/usr/lib/$TRIPLET/webkit2gtk-4.1"
+CHANNEL="$("$ORX" --no-telemetry version --build-channel)"
+case "$CHANNEL" in
+  production|development) ;;
+  *)
+    echo "Unexpected build channel '$CHANNEL' from $ORX" >&2
+    exit 1
+    ;;
+esac
+HOST="$(dirname "$ORX")/orx-host"
+if [ "$CHANNEL" = development ] && [ ! -x "$HOST" ]; then
+  echo "Development AppImage needs an executable orx-host beside $ORX; run cargo build --release --locked --features desktop to build the workspace." >&2
+  exit 1
+fi
 
 # Pinned, and checked against the digests GitHub publishes for each release asset.
 LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$ARCH.AppImage"
@@ -62,6 +75,9 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 
 echo "==> Staging the AppDir"
 install -Dm755 "$ORX" "$APPDIR/usr/bin/orx"
+if [ "$CHANNEL" = development ]; then
+  install -Dm755 "$HOST" "$APPDIR/usr/bin/orx-host"
+fi
 # WebKit starts these helpers from a path compiled into libwebkit2gtk, which the
 # sed below makes relative to AppRun's working directory, $APPDIR/usr.
 for helper in WebKitNetworkProcess WebKitWebProcess injected-bundle/libwebkit2gtkinjectedbundle.so; do

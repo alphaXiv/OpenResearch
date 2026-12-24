@@ -50,7 +50,7 @@ orx exp run <expId> --backend slurm --qos acc_ehpc --constraint 'a100&ib' --excl
   profile—is used as-is.
 - `--timeout` covers the batch job. Unset falls back to the Slurm time-limit
   setting, then the cluster's limit.
-- Runs and cached source archives live under
+- Runs live under
   `~/.orx/engine` on the cluster unless `orx compute configure slurm --remote-root /scratch/alice/orx` names
   another absolute directory (runs then live in its `engine/` subdirectory),
   such as scratch space when home quota is small. It must be on a filesystem
@@ -59,7 +59,7 @@ orx exp run <expId> --backend slurm --qos acc_ehpc --constraint 'a100&ib' --excl
 - Run dirs stay on the cluster after the run; OpenResearch keeps each run's
   log on this computer. Remove old dirs under `<root>/engine/runs/` when space
   runs short.
-- Runs from orx 0.2 live in `<root>/runs/`. Idle cached source archives are
-  removed; deleting a project removes its run dirs.
+- Runs from orx 0.2 live in `<root>/runs/`. Deleting a project removes its run
+  dirs.
 
 See [run monitoring](watching.md).

@@ -20,6 +20,19 @@ pub fn concrete_model(model: &str) -> bool {
     !model.trim().is_empty() && !matches!(model, "default" | "opusplan")
 }
 
+pub fn listed_model_id(models: &[ModelInfo], configured: &str) -> Option<String> {
+    if models.iter().any(|model| model.id == configured) {
+        return Some(configured.to_owned());
+    }
+
+    let mut matches = models.iter().filter(|model| {
+        model.resolved_model.as_deref() == Some(configured)
+            || model.display_name.as_deref() == Some(configured)
+    });
+    let model = matches.next()?;
+    matches.next().is_none().then(|| model.id.clone())
+}
+
 pub fn resolve_models(
     caps: &AgentCaps,
     models: &mut Vec<ModelInfo>,
@@ -27,17 +40,8 @@ pub fn resolve_models(
 ) -> Option<String> {
     models.retain(|model| concrete_model(&model.id));
     if let Some(configured) = configured.filter(|model| concrete_model(model)) {
-        if models.iter().any(|model| model.id == configured) {
-            return Some(configured.to_owned());
-        }
-        let mut matches = models.iter().filter(|model| {
-            model.resolved_model.as_deref() == Some(configured)
-                || model.display_name.as_deref() == Some(configured)
-        });
-        if let Some(model) = matches.next() {
-            if matches.next().is_none() {
-                return Some(model.id.clone());
-            }
+        if let Some(id) = listed_model_id(models, configured) {
+            return Some(id);
         }
         models.push(ModelInfo::new(configured));
         return Some(configured.to_owned());

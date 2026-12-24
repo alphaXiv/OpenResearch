@@ -37,7 +37,7 @@ The submit-time contract is:
 
 - Exactly one Job represents the primary outcome. With several Jobs, label the
   primary `orx-primary: "true"`. Parallel and Indexed Jobs are rejected because
-  the immutable archive is staged into one pod.
+  the source is copied into one pod.
 - A container in the primary Job must execute `$ORX_SCRIPT`, normally with
   `command: ["bash", "-c", "eval \"$ORX_SCRIPT\""]`. A bare `"$ORX_SCRIPT"`
   argument is rejected: bash would only word-split it, not run the script.

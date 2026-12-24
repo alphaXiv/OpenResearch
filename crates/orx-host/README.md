@@ -6,11 +6,10 @@
 and command sessions. Detached `wrap RUN_DIR` processes outlive the connection.
 `verify-self SHA256` verifies the executable used by the bootstrap uploader.
 
-`PutBlob` resumes a `.part` file and checks overlapping retry bytes. `HasBlob`
-checks the supplied total length and SHA before publishing the final source.
-`Launch` records intent exclusively and starts a wrapper, which unpacks the
-pinned source into `repo/` before starting the payload. A missing source yields
-`Staging`; a later feed or repeated launch resumes it. Equal run ids require equal intents. `SlurmSubmit` passes the supplied
+`PutSource` pipes the source's tar stream into `tar` as it arrives, in a
+`repo.part.*` directory that becomes `repo/` once the stream's SHA-256 matches.
+Offset 0 starts over; nothing resumes a broken stream. `Launch` records intent
+exclusively and starts a wrapper. Equal run ids require equal intents. `SlurmSubmit` passes the supplied
 batch script to `sbatch` and records `job.sbatch` to prevent login-node recovery
 from starting a compute-node wrapper. The script prepares the shared run directory and
 executes `wrap` on the compute node.
@@ -33,6 +32,6 @@ container hook that fails or exceeds 30 seconds also prevents verification.
 
 The `started` file contains the random run tag, allowing best-effort tagged
 cleanup after wrapper death without treating an empty scan as containment proof.
-The source and launch locks use fcntl across sessions. A process-wide mutex per
+The launch lock uses fcntl across sessions. A process-wide mutex per
 run directory serializes launch, cancel, and cleanup, since fcntl ownership is
-shared by threads. Source uploads have their own thread mutex.
+shared by threads.

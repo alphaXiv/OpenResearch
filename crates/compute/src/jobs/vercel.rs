@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -80,15 +79,18 @@ def submit():
         env = spec.get("env") or {}
         body = "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in sorted(env.items()))
         box.fs.write_text(ENV, body, mode=0o600)
-        if spec.get("sourceArchive"):
-            with open(spec["sourceArchive"], "rb") as src, \
-                    box.fs.open("/tmp/orx-source.tar", "wb", permissions=0o600) as dst:
-                while True:
-                    chunk = src.read(1 << 20)
-                    if not chunk:
-                        break
-                    dst.write(chunk)
-            box.fs.write_text("/tmp/orx-source.tar.ready", "")
+        unpack = box.create_process("sh", ["-c", spec["receive"]], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        sent = 0
+        for chunk in _source(spec):
+            try:
+                unpack.stdin.write(chunk)
+            except BrokenPipeError:
+                break
+            sent += len(chunk)
+        received, errors = unpack.communicate()
+        if unpack.returncode != 0 or int(received) != sent:
+            raise RuntimeError(errors.strip() or "its source did not arrive whole")
         # A script of its own, so even a parse error in it is logged after the pid is written.
         box.fs.write_text(SCRIPT, spec["script"], mode=0o600)
         wrapper = (
@@ -240,6 +242,15 @@ def finish(name):
         box.stop()
     box.destroy(delete_orphan_snapshots=True)
 
+def probe(name):
+    sandbox, _ = _sdk()
+    box = sandbox.get_sandbox(name=name)
+    if _status(box) != "running":
+        sys.stderr.write("sandbox %s isn't running" % name)
+        sys.exit(1)
+    script = sys.stdin.read()
+    sys.stdout.write(box.run_process("sh", ["-c", script], capture_output=True).stdout)
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
     submit()
@@ -251,6 +262,8 @@ elif cmd == "cancel":
     cancel(sys.argv[2])
 elif cmd == "finish":
     finish(sys.argv[2])
+elif cmd == "probe":
+    probe(sys.argv[2])
 else:
     sys.stderr.write("unknown launcher subcommand: %r" % cmd)
     sys.exit(2)
@@ -319,15 +332,17 @@ done
 
 fn launcher() -> &'static str {
     static SRC: OnceLock<String> = OnceLock::new();
-    SRC.get_or_init(|| LAUNCHER.replace("@@LOG_FOLLOW@@", LOG_FOLLOW_SH))
+    SRC.get_or_init(|| {
+        super::SOURCE_PY.to_owned() + &LAUNCHER.replace("@@LOG_FOLLOW@@", LOG_FOLLOW_SH)
+    })
 }
 
 pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     name: "vercel",
     label: "Vercel Sandbox",
     min_python: (3, 10),
-    requirement: "vercel>=0.12",
-    ready_check: "from vercel.sandbox import sync, SandboxResources; \
+    requirement: "vercel>=0.12.1",
+    ready_check: "from vercel.sandbox import sync, SandboxResources, SandboxStdinError; \
                   assert hasattr(sync, 'create_sandbox') and hasattr(sync, 'get_sandbox')",
     override_var: Some("ORX_VERCEL_PYTHON"),
 };
@@ -812,6 +827,7 @@ fn plan_limit_hint(stderr: &str) -> Option<&'static str> {
 async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
+    limit: Option<Duration>,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(VERCEL_ENV.interpreter());
@@ -826,7 +842,8 @@ async fn launcher_capture(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(limit.is_some());
     let mut child = cmd.spawn().map_err(|e| missing_python_hint(&e))?;
     if let Some(fence) = fence {
         fence.record_child(&mut child).await?;
@@ -838,10 +855,17 @@ async fn launcher_capture(
             drop(pipe);
         }
     }
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| anyhow!("Could not run {}: {}", VERCEL_ENV.interpreter(), e))?;
+    let output = child.wait_with_output();
+    let out = match limit {
+        Some(limit) => tokio::time::timeout(limit, output).await.map_err(|_| {
+            anyhow!(
+                "The Vercel launcher didn't answer within {} seconds",
+                limit.as_secs()
+            )
+        })?,
+        None => output.await,
+    }
+    .map_err(|e| anyhow!("Could not run {}: {}", VERCEL_ENV.interpreter(), e))?;
     if !out.status.success() {
         return Err(launcher_error(
             args.first().copied().unwrap_or("?"),
@@ -850,6 +874,17 @@ async fn launcher_capture(
         ));
     }
     Ok(out.stdout)
+}
+
+pub async fn usage(sandbox_name: &str) -> Result<orx_usage::MachineUsage> {
+    let out = launcher_capture(
+        &["probe", sandbox_name],
+        Some(orx_usage::PROBE),
+        Some(Duration::from_secs(15)),
+        None,
+    )
+    .await?;
+    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
 }
 
 pub fn resolve_flavor(name: Option<&str>) -> Result<Option<u32>> {
@@ -892,7 +927,6 @@ pub fn sandbox_name(run_id: &str) -> String {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct VercelJobSpec {
     pub name: String,
-    pub script: String,
     pub image: String,
     pub vcpus: Option<u32>,
     pub env: HashMap<String, String>,
@@ -900,7 +934,6 @@ pub struct VercelJobSpec {
     pub session_cap: u64,
     pub region: Option<String>,
     pub tags: HashMap<String, String>,
-    pub source_archive: Option<PathBuf>,
 }
 
 pub struct Submitted {
@@ -910,22 +943,25 @@ pub struct Submitted {
 
 pub async fn run_job(
     spec: &VercelJobSpec,
+    command: &str,
+    source: &crate::Source,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Submitted> {
     let env = super::default_python_env(&spec.env);
     let body = json!({
         "name": spec.name,
         "image": spec.image,
-        "script": spec.script,
+        "script": format!("{} {}", crate::OUTPUT_DIR_EXPORT, crate::staged_script(command)),
         "vcpus": spec.vcpus,
         "env": env,
         "killAfter": spec.timeout_seconds,
         "executionTimeLimit": session_limit(spec.timeout_seconds, spec.session_cap),
         "region": spec.region,
         "tags": spec.tags,
-        "sourceArchive": spec.source_archive,
+        "source": source.command("tar"),
+        "receive": format!("{}; {}", crate::SOURCE_FOLDER, crate::RECEIVE_SOURCE),
     });
-    let out = launcher_capture(&["submit"], Some(&body.to_string()), fence).await?;
+    let out = launcher_capture(&["submit"], Some(&body.to_string()), None, fence).await?;
     let v: Value = serde_json::from_slice(&out).map_err(|e| {
         anyhow!(
             "Unreadable vercel sandbox submit output: {} ({:?})",
@@ -960,7 +996,7 @@ pub struct JobState {
 }
 
 pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<JobState>> {
-    let out = launcher_capture(&["status", sandbox_name, process_id], None, None).await?;
+    let out = launcher_capture(&["status", sandbox_name, process_id], None, None, None).await?;
     let v: Value = serde_json::from_slice(&out)
         .map_err(|e| anyhow!("Unreadable vercel sandbox status output: {e}"))?;
     if v["missing"] == true {
@@ -981,14 +1017,14 @@ pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<
 }
 
 pub async fn cancel_job(sandbox_name: &str) -> Result<bool> {
-    let out = launcher_capture(&["cancel", sandbox_name], None, None).await?;
+    let out = launcher_capture(&["cancel", sandbox_name], None, None, None).await?;
     let v: Value = serde_json::from_slice(&out)
         .map_err(|e| anyhow!("Unreadable vercel sandbox cancel output: {e}"))?;
     Ok(v["missing"] != true)
 }
 
 pub async fn finish_job(sandbox_name: &str) -> Result<()> {
-    launcher_capture(&["finish", sandbox_name], None, None).await?;
+    launcher_capture(&["finish", sandbox_name], None, None, None).await?;
     Ok(())
 }
 

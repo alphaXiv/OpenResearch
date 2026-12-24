@@ -55,16 +55,13 @@ impl Account for HfAccount {
         if let Some(space) = saved.remove(trackio::SPACE_ID) {
             spec.environment.insert(trackio::SPACE_ID.into(), space);
         }
-        let descriptor = crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)
-            .map_err(hosted::rejected)?;
-        let source = crate::SourceArchive::from_run(&intent.run, &descriptor)
-            .map_err(hosted::rejected)?;
+        let source = (intent.env.source)(&intent.run).map_err(hosted::rejected)?;
         let job = hf::run_job_with_source(
             &token,
             &self.namespace,
             &spec,
-            &source.path,
-            &source.digest,
+            &source,
+            &intent.run.id,
             Some(fence),
         )
         .await
