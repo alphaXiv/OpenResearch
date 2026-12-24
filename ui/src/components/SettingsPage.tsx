@@ -526,11 +526,11 @@ export function AgentList({ remote, host, onboarding }: {
       onCancel: "close",
     });
   };
-  const openReplaceProfileKey = (profile: AgentProfile) => {
+  const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">, adding = false) => {
     const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
     showCustomDialog({
       component: KeyDialog,
-      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, save },
+      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
       onConfirm: (run) => run(),
       onCancel: "close",
     });
@@ -647,7 +647,7 @@ export function AgentList({ remote, host, onboarding }: {
             <span className="v">{h.models.length > 0 ? <ModelCount harness={h.id} models={h.models} /> : h.agentReady ? m.settings_no_models() : m.settings_none()}</span>
           </div>
           <div className="mt-3 flex items-center gap-2">
-            {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openReplaceProfileKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
+            {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openCodexKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
           </div>
         </RecordRow>
@@ -669,6 +669,7 @@ export function AgentList({ remote, host, onboarding }: {
     const name = h.label?.name ?? ownName;
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
+    const showCodexKey = !remote && h.id === "codex" && Boolean(h.authEnvKey) && (h.authState === "needsLogin" || h.authMethod === "apiKey");
     const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
       : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
@@ -746,8 +747,9 @@ export function AgentList({ remote, host, onboarding }: {
           onRun={(command, path) => setupRun.start(command, path, h.id)}
         />}
         {!h.installed && h.needsConnectionAdapter && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.acp_adapter_help({ name: h.name })}</p>}
-        {(replaceKey || (remove && !acp)) && (
+        {(replaceKey || showCodexKey || (remove && !acp)) && (
           <div className="mt-3 flex items-center gap-2">
+            {showCodexKey && <Button size="small" onClick={() => openCodexKey({ id: h.id, name, icon: h.label?.icon }, h.authMethod !== "apiKey")} aria-haspopup="dialog">{h.authMethod === "apiKey" ? m.settings_replace_key() : m.onboarding_api_key()}</Button>}
             {replaceKey && <Button size="small" onClick={() => openAuth(h)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             {remove && !acp && <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>}
           </div>
