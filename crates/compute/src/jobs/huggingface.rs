@@ -13,8 +13,8 @@ use crate::backend::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
-import contextlib, json, os, shutil, sys
-from huggingface_hub import HfApi
+import io, json, sys
+from huggingface_hub import HfApi, Volume
 
 def attempt(step, call):
     try:
@@ -22,44 +22,33 @@ def attempt(step, call):
     except Exception as error:
         status = getattr(getattr(error, "response", None), "status_code", None)
         failure = {"failed": step, "status": status, "message": str(error)}
-        sys.__stdout__.write(json.dumps(failure))
+        print(json.dumps(failure))
         sys.exit(1)
 
 spec = json.load(sys.stdin)
 api = HfApi(endpoint=spec["endpoint"], token=spec["token"])
 def stage():
-    # sync_job_volume uploads a folder, so the archive has to be a file while it runs.
-    folder = spec["folder"]
-    shutil.rmtree(folder, ignore_errors=True)
-    os.mkdir(folder, 0o700)
-    try:
-        with open(os.path.join(folder, "source.tar"), "wb") as archive:
-            for chunk in _source(spec):
-                archive.write(chunk)
-        return api.sync_job_volume(
-            folder,
-            "/orx-source",
-            namespace=spec["namespace"],
-            remote_name="orx-" + spec["revision"],
-            read_only=True,
-        )
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+    archive = io.BytesIO()
+    for chunk in _source(spec):
+        archive.write(chunk)
+    bucket = spec["namespace"] + "/" + spec["bucket"]
+    folder = "orx-" + spec["revision"]
+    api.create_bucket(bucket, private=True, exist_ok=True)
+    api.batch_bucket_files(bucket, add=[(archive.getvalue(), folder + "/source.tar")])
+    return Volume(type="bucket", source=bucket, path=folder, mount_path="/orx-source", read_only=True)
 
-# sync_job_volume prints its sync plan to stdout, which must carry only the job JSON.
-with contextlib.redirect_stdout(sys.stderr):
-    volume = attempt("staging", stage)
-    job = attempt("job", lambda: api.run_job(
-        image=spec["image"],
-        command=spec["command"],
-        env=spec["environment"],
-        secrets=spec["secrets"],
-        flavor=spec["flavor"],
-        timeout=spec["timeoutSeconds"],
-        labels=spec["labels"],
-        volumes=[volume],
-        namespace=spec["namespace"],
-    ))
+volume = attempt("staging", stage)
+job = attempt("job", lambda: api.run_job(
+    image=spec["image"],
+    command=spec["command"],
+    env=spec["environment"],
+    secrets=spec["secrets"],
+    flavor=spec["flavor"],
+    timeout=spec["timeoutSeconds"],
+    labels=spec["labels"],
+    volumes=[volume],
+    namespace=spec["namespace"],
+))
 print(json.dumps({"id": job.id}))
 "#;
 
@@ -430,7 +419,6 @@ pub async fn run_job_with_source(
     namespace: &str,
     spec: &JobSubmission,
     source: &crate::Source,
-    run: &str,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
@@ -440,7 +428,7 @@ pub async fn run_job_with_source(
         "namespace": namespace,
         "source": source.command("tar"),
         "revision": source.revision,
-        "folder": std::env::temp_dir().join(format!("orx-source-{run}")),
+        "bucket": STAGING_BUCKET,
         "image": spec.docker_image,
         "command": spec.command,
         "environment": super::default_python_env(&spec.environment),
