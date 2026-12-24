@@ -906,6 +906,27 @@ test('files on their way to a machine that is disconnected are given up together
   socket.close()
 })
 
+test('the last piece of a file that waits for its machine is not sent once the machine is disconnected', async ({ agent, launchOrx }) => {
+  test.setTimeout(90_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-last'])) as [Machine]
+  const health = 'GET /api/health HTTP'
+  shapeLink(remote, { holdRequest: health })
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  socket.send({ type: 'request', id: 1, method: 'POST', path: `${remote.prefix}/api/chat/attachments?name=loss.bin`, headers: {}, upload: 'loss' })
+  await expect.poll(() => socket.states(1)).toEqual(['ready'])
+  await fetch(`${orx.url}/api/uploads/loss`, { method: 'POST', body: Buffer.alloc(300 * 1024), headers: { origin: orx.url } })
+  await agent.reached(health)
+  await expect.poll(() => attachedTo(remote).map(({ size }) => size), { message: 'the rest waits for an answer' }).toEqual([256 * 1024])
+
+  await orx.api(`/api/remote/sessions/${remote.id}/disconnect`, {})
+  await expect.poll(() => socket.answers.get(1), { timeout: 15_000 }).toBe(JSON.stringify({ error: `The connection to ${remote.host} dropped. Try again.` }))
+  await expect.poll(() => attachedTo(remote), { message: 'the machine keeps no part of it' }).toEqual([])
+  socket.close()
+})
+
 test('a reload ends an upload on its way to a machine, and the page asks for the file again', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()

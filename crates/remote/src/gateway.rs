@@ -2562,7 +2562,6 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
     };
     let (parts, mut body) = request.into_parts();
     loop {
-        let generation = session.generation.load(Ordering::SeqCst);
         let upstream = session.upstream.borrow().clone();
         let Some(route) = &upstream.route else {
             return unavailable();
@@ -2597,11 +2596,17 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
         };
 
         if upload.is_some() && matches!(answer, Ok(Err(_))) && !session.is_current(route) {
-            let mut upstream = session.upstream.subscribe();
-            let settled = upstream.wait_for(|upstream| {
-                upstream.route.is_some() || session.generation.load(Ordering::SeqCst) != generation
-            });
-            let _ = tokio::time::timeout(HEALTH_TIMEOUT, settled).await;
+            use RemoteSessionStatus::{Connected, Connecting, Reconnecting};
+            let deadline = Instant::now() + HEALTH_TIMEOUT;
+            while Instant::now() < deadline
+                && session.upstream.borrow().route.is_none()
+                && matches!(
+                    session.info.read().await.status,
+                    Connected | Connecting | Reconnecting
+                )
+            {
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(250))).await;
+            }
         }
 
         let (status, error) = match answer {
@@ -2704,14 +2709,17 @@ async fn join_round(session: &Arc<RemoteSession>, upstream: &Upstream, piece: f6
         }
     }
 
-    let (session, upstream) = (session.clone(), upstream.clone());
+    let (asking, upstream) = (session.clone(), upstream.clone());
     *round = Some(UploadRound {
         size,
         sent: piece,
         used: Instant::now(),
-        first_answer: tokio::spawn(async move { ask_health(&session, &upstream).await }),
+        first_answer: tokio::spawn(async move { ask_health(&asking, &upstream).await }),
     });
     tokio::time::sleep(QUESTION_LEAD).await;
+    if !session.is_current(route) {
+        bail!("its SSH connection was replaced");
+    }
     Ok(())
 }
 

@@ -1692,6 +1692,28 @@ Host gate
   await expect.poll(jumpSockets, { timeout: 30_000 }).toEqual([...stalled, 'none', 'none', 'own'])
 })
 
+test('a file on its way to a machine whose login is gone comes back at once', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(150_000)
+  const orx = await launchOrx()
+  const { home } = await openRemoteChat(page, orx, 'asks', 'fixture-answer')
+  const login = Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8'))
+  configureLink(home, { uplink: 256 * 1024 })
+  await composer(page).fill('Resume from this.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16 * 1024 * 1024) })
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('progressbar', { name: /^Uploading [1-9]\d*%/ })).toBeVisible()
+
+  const faults = path.join(home, 'faults.json')
+  writeFileSync(faults, JSON.stringify({ prompt: 'Password:', pauseAt: 'reuse' }))
+  configureLink(home, { frozen: true })
+  await agent.reached('reuse')
+  process.kill(login, 'SIGKILL')
+  writeFileSync(faults, JSON.stringify({ prompt: 'Password:' }))
+  agent.release('reuse')
+  await expect(page.getByRole('alert').filter({ hasText: 'The connection to asks dropped. Try again.' })).toBeVisible({ timeout: 10_000 })
+  expect(await remoteSession(page, orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
+})
+
 test('a changed host key shows what ssh said, starts no sign-in, and connects once the key is accepted', async ({ page, launchOrx }) => {
   test.setTimeout(90_000)
   const orx = await launchOrx()
