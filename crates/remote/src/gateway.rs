@@ -183,6 +183,7 @@ pub struct RemoteSessionInfo {
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,
     pub can_update: bool,
+    pub connections: u64,
 }
 
 impl RemoteSessionInfo {
@@ -512,6 +513,7 @@ impl RemoteSessionManager {
             ui_preferences: preferences,
             can_start_new_host: false,
             can_update: false,
+            connections: 0,
         };
         let refused = saved.as_ref().and_then(|saved| saved.refused.clone());
         if let Some(message) = refused {
@@ -687,6 +689,7 @@ impl RemoteSessionManager {
             Some(session) => close_session(&session).await,
             None => Ok(()),
         };
+        crate::ssh::forget_route(&parse_remote_target(host));
 
         match tokio::fs::remove_dir_all(pictures().join(machine_key(host))).await {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -2127,9 +2130,12 @@ async fn attach(
         upstream.route = Some(route.clone());
         upstream.instance.clone_from(&descriptor.instance_id);
     });
-    if !set_session_state_if_current(session, generation, RemoteSessionStatus::Connected, None)
-        .await
-    {
+    let connected = update_session_if_current(session, generation, |info| {
+        info.set_status(RemoteSessionStatus::Connected, None);
+        info.connections += 1;
+    })
+    .await;
+    if !connected {
         return ConnectionEnd::Cancelled;
     }
 

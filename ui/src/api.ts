@@ -215,7 +215,7 @@ export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns" | "spend"> & {
 };
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
-import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
+import { ConnectionLostError, isUnreachable, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
 
 import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
@@ -980,7 +980,8 @@ export function createApi(
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
       }
-      const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
+      const ErrorType = isUnreachable(res) ? ConnectionLostError
+        : res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
     const data = await (res.json() as Promise<T>);

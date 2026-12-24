@@ -394,6 +394,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     for (req_id, steer_id) in existing.steer_requests {
                         if held_ids.contains(steer_id.as_str())
                             && !state.steer_outcomes.contains_key(&steer_id)
+                            && !state.steer_replies_left.contains_key(&steer_id)
                         {
                             if let Some(method) = existing.outbound.get(&req_id) {
                                 state
@@ -479,7 +480,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                             continue;
                         }
                         if let Event::Checkpoint = event {
-                            checkpoint(ctx, session, &tools, &steers)?;
+                            checkpoint(ctx, session, &tools, &mut steers)?;
                             client.wire.advance();
                         } else {
                             apply_event(ctx, event, &mut tools)?;
@@ -491,7 +492,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     let insert_at = ctx.sink.parts().len();
                     steers.push((seq, steer.clone(), insert_at));
                     in_flight.insert(seq);
-                    checkpoint(ctx, session, &tools, &steers)?;
+                    checkpoint(ctx, session, &tools, &mut steers)?;
                     let client = client.clone();
                     let native_id = session.native_id.clone();
                     let text = steer.text.clone();
@@ -520,12 +521,16 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         Ok(result) => result,
                         Err(error) => {
                             if is_explicit_rpc_rejection(client, &error) {
-                                if let Some(pos) = steers.iter().position(|(s, _, _)| *s == seq) {
+                                let outcome = |id: &str| client.wire.steer_outcome(id);
+                                let rejected = steers.iter().position(|(s, steer, _)| {
+                                    *s == seq && (seq != 0 || outcome(&steer.id) == Some(false))
+                                });
+                                if let Some(pos) = rejected {
                                     if !in_flight.is_empty() || !results.is_empty() {
                                         let (_, steer, _) = steers.remove(pos);
                                         client.wire.take_steer_outcome(&steer.id);
                                         ctx.sink.steer(SteerFate::Released(&steer.id));
-                                        checkpoint(ctx, session, &tools, &steers)?;
+                                        checkpoint(ctx, session, &tools, &mut steers)?;
                                         client.wire.advance();
                                         if !in_flight.is_empty() {
                                             continue;
@@ -538,30 +543,6 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         }
                     };
                     ctx.sink.record(Record::Delivery(DeliveryState::Accepted))?;
-                    let mut idx = 0;
-                    while idx < steers.len() {
-                        if steers[idx].0 != seq {
-                            idx += 1;
-                            continue;
-                        }
-                        let (_, steer, insert_at) = steers.remove(idx);
-                        let outcome = client.wire.take_steer_outcome(&steer.id);
-                        let succeeded = if seq == 0 {
-                            outcome == Some(true)
-                        } else {
-                            true
-                        };
-                        if succeeded {
-                            ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
-                            for (_, _, other_pos) in &mut steers {
-                                if *other_pos >= insert_at {
-                                    *other_pos += 1;
-                                }
-                            }
-                        } else {
-                            ctx.sink.steer(SteerFate::Released(&steer.id));
-                        }
-                    }
                     if let Some(samples) = prompt_token_usage(
                         &client.initialized["agentInfo"],
                         &result,
@@ -572,10 +553,11 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     results.push(result);
                     if !in_flight.is_empty() {
                         tools.text_break = true;
-                        checkpoint(ctx, session, &tools, &steers)?;
+                        checkpoint(ctx, session, &tools, &mut steers)?;
                         client.wire.advance();
                         continue;
                     }
+
                     return Ok(results);
                 }
                 Waited::Watchdog => {
@@ -605,7 +587,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         continue;
                     }
                     if let Event::Checkpoint = event {
-                        checkpoint(ctx, session, &tools, &steers)?;
+                        checkpoint(ctx, session, &tools, &mut steers)?;
                         client.wire.advance();
                     } else {
                         apply_event(ctx, event, &mut tools)?;
@@ -633,12 +615,20 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
         }));
     }
     if results
-        .last()
-        .is_some_and(|result| result["stopReason"] == "cancelled")
+        .iter()
+        .any(|result| result["stopReason"] == "cancelled")
     {
+        settle_steers_on_error(ctx, client, &mut steers).await;
         return Err(anyhow!("Agent turn was cancelled"));
     }
-    checkpoint(ctx, session, &tools, &steers)?;
+
+    client.wire.finish_steers();
+    deliver_read_steers(ctx, client, &mut steers);
+    for (_, steer, _) in steers.drain(..) {
+        client.wire.take_steer_outcome(&steer.id);
+        ctx.sink.steer(SteerFate::Released(&steer.id));
+    }
+    checkpoint(ctx, session, &tools, &mut steers)?;
     client
         .wire
         .durable
@@ -647,13 +637,33 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
     Ok(results)
 }
 
+fn deliver_read_steers(
+    ctx: &mut Turn<'_>,
+    client: &Client,
+    steers: &mut Vec<(u64, SteerMessage, usize)>,
+) {
+    while let Some(index) = steers
+        .iter()
+        .position(|(_, steer, _)| client.wire.steer_outcome(&steer.id) == Some(true))
+    {
+        let (_, steer, insert_at) = steers.remove(index);
+        client.wire.take_steer_outcome(&steer.id);
+        ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
+
+        for (_, _, other_pos) in steers.iter_mut() {
+            if *other_pos >= insert_at {
+                *other_pos += 1;
+            }
+        }
+    }
+}
+
 async fn settle_steers_on_error(
     ctx: &mut Turn<'_>,
     client: &Client,
     steers: &mut Vec<(u64, SteerMessage, usize)>,
 ) {
     client.wire.fence_steers().await;
-    let mut touched = false;
     let mut uncertain_or_done: Vec<(String, String)> = Vec::new();
     while !steers.is_empty() {
         let (_, steer, insert_at) = steers.remove(0);
@@ -669,18 +679,17 @@ async fn settle_steers_on_error(
                 uncertain_or_done.push((
                     steer.id.clone(),
                     format!(
-                        "This steering message was already applied before the agent disconnected: \"{}\"",
+                        "This steering message was already applied before the turn ended: \"{}\"",
                         steer.display
                     ),
                 ));
-                touched = true;
             }
             (Some(false), _) | (None, false) => {
                 ctx.sink.steer(SteerFate::Released(&steer.id));
             }
             (None, true) => {
                 let reason = format!(
-                    "The agent disconnected before confirming whether this steering message was applied: \"{}\"",
+                    "The turn ended before the agent confirmed whether this steering message was applied: \"{}\"",
                     steer.display
                 );
                 ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
@@ -691,25 +700,25 @@ async fn settle_steers_on_error(
                 }
                 ctx.sink.write(Write::Error(reason.clone()));
                 uncertain_or_done.push((steer.id, reason));
-                touched = true;
             }
         }
     }
+
+    let saved = ctx.sink.commit(Commit::Message);
     let mut keep_held = HashSet::new();
-    if touched {
-        if let Err(error) = ctx.sink.commit(Commit::Message) {
-            eprintln!(
-                "orx up: could not save unsettled ACP steers in chat {}: {error}",
-                ctx.session_id
-            );
+    for (id, reason) in uncertain_or_done {
+        if ctx.sink.pending_steer(PendingSteer::Id(&id)).is_some()
+            && !ctx.sink.block_steer(&id, &reason)
+        {
+            keep_held.insert(id);
         }
-        for (id, reason) in uncertain_or_done {
-            if ctx.sink.pending_steer(PendingSteer::Id(&id)).is_some()
-                && !ctx.sink.block_steer(&id, &reason)
-            {
-                keep_held.insert(id);
-            }
-        }
+    }
+    if let Err(error) = saved {
+        eprintln!(
+            "orx up: could not save unsettled ACP steers in chat {}: {error}",
+            ctx.session_id
+        );
+        return;
     }
     ctx.sink.steer(SteerFate::ReleasedExcept(&keep_held));
 }
@@ -734,9 +743,11 @@ fn checkpoint(
     ctx: &mut Turn<'_>,
     session: &OpenSession,
     tools: &ToolUpdates,
-    steers: &[(u64, SteerMessage, usize)],
+    steers: &mut Vec<(u64, SteerMessage, usize)>,
 ) -> Result<()> {
     let client = &session.client;
+    deliver_read_steers(ctx, client, steers);
+
     let mut rpc = client.wire.state.lock().unwrap().clone();
     let pending: HashSet<_> = rpc
         .inbound

@@ -297,6 +297,13 @@ pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
     }
 }
 
+pub(crate) fn forget_route(target: &SshTarget) {
+    #[cfg(unix)]
+    prepared::forget(target);
+    #[cfg(not(unix))]
+    let _ = target;
+}
+
 pub(crate) struct Forward<'a> {
     pub spec: &'a str,
     pub reuse_login: bool,

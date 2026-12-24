@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,8 @@ use tokio::sync::{Notify, Semaphore};
 
 use keep::{Kept, KeptHandle};
 use system::error::Result;
+
+const REPLIES_TO_READ_A_STEER: u8 = 2;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct State {
@@ -19,6 +21,86 @@ pub struct State {
     pub steer_requests: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub steer_outcomes: HashMap<String, bool>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub steer_replies_left: HashMap<String, u8>,
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    pub blocking_tools: HashSet<String>,
+}
+
+impl State {
+    fn prompting(&self) -> bool {
+        self.outbound
+            .values()
+            .any(|method| method == "session/prompt")
+    }
+
+    fn prompt_answered(&mut self, request: &str, answer: &Value) {
+        let rejected = answer.get("error").is_some();
+
+        if let Some(id) = self.steer_requests.remove(request) {
+            if rejected {
+                self.steer_replies_left.remove(&id);
+                self.steer_outcomes.insert(id, false);
+            } else {
+                self.steer_replies_left
+                    .entry(id)
+                    .or_insert(REPLIES_TO_READ_A_STEER);
+            }
+        }
+
+        let cancelled = answer["result"]["stopReason"] == "cancelled";
+        if rejected || cancelled || !self.prompting() {
+            return;
+        }
+
+        let mut unaccepted = self
+            .steer_requests
+            .values()
+            .filter(|id| !self.steer_replies_left.contains_key(*id));
+        if let (Some(id), None) = (unaccepted.next(), unaccepted.next()) {
+            self.steer_replies_left
+                .insert(id.clone(), REPLIES_TO_READ_A_STEER);
+        }
+    }
+
+    fn session_updated(&mut self, update: &Value) {
+        let tool = || update["toolCallId"].as_str().unwrap_or_default();
+
+        match update["sessionUpdate"].as_str() {
+            Some("agent_message_chunk" | "agent_thought_chunk") => self.blocking_tools.clear(),
+            Some("tool_call") => {
+                self.blocking_tools.insert(tool().to_owned());
+            }
+            Some("tool_call_update")
+                if matches!(update["status"].as_str(), Some("completed" | "failed"))
+                    && self.blocking_tools.remove(tool()) =>
+            {
+                for left in self.steer_replies_left.values_mut() {
+                    *left = 1;
+                }
+            }
+            Some("usage_update") if update["_meta"]["antigravity"]["turnUsage"].is_object() => {
+                self.blocking_tools.clear();
+                self.model_replied();
+            }
+            _ => {}
+        }
+    }
+
+    fn model_replied(&mut self) {
+        for left in self.steer_replies_left.values_mut() {
+            *left -= 1;
+        }
+        let read: Vec<String> = self
+            .steer_replies_left
+            .extract_if(|_, left| *left == 0)
+            .map(|(id, _)| id)
+            .collect();
+
+        self.steer_requests.retain(|_, id| !read.contains(id));
+        self.steer_outcomes
+            .extend(read.into_iter().map(|id| (id, true)));
+    }
 }
 
 pub struct Wire {
@@ -68,6 +150,17 @@ impl Wire {
         self.state.lock().unwrap().steer_outcomes.remove(steer_id)
     }
 
+    pub fn steer_outcome(&self, steer_id: &str) -> Option<bool> {
+        let state = self.state.lock().unwrap();
+        state.steer_outcomes.get(steer_id).copied()
+    }
+
+    pub fn finish_steers(&self) {
+        let state = &mut *self.state.lock().unwrap();
+        let read = state.steer_replies_left.drain().map(|(id, _)| (id, true));
+        state.steer_outcomes.extend(read);
+    }
+
     pub async fn fence_steers(&self) {
         self.steers_fenced
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -77,7 +170,8 @@ impl Wire {
     pub fn settle_steer_state(&self, steer_id: &str) -> (Option<bool>, bool) {
         let mut state = self.state.lock().unwrap();
         let outcome = state.steer_outcomes.remove(steer_id);
-        let sent = state.steer_requests.values().any(|id| id == steer_id);
+        let sent = state.steer_replies_left.contains_key(steer_id)
+            || state.steer_requests.values().any(|id| id == steer_id);
         (outcome, sent)
     }
 
@@ -364,11 +458,7 @@ pub(super) fn connect(
                             let original = ids.remove(&key);
                             let pending = state.outbound.remove(&key);
                             if pending.as_deref() == Some("session/prompt") {
-                                if let Some(steer_id) = state.steer_requests.remove(&key) {
-                                    state
-                                        .steer_outcomes
-                                        .insert(steer_id, value.get("error").is_none());
-                                }
+                                state.prompt_answered(&key, &value);
                             }
                             let notify = if pending.as_deref() == Some("session/prompt") {
                                 let still_prompting = if original.is_none() {
@@ -376,10 +466,7 @@ pub(super) fn connect(
                                         method == "session/prompt" && !ids.contains_key(id)
                                     })
                                 } else {
-                                    state
-                                        .outbound
-                                        .values()
-                                        .any(|method| method == "session/prompt")
+                                    state.prompting()
                                 };
                                 if !still_prompting {
                                     state.prompt_result = Some(value.clone());
@@ -405,6 +492,13 @@ pub(super) fn connect(
                         incoming.processed();
                         continue;
                     }
+                }
+                if value["method"] == "session/update" && incoming.io.owns(&value["params"]) {
+                    incoming
+                        .state
+                        .lock()
+                        .unwrap()
+                        .session_updated(&value["params"]["update"]);
                 }
                 writer.write_all(format!("{value}\n").as_bytes()).await?;
             }

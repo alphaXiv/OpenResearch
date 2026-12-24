@@ -1,3 +1,5 @@
+import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
+
 export type Pane =
   | { kind: "home"; view: "experiments" | "files" | "artifacts" | "terminal" }
   | { kind: "experiment"; experimentId: string; view: "overview" | "terminal" | "trackio"; runId?: string }
@@ -135,28 +137,40 @@ export function taskLocation(projectId: string, sessionId: string | null, pane?:
 
 export const emptyProjectWorkspace = (): ProjectWorkspace => ({ version: 1, lastTaskId: null, lastLocation: null, tasks: {} });
 
-export function createWorkspaceWriter<T>(save: (value: T, unloading: boolean) => Promise<unknown>, onError: (error: unknown) => void) {
+export function createWorkspaceWriter<T>(client: WorkspaceClient, save: (value: T, unloading: boolean) => Promise<unknown>, onError: (error: unknown) => void) {
   let pending: T | undefined;
   let failed: T | undefined;
   let running = false;
   let unloadPending = false;
+  let connections = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   async function flush(unloading = false): Promise<void> {
     clearTimeout(timer);
     unloadPending ||= unloading;
     if (running || pending === undefined) return;
     running = true;
+    const connection = connections;
     const value = pending;
     pending = undefined as T | undefined;
     const keepalive = unloadPending;
     unloadPending = false;
     try { await save(value, keepalive); failed = undefined; }
-    catch (error) { failed = value; onError(error); }
-    finally { running = false; if (pending !== undefined) void flush(); }
+    catch (error) {
+      if (client.basePath && error instanceof ConnectionLostError) {
+        pending ??= value;
+        if (connection === connections) return;
+      } else {
+        failed = value;
+        onError(error);
+      }
+    }
+    finally { running = false; }
+    if (pending !== undefined) void flush();
   }
   return {
     queue(value: T, delay = 0) { pending = value; clearTimeout(timer); timer = setTimeout(() => void flush(), delay); },
     flush,
+    resume() { connections++; return flush(); },
     retry() { if (!running && pending === undefined) pending = failed; return flush(); },
   };
 }

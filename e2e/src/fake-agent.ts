@@ -3,12 +3,13 @@ import { createInterface } from 'node:readline'
 import type { Delegate, SteerFault, Step } from './agent.ts'
 
 type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
+type Turn = { request: Message; abort: AbortController; replying: boolean; tool?: Promise<void>; onCancel?: 'exit' }
 
 const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: Message) => void>()
 let nextReverse = 0
-let turn: { abort: AbortController; onCancel?: 'exit' } | undefined
+let turn: Turn | undefined
 const oneShots = new Set<string>()
 
 function send(message: Omit<Message, 'jsonrpc'>) {
@@ -80,14 +81,27 @@ async function prompt(request: Message) {
   }
   if (turn) return steer(request, sessionId, text)
   const abort = new AbortController()
-  turn = { abort }
+  const running: Turn = { request, abort, replying: true }
+  turn = running
   try {
     for (const step of await script(text)) {
       if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say } })
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
-        turn.onCancel = step.onCancel
+        running.onCancel = step.onCancel
+        const finished = Promise.withResolvers<void>()
+        const tool = { toolCallId: `hold-${step.hold}`, title: step.hold, kind: 'execute' }
+        if (step.tool) {
+          modelReplied(sessionId)
+          running.replying = false
+          running.tool = finished.promise
+          update(sessionId, { sessionUpdate: 'tool_call', ...tool, status: 'in_progress' })
+        }
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: abort.signal })
+        if (step.tool) {
+          update(sessionId, { sessionUpdate: 'tool_call_update', ...tool, status: 'completed' })
+          finished.resolve()
+        }
       } else if ('run' in step || 'shell' in step) await run(sessionId, step)
       else if ('plan' in step) {
         const tool = { toolCallId: `plan-${nextReverse++}`, title: 'write_to_file', name: 'write_to_file', kind: 'edit', rawInput: { TargetFile: 'plan.md', Content: step.plan, ArtifactMetadata: { RequestFeedback: true } } }
@@ -98,7 +112,7 @@ async function prompt(request: Message) {
         const tasks = Array.isArray(step.delegate) ? step.delegate : [step.delegate]
         await Promise.all(tasks.map((task) => delegate(sessionId, task)))
       } else if ('permissionAfterReply' in step) {
-        send({ id: request.id, result: { stopReason: 'end_turn' } })
+        send({ id: running.request.id, result: { stopReason: 'end_turn' } })
         await ask('session/request_permission', {
           sessionId, toolCall: { toolCallId: 'late-permission', title: step.permissionAfterReply, kind: 'execute' },
           options: [{ optionId: 'late-allow', name: 'Allow late action', kind: 'allow_once' }],
@@ -120,21 +134,34 @@ async function prompt(request: Message) {
       }
       else if ('exit' in step) process.exit(step.exit)
     }
-    send({ id: request.id, result: { stopReason: 'end_turn' } })
+    send({ id: running.request.id, result: { stopReason: 'end_turn' } })
   } catch (error) {
     if (!abort.signal.aborted) throw error
-    send({ id: request.id, result: { stopReason: 'cancelled' } })
+    send({ id: running.request.id, result: { stopReason: 'cancelled' } })
   } finally {
     turn = undefined
   }
+}
+
+function modelReplied(sessionId: string) {
+  update(sessionId, { sessionUpdate: 'usage_update', used: 1200, size: 1048576, _meta: { antigravity: { turnUsage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 } } } })
 }
 
 async function steer(request: Message, sessionId: string, text: string) {
   const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   if (fault.reject) return send({ id: request.id, error: { code: -32602, message: fault.reject } })
+  const running = turn
+  if (!running) return send({ id: request.id, result: { stopReason: 'end_turn' } })
+  send({ id: running.request.id, result: { stopReason: 'end_turn' } })
+  running.request = request
+  if (running.replying) modelReplied(sessionId)
+  running.replying = false
+  if (fault.unread) await fetch(`${control}/hold/${encodeURIComponent(fault.unread)}`, { method: 'POST' })
+  await running.tool
+  if (turn !== running) return
   update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Steer received: ${text.split('\n').at(-1)}` } })
-  send({ id: request.id, result: { stopReason: 'end_turn' } })
+  modelReplied(sessionId)
 }
 
 async function start(request: Message) {

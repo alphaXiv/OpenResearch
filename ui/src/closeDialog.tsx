@@ -58,9 +58,6 @@ function PendingRow({ icon, name, project, detail, disabled, onOpen }: {
 }
 
 function AgentRow({ agent, detail, disabled, go }: { agent: PendingAgent; detail?: string; disabled: boolean; go: (href: string) => void }) {
-  const href = agent.sideParentId
-    ? taskLocation(agent.projectId, agent.sideParentId, { kind: "side", sessionId: agent.sessionId })
-    : taskLocation(agent.projectId, agent.sessionId);
   const untitled = agent.sideParentId ? m.side_chat_untitled() : m.chat_untitled();
   return (
     <PendingRow
@@ -69,7 +66,7 @@ function AgentRow({ agent, detail, disabled, go }: { agent: PendingAgent; detail
       project={agent.project ?? null}
       detail={detail}
       disabled={disabled}
-      onOpen={() => go(href)}
+      onOpen={() => go(taskLocation(agent.projectId, agent.sessionId))}
     />
   );
 }
