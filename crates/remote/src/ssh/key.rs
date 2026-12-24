@@ -204,7 +204,7 @@ async fn check(account: &Account<'_>, file: &Path) -> Login {
     });
     let mut command = tokio_command("ssh");
     command
-        .args(["-v", "-T", "-F", "none", "-i"])
+        .args(["-v", "-F", "none", "-i"])
         .arg(file)
         .args([
             "-oIdentityFile=none",
@@ -333,10 +333,12 @@ pub async fn set_up(
     }
 
     if changed() {
-        let reason = format!(
-            "'{host}' was changed or removed during the setup, so OpenResearch won't use the key."
-        );
-        return adding.then(|| failed(None, reason, Some(line), true));
+        return adding.then(|| {
+            let reason = format!(
+                "'{host}' was changed or removed during the setup. The key was added to {account}, and nothing was saved."
+            );
+            failed(None, reason, Some(line), true)
+        });
     }
 
     let (result, may_remain, refusal) = match login {

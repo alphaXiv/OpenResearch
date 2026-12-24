@@ -117,7 +117,7 @@ if (process.send || forward) {
 }
 
 const complain = (text: string) => { if (!faults.quiet) process.stderr.write(text) }
-const pause = async (at: 'prompt' | 'reuse' | 'check') => {
+const pause = async (at: 'prompt' | 'reuse' | 'check' | 'key') => {
   if (faults.pauseAt === at) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${at}`)
 }
 const refusesLogin = nonce && faults.refuse && (!faults.forwardOnly || forward)
@@ -163,6 +163,7 @@ async function signIn() {
       return key && accepted.includes(key)
     })
     if (known && faults.keys !== 'code') {
+      if (mux) await pause('key')
       method = 'publickey'
       if (faults.keys === 'locksHome') env.HOME = '/nonexistent'
       return

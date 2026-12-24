@@ -36,7 +36,7 @@ pub mod sharing;
 #[cfg(unix)]
 pub mod shell;
 pub use container::{resolve as resolve_container, ContainerRun};
-pub(crate) use key::{account, public_key, set_up as set_up_key};
+pub(crate) use key::{account, login_args, public_key, set_up as set_up_key};
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -577,13 +577,20 @@ pub(crate) async fn abandon_login(target: &SshTarget) -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn stop_own_login(target: &SshTarget) -> Result<()> {
+    if route(target).is_some_and(|path| path.is_symlink()) || signed_in(target).await? {
+        return Ok(());
+    }
+    stop_master(target).await
+}
+
 pub(crate) async fn stop_master(target: &SshTarget) -> Result<()> {
     #[cfg(unix)]
     if master_running(target).await? == Some(true) {
         let stopped = control_master(target, &control_path(target), "stop", None).await?;
         if !stopped.status.success() {
             return Err(anyhow!(
-                "Could not close the connection to '{}' that stopped answering. Try again.",
+                "Could not close the connection to '{}'. Try again.",
                 target.dest
             ));
         }
