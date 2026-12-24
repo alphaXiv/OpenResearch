@@ -328,28 +328,11 @@ async fn stage(
         }
         return Err(error);
     }
-    if k8s::source_staged(context, namespace, &pod).await {
-        return Ok(Copied::Staged);
+    let inbox = k8s::Inbox::of(&spec);
+    if !k8s::source_staged(context, namespace, &pod, &inbox).await {
+        let source = ledger.source(run)?;
+        k8s::stage_source(context, namespace, &pod, &inbox, &source).await?;
     }
-    let archive = spec.source_archive;
-    let missing = match tokio::fs::metadata(&archive).await {
-        Ok(metadata) => !metadata.is_file(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-        Err(error) => {
-            return Err(anyhow!(
-                "Could not read the source snapshot at {}: {error}",
-                archive.display()
-            ))
-        }
-    };
-    if missing {
-        return Ok(Copied::Unstartable(format!(
-            "The source snapshot for this run is missing at {}, so its pod can never start. Run \
-             the experiment again.",
-            archive.display()
-        )));
-    }
-    k8s::stage_source(context, namespace, &pod, &archive).await?;
     Ok(Copied::Staged)
 }
 

@@ -842,13 +842,6 @@ impl Command for GetRun {
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
         let store = Store::open()?;
         let run = crate::resolve::resolve_run(&store, &id)?;
-        if is_terminal_status(&run.status) {
-            if let Err(error) = compute::remove_hf_staging(&run) {
-                eprintln!(
-                    "orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}"
-                );
-            }
-        }
         Ok(RunView {
             run: cx.runs.api_run(&store, &run)?,
         })

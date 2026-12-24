@@ -367,6 +367,7 @@ type Env = HashMap<String, String>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RunEnv {
+    pub source: fn(&StoredRun) -> Result<Source>,
     pub saved: fn(&StoredRun) -> Result<Env>,
     pub context: fn(&StoredRun, &Env) -> Vec<(String, String)>,
 }
@@ -448,6 +449,7 @@ pub trait Ledger: Send + Sync {
     fn set_backend_json(&self, run_id: &str, backend_json: &serde_json::Value) -> Result<()>;
     fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool>;
     fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>>;
+    fn source(&self, run_id: &str) -> Result<Source>;
     fn observe(&self, run_id: &str, observation: Observation) -> Result<()>;
     async fn cancel(&self, backend: &dyn Backend, run_id: &str, reason: &str) -> Result<bool>;
     async fn collect_signals(
@@ -547,11 +549,6 @@ pub struct Preflight {
 pub(crate) trait ComputeBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     async fn preflight(&self, spec: &RunSpec) -> Result<Preflight>;
-    async fn stage_source(
-        &self,
-        project: &LocalProject,
-        experiment: &LocalExperiment,
-    ) -> Result<Source>;
     async fn prepare(
         &self,
         spec: &RunSpec,

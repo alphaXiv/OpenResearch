@@ -1443,17 +1443,13 @@ impl super::Runs {
                 }
             }
             let backend = self.runtime.backend_for(&key)?;
-            let mut metadata =
+            let metadata =
                 compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
-            let tar = submission.source.tar();
-            if let Some(tar) = tar {
-                tar.apply_to_descriptor(&mut metadata);
-            }
             let digest = hex(&Sha256::digest(
                 serde_json::to_vec(&json!([
                     submission.launch,
                     submission.command,
-                    tar.map(|tar| &tar.digest),
+                    submission.source.revision,
                 ]))?
                 .as_slice(),
             ));

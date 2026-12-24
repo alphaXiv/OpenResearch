@@ -908,7 +908,6 @@ dependencies = [
  "store",
  "system",
  "tokio",
- "tokio-util",
  "toml 0.8.2",
  "uuid",
  "windows-sys 0.61.2",

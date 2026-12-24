@@ -123,11 +123,7 @@ pub enum Outcome {
     Failed(String),
 }
 
-fn host_script(
-    runs: &[RemoteRun],
-    roots: &BTreeSet<SourceCache>,
-    keep_digests: &BTreeSet<String>,
-) -> String {
+fn host_script(runs: &[RemoteRun], roots: &BTreeSet<SourceCache>) -> String {
     let mut script = format!("{HOST_PROCESS_HELPERS}\n");
     for run in runs {
         let container_failed = run.container.as_ref().map_or_else(
@@ -181,11 +177,6 @@ fn host_script(
             id = run.run_id,
         ));
     }
-    let keep = keep_digests
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" ");
     for (root, engine) in roots {
         if *engine {
             let sources = format!("{}/sources", root.as_deref().unwrap_or_default());
@@ -193,7 +184,7 @@ fn host_script(
                 "s={sources}; if [ -d \"$s\" ]; then \
                  find \"$s\" -maxdepth 1 -type f -links 1 -mmin +{SOURCE_IDLE_MINUTES} | while IFS= read -r f; do \
                  n=${{f##*/}}; case \"$n\" in *[!0-9a-f]*) continue;; esac; [ ${{#n}} -eq 64 ] || continue; \
-                 case ' {keep} ' in *\" $n \"*) continue;; esac; rm -f -- \"$f\"; done; fi\n",
+                 rm -f -- \"$f\"; done; fi\n",
                 sources = shell_path(&sources),
             ));
             continue;
@@ -205,7 +196,6 @@ fn host_script(
              case \"$f\" in \"$s\"/*) ;; *) continue;; esac; n=${{f##*/}}; b=${{n%%.tar*}}; \
              case \"$b\" in ''|*[!0-9a-f]*) continue;; esac; [ ${{#b}} -eq 64 ] || continue; \
              case \"$n\" in \"$b.tar\"|\"$b.tar.tmp.\"*) ;; *) continue;; esac; \
-             case ' {keep} ' in *\" $b \"*) continue;; esac; \
              [ -n \"$(find \"$f\" -mmin +{SOURCE_IDLE_MINUTES})\" ] && rm -f -- \"$f\"; done; fi\n",
             source = shell_path(&remote_source_dir(root.as_deref())),
         ));
@@ -242,9 +232,8 @@ pub async fn clean_host(
     target: &SshTarget,
     runs: &[RemoteRun],
     roots: &BTreeSet<SourceCache>,
-    keep_digests: &BTreeSet<String>,
 ) -> Result<Vec<Outcome>> {
-    let script = host_script(runs, roots, keep_digests);
+    let script = host_script(runs, roots);
     let host = &target.dest;
     let output = tokio::time::timeout(HOST_TIMEOUT, ssh_run(target, "bash -s", Some(&script)))
         .await

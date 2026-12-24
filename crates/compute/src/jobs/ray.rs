@@ -309,12 +309,8 @@ pub async fn run_job(address: &str, spec: &JobSubmission) -> Result<()> {
     .into())
 }
 
-pub async fn stage_working_dir(
-    address: &str,
-    digest: &str,
-    zip: &std::path::Path,
-) -> Result<String> {
-    let name = format!("_ray_pkg_{digest}.zip");
+pub async fn stage_working_dir(address: &str, source: &crate::Source) -> Result<String> {
+    let name = format!("_ray_pkg_{}.zip", source.revision);
     let url = format!("{address}/api/packages/gcs/{name}");
     let existing = http()
         .get(&url)
@@ -325,11 +321,13 @@ pub async fn stage_working_dir(
         if existing.status() != reqwest::StatusCode::NOT_FOUND {
             check(existing, "source package lookup").await?;
         }
-        let file = tokio::fs::File::open(zip).await?;
-        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
+        let chunks = futures::stream::try_unfold(source.archive("zip")?, |mut archive| async {
+            let chunk = archive.chunk().await?;
+            Ok::<_, system::error::Error>((!chunk.is_empty()).then_some((chunk, archive)))
+        });
         let uploaded = http()
             .put(&url)
-            .body(body)
+            .body(reqwest::Body::wrap_stream(chunks))
             .send()
             .await
             .map_err(|e| anyhow!("Could not upload Ray source package at {address}: {e}"))?;

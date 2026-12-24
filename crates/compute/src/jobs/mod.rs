@@ -44,6 +44,20 @@ pub struct Refused {
     pub message: String,
 }
 
+/// Yields the run's source as `git archive` writes it, for the Python launchers.
+const SOURCE_PY: &str = r#"
+def _source(spec):
+    import subprocess, tempfile
+    with tempfile.TemporaryFile() as errors:
+        git = subprocess.Popen(spec["source"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=errors)
+        for chunk in iter(lambda: git.stdout.read(1 << 20), b""):
+            yield chunk
+        if git.wait() != 0:
+            errors.seek(0)
+            raise RuntimeError("git archive failed: " + errors.read().decode(errors="replace").strip())
+"#;
+
 const LAUNCHER_REFUSED: i32 = 6;
 
 fn launcher_refusal(code: Option<i32>, stderr: &str) -> Option<Refused> {

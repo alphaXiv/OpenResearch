@@ -35,8 +35,7 @@ pub async fn launch_spec(
     }
     let resources = ray::parse_flavor(spec.flavor.as_deref())?;
     let address = ray::resolve_address(None);
-    let package = source.archive()?;
-    let working_dir = ray::stage_working_dir(&address, &package.digest, &package.path).await?;
+    let working_dir = ray::stage_working_dir(&address, source).await?;
     let submission = ray::JobSubmission {
         entrypoint: format!("bash -c {}", sh_quote(command)),
         submission_id: run_id.to_string(),

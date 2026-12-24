@@ -117,14 +117,6 @@ pub fn handle_of(run: &StoredRun) -> Option<Handle> {
     })
 }
 
-pub fn source_delivered(backend: &serde_json::Value) -> bool {
-    match backend.get("handle").map(Handle::deserialize) {
-        Some(Ok(Handle::Ssh { .. } | Handle::Slurm { .. })) => true,
-        Some(Ok(Handle::Api { provider, .. })) => provider != "k8s_job",
-        _ => false,
-    }
-}
-
 pub const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
 
 pub const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];

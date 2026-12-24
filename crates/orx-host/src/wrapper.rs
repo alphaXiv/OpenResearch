@@ -312,26 +312,14 @@ fn step(what: &'static str) -> impl Fn(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), format!("{what}: {error}"))
 }
 
-/// Extracts `source.tar` into `repo/`, stopping early at a cancel. Each attempt unpacks into
-/// its own `repo.part.*`, since a tar left running by a wrapper that died mid-unpack keeps
-/// writing into the one it was given.
+/// Extracts the `source.tar` an older orx staged into `repo/`, stopping early at a cancel.
 fn unpack(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("repo.part"))
-        {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
-    let name = format!("repo.part.{}", crate::nonce()?);
-    let part = dir.join(&name);
-    fs::create_dir(&part)?;
+    let part = crate::delivery::fresh_part(dir)?;
     let cancel = dir.join("cancel.req");
     let result = crate::exec::run(
         Command::new("tar")
-            .args(["-xf", "source.tar", "-C", &name])
+            .args(["-xf", "source.tar", "-C"])
+            .arg(&part)
             .current_dir(dir),
         &[],
         Duration::MAX,
@@ -344,12 +332,9 @@ fn unpack(dir: &Path) -> io::Result<()> {
         ));
     }
     if result.code != Some(0) {
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(io::Error::other(
-            match stderr.lines().find(|line| !line.trim().is_empty()) {
-                Some(line) => line.trim().to_owned(),
-                None => format!("tar exited with {:?}", result.code.or(result.signal)),
-            },
+        return Err(crate::delivery::tar_failure(
+            &result.stderr,
+            &format!("{:?}", result.code.or(result.signal)),
         ));
     }
     fs::rename(part, dir.join("repo"))?;

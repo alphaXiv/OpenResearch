@@ -2,15 +2,9 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::huggingface as hf;
-use crate::Source;
 use system::error::{anyhow, Result};
 
-pub async fn launch_spec(
-    spec: &RunSpec,
-    _source: &Source,
-    run_id: &str,
-    command: &str,
-) -> Result<LaunchSpec> {
+pub async fn launch_spec(spec: &RunSpec, run_id: &str, command: &str) -> Result<LaunchSpec> {
     let flavor = spec.flavor.clone().ok_or_else(|| {
         anyhow!(
             "--backend hf requires --flavor: t4-small, a10g-small/large, l4x1, \

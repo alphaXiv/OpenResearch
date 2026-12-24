@@ -66,13 +66,13 @@ pub async fn launch_spec(
         .collect::<String>();
     let spec = k8s::ManifestSpec {
         manifest,
-        script: crate::gated_script("/tmp/orx-source/source.tar", command),
+        script: crate::gated_script(command),
         run_token,
         env: HashMap::new(),
         timeout_seconds,
         labels: super::run_labels(spec, run_id),
         pod_env: Vec::new(),
-        source_archive: source.archive()?.path.clone(),
+        source_archive: None,
     };
     let mut options = serde_json::to_value(spec)?;
     options["context"] = serde_json::json!(settings.context);

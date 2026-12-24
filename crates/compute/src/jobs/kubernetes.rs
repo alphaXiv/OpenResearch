@@ -76,16 +76,21 @@ pub(crate) async fn kubectl(
     kubectl_fenced(context, args, stdin, None).await
 }
 
+fn command(context: Option<&str>) -> tokio::process::Command {
+    let mut command = system::process::tokio_command("kubectl");
+    if let Some(context) = context {
+        command.arg("--context").arg(context);
+    }
+    command
+}
+
 async fn kubectl_fenced(
     context: Option<&str>,
     args: &[&str],
     stdin: Option<&str>,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<String> {
-    let mut cmd = system::process::tokio_command("kubectl");
-    if let Some(ctx) = context {
-        cmd.arg("--context").arg(ctx);
-    }
+    let mut cmd = command(context);
     cmd.args(args)
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -175,10 +180,7 @@ pub async fn preflight(context: Option<&str>, namespace: &str) -> Preflight {
 async fn can_i(context: Option<&str>, verb: &str, namespace: &str) -> Result<bool, String> {
     // "yes"/"no" on stdout both mean the API server responded; it exits 1 on "no", so run it
     // raw rather than through the exit-code-checking runner.
-    let mut cmd = system::process::tokio_command("kubectl");
-    if let Some(ctx) = context {
-        cmd.arg("--context").arg(ctx);
-    }
+    let mut cmd = command(context);
     let out = cmd
         .args(["auth", "can-i", verb, "jobs", "-n", namespace])
         .stdin(Stdio::null())
@@ -203,7 +205,9 @@ pub struct ManifestSpec {
     pub labels: HashMap<String, String>,
     #[serde(default)]
     pub pod_env: Vec<(String, String)>,
-    pub source_archive: PathBuf,
+    /// Set by an older orx, whose pods wait for `source.tar` instead of an unpacked source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_archive: Option<PathBuf>,
 }
 
 pub struct Submitted {
@@ -359,7 +363,85 @@ fn refused(error: system::error::Error) -> system::error::Error {
     .into()
 }
 
-pub(crate) async fn source_staged(context: Option<&str>, namespace: &str, pod: &str) -> bool {
+pub(crate) struct Inbox {
+    receive: &'static str,
+    publish: String,
+    ready: &'static str,
+}
+
+impl Inbox {
+    pub(crate) fn of(spec: &ManifestSpec) -> Self {
+        match spec.source_archive {
+            None => Self {
+                receive: crate::RECEIVE_SOURCE,
+                publish: format!("touch {}", crate::SOURCE_READY),
+                ready: crate::SOURCE_READY,
+            },
+            Some(_) => Self {
+                receive: "cd /tmp/orx-source; if [ -e source.tar.ready ]; then wc -c; else tee source.tar | wc -c; fi",
+                publish: "touch /tmp/orx-source/source.tar.ready".into(),
+                ready: "/tmp/orx-source/source.tar.ready",
+            },
+        }
+    }
+}
+
+pub(crate) async fn source_staged(
+    context: Option<&str>,
+    namespace: &str,
+    pod: &str,
+    inbox: &Inbox,
+) -> bool {
+    let test = [
+        "exec",
+        "-n",
+        namespace,
+        pod,
+        "--",
+        "test",
+        "-f",
+        inbox.ready,
+    ];
+    kubectl(context, &test, None).await.is_ok()
+}
+
+pub(crate) async fn stage_source(
+    context: Option<&str>,
+    namespace: &str,
+    pod: &str,
+    inbox: &Inbox,
+    source: &crate::Source,
+) -> Result<()> {
+    let mut archive = source.archive("tar")?;
+    let mut receiver = command(context)
+        .args(["exec", "-i", "-n", namespace, pod, "--", "sh", "-c"])
+        .arg(inbox.receive)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut pipe = receiver.stdin.take().expect("piped stdin");
+    let send = async move {
+        let mut sent = 0;
+        loop {
+            let chunk = archive.chunk().await?;
+            if chunk.is_empty() || pipe.write_all(&chunk).await.is_err() {
+                return Ok::<_, system::error::Error>(sent);
+            }
+            sent += chunk.len();
+        }
+    };
+    let (sent, received) = tokio::join!(send, receiver.wait_with_output());
+    let (sent, received) = (sent?, received?);
+    let count = String::from_utf8_lossy(&received.stdout);
+    if !received.status.success() || count.trim().parse() != Ok(sent) {
+        return Err(anyhow!(
+            "Could not copy the source into pod {namespace}/{pod}: {} of {sent} bytes arrived. {}",
+            count.trim(),
+            String::from_utf8_lossy(&received.stderr).trim()
+        ));
+    }
     kubectl(
         context,
         &[
@@ -368,32 +450,10 @@ pub(crate) async fn source_staged(context: Option<&str>, namespace: &str, pod: &
             namespace,
             pod,
             "--",
-            "test",
-            "-f",
-            "/tmp/orx-source/source.tar.ready",
+            "sh",
+            "-c",
+            &inbox.publish,
         ],
-        None,
-    )
-    .await
-    .is_ok()
-}
-
-pub(crate) async fn stage_source(
-    context: Option<&str>,
-    namespace: &str,
-    pod: &str,
-    archive: &std::path::Path,
-) -> Result<()> {
-    let local = archive.to_string_lossy().into_owned();
-    let remote = format!("{namespace}/{pod}:/tmp/orx-source/source.tar.part");
-    let size = tokio::fs::metadata(archive).await?.len();
-    let publish = format!("set -e; cd /tmp/orx-source; test -f source.tar.ready && exit 0; test $(wc -c < source.tar.part) -eq {size}; mv source.tar.part source.tar; touch source.tar.ready");
-    kubectl(context, &["cp", &local, &remote], None)
-        .await
-        .with_context(|| format!("Could not copy the source into pod {namespace}/{pod}"))?;
-    kubectl(
-        context,
-        &["exec", "-n", namespace, pod, "--", "sh", "-c", &publish],
         None,
     )
     .await
@@ -631,7 +691,7 @@ fn prepare_docs(
     if job["spec"]["ttlSecondsAfterFinished"].is_null() {
         job["spec"]["ttlSecondsAfterFinished"] = json!(86400);
     }
-    // A replacement pod would not share the pod-local snapshot staged by kubectl cp.
+    // A replacement pod would not share the pod-local snapshot staged by kubectl exec.
     job["spec"]["backoffLimit"] = json!(0);
 
     let containers = job["spec"]["template"]["spec"]["containers"]
@@ -1108,10 +1168,7 @@ pub async fn stream_logs(
         None => return Ok(inspect_job(context, namespace, job_name).await?.stage == "DELETED"),
     };
 
-    let mut cmd = system::process::tokio_command("kubectl");
-    if let Some(ctx) = context {
-        cmd.arg("--context").arg(ctx);
-    }
+    let mut cmd = command(context);
     cmd.args(["logs", "-f", &target, "-n", namespace, "--timestamps"]);
     if resume.key.is_empty() {
         cmd.arg("--tail=-1");
