@@ -1127,6 +1127,7 @@ test('a machine that asks for a password and one that is unreachable are told ap
     await expect(page.getByRole('menuitem', { name: action, exact: true })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: 'Rename and change icon…', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
+    await page.mouse.move(0, 0)
   }
   await picker.getByRole('checkbox', { name: /^Show \W?asks\W? in sidebar$/ }).uncheck()
   await expect(page.getByRole('button', { name: 'Machines', exact: true }), 'only the hidden machine had something to answer').toBeVisible()
