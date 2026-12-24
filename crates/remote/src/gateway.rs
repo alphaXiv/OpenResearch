@@ -158,7 +158,7 @@ pub struct RemoteSshKey {
     pub in_use: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SshKeyResult {
     Done,
@@ -167,7 +167,7 @@ pub enum SshKeyResult {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SshKeyStep {
     Make,
@@ -176,7 +176,7 @@ pub enum SshKeyStep {
     Save,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SshKeySetUp {
     pub result: SshKeyResult,
@@ -186,7 +186,7 @@ pub struct SshKeySetUp {
     pub may_remain: bool,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SshKeyStopped {
     pub public_key: Option<String>,
@@ -500,6 +500,7 @@ impl RemoteSessionManager {
             connections: 0,
         };
         let refused = saved.as_ref().and_then(|saved| saved.refused.clone());
+        let refused_without_key = refused.as_deref().is_some_and(crate::ssh::takes_keys);
         if let Some(message) = refused {
             info.fail(&system::error::Error::new(Refused::new(message)));
         }
@@ -520,7 +521,7 @@ impl RemoteSessionManager {
             generation: AtomicU64::new(0),
             dev_origin: validated_dev_origin(),
             expected_instance: std::sync::RwLock::new(saved.map(|saved| saved.instance)),
-            refused_without_key: AtomicBool::new(false),
+            refused_without_key: AtomicBool::new(refused_without_key),
             key_change: Mutex::new(()),
             closed: watch::Sender::new(false),
         });
@@ -740,11 +741,9 @@ async fn fail_session_if_current(
         update(info);
 
         if error.is::<Refused>() {
-            let could_use_key = crate::ssh::takes_keys(&error.to_string())
-                && crate::ssh::account(&session.target).is_some();
             session
                 .refused_without_key
-                .store(could_use_key, Ordering::SeqCst);
+                .store(crate::ssh::takes_keys(&error.to_string()), Ordering::SeqCst);
 
             if let Err(failed) = save_session(session, info, Some(error.to_string())) {
                 eprintln!(
@@ -1913,8 +1912,7 @@ pub async fn stop_ssh_key(
     if crate::ssh::account(&session.target).as_deref() != Some(account) {
         return Ok(None);
     }
-    let connected = session.info.read().await.status == RemoteSessionStatus::Connected;
-    if !only_if_not_in_use && !connected {
+    if !only_if_not_in_use && session.info.read().await.status != RemoteSessionStatus::Connected {
         crate::ssh::stop_own_login(&session.target).await?;
     }
 

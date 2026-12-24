@@ -208,7 +208,6 @@ async fn check(account: &Account<'_>, file: &Path) -> Login {
         .arg(file)
         .args([
             "-oIdentityFile=none",
-            "-oIdentitiesOnly=yes",
             "-oIdentityAgent=none",
             "-oBatchMode=yes",
             "-oPreferredAuthentications=publickey",
@@ -319,7 +318,7 @@ pub async fn set_up(
             return None;
         }
         if let Some(reason) = gone {
-            return Some(failed(None, reason, Some(line), false));
+            return Some(failed(None, reason, None, false));
         }
         if let Err((reason, may_remain)) = add(&route, &target.dest, &line).await {
             return Some(failed(

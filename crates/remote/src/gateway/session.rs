@@ -370,16 +370,15 @@ impl Session {
         }
 
         let with_key = [key.as_slice(), &args].concat();
-        let first = match Self::start(target, host, nonce.clone(), &with_key, deadline).await {
+        let first = Self::start(target, host, nonce.clone(), &with_key, deadline).await;
+        if crate::ssh::login_args(target, host)?.is_empty() {
+            drop(first);
+            crate::ssh::stop_own_login(target).await?;
+            return Self::start(target, host, nonce, &args, deadline).await;
+        }
+        let first = match first {
+            Ok(session) => return Ok(session),
             Err(error) => error,
-            Ok(session) => {
-                if !crate::ssh::login_args(target, host)?.is_empty() {
-                    return Ok(session);
-                }
-                drop(session);
-                crate::ssh::stop_own_login(target).await?;
-                return Self::start(target, host, nonce, &args, deadline).await;
-            }
         };
         let Some(refused) = first
             .downcast_ref::<Refused>()

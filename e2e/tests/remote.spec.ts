@@ -1816,6 +1816,9 @@ test('a machine that wants a code after the key says so, stops using the key it 
   changeLogin(home, { keys: 'code' })
   const signIn = async () => {
     await dropLogin(home)
+    await expect.poll(async () => (await remoteSession(page, orx)).needsUser, { timeout: 30_000 }).toBe('signIn')
+    await orx.restart('SIGKILL')
+    await page.reload()
     await page.getByRole('button', { name: /^Sign in \W?strict\W?$/ }).click({ timeout: 30_000 })
     await answer(dialog, 'fixture-answer')
   }
@@ -2060,7 +2063,7 @@ for (const state of ['reconnecting', 'disconnected']) {
   })
 }
 
-test('a login with the key that is still under way when “Stop using” is clicked is not kept', async ({ page, agent, launchOrx }) => {
+for (const works of [true, false]) test(`a login with the key that is still under way when “Stop using” is clicked is not kept${works ? '' : ', even if the machine runs nothing for it'}`, async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
@@ -2080,7 +2083,10 @@ test('a login with the key that is still under way when “Stop using” is clic
   await expect(edit.getByText('Not in use', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   changeLogin(home, { keys: true })
+  if (!works) writeFileSync(path.join(home, 'rc'), 'exit 1\n')
   agent.release('key')
+  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('disconnected')
+  await orx.api(`/api/remote/sessions/${(await remoteSession(page, orx)).id}/reconnect`, undefined, 'POST')
   await expect(page.getByRole('button', { name: /^Sign in \W?slow\W?$/ })).toBeVisible({ timeout: 30_000 })
 })
 

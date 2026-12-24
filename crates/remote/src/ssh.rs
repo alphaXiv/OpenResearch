@@ -584,7 +584,7 @@ pub(crate) async fn stop_own_login(target: &SshTarget) -> Result<()> {
     stop_master(target).await
 }
 
-pub(crate) async fn stop_master(target: &SshTarget) -> Result<()> {
+async fn stop_master(target: &SshTarget) -> Result<()> {
     #[cfg(unix)]
     if master_running(target).await? == Some(true) {
         let stopped = control_master(target, &control_path(target), "stop", None).await?;
