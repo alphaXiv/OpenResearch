@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { BrowserContext, Locator, Page, Request } from '@playwright/test'
@@ -994,7 +995,8 @@ test('a video its machine stopped sending says so and loads on request, and one 
   padding.writeBigUInt64BE((1n << 56n) + BigInt(padding.length - 9), 1)
   const rollout = Buffer.concat([short.subarray(0, 36), padding, short.subarray(36)])
   agent.script('Record a rollout.', [...reportFolder('recorded'), { say: 'See <file path="rollout.webm" />, not <file path="broken.webm" />.' }])
-  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  const address = `/projects/${chat.projectId}/tasks/${chat.id}`
+  await openWindow(context, `${orx.url}${address}?machine=${remote.id}`, [thisComputer(orx), remote], page)
   await send(page, 'Record a rollout.')
   await agent.reached('recorded')
   writeFileSync(path.join(folderOf(remote, 'recorded'), 'rollout.webm'), rollout)
@@ -1009,18 +1011,68 @@ test('a video its machine stopped sending says so and loads on request, and one 
   await expect(unplayable).toBeVisible()
   await expect(stopped).toHaveCount(0)
 
-  shapeLink(remote, { bytesPerSecond: 1024 * 1024 })
-  await open('rollout.webm')
-  const video = page.locator('video')
-  await expect(video).toBeAttached()
+  const stopsAndLoads = async () => {
+    shapeLink(remote, { bytesPerSecond: 1024 * 1024 })
+    await open('rollout.webm')
+    const video = page.locator('video')
+    await expect(video).toBeAttached()
+    shapeLink(remote, { frozen: 'responses' })
+    await expect(stopped).toBeVisible({ timeout: 40_000 })
+    await expect(unplayable).toHaveCount(0)
+
+    shapeLink(remote, {})
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+    await expect(stopped).toHaveCount(0)
+  }
+  await stopsAndLoads()
+  await answering(orx, remote)
+  await test.step('also on the page of `orx up --remote`', async () => {
+    await openWindow(context, `${remote.gatewayUrl}${address}`, [thisComputer(orx)], page)
+    await stopsAndLoads()
+  })
+})
+
+test('a report with many pictures from a machine that stops answering holds nothing up, and shows them once it is back', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const speedup = 5
+  const silence = 10_000 / speedup
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: String(speedup) } })
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-report'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Report')
+  const names = Array.from({ length: 30 }, (_, n) => `plots/${n}.png`)
+  agent.script('Write the report.', [...reportFolder('reported'), { say: 'See <file path="report.html" />.' }])
+  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  await send(page, 'Write the report.')
+  await agent.reached('reported')
+  const folder = folderOf(remote, 'reported')
+  for (const name of names) writePicture(folder, name, png(300, 200, RED), 1_700_000_000)
+  writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.map((name) => `<img src="${name}" width="100">`).join('')}`)
+  agent.release('reported')
+  await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
+
+  shapeLink(remote, { latencyMs: 300 })
+  const asked = page.waitForRequest((request) => request.url().includes('/plots/'))
+  await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
+  await asked
   shapeLink(remote, { frozen: 'responses' })
-  await expect(stopped).toBeVisible({ timeout: 40_000 })
-  await expect(unplayable).toHaveCount(0)
+  const longest = await page.evaluate(async (until) => {
+    const from = performance.now()
+    let longest = 0
+    while (performance.now() - from < until) {
+      const at = performance.now()
+      await fetch('/api/health', { cache: 'no-store' })
+      longest = Math.max(longest, performance.now() - at)
+    }
+    return longest
+  }, 4 * silence)
+  expect(longest, 'this computer waits for one silence at most').toBeLessThan(2 * silence)
 
   shapeLink(remote, {})
-  await page.getByRole('button', { name: 'Try again' }).click()
-  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
-  await expect(stopped).toHaveCount(0)
+  await page.reload()
+  const pictures = page.frameLocator('iframe').getByRole('img')
+  await expect.poll(() => pictures.evaluateAll((images: HTMLImageElement[]) => images.filter(({ naturalWidth }) => naturalWidth === 300).length)).toBe(names.length)
 })
 
 test('two paused machines never hold up two windows, and what waited for them arrives once they wake', async ({ context, page, agent, launchOrx }) => {
@@ -1120,6 +1172,11 @@ async function sendPicture(orx: Orx, { prefix }: Machine, { url }: Chat, text: s
   await orx.api(`${url}/message`, { text, attachments: [{ fileName, displayName: name }] })
 }
 
+async function artifactsOf(orx: Orx, { prefix }: Machine, { projectId }: Chat) {
+  const { projects } = await orx.api<{ projects: { id: string; artifactsDir: string }[] }>(`${prefix}/api/projects`)
+  return projects.find(({ id }) => id === projectId)!.artifactsDir
+}
+
 const reportFolder = (name: string) => [{ run: `pwd > "$HOME/${name}"` }, { hold: name }]
 const folderOf = ({ home }: Machine, name: string) => readFileSync(path.join(home, name), 'utf8').trim()
 
@@ -1138,7 +1195,7 @@ test('pictures of a machine that stops answering keep loading and hold nothing u
   const chat = await startChat(orx, remote, 'Photos')
   await startChat(orx, remote, 'Without photos')
   const names = [1, 2, 3, 4, 5, 6, 7].map((n) => `plots/loss-${n}.png`)
-  agent.script('Plot the losses.', [...reportFolder('plotted'), { say: names.map((name) => `Next:\n\n![${name}](${name})`).join('\n\n') }])
+  agent.script('Plot the losses.', [...reportFolder('plotted'), { say: [...names, 'artifacts/summary.png'].map((name) => `Next:\n\n![${name}](${name})`).join('\n\n') }])
   await sendPicture(orx, remote, chat, 'Plot the losses.', 'sketch.png', png(400, 100, RED))
   await agent.reached('plotted')
   const folder = folderOf(remote, 'plotted')
@@ -1159,6 +1216,17 @@ test('pictures of a machine that stops answering keep loading and hold nothing u
   await expect(plots.first()).toHaveAttribute('aria-busy', 'true')
   shapeLink(remote, {})
   await expect.poll(() => Promise.all(names.map((_, index) => looksLike(plots.nth(index))))).toEqual(names.map(() => 'red'))
+
+  await test.step('a picture made while the chat was left shows on return', async () => {
+    const summary = page.getByAltText('artifacts/summary.png')
+    const misses = () => opened.window.toMachines.filter(({ path, status }) => path.includes('summary.png') && status === 404).length
+    await expect.poll(misses, { message: 'the picture is nowhere it could be' }).toBe(3)
+    await page.getByRole('button', { name: /^Without photos/ }).click()
+    await expect(summary).toHaveCount(0)
+    writePicture(await artifactsOf(orx, remote, chat), 'summary.png', png(300, 200, BLUE), 1_700_000_000)
+    await page.goBack()
+    await expect.poll(() => looksLike(summary)).toBe('blue')
+  })
 
   await test.step('back in the chat, no picture loads again, and a new version replaces the old one', async () => {
     const flickers = await page.evaluateHandle(() => {
@@ -1190,7 +1258,34 @@ test('pictures of a machine that stops answering keep loading and hold nothing u
   })
 })
 
-test('while its machine is fine, a failed picture loads again, a refused upload can be sent again, and a saved project stays off the socket', async ({ context, page, agent, launchOrx }) => {
+test('a picture that failed many times shows as soon as its machine is back', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-back'])) as [Machine]
+  const chat = await startChat(orx, remote, 'Back')
+  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+
+  agent.script('Show the loss.', [...reportFolder('shown'), { say: '![loss.png](loss.png)' }])
+  await send(page, 'Show the loss.')
+  await agent.reached('shown')
+  writePicture(folderOf(remote, 'shown'), 'loss.png', png(300, 200, RED), 1_700_000_000)
+  shapeLink(remote, { dropRequest: 'loss.png' })
+  agent.release('shown')
+  const tries = () => window.toMachines.flatMap(({ path, status }) => (path.includes('loss.png') && status ? [status] : []))
+  await expect.poll(tries, { message: 'the next try is 16 s away', timeout: 30_000 }).toEqual([502, 502, 502, 502, 502])
+
+  const back = comebacks(window, [remote])
+  shapeLink(remote, { drop: true })
+  await expect.poll(() => window.states(remote.id)).toContain('down')
+  shapeLink(remote, {})
+  await expect.poll(back).toEqual([1])
+  await expect.poll(() => looksLike(page.getByAltText('loss.png')), { timeout: 3_000 }).toBe('red')
+  expect(tries()).toEqual([502, 502, 502, 502, 502, 200])
+})
+
+test('while its machine is fine, a failed picture loads again, refused uploads and half an answer say what happened, and a shared project that goes silent ends', async ({ context, page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
   const [remote] = (await connect(orx, ['gpu-fine'])) as [Machine]
@@ -1208,25 +1303,54 @@ test('while its machine is fine, a failed picture loads again, a refused upload 
   await expect.poll(() => looksLike(page.getByAltText('loss.png'))).toBe('red')
   expect(window.states(remote.id)).toEqual(['ready'])
 
-  await page.route('**/api/uploads/*', (route) => route.continue({ url: `${orx.url}/api/uploads/unknown` }), { times: 1 })
+  const elsewhere = createServer(({ url }, answer) => answer.writeHead(url === '/page' ? 200 : 302, { location: orx.url }).end()).listen(0, '127.0.0.1')
+  await once(elsewhere, 'listening')
+  const refuse = (url: string) => page.route('**/api/uploads/*', (route) => route.continue({ url }), { times: 1 })
+  const notSent = (reason: string) => page.getByRole('alert').filter({ hasText: 'Message not sent' }).filter({ hasText: reason })
+  await refuse(`${orx.url}/api/uploads/unknown`)
   agent.script('Read the losses.', [{ say: 'They fall.' }])
   await composer(page).click()
   await page.keyboard.type('Read the losses.')
   await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('alert').filter({ hasText: 'Message not sent' })).toContainText('Lost the connection to OpenResearch')
+  await expect(notSent('upload not found')).toHaveCount(1)
+  for (const [index, answer] of ['moved', 'page'].entries()) {
+    await refuse(`http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}/${answer}`)
+    await composer(page).press('Enter')
+    await expect(notSent('Lost the connection to OpenResearch'), 'a page is no upload').toHaveCount(index + 1)
+  }
   await composer(page).press('Enter')
   await expect(page.getByText('They fall.')).toBeVisible()
   expect(attachedTo(remote).map(({ size }) => size)).toEqual([1_000])
+  elsewhere.close()
 
-  await page.getByRole('button', { name: /^Fine/ }).last().click({ button: 'right' })
+  const sidebar = page.getByRole('complementary')
+  await sidebar.getByRole('button', { name: /^Fine/ }).last().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  shapeLink(remote, { breakAnswer: '{"session":' })
+  await sidebar.getByRole('textbox', { name: 'Session title' }).fill('Finer')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Check whether it worked before you try again.')).toBeVisible()
+  shapeLink(remote, {})
+  await expect(sidebar.getByRole('button', { name: /^Finer/ }), 'it did work').toBeVisible()
+
+  writeFileSync(path.join(await artifactsOf(orx, remote, chat), 'weights.bin'), randomBytes(4 * 1024 * 1024))
+  await sidebar.getByRole('button', { name: /^Finer/ }).last().click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Share project' }).click()
-  const [saved] = await Promise.all([
-    page.waitForRequest((request) => request.url() === `${orx.url}${remote.prefix}/api/projects/${chat.projectId}/share`),
-    page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Save .orx file' }).click(),
-  ])
-  expect((await saved.response())!.status()).toBe(200)
+  const save = page.getByRole('button', { name: 'Save .orx file' })
+  const share = `/api/projects/${chat.projectId}/share`
+  const started = page.waitForResponse(`${orx.url}${remote.prefix}${share}`)
+  shapeLink(remote, { holdRequest: share, bytesPerSecond: 512 * 1024 })
+  await save.click()
+  await agent.reached(share)
+  await elapsed(15_000 / SPEEDUP)
+  agent.release(share)
+  expect((await started).status(), 'packing takes as long as it needs').toBe(200)
+  shapeLink(remote, { frozen: 'responses' })
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Lost the connection to OpenResearch')
+  shapeLink(remote, {})
+  await answering(orx, remote)
+  await Promise.all([page.waitForEvent('download'), save.click()])
 })
 
 test('copies of a machine’s pictures gain no rights, are the user’s alone, and go with the machine', async ({ context, page, agent, launchOrx }) => {

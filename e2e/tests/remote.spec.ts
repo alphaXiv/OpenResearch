@@ -17,6 +17,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { ClientFrame } from '../../ui/src/api.gen.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import { remotePid, watchMachineRequests } from '../src/machines.ts'
 import { freePort, sshLog, type Orx } from '../src/orx.ts'
@@ -1710,6 +1711,19 @@ test('a machine running the desktop app offers its update, asks before stopping 
   test.setTimeout(180_000)
   const orx = await launchOrx()
   await orx.onboard()
+  const attempts: string[] = []
+  let beforeUpdate = async () => {}
+  await page.routeWebSocket('**/api/events/ws', (socket) => {
+    const server = socket.connectToServer()
+    socket.onMessage(async (message) => {
+      const frame = JSON.parse(String(message)) as ClientFrame
+      if (frame.type === 'request' && frame.path.endsWith('/_orx/update')) {
+        attempts.push(frame.body ?? '')
+        await beforeUpdate()
+      }
+      server.send(message)
+    })
+  })
   const local = await orx.createProject('Local')
   const home = orx.addRemote('mac-box')
   const macOs = path.join(home, 'Applications', 'OpenResearch.app', 'Contents', 'MacOS')
@@ -1777,10 +1791,6 @@ esac
     await startAgent('Check the labels', 'The labels match.')
     const before = await instance()
     const asking = page.getByRole('dialog', { name: 'Work is still running' })
-    const attempts: string[] = []
-    page.on('request', (request) => {
-      if (request.url().endsWith('/_orx/update')) attempts.push(request.postData() ?? '')
-    })
 
     writeFileSync(offline, '')
     await update.click()
@@ -1789,10 +1799,10 @@ esac
     expect(attempts, 'a failed download is not tried again with leave to stop agents').toEqual(['{"stopAgents":false,"stopSessions":false}'])
     rmSync(offline)
 
-    await page.route('**/_orx/update', async (route) => {
+    beforeUpdate = async () => {
+      beforeUpdate = async () => {}
       await startAgent('Check the sizes', 'The sizes match.')
-      await route.continue()
-    }, { times: 1 })
+    }
 
     await update.click()
     await expect(asking).toContainText('Check the labels')

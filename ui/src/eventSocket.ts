@@ -73,6 +73,7 @@ async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "typ
       fetch(`/api/uploads/${request.upload}`, { method: "POST", body: file, redirect: "error", signal: handover.signal })
         .then(async (received) => {
           if (received.status === 204) return;
+          if (received.ok) throw new TypeError("A page answered the upload");
           const refusal = new Response(await received.text(), received);
           send({ type: "unsubscribe", id });
           answer.settle(refusal);

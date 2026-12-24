@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::SeekFrom;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -239,6 +239,8 @@ impl Upload {
 pub(crate) struct UpstreamRoute {
     port: u16,
     token: String,
+    pub(crate) silent: Arc<AtomicBool>,
+    check: Arc<Mutex<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -2089,6 +2091,8 @@ async fn attach(
         upstream.route = Some(UpstreamRoute {
             port: local_port,
             token: token.clone(),
+            silent: Arc::default(),
+            check: Arc::default(),
         });
         upstream.instance.clone_from(&descriptor.instance_id);
     });
@@ -2523,7 +2527,17 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
         let answer = if streams_up {
             Ok(sent.await)
         } else {
-            unless_silent(&session, &upstream, limit, sent).await
+            async {
+                let _only_one = match limit {
+                    Some(_) if route.silent.load(Ordering::Relaxed) => {
+                        let check = route.check.try_lock();
+                        Some(check.context("it is silent, and another request waits for it")?)
+                    }
+                    _ => None,
+                };
+                unless_silent(&session, &upstream, limit, sent).await
+            }
+            .await
         };
 
         let (status, error) = match answer {

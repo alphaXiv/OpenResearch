@@ -62,7 +62,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; dropRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
+export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; dropRequest?: string; breakAnswer?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -102,6 +102,10 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
       await once(timer, 'abort', { signal })
     }
     while (frozen()) await once(changes, 'shape', { signal })
+    if (direction === 'responses' && shape.breakAnswer && chunk.includes(shape.breakAnswer)) {
+      yield chunk.subarray(0, chunk.indexOf('\r\n\r\n') + 5)
+      return
+    }
     if (direction === 'responses' && shape.health && chunk.includes('"dashboardProtocol"')) {
       const reply = chunk.toString()
       yield Buffer.from(shape.health === 'protocol'
