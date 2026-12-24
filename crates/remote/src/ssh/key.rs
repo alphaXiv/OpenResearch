@@ -6,16 +6,21 @@ use std::time::Duration;
 
 use system::error::{anyhow, bail, Context as _, Result};
 use system::process::{sh_quote, tokio_command};
+use tokio::sync::watch;
 
 use super::prepared::{self, Prepared};
-use super::{mux_supported, over_socket, sharing, sign_in_marker, SshTarget, LOGIN_REFUSED};
+use super::{
+    master_running, mux_supported, over_socket, sharing, sign_in_marker, takes_keys, SshTarget,
+    LOGIN_REFUSED,
+};
 use crate::gateway::{SshKeyResult, SshKeySetUp, SshKeyStep};
 
-const HOST_KEY_SETTINGS: [&str; 4] = [
+const CHECKED_WITH: [&str; 5] = [
     "hostkeyalias",
     "userknownhostsfile",
     "globalknownhostsfile",
     "stricthostkeychecking",
+    "pubkeyacceptedalgorithms",
 ];
 
 const ADD_LINE: &str = concat!(
@@ -84,7 +89,7 @@ pub fn login_args(target: &SshTarget, host: &str) -> Result<Vec<String>> {
         "-oIdentitiesOnly=yes".into(),
         "-oAddKeysToAgent=no".into(),
         "-oPubkeyAuthentication=yes".into(),
-        "-oPreferredAuthentications=publickey,gssapi-with-mic,hostbased".into(),
+        "-oPreferredAuthentications=gssapi-with-mic,hostbased,publickey".into(),
     ])
 }
 
@@ -179,15 +184,17 @@ async fn make() -> Result<(PathBuf, String)> {
 enum Login {
     Works,
     WantsMore,
-    Refused,
+    Refused { takes_keys: bool },
     Unknown(String),
 }
 
 async fn check(account: &Account<'_>, file: &Path) -> Login {
     let marker = uuid::Uuid::new_v4().simple().to_string();
-    let host_keys = account.settings.lines().filter_map(|line| {
+    let script =
+        format!(r#"test -w ~ || {{ echo "Can't write in $HOME." >&2; exit 1; }}; echo {marker}"#);
+    let settings = account.settings.lines().filter_map(|line| {
         let (name, value) = line.split_once(' ')?;
-        HOST_KEY_SETTINGS
+        CHECKED_WITH
             .contains(&name)
             .then(|| format!("-o{name}={value}"))
     });
@@ -196,38 +203,52 @@ async fn check(account: &Account<'_>, file: &Path) -> Login {
         .args(["-v", "-T", "-F", "none", "-i"])
         .arg(file)
         .args([
+            "-oIdentityFile=none",
             "-oIdentitiesOnly=yes",
             "-oIdentityAgent=none",
             "-oBatchMode=yes",
             "-oPreferredAuthentications=publickey",
             "-oConnectTimeout=10",
         ])
-        .args(host_keys)
+        .args(settings)
         .args(["-p", account.port, "--"])
         .arg(format!("{}@{}", account.user, account.hostname))
-        .arg(format!("echo {marker}"));
+        .arg(format!("exec sh -c {}", sh_quote(&script)));
 
     let output = match answer(&mut command).await {
         Ok(output) => output,
         Err(error) => return Login::Unknown(format!("{error:#}")),
     };
     let said = String::from_utf8_lossy(&output.stderr);
-    if said.contains("with partial success") {
-        return Login::WantsMore;
-    }
     let answered = String::from_utf8_lossy(&output.stdout)
         .lines()
         .any(|line| line.trim() == marker);
     if output.status.success() && answered {
-        return Login::Works;
+        let by_key = said.lines().any(|line| {
+            line == "debug1: Authentication succeeded (publickey)."
+                || line.starts_with("Authenticated to ") && line.ends_with(r#" using "publickey"."#)
+        });
+        return if by_key {
+            Login::Works
+        } else {
+            Login::Unknown("It let OpenResearch in without asking for the key.".into())
+        };
     }
 
     let mut own = said.lines().filter(|line| !line.starts_with("debug1:"));
-    if own.clone().any(|line| line.contains(LOGIN_REFUSED)) {
-        return Login::Refused;
+    if output.status.code() == Some(255) {
+        if said.contains("with partial success") {
+            return Login::WantsMore;
+        }
+        if let Some(refusal) = own.clone().rfind(|line| line.contains(LOGIN_REFUSED)) {
+            return Login::Refused {
+                takes_keys: takes_keys(refusal),
+            };
+        }
     }
     let reason = own.rfind(|line| {
         !line.trim().is_empty()
+            && !line.starts_with("Authenticated to ")
             && !line.starts_with("Transferred:")
             && !line.starts_with("Bytes per second:")
     });
@@ -250,39 +271,63 @@ async fn add(route: &Prepared, dest: &str, line: &str) -> std::result::Result<()
     }
 }
 
-pub async fn set_up(target: &SshTarget, host: &str, account: &str) -> Option<SshKeySetUp> {
+pub async fn set_up(
+    target: &SshTarget,
+    host: &str,
+    account: &str,
+    closed: &watch::Sender<bool>,
+) -> Option<SshKeySetUp> {
     let route = prepared::cached(target)?;
     let to = Account::of(&route).filter(|to| to.name() == account)?;
 
-    let failed = |step, reason, public_key, may_remain| SshKeySetUp {
+    let failed = |step: Option<SshKeyStep>, reason, public_key, may_remain| SshKeySetUp {
         result: SshKeyResult::Failed,
-        step: Some(step),
+        step,
         reason: Some(reason),
         public_key,
         may_remain,
     };
     let (file, line) = match make().await {
         Ok(made) => made,
-        Err(error) => return Some(failed(SshKeyStep::Make, format!("{error:#}"), None, false)),
+        Err(error) => {
+            let reason = format!("{error:#}");
+            return Some(failed(Some(SshKeyStep::Make), reason, None, false));
+        }
     };
 
     let mut login = check(&to, &file).await;
-    let adding = matches!(login, Login::Refused);
+    let adding = matches!(login, Login::Refused { takes_keys: true });
     if adding {
+        let gone = match master_running(target).await {
+            Ok(Some(true)) => None,
+            Ok(_) => Some("The connection closed. Reconnect and try again.".into()),
+            Err(error) => Some(format!("{error:#}")),
+        };
+        if let Some(reason) = gone {
+            return Some(failed(None, reason, Some(line), false));
+        }
         if let Err((reason, may_remain)) = add(&route, &target.dest, &line).await {
-            return Some(failed(SshKeyStep::Add, reason, Some(line), may_remain));
+            return Some(failed(
+                Some(SshKeyStep::Add),
+                reason,
+                Some(line),
+                may_remain,
+            ));
         }
         login = check(&to, &file).await;
     }
 
-    let result = match login {
-        Login::Works => SshKeyResult::Done,
-        Login::WantsMore => SshKeyResult::WantsMore,
-        Login::Refused => SshKeyResult::Refused,
+    let (result, may_remain) = match login {
+        Login::Works => (SshKeyResult::Done, false),
+        Login::WantsMore => (SshKeyResult::WantsMore, true),
+        Login::Refused { .. } => (SshKeyResult::Refused, adding),
         Login::Unknown(reason) => {
-            return Some(failed(SshKeyStep::Check, reason, Some(line), adding));
+            return Some(failed(Some(SshKeyStep::Check), reason, Some(line), adding));
         }
     };
+    if *closed.borrow() || self::account(target).as_deref() != Some(account) {
+        return None;
+    }
 
     let works = result == SshKeyResult::Done;
     if works {
@@ -291,7 +336,7 @@ pub async fn set_up(target: &SshTarget, host: &str, account: &str) -> Option<Ssh
         });
         if let Err(error) = saved {
             let reason = format!("{error:#}");
-            return Some(failed(SshKeyStep::Save, reason, Some(line), true));
+            return Some(failed(Some(SshKeyStep::Save), reason, Some(line), true));
         }
         match std::fs::remove_file(sign_in_marker(&route.path)) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
@@ -300,7 +345,7 @@ pub async fn set_up(target: &SshTarget, host: &str, account: &str) -> Option<Ssh
             _ => {}
         }
     } else if let Err(error) =
-        system::settings::update(|settings| settings.decline_ssh_key(host, account, true))
+        system::settings::update(|settings| settings.decline_ssh_key(host, account, false))
     {
         eprintln!("orx: could not save that {host} doesn't use the key: {error:#}");
     }
@@ -310,6 +355,6 @@ pub async fn set_up(target: &SshTarget, host: &str, account: &str) -> Option<Ssh
         step: None,
         reason: None,
         public_key: Some(line),
-        may_remain: !works,
+        may_remain,
     })
 }

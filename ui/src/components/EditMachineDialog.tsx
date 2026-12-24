@@ -131,7 +131,7 @@ function EditMachineDialog({
 
   return (
     <DialogContent
-      className="relative flex w-120 max-w-full flex-col p-6"
+      className="relative flex max-h-[calc(100vh-2.5rem)] w-120 max-w-full flex-col overflow-y-auto p-6"
       aria-labelledby={elementId("edit-machine-dialog-title")}
     >
       <IconButton className="absolute end-3.5 top-3.5" aria-label={m.remote_dialog_close()} onClick={cancel} disabled={isDisabled}>
@@ -218,12 +218,12 @@ function EditMachineDialog({
               <span className="mt-0.5 block text-xs text-subtext">{sshKey.inUse ? m.machine_key_used() : m.machine_key_unused()}</span>
             </div>
             {sshKey.inUse ? (
-              <Button type="button" size="small" disabled={stoppingKey} onClick={() => void handleStopKey(session.id, sshKey.account)}>
+              <Button type="button" size="small" disabled={isDisabled || stoppingKey} onClick={() => void handleStopKey(session.id, sshKey.account)}>
                 {stoppingKey && <Spinner />}
                 {m.machine_key_stop()}
               </Button>
             ) : (
-              <Button type="button" size="small" onClick={() => {
+              <Button type="button" size="small" disabled={isDisabled} onClick={() => {
                 cancel();
                 showRemoteHostDialog(dialogs, { shown: session, offerKey: true });
               }}>
@@ -232,7 +232,7 @@ function EditMachineDialog({
             )}
           </div>
         )}
-        {stoppedKey && !changed && (
+        {stoppedKey && sshKey && !sshKey.inUse && (
           <p role="status" className="-mt-3 mb-0 text-xs text-subtext">
             <KeyRemovalNote host={autoDir(initialName)} publicKey={stoppedKey.publicKey} />
           </p>

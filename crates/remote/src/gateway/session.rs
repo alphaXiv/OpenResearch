@@ -163,13 +163,14 @@ impl<'de> Visitor<'de> for PathsOnly {
 
 const HOST_KEY_REFUSED: &str = "Host key verification failed";
 const HOST_KEY_CHANGED: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
+const TOO_MANY_TRIES: &str = "Too many authentication failures";
 const SSH_REFUSALS: &[&str] = &[
     LOGIN_REFUSED,
     HOST_KEY_REFUSED,
     HOST_KEY_CHANGED,
     "No matching host key",
     "no matching host key",
-    "Too many authentication failures",
+    TOO_MANY_TRIES,
 ];
 
 #[derive(Debug)]
@@ -195,12 +196,8 @@ impl Refused {
         }
     }
 
-    pub fn takes_keys(&self) -> bool {
-        self.message
-            .split(LOGIN_REFUSED)
-            .skip(1)
-            .filter_map(|rest| rest.split_once(')'))
-            .any(|(methods, _)| methods.split(',').any(|method| method == "publickey"))
+    fn is_login(&self) -> bool {
+        self.message.contains(LOGIN_REFUSED) || self.message.contains(TOO_MANY_TRIES)
     }
 }
 
@@ -359,9 +356,52 @@ impl Session {
     ) -> Result<Self> {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let cmd = remote_orx_cmd(&format!("{}; {LOOP}", fields(&nonce)));
-        let args = crate::ssh::session_args(target, host, forward, &cmd)
+        let (key, args) = crate::ssh::session_args(target, host, forward, &cmd)
             .await
-            .map_err(|error| Error::new(LinkFailure(error.to_string())))?;
+            .map_err(|error| {
+                if error.is::<system::settings::Unreadable>() {
+                    error
+                } else {
+                    Error::new(LinkFailure(error.to_string()))
+                }
+            })?;
+        if key.is_empty() {
+            return Self::start(target, host, nonce, &args, deadline).await;
+        }
+
+        let with_key = [key.as_slice(), &args].concat();
+        let first = match Self::start(target, host, nonce.clone(), &with_key, deadline).await {
+            Err(error) => error,
+            opened => return opened,
+        };
+        let Some(refused) = first
+            .downcast_ref::<Refused>()
+            .filter(|refused| refused.is_login())
+        else {
+            return Err(first);
+        };
+        eprintln!("orx: {host} refused the OpenResearch key; logging in without it: {refused}");
+
+        let second = Self::start(target, host, nonce, &args, deadline).await;
+        let again = second
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<Refused>());
+        if refused.needs_user == Some(NeedsUser::SignIn)
+            && again.is_some_and(|refused| refused.needs_user.is_none())
+        {
+            return Err(first);
+        }
+        second
+    }
+
+    async fn start(
+        target: &SshTarget,
+        host: &str,
+        nonce: String,
+        args: &[String],
+        deadline: Duration,
+    ) -> Result<Self> {
         let mut command = system::process::tokio_command("ssh");
         command
             .env("ORX_SSH_PROBE", "1")

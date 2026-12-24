@@ -738,9 +738,9 @@ async fn fail_session_if_current(
         info.fail(error);
         update(info);
 
-        if let Some(refused) = error.downcast_ref::<Refused>() {
-            let could_use_key =
-                refused.takes_keys() && crate::ssh::account(&session.target).is_some();
+        if error.is::<Refused>() {
+            let could_use_key = crate::ssh::takes_keys(&error.to_string())
+                && crate::ssh::account(&session.target).is_some();
             session
                 .refused_without_key
                 .store(could_use_key, Ordering::SeqCst);
@@ -1892,7 +1892,8 @@ pub async fn set_up_ssh_key(
 ) -> Result<Option<SshKeySetUp>> {
     let set_up = async move {
         let _operation = session.operation.lock().await;
-        let set_up = crate::ssh::set_up_key(&session.target, &host, &account).await?;
+        let set_up =
+            crate::ssh::set_up_key(&session.target, &host, &account, &session.closed).await?;
         if set_up.result == SshKeyResult::Done {
             session.refused_without_key.store(false, Ordering::SeqCst);
         }
@@ -1908,6 +1909,11 @@ pub async fn stop_ssh_key(
     account: &str,
     only_if_not_in_use: bool,
 ) -> Result<Option<SshKeyStopped>> {
+    let _operation = if only_if_not_in_use {
+        None
+    } else {
+        Some(session.operation.lock().await)
+    };
     if crate::ssh::account(&session.target).as_deref() != Some(account) {
         return Ok(None);
     }
@@ -1916,6 +1922,9 @@ pub async fn stop_ssh_key(
     })?;
     refresh_ssh_key(session, host).await;
 
+    if only_if_not_in_use {
+        return Ok(Some(SshKeyStopped { public_key: None }));
+    }
     let public_key = crate::ssh::public_key().await.unwrap_or_else(|error| {
         eprintln!("orx: could not read the public SSH key: {error:#}");
         None

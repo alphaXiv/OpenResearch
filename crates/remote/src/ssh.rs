@@ -15,7 +15,12 @@ mod key {
         Ok(Vec::new())
     }
 
-    pub async fn set_up(_: &SshTarget, _: &str, _: &str) -> Option<SshKeySetUp> {
+    pub async fn set_up(
+        _: &SshTarget,
+        _: &str,
+        _: &str,
+        _: &tokio::sync::watch::Sender<bool>,
+    ) -> Option<SshKeySetUp> {
         None
     }
 
@@ -311,6 +316,14 @@ const SIGN_IN_SECONDS: u16 = 300;
 
 pub(crate) const LOGIN_REFUSED: &str = "Permission denied (";
 
+pub(crate) fn takes_keys(refusal: &str) -> bool {
+    refusal
+        .split(LOGIN_REFUSED)
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')'))
+        .any(|(methods, _)| methods.split(',').any(|method| method == "publickey"))
+}
+
 const REUSE_LOGIN: [&str; 2] = ["-oControlMaster=no", "-oProxyCommand=false"];
 
 pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
@@ -340,12 +353,12 @@ pub(crate) async fn session_args(
     host: &str,
     forward: Option<Forward<'_>>,
     remote_cmd: &str,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, Vec<String>)> {
     prepare_control_dir()?;
     #[cfg(unix)]
     prepared::prepare(target).await?;
+    let key = key::login_args(target, host)?;
     let mut args = ssh_opts(target, true);
-    args.splice(..0, key::login_args(target, host)?);
     if let Some(Forward { spec, reuse_login }) = forward {
         if !mux_supported() {
             args.insert(0, "-oServerAliveInterval=5".into());
@@ -368,7 +381,7 @@ pub(crate) async fn session_args(
         target.dest.clone(),
         remote_cmd.into(),
     ]);
-    Ok(args)
+    Ok((key, args))
 }
 
 pub struct InteractiveConnection {

@@ -620,6 +620,7 @@ function RemoteHostDialog({
                 host={shownName}
                 bodyRef={bodyRef}
                 leaveLabel={onboarding ? m.onboarding_continue() : m.status_done()}
+                isDisabled={isDisabled}
                 onBusy={setSettingUpKey}
                 onLeave={leaveKeyOffer}
               />

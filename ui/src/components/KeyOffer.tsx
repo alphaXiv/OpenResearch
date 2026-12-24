@@ -57,6 +57,7 @@ export function KeyOffer({
   host,
   bodyRef,
   leaveLabel,
+  isDisabled,
   onBusy,
   onLeave,
 }: {
@@ -65,6 +66,7 @@ export function KeyOffer({
   host: string;
   bodyRef: RefObject<HTMLDivElement | null>;
   leaveLabel: string;
+  isDisabled: boolean;
   onBusy: (busy: boolean) => void;
   onLeave: () => void;
 }) {
@@ -74,13 +76,19 @@ export function KeyOffer({
   useEffect(() => bodyRef.current?.focus(), [bodyRef, setUp]);
 
   async function start() {
+    const before = setUp === "working" ? null : setUp;
+    const show = (next: SshKeySetUp) => setSetUp({
+      ...next,
+      publicKey: next.publicKey ?? before?.publicKey ?? null,
+      mayRemain: next.mayRemain || before?.mayRemain === true,
+    });
     setSetUp("working");
     onBusy(true);
     try {
-      setSetUp(await api.setUpSshKey(session, account));
+      show(await api.setUpSshKey(session, account));
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      setSetUp({ result: "failed", step: null, reason, publicKey: null, mayRemain: false });
+      show({ result: "failed", step: null, reason, publicKey: null, mayRemain: false });
     } finally {
       onBusy(false);
     }
@@ -121,14 +129,14 @@ export function KeyOffer({
         </dl>
         <Note>{m.ssh_key_offer_caution()}</Note>
         <DialogActions>
-          <Button onClick={decline}>{m.settings_page_not_now()}</Button>
-          <Button variant="primary" onClick={() => void start()}>{m.ssh_key_set_up()}</Button>
+          <Button disabled={isDisabled} onClick={decline}>{m.settings_page_not_now()}</Button>
+          <Button variant="primary" disabled={isDisabled} onClick={() => void start()}>{m.ssh_key_set_up()}</Button>
         </DialogActions>
       </>
     );
   }
 
-  const leave = <Button variant="primary" onClick={onLeave}>{leaveLabel}</Button>;
+  const leave = <Button variant="primary" disabled={isDisabled} onClick={onLeave}>{leaveLabel}</Button>;
   const { result, step, reason, publicKey, mayRemain } = setUp;
   if (result === "done") {
     return (
@@ -172,7 +180,7 @@ export function KeyOffer({
       )}
       {mayRemain && <Note><KeyRemovalNote host={host} publicKey={publicKey} /></Note>}
       <DialogActions>
-        {result !== "wantsMore" && <Button onClick={() => void start()}>{m.chat_try_again()}</Button>}
+        {result !== "wantsMore" && <Button disabled={isDisabled} onClick={() => void start()}>{m.chat_try_again()}</Button>}
         {leave}
       </DialogActions>
     </>

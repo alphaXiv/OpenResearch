@@ -48,8 +48,12 @@ async function answer(scope: Page | Locator, text: string, prompt = 'Password:')
 
 function asksForPassword(orx: Orx, host: string, faults: object = {}) {
   const home = orx.addRemote(host)
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ prompt: 'Password:', ...faults }))
+  changeLogin(home, faults)
   return home
+}
+
+function changeLogin(home: string, faults: object) {
+  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ prompt: 'Password:', ...faults }))
 }
 
 function writeSshConfig(orx: Orx, text: string) {
@@ -1788,25 +1792,39 @@ test('“Not now” in one window never undoes the key another one set up, and E
   expect(orxKeys(home)).toHaveLength(1)
 })
 
-test('a machine that wants a code after the key says so once and never offers a key again', async ({ page, launchOrx }) => {
-  test.setTimeout(120_000)
+test('a machine that wants a code after the key says so, stops using the key it had, and never offers one again', async ({ page, launchOrx }) => {
+  test.setTimeout(180_000)
   const orx = await launchOrx()
   await orx.onboard()
   const home = asksForPassword(orx, 'strict', { keys: 'code' })
   await (await orx.createProject('Local')).open(page)
   const dialog = await addRemote(page, 'strict')
   await answer(dialog, 'fixture-answer')
-  await dialog.getByRole('button', { name: 'Set up key' }).click({ timeout: 60_000 })
-  await expect(dialog.getByRole('heading', { name: /^\W?strict\W? asks for more than a key$/ })).toBeVisible({ timeout: 30_000 })
-  await expect(dialog).toContainText(orxKeys(home)[0]!.slice(-'12345678 openresearch'.length))
-  await dialog.getByRole('button', { name: 'Continue' }).click()
+  const hearsOfTheCode = async (leave: string) => {
+    await dialog.getByRole('button', { name: 'Set up key' }).click({ timeout: 60_000 })
+    await expect(dialog.getByRole('heading', { name: /^\W?strict\W? asks for more than a key$/ })).toBeVisible({ timeout: 30_000 })
+    await expect(dialog).toContainText(orxKeys(home)[0]!.slice(-'12345678 openresearch'.length))
+    await dialog.getByRole('button', { name: leave, exact: true }).click()
+  }
+  await hearsOfTheCode('Continue')
   await expect(agentsStep(dialog)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Done' }).click()
 
-  await dropLogin(home)
-  await dialog.getByRole('button', { name: 'Sign in', exact: true }).click({ timeout: 30_000 })
-  await answer(dialog, 'fixture-answer')
-  await expect(agentsStep(dialog)).toBeVisible({ timeout: 60_000 })
-  expect(sshLog(home).signIns).toHaveLength(2)
+  changeLogin(home, { keys: true })
+  await (await editMachine(page, 'strict')).getByRole('button', { name: 'Set up…' }).click()
+  await setUpKey(dialog, 'Done')
+  changeLogin(home, { keys: 'code' })
+  const signIn = async () => {
+    await dropLogin(home)
+    await page.getByRole('button', { name: /^Sign in \W?strict\W?$/ }).click({ timeout: 30_000 })
+    await answer(dialog, 'fixture-answer')
+  }
+  await signIn()
+  await hearsOfTheCode('Done')
+  expect((await remoteSession(page, orx)).sshKey).toMatchObject({ inUse: false, offer: false })
+  await signIn()
+  await expect(dialog).toBeHidden({ timeout: 60_000 })
+  expect(sshLog(home).signIns).toHaveLength(3)
 })
 
 test('a key that only the machine’s website can add is ready to copy, and works once it is there', async ({ page, launchOrx }) => {
@@ -1834,6 +1852,11 @@ test('a key that only the machine’s website can add is ready to copy, and work
   await tryAgain.click()
   await expect(failed).toContainText(/didn't accept the key/, { timeout: 30_000 })
   expect(orxKeys(home)).toEqual([key])
+  changeLogin(home, { keys: 'website', pauseAt: 'check' })
+  await tryAgain.click()
+  await expect(failed).toContainText(/couldn't check the key/, { timeout: 30_000 })
+  await expect(dialog, 'the line from the try before is still there').toContainText(key.slice(-'12345678 openresearch'.length))
+  changeLogin(home, { keys: 'website' })
   const additions = () => sshLog(home).controls.filter(({ args }) => args.at(-1)!.includes('authorized_keys')).length
   const added = additions()
 
@@ -1900,6 +1923,117 @@ Host one two east west
     if (offers) await dialog.getByRole('button', { name: 'Not now' }).click({ timeout: 60_000 })
     await expect(dialog).toBeHidden({ timeout: 60_000 })
   }
+})
+
+test('a machine that lost the key’s line takes the person’s own login, and offers a sign-in once that fails too', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const home = asksForPassword(orx, 'keyed', { keys: true })
+  const config = writeSshConfig(orx, 'Host keyed\n  IdentityFile ~/.ssh/own\n')
+  writeFileSync(path.join(path.dirname(config), 'own'), 'a key the machine declines')
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'keyed')
+  await answer(dialog, 'fixture-answer')
+  await expect(keyOffer(dialog)).toBeVisible({ timeout: 60_000 })
+  await setUpKey(dialog, 'Continue')
+  await dialog.getByRole('button', { name: 'Done' }).click()
+
+  writeFileSync(path.join(home, '.ssh', 'authorized_keys'), '')
+  changeLogin(home, { keys: true, agent: { accepted: true } })
+  await dropLogin(home)
+  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('connected')
+
+  const signIn = page.getByRole('button', { name: /^Sign in \W?keyed\W?$/ })
+  changeLogin(home, { keys: true, maxTries: 2 })
+  await dropLogin(home)
+  await expect(signIn, 'only the login with the key has too many tries').toBeVisible({ timeout: 30_000 })
+  changeLogin(home, { keys: true, maxTries: 3, agent: { declined: 2 } })
+  const { connections } = sshLog(home)
+  await orx.api(`/api/remote/sessions/${(await remoteSession(page, orx)).id}/reconnect`, undefined, 'POST')
+  await expect.poll(() => sshLog(home).connections.length, { timeout: 30_000 }).toBe(connections.length + 2)
+  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('disconnected')
+  expect((await remoteSession(page, orx)).needsUser, 'only the login without the key has too many tries').toBe('signIn')
+  expect(sshLog(home).prompts).toHaveLength(1)
+})
+
+test('a key setup that ends late undoes neither “Stop using” nor the answer for a new address', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '2' } })
+  await orx.onboard()
+  const home = asksForPassword(orx, 'late', { keys: true })
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'late')
+  await answer(dialog, 'fixture-answer')
+  await expect(keyOffer(dialog)).toBeVisible({ timeout: 60_000 })
+  await setUpKey(dialog, 'Continue')
+  await dialog.getByRole('button', { name: 'Done' }).click()
+
+  const saved = () => JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8')).sshKeys
+  const { id, sshKey: { account } } = await remoteSession(page, orx)
+  expect(saved()).toEqual({ late: account })
+  changeLogin(home, { keys: true, pauseAt: 'check' })
+  const setUpElsewhere = async (meanwhile: () => Promise<unknown>) => {
+    const setUp = page.request.post(`${orx.url}/api/remote/sessions/${id}/ssh-key`, { headers: { origin: orx.url }, data: { account } })
+    await agent.reached('check')
+    await meanwhile()
+    agent.release('check')
+    return (await setUp).status()
+  }
+
+  const edit = await editMachine(page, 'late')
+  const stopped = page.waitForResponse((response) => response.request().method() === 'DELETE')
+  expect(await setUpElsewhere(async () => {
+    const asked = page.waitForRequest((request) => request.method() === 'DELETE')
+    await edit.getByRole('button', { name: 'Stop using' }).click()
+    await asked
+  })).toBe(200)
+  await stopped
+  expect(saved()).toEqual({ late: false })
+  await expect(edit.getByRole('button', { name: 'Set up…' })).toBeVisible()
+
+  expect(await setUpElsewhere(() => orx.api('/api/remote/hosts/late', { command: 'ssh someone@late', keepMatched: false }, 'PUT'))).toBe(409)
+  expect(saved()).toEqual({ late: false })
+})
+
+test('a key that a machine doesn’t need, doesn’t take or can’t work with is never called set up', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const home = orx.addRemote('odd')
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'odd')
+  await expect(agentsStep(dialog)).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await (await editMachine(page, 'odd')).getByRole('button', { name: 'Set up…' }).click()
+  const failed = dialog.getByRole('alert')
+  const tryAgain = dialog.getByRole('button', { name: 'Try again' })
+  await dialog.getByRole('button', { name: 'Set up key' }).click()
+  await expect(failed).toContainText('It let OpenResearch in without asking for the key.', { timeout: 30_000 })
+
+  changeLogin(home, {})
+  await tryAgain.click()
+  await expect(failed).toContainText(/didn't accept the key/, { timeout: 30_000 })
+  expect(existsSync(path.join(home, '.ssh', 'authorized_keys')), 'a machine that takes no keys gets no line').toBe(false)
+
+  changeLogin(home, { keys: 'locksHome' })
+  await tryAgain.click()
+  await expect(failed).toContainText("Can't write in /nonexistent.", { timeout: 30_000 })
+  expect((await remoteSession(page, orx)).sshKey).toMatchObject({ inUse: false })
+})
+
+test('settings that can’t be read end a dropped connection with the reason, and it comes back after the repair', async ({ page, launchOrx }) => {
+  const orx = await launchOrx()
+  const { home } = await openRemoteChat(page, orx, 'lab')
+  const settings = path.join(orx.config, 'settings.json')
+  const saved = readFileSync(settings, 'utf8')
+  writeFileSync(settings, '{')
+  process.kill(loginPid(home), 'SIGKILL')
+  await expect(page.getByText(/Could not parse .*settings\.json/)).toBeVisible({ timeout: 30_000 })
+  writeFileSync(settings, saved)
+  await page.getByRole('button', { name: 'Details' }).last().click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Reconnect' }).click()
+  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('connected')
 })
 
 test('a changed host key shows what ssh said, starts no sign-in, and connects once the key is accepted', async ({ page, launchOrx }) => {
