@@ -216,9 +216,8 @@ pub fn find_codex() -> Option<PathBuf> {
 }
 
 pub fn find_codex_required() -> Result<PathBuf> {
-    find_codex().ok_or_else(|| {
-        anyhow!("codex not found on PATH — install Codex and run `codex login` first")
-    })
+    find_codex()
+        .ok_or_else(|| anyhow!("codex not found on PATH — install Codex and sign in to it first"))
 }
 
 pub(crate) fn config_home() -> PathBuf {

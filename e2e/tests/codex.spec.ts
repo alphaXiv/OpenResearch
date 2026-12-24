@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import type { Orx } from '../src/orx.ts'
+import { chatGptLogin, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Logged = { direction: '→' | '←'; message: { id?: number; method?: string; params?: any; result?: any } }
@@ -508,8 +508,7 @@ test('an OpenAI API key entered before choosing its agent signs in a new Codex a
 })
 
 function codexSubscription(root: string) {
-  const claims = Buffer.from(JSON.stringify({ email: 'researcher@example.com' })).toString('base64url')
-  writeFileSync(root + '/home/.codex/auth.json', JSON.stringify({ tokens: { id_token: 'fake.' + claims + '.fake' } }))
+  writeFileSync(root + '/home/.codex/auth.json', chatGptLogin('researcher'))
 }
 
 async function usageWindows(page: Page, orx: Orx) {
@@ -701,4 +700,69 @@ test('Stop closes a pending Codex approval card without accepting it', async ({ 
   const request = codexLog(orx).find(({ direction, message }) => direction === '→' && message.method === 'item/commandExecution/requestApproval')
   expect(codexLog(orx).filter(({ direction, message }) => direction === '←' && message.id === request!.message.id && message.result?.decision === 'accept')).toEqual([])
   await expect.poll(() => requests(orx, 'turn/interrupt').length).toBe(1)
+})
+
+test('on Windows, an update leaves the terminal its Codex sign-in, finishes the running turn and asks for a new sign-in', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  const terminalLogin = path.join(orx.root, 'home', '.codex', 'auth.json')
+  const orxLogin = path.join(orx.data, 'agents', 'codex', 'auth.json')
+  const before = readFileSync(terminalLogin, 'utf8')
+  await openCodex(orx, page, 'codex-own-sign-in')
+  agent.script('Start the sweep.', [{ hold: 'sweep' }, { say: 'The sweep is running.' }])
+  await send(page, 'Start the sweep.')
+  await agent.reached('sweep')
+  expect(readFileSync(orxLogin, 'utf8')).toBe(before)
+
+  await orx.restart('SIGKILL', { meanwhile: async () => { Object.assign(orx.env, { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' }) } })
+  await page.reload()
+  expect(existsSync(orxLogin)).toBe(false)
+  agent.release('sweep')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+
+  const signedOut = page.getByRole('status').filter({ hasText: 'needs its own sign-in here, separate from your terminal' })
+  await signedOut.locator('..').getByRole('button', { name: 'Sign in' }).click()
+  await expect(signedOut).toHaveCount(0)
+  agent.script('Carry on.', [{ say: 'Carrying on after signing in.' }])
+  await send(page, 'Carry on.')
+  await expect(page.getByText('Carrying on after signing in.')).toBeVisible()
+  const threads = requests(orx, 'turn/start').map(({ message }) => message.params.threadId)
+  expect(threads).toEqual([threads[0], threads[0]])
+  expect(readFileSync(orxLogin, 'utf8')).toBe(chatGptLogin('orx'))
+  expect(readFileSync(terminalLogin, 'utf8')).toBe(before)
+})
+
+test('on Windows, the first Codex account takes an API key, and replacing it stops the running turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, env: { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' } })
+  const terminalLogin = path.join(orx.root, 'home', '.codex', 'auth.json')
+  const orxLogin = path.join(orx.data, 'agents', 'codex', 'auth.json')
+  const before = readFileSync(terminalLogin, 'utf8')
+  const setKey = async (apiKey: string) => {
+    const saved = await page.request.put(`${orx.url}/api/agent-profiles/codex/key`, { data: { apiKey }, headers: { origin: orx.url } })
+    expect(saved.ok()).toBe(true)
+  }
+  await setKey('sk-e2e-first')
+  await openCodex(orx, page, 'codex-first-account-key')
+  agent.script('Delete the stale checkpoints.', [{ hold: 'deleting' }])
+  await send(page, 'Delete the stale checkpoints.')
+  await agent.reached('deleting')
+  await setKey('sk-e2e-second')
+  await expect(page.getByRole('feed', { name: 'Messages' }).getByText('Codex stopped because its sign-in changed. Send a message to continue.')).toBeVisible()
+
+  const url = page.url()
+  rmSync(orxLogin)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await page.getByRole('button', { name: 'Refresh' }).first().click()
+  await page.getByRole('button', { name: /^OpenAI Codex.*Not signed in/ }).click()
+  await page.getByRole('button', { name: 'API key', exact: true }).click()
+  await page.getByRole('dialog').getByLabel('OpenAI API key').fill('sk-e2e-third')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Replace key', exact: true })).toBeVisible()
+  expect(JSON.parse(readFileSync(orxLogin, 'utf8'))).toEqual({ OPENAI_API_KEY: 'sk-e2e-third' })
+
+  await page.goto(url)
+  agent.script('Keep them.', [{ say: 'Keeping the checkpoints.' }])
+  await send(page, 'Keep them.')
+  await expect(page.getByText('Keeping the checkpoints.')).toBeVisible()
+  expect(readFileSync(terminalLogin, 'utf8')).toBe(before)
 })
