@@ -20,7 +20,7 @@ import { autoDir, ltr } from "./i18n";
 import { setLocale, useLocale } from "./locale";
 import { m } from "./paraglide/messages.js";
 import { mutCreateScratchProject } from "./queries/projects";
-import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost, mutUpdateRemote } from "./queries/settings";
+import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost } from "./queries/settings";
 import { isLocale } from "./paraglide/runtime.js";
 import { setThemePreference } from "./theme";
 import { taskLocation } from "./workspaceState";
@@ -446,15 +446,12 @@ function RemoteUpdateAction({ session }: { session: RemoteSessionInfo }) {
   const machines = useMachines();
   const [busy, setBusy] = useState(false);
   const settle = { onSettled: () => setBusy(false) };
+  const updating = machines.updating.has(session.id);
 
   if (session.status === "needsUpdate") {
-    const update = () => {
-      setBusy(true);
-      mutUpdateRemote.runWithOptions(workspace, null, settle);
-    };
     return (
-      <Button variant="primary" disabled={busy} onClick={update}>
-        {busy ? <><Spinner /> {m.remote_updating()}</> : m.remote_update_host({ host: autoDir(machines.machineName(session.host)) })}
+      <Button variant="primary" disabled={updating} onClick={() => void machines.updateMachine(session)}>
+        {updating ? <><Spinner /> {m.remote_updating()}</> : m.remote_update_host({ host: autoDir(machines.machineName(session.host)) })}
       </Button>
     );
   }

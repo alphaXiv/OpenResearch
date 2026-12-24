@@ -59,7 +59,7 @@ export function UsageLine({ sample, gpus = true }: { sample: MachineSample; gpus
   const counts = gpuCounts([sample]);
   const busy = average(sample.gpus.map((gpu) => gpu.util));
   return (
-    <span className={cn("flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap tabular-nums text-subtext", sample.stale && "opacity-60")}>
+    <span className={cn("flex h-4 min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden text-xs whitespace-nowrap tabular-nums text-subtext", sample.stale && "opacity-60")}>
       {sample.cpu && <span>{m.metrics_line_cpu({ percent: fmtPercent(sample.cpu.percent) })}</span>}
       {mem !== null && <span className={memTone(mem)}>{m.metrics_line_mem({ percent: fmtPercent(mem) })}</span>}
       {gpus && busy !== null && <span>{m.metrics_line_gpu({ percent: fmtPercent(busy) })}</span>}

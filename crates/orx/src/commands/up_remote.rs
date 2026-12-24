@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use remote::gateway::{
-    gateway_error, keeps_matched, laptop_outdated, RemoteSession, RemoteSessionManager,
+    gateway_error, laptop_outdated, updates_itself, RemoteSession, RemoteSessionManager,
     RemoteSessionStatus, RemoteUiPreferences,
 };
 use remote::BoxFuture;
@@ -339,7 +339,16 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
                     current.user.as_deref().unwrap_or("the selected user")
                 ));
             }
-            RemoteSessionStatus::NeedsUpdate if !keeps_matched(host) => {
+            RemoteSessionStatus::NeedsUpdate if current.error.is_none() => {
+                let updating = current
+                    .install_paths
+                    .as_ref()
+                    .is_some_and(|paths| updates_itself(host, &paths.binary));
+                if updating {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+
                 return Err(anyhow!(
                     "'{host}' runs OpenResearch {}, older than this computer's {}. Open the local dashboard (`orx up`), reconnect it and choose Update; its running work is kept.",
                     current
@@ -358,7 +367,7 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
                     current.version.as_deref().unwrap_or("unknown"),
                 )));
             }
-            RemoteSessionStatus::Disconnected => {
+            RemoteSessionStatus::NeedsUpdate | RemoteSessionStatus::Disconnected => {
                 return Err(anyhow!(
                     "Could not open {host}: {}",
                     current

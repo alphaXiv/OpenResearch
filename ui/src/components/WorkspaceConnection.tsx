@@ -1,5 +1,4 @@
 import { useContext, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
-import { useMutate } from "@clo/react-mutation";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace, type Workspace } from "../workspace";
 import { useMachines } from "../machineSelection";
@@ -22,12 +21,12 @@ import {
   Wrench,
 } from "lucide-react";
 import type { RuntimeInfo } from "../api";
-import type { RemoteSessionInfo, RemoteSessionStatus } from "../api.gen";
+import type { RemoteSessionInfo, RemoteSessionStatus, UpdateStatus } from "../api.gen";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
-import { mutUpdateRemote } from "../queries/settings";
 import { MachineIcon, RemoteIcon } from "./RemoteIcon";
+import { useUpdateStatus } from "./UpdateBanner";
 
 import { disconnectMachine, forgetMachine } from "./RemoteStopDialog";
 import { Button, IconButton, MenuItem, showAlert, Spinner, StatusIndicator, Tooltip } from "./ui";
@@ -46,6 +45,23 @@ export function remoteConnection(status: RemoteSessionStatus) {
 }
 
 export const canUpdate = (session: RemoteSessionInfo | null) => session?.status === "needsUpdate" || (session?.status === "connected" && session.canUpdate);
+
+export const withAppUpdate = (session: RemoteSessionInfo, app: UpdateStatus | null | undefined): RemoteSessionInfo =>
+  app?.releaseChannelsAvailable && (app.restartRequired || app.updateAvailable) ? { ...session, canUpdate: true } : session;
+
+export function MachineUpdateButton({ session, name, keyboardRow = false }: { session: RemoteSessionInfo; name: string; keyboardRow?: boolean }) {
+  const machines = useMachines();
+  const updating = machines.updating.has(session.id);
+  const label = updating ? m.remote_updating() : m.remote_update();
+  return (
+    <Tooltip interactive content={m.remote_machine_update_available()} className="shrink-0">
+      <Button size="small" data-sidebar-keyboard-row={keyboardRow ? "" : undefined} aria-disabled={updating}
+        aria-label={`${label} ${autoDir(name)}`} onClick={() => void machines.updateMachine(session)}>
+        {label}
+      </Button>
+    </Tooltip>
+  );
+}
 
 function SessionStatus({ status, needsSetup = false }: { status: RemoteSessionStatus; needsSetup?: boolean }) {
   if (needsSetup) {
@@ -88,7 +104,6 @@ export function MachineOverflowMenu({
   const { portalContainer } = useContext(WorkspaceDomContext);
   const machines = useMachines();
   const workspace = useWorkspace();
-  const update = useMutate(mutUpdateRemote);
   const [connecting, setConnecting] = useState(false);
   const [ownOpen, setOwnOpen] = useState(false);
   const menuOpen = open ?? ownOpen;
@@ -219,20 +234,6 @@ export function MachineOverflowMenu({
                   <Settings size={14} className={ICON} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{m.settings_page_settings()}</span>
                 </Menu.Item>
-                {session && canUpdate(session) && (
-                  <Menu.Item
-                    nativeButton
-                    render={<MenuItem className={ITEM} />}
-                    disabled={update.isMutating}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      update.run(machines.owner, session.id);
-                    }}
-                  >
-                    <CircleArrowUp size={14} className="shrink-0 text-accent-blue" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{m.remote_update()}</span>
-                  </Menu.Item>
-                )}
                 {renameItem}
                 {session && machineWorkspace && (
                   <Menu.Item
@@ -340,7 +341,8 @@ export function WorkspaceConnection({ runtime, inline = false }: { runtime: Runt
   const current = runtime.kind === "ssh" ? remoteConnection(runtime.session.status) : null;
   const caption = current?.state === "connected" ? null : current?.label;
   const triggerName = m.machine_actions({ machine: autoDir(label) });
-  const update = useMutate(mutUpdateRemote);
+  const { status: app } = useUpdateStatus(false);
+  const session = runtime.kind === "ssh" ? withAppUpdate(runtime.session, app) : null;
   const [open, setOpen] = useState(false);
   const agent: AgentMachine = runtime.kind === "ssh"
     ? { id: runtime.session.id, name: label, workspace, session: runtime.session }
@@ -378,12 +380,15 @@ export function WorkspaceConnection({ runtime, inline = false }: { runtime: Runt
                         OpenResearch {ltr(runtime.session.buildId ?? runtime.session.version ?? runtime.version)}
                       </span>
                     </Menu.GroupLabel>
-                    {canUpdate(runtime.session) && (
+                    {session && canUpdate(session) && (
                       <Menu.Item
                         nativeButton
                         render={<MenuItem className={ITEM} />}
-                        disabled={update.isMutating}
-                        onClick={() => update.run(workspace, null)}
+                        disabled={machines.updating.has(session.id)}
+                        onClick={() => {
+                          setOpen(false);
+                          void machines.updateMachine(session);
+                        }}
                       >
                         <CircleArrowUp size={14} className="shrink-0 text-accent-blue" aria-hidden="true" />
                         <span className="min-w-0 flex-1 truncate">{m.remote_update_on_machine({ machine: autoDir(label) })}</span>
@@ -540,6 +545,8 @@ export function MachinesMenu() {
                 const connecting = connectingHosts.has(saved.host);
                 const name = machines.machineName(saved.host);
                 const agent = agents.all.find((entry) => session && entry.id === session.id) ?? null;
+                const needsSetup = !connecting && sessionNeedsSetup(session);
+                const outdated = !connecting && !needsSetup && session && canUpdate(session) ? session : null;
                 return (
                   <MachineRow
                     key={saved.host}
@@ -558,13 +565,9 @@ export function MachinesMenu() {
                         ? <MachineIcon workspace={machine.workspace} host={name} size="xs" fallback={serverIcon} />
                         : serverIcon}
                       <MachineRowName agent={agent} name={name} />
-                      {canUpdate(session) && (
-                        <Tooltip content={m.remote_machine_update_available()} className="shrink-0 text-accent-blue">
-                          <CircleArrowUp size={13} aria-hidden="true" />
-                        </Tooltip>
-                      )}
-                      <SessionStatus status={connecting ? "connecting" : (session?.status ?? "disconnected")} needsSetup={!connecting && sessionNeedsSetup(session)} />
+                      {!outdated && <SessionStatus status={connecting ? "connecting" : (session?.status ?? "disconnected")} needsSetup={needsSetup} />}
                     </label>
+                    {outdated && <MachineUpdateButton session={outdated} name={name} />}
                   </MachineRow>
                 );
               })}

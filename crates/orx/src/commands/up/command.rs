@@ -774,7 +774,6 @@ commands![
     projects::routes::UpdateProject,
     projects::routes::settings::UpdateProjectSettings,
     compute::commands::workspaces::UpdateRemoteHost,
-    compute::commands::workspaces::UpdateRemoteSession,
     projects::routes::skills::UpdateUserSkill,
     projects::routes::skills::UploadLatexTemplate,
     projects::routes::skills::UploadUserSkill,
@@ -831,6 +830,7 @@ fn schema() -> serde_json::Value {
     definitions.sort_keys();
     serde_json::json!({
         "protocol": remote::gateway::DASHBOARD_PROTOCOL,
+        "restartRefused": remote::host::RESTART_REFUSED,
         "commands": commands,
         "errors": errors,
         "events": events,
