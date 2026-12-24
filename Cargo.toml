@@ -1,18 +1,10 @@
 [workspace.package]
 version = "0.3.0"
 
-[package]
-name = "openresearch-cli"
-version.workspace = true
-edition = "2021"
-description = "OpenResearch CLI (orx) — Rust port"
-repository = "https://github.com/alphaXiv/OpenResearch"
-license = "MIT"
-
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/user-env", "crates/system", "crates/host-binary", "crates/keep", "crates/store-sql", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents-contract", "crates/agents-shared", "crates/agents-codex", "crates/agents-claude", "crates/agents-opencode", "crates/agents-cursor", "crates/agents-acp", "crates/agents-antigravity", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
-exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/user-env", "crates/system", "crates/host-binary", "crates/keep", "crates/store-sql", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents-contract", "crates/agents-shared", "crates/agents-codex", "crates/agents-claude", "crates/agents-opencode", "crates/agents-cursor", "crates/agents-acp", "crates/agents-antigravity", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
+members = ["crates/orx", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-usage", "crates/user-env", "crates/system", "crates/host-binary", "crates/keep", "crates/store-sql", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents-contract", "crates/agents-shared", "crates/agents-codex", "crates/agents-claude", "crates/agents-opencode", "crates/agents-cursor", "crates/agents-acp", "crates/agents-antigravity", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
+resolver = "2"
+exclude = ["packaging/windows/launcher"]
 
 [workspace.dependencies]
 agent-client-protocol = "2.2"
@@ -100,143 +92,6 @@ unnecessary_safety_comment = "deny"
 unnecessary_safety_doc = "deny"
 unnecessary_sort_by = "deny"
 unnecessary_to_owned = "deny"
-
-[lints]
-workspace = true
-
-[target.'cfg(unix)'.dev-dependencies]
-orx-test-support = { path = "tests/support" }
-
-[[example]]
-name = "gstorxprobe"
-path = "tests/fixtures/media_fault_plugin.rs"
-crate-type = ["cdylib"]
-required-features = ["desktop"]
-
-[[bin]]
-name = "orx"
-path = "src/main.rs"
-
-[features]
-# The Linux desktop app: a glibc build linking WebKitGTK (see linux/). Off by
-# default so the static musl CLI builds stay free of GTK. macOS and Windows
-# always build the app.
-desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gstreamer"]
-
-[dependencies]
-tower.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
-agent-client-protocol.workspace = true
-reqwest.workspace = true
-clap = { version = "4", features = ["derive"] }
-serde.workspace = true
-serde_json.workspace = true
-schemars.workspace = true
-toml.workspace = true
-anyhow.workspace = true
-dirs.workspace = true
-glob = "0.3"
-rusqlite.workspace = true
-urlencoding = "2"
-# Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
-url = "2"
-uuid.workspace = true
-semver.workspace = true
-fd-lock.workspace = true
-regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
-base64.workspace = true
-zip.workspace = true
-# `orx up` dashboard: axum for routing/SSE, rust-embed for the SPA, futures for
-# the stream plumbing. TLS-free, so the rustls-only musl build stays intact.
-axum.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
-rust-embed = "8"
-futures.workspace = true
-portable-pty = "0.9"
-async-trait.workspace = true
-agents = { path = "crates/agents" }
-orx-host-proto = { path = "crates/orx-host-proto" }
-orx-keep = { path = "crates/orx-keep" }
-orx-signals = { path = "crates/orx-signals" }
-system = { path = "crates/system" }
-store = { path = "crates/store" }
-store-sql = { path = "crates/store-sql" }
-api = { path = "crates/api" }
-account = { path = "crates/account" }
-keep = { path = "crates/keep" }
-remote = { path = "crates/remote" }
-compute = { path = "crates/compute" }
-projects = { path = "crates/projects" }
-runs = { path = "crates/runs" }
-turns = { path = "crates/turns" }
-chats = { path = "crates/chats" }
-sha2.workspace = true
-hmac = "0.12"
-
-
-[target.'cfg(unix)'.dependencies]
-orx-host = { path = "crates/orx-host" }
-# Free-space pre-check for the data-dir move (statvfs). Already in the tree
-# transitively; taken as a direct dep only on unix, where we call it.
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
-# Win32 calls std lacks: run liveness, console ownership, the error dialog, PE
-# version-resource reads (GetFileVersionInfoW / VerQueryValueW — the spawn-free
-# `--version` fast path in harness detection), total RAM for the agent idle
-# policy, the desktop app's single instance, taskbar identity and Mica, the
-# registry PATH a running orx re-reads, the power request that keeps the machine
-# awake for local runs, and the Authenticode check on a downloaded update. Already in the tree.
-windows-sys.workspace = true
-
-[target.'cfg(any(target_os = "macos", windows))'.dependencies]
-# Desktop app mode (src/commands/app.rs): the dashboard in its own window. tao
-# owns the run loop on the main thread, wry hosts the dashboard in the system
-# webview (WKWebView, WebView2), and rfd shows the save panel.
-tao = "0.37"
-wry = "0.57"
-rfd = "0.17"
-
-[target.'cfg(windows)'.dependencies.rfd]
-# Alerts with buttons of their own, which need the Common Controls v6 that windows/orx.manifest asks for.
-version = "0.17"
-features = ["common-controls-v6"]
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The same, behind the `desktop` feature: WebKitGTK, png for the window icon,
-# and gtk (tao's version) for the save dialog. Not rfd: its GTK backend runs on a
-# thread of its own, which deadlocks against tao's hold on the main context.
-tao = { version = "0.37", optional = true }
-wry = { version = "0.57", optional = true }
-gtk = { version = "0.18", optional = true }
-webkit2gtk = { version = "2.0", optional = true }
-png = { version = "0.18", optional = true }
-# Typed GStreamer API for the isolated Linux media check.
-gstreamer = { version = "0.21", optional = true }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# muda builds the menu bar, objc2-app-kit's NSAlert asks when no page can,
-# and NSPasteboard takes a bug report's screenshot.
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSResponder", "NSTextCheckingClient", "NSGraphics", "NSImage", "NSImageRep", "NSPasteboard", "NSView", "NSVisualEffectView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSRunLoop", "NSString", "NSAppleEventManager", "NSAppleEventDescriptor", "NSData", "NSDictionary", "NSError"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebViewConfiguration"] }
-muda = "0.20"
-# The completion handler of the window's NSAlert sheet (src/commands/app.rs).
-block2 = "0.6"
-
-[build-dependencies]
-# Embeds the Windows icon in orx.exe; a no-op for other targets.
-embed-resource = "3"
-
-[dev-dependencies]
-# A paused clock, so tests reach long timeouts without waiting on them.
-tokio = { workspace = true, features = ["test-util"] }
-system = { path = "crates/system", features = ["test-hooks"] }
-remote = { path = "crates/remote", features = ["test-hooks"] }
 
 # The profile that 'dist' will build with
 [profile.dist]

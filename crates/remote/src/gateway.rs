@@ -16,7 +16,8 @@ use tokio::sync::{watch, Mutex, RwLock};
 use tower::ServiceExt as _;
 
 use crate::host::{
-    ControlResponse, HostDescriptor, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
+    ControlResponse, HostDescriptor, RestartReq, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
+    RESTART_REFUSED,
 };
 use crate::ssh::{HostKeyPolicy, SshTarget};
 use crate::BoxFuture;
@@ -79,7 +80,11 @@ fn compare_build(laptop: &dyn Laptop, version: &str, build_id: Option<&str>) -> 
     }
 }
 
-pub fn keeps_matched(host: &str) -> bool {
+pub fn updates_itself(host: &str, binary: &str) -> bool {
+    keeps_matched(host) && !is_desktop_app_path(binary)
+}
+
+fn keeps_matched(host: &str) -> bool {
     match system::settings::read() {
         Ok(settings) => settings.matched_remotes.iter().any(|saved| saved == host),
         Err(error) => {
@@ -508,12 +513,6 @@ impl RemoteSessionManager {
         Ok(reconnect_session(session).await)
     }
 
-    pub async fn update(&self, id: &str) -> Result<RemoteSessionInfo> {
-        let session = self.session(id).await?;
-        set_keeps_matched(&session.info.read().await.host, true)?;
-        update_session(session).await
-    }
-
     pub async fn update_saved_remotes(&self) {
         let marker = system::paths::data_dir().join("remotes-updated-to");
         let build = self.laptop.build_id();
@@ -559,7 +558,9 @@ impl RemoteSessionManager {
             }
             let laptop = self.laptop.clone();
             tokio::spawn(async move {
-                if let Err(error) = update_saved_remote(&*laptop, &host).await {
+                if let Err(error) =
+                    update_saved_remote(&*laptop, &host, None, RestartReq::default()).await
+                {
                     eprintln!("orx up: could not update OpenResearch on {host}; it updates when you next connect: {error:#}");
                 }
             });
@@ -840,7 +841,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         } else {
             &attach
         };
-        let keep_matched = !newer && keeps_matched(&host);
+        let keep_matched = !newer && updates_itself(&host, &remote_orx.path);
         if !update_session_if_current(&session, generation, |info| {
             info.set_build(&newest.version, newest.build_id.as_deref());
             info.error = None;
@@ -868,7 +869,8 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         if keep_matched {
             drop(operation);
             tokio::spawn(async move {
-                if let Err(error) = install_and_connect(session, None).await {
+                if let Err(error) = install_and_connect(session, None, RestartReq::default()).await
+                {
                     eprintln!("orx up: could not update OpenResearch on {host}: {error:#}");
                 }
             });
@@ -936,33 +938,45 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     .await;
 }
 
-async fn update_connected(session: Arc<RemoteSession>) -> Result<()> {
+async fn update_connected(session: Arc<RemoteSession>, stops: RestartReq) -> Result<()> {
+    let generation = session.generation.load(Ordering::SeqCst);
     let _operation = session.operation.lock().await;
-    let (host, generation) = {
+    if session.generation.load(Ordering::SeqCst) != generation {
+        return Ok(());
+    }
+    let (host, outdated) = {
         let mut info = session.info.write().await;
-        if !info.can_update {
-            return Ok(());
-        }
-        info.can_update = false;
-        (info.host.clone(), session.generation.load(Ordering::SeqCst))
+        (info.host.clone(), std::mem::take(&mut info.can_update))
     };
-    let updated = update_saved_remote(&*session.laptop, &host).await;
+
+    let expected = session.expected_instance.read().unwrap().clone();
+    let updated = if outdated {
+        update_saved_remote(&*session.laptop, &host, expected.as_deref(), stops).await
+    } else {
+        update_desktop_app(&session.target, &host, expected.as_deref(), stops)
+            .await
+            .map(|()| true)
+    };
     match updated {
         Ok(true) => recheck_session(session.clone(), generation).await,
         Ok(false) => {}
         Err(_) => {
-            update_session_if_current(&session, generation, |info| info.can_update = true).await;
+            update_session_if_current(&session, generation, |info| info.can_update = outdated)
+                .await;
         }
     }
     updated.map(|_| ())
 }
 
-async fn update_session(session: Arc<RemoteSession>) -> Result<RemoteSessionInfo> {
-    if session.info.read().await.can_update {
-        update_connected(session.clone()).await?;
+async fn update_session(
+    session: Arc<RemoteSession>,
+    stops: RestartReq,
+) -> Result<RemoteSessionInfo> {
+    if session.info.read().await.status == RemoteSessionStatus::Connected {
+        update_connected(session.clone(), stops).await?;
         return Ok(session.info.read().await.clone());
     }
-    install_and_connect(session, None).await
+    install_and_connect(session, None, stops).await
 }
 
 async fn install_matching_build(
@@ -971,11 +985,12 @@ async fn install_matching_build(
     paths: &RemoteInstallPaths,
     expected_instance: Option<&str>,
     installed: Option<RemoteOrx>,
+    stops: RestartReq,
 ) -> Result<RemoteOrx> {
     let host = ssh.host.clone();
     if dev_remote_registry().is_some() {
         return Err(anyhow!(
-            "Update OpenResearch on '{host}' with node dev.ts remote {host}."
+            "Update OpenResearch on '{host}' with node scripts/dev.ts remote {host}."
         ));
     }
     let installed = tokio::time::timeout(PREPARE_TIMEOUT, async {
@@ -1053,73 +1068,15 @@ async fn install_matching_build(
             }
         };
         if staged {
-            let before_restart = remote_orx.clone();
-            let Some(live) = remote_host_status(ssh, &remote_orx.path, paths).await? else {
-                return Err(anyhow!(
-                    "An update for the OpenResearch desktop app on '{host}' was staged and is \
-                     waiting for OpenResearch on '{host}' to restart. Restart OpenResearch on \
-                     '{host}', then reconnect."
-                ));
-            };
-            if expected_instance.is_some_and(|expected| expected != live.instance_id) {
-                return Err(anyhow!(
-                    "A different OpenResearch host is running on {}. Start a new connection \
-                     explicitly.",
-                    live.hostname
-                ));
-            }
-            let manual = || anyhow!(
-                "An update for the OpenResearch desktop app on '{host}' was staged, but the \
-                 older running host cannot install it on restart. Restart OpenResearch on \
-                 '{host}', then reconnect."
-            );
-            if !live.applies_staged_updates {
-                return Err(manual());
-            }
-            restart_host_for_protocol(
+            remote_orx = restart_into_staged_update(
                 ssh,
-                &remote_orx,
                 paths,
-                &live.instance_id,
-                Some(DASHBOARD_PROTOCOL),
+                remote_orx,
+                expected_instance,
                 use_canary_channel.then_some("canary"),
+                stops,
             )
-            .await
-            .map_err(|error| {
-                let text = error.to_string();
-                if text.contains("failed (exit 2)")
-                    && (text.contains("--require-dashboard-protocol") || text.contains("--channel"))
-                {
-                    manual()
-                } else {
-                    error
-                }
-            })?;
-            ensure_remote_host(ssh, &remote_orx.path, paths, Some(&live.instance_id)).await?;
-            match probe_remote_orx_path(ssh, &remote_orx.path).await? {
-                RemoteOrxProbe::Trusted(updated) => {
-                    if updated.version == before_restart.version
-                        && updated.build_id == before_restart.build_id
-                    {
-                        return Err(anyhow!(
-                            "An update for the OpenResearch desktop app on '{host}' was staged, \
-                             but the older running host did not install it on restart. Restart \
-                             OpenResearch on '{host}', then reconnect."
-                        ));
-                    }
-                    remote_orx = updated;
-                }
-                RemoteOrxProbe::Rejected(rejection) => {
-                    return Err(remote_orx_rejection_error(&host, &rejection));
-                }
-                RemoteOrxProbe::Missing => {
-                    return Err(anyhow!(
-                        "After restarting to install the desktop app update, no working \
-                         OpenResearch binary was found at {} on '{host}'.",
-                        remote_orx.path
-                    ));
-                }
-            }
+            .await?;
         }
         let build = compare_build(laptop, &remote_orx.version, remote_orx.build_id.as_deref());
         if !compatible(build, remote_orx.protocol) {
@@ -1131,6 +1088,120 @@ async fn install_matching_build(
             ));
         }
         Ok(remote_orx)
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))?
+}
+
+async fn restart_into_staged_update(
+    ssh: &mut Session,
+    paths: &RemoteInstallPaths,
+    before: RemoteOrx,
+    expected_instance: Option<&str>,
+    channel: Option<&str>,
+    stops: RestartReq,
+) -> Result<RemoteOrx> {
+    let host = ssh.host.clone();
+    let Some(live) = remote_host_status(ssh, &before.path, paths).await? else {
+        return Err(anyhow!(
+            "An update for the OpenResearch desktop app on '{host}' was staged and is waiting for \
+             OpenResearch on '{host}' to restart. Restart OpenResearch on '{host}', then reconnect."
+        ));
+    };
+    if expected_instance.is_some_and(|expected| expected != live.instance_id) {
+        return Err(anyhow!(
+            "A different OpenResearch host is running on {}. Start a new connection explicitly.",
+            live.hostname
+        ));
+    }
+    let manual = || {
+        anyhow!(
+            "An update for the OpenResearch desktop app on '{host}' was staged, but the older \
+             running host cannot install it on restart. Restart OpenResearch on '{host}', then \
+             reconnect."
+        )
+    };
+    if !live.applies_staged_updates {
+        return Err(manual());
+    }
+
+    restart_host_for_protocol(
+        ssh,
+        &before,
+        paths,
+        &live.instance_id,
+        Some(DASHBOARD_PROTOCOL),
+        channel,
+        stops,
+    )
+    .await
+    .map_err(|error| {
+        let text = error.to_string();
+        if text.contains("failed (exit 2)")
+            && (text.contains("--require-dashboard-protocol") || text.contains("--channel"))
+        {
+            manual()
+        } else {
+            error
+        }
+    })?;
+    ensure_remote_host(ssh, &before.path, paths, Some(&live.instance_id)).await?;
+
+    match probe_remote_orx_path(ssh, &before.path).await? {
+        RemoteOrxProbe::Trusted(updated)
+            if updated.version == before.version && updated.build_id == before.build_id =>
+        {
+            Err(anyhow!(
+                "An update for the OpenResearch desktop app on '{host}' was staged, but the older \
+                 running host did not install it on restart. Restart OpenResearch on '{host}', \
+                 then reconnect."
+            ))
+        }
+        RemoteOrxProbe::Trusted(updated) => Ok(updated),
+        RemoteOrxProbe::Rejected(rejection) => Err(remote_orx_rejection_error(&host, &rejection)),
+        RemoteOrxProbe::Missing => Err(anyhow!(
+            "After restarting to install the desktop app update, no working OpenResearch binary \
+             was found at {} on '{host}'.",
+            before.path
+        )),
+    }
+}
+
+async fn update_desktop_app(
+    target: &SshTarget,
+    host: &str,
+    expected_instance: Option<&str>,
+    stops: RestartReq,
+) -> Result<()> {
+    let (mut ssh, paths, orx) = tokio::time::timeout(PREPARE_TIMEOUT, async {
+        let mut ssh = Session::open(target, host, None, PREPARE_TIMEOUT).await?;
+        let (mut paths, found) = discover(&mut ssh, true).await?;
+        let orx = found
+            .filter(|orx| is_desktop_app_path(&orx.path))
+            .ok_or_else(|| anyhow!("OpenResearch on '{host}' is already up to date."))?;
+        paths.binary = orx.path.clone();
+        Ok::<_, system::error::Error>((ssh, paths, orx))
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out checking OpenResearch on '{host}'."))??;
+
+    tokio::time::timeout(INSTALL_TIMEOUT, async {
+        let (orx, staged) = update_desktop_remote_orx(&mut ssh, &paths, &orx.path, false).await?;
+        if staged {
+            restart_into_staged_update(&mut ssh, &paths, orx, expected_instance, None, stops)
+                .await?;
+            return ssh.quit().await;
+        }
+
+        let running = remote_host_status(&mut ssh, &orx.path, &paths)
+            .await?
+            .filter(|running| {
+                orx.protocol == Some(DASHBOARD_PROTOCOL) && candidate_is_newer(&orx, running)
+            })
+            .ok_or_else(|| anyhow!("OpenResearch on '{host}' found no update it can install."))?;
+        let instance = expected_instance.unwrap_or(&running.instance_id);
+        restart_host(&mut ssh, &orx, &paths, instance, stops).await?;
+        ssh.quit().await
     })
     .await
     .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))?
@@ -1193,13 +1264,25 @@ impl std::fmt::Display for RemoteNewer {
 
 impl std::error::Error for RemoteNewer {}
 
+#[derive(Debug)]
+struct RestartRefused(String);
+
+impl std::fmt::Display for RestartRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RestartRefused {}
+
 async fn restart_host(
     ssh: &mut Session,
     remote_orx: &RemoteOrx,
     paths: &RemoteInstallPaths,
     instance: &str,
+    stops: RestartReq,
 ) -> Result<HostDescriptor> {
-    restart_host_for_protocol(ssh, remote_orx, paths, instance, None, None).await?;
+    restart_host_for_protocol(ssh, remote_orx, paths, instance, None, None, stops).await?;
     let running = ensure_remote_host(ssh, &remote_orx.path, paths, Some(instance)).await?;
     if running.instance_id != instance || running.dashboard_protocol != DASHBOARD_PROTOCOL {
         return Err(anyhow!(
@@ -1217,6 +1300,7 @@ async fn restart_host_for_protocol(
     instance: &str,
     required_protocol: Option<u32>,
     channel: Option<&str>,
+    stops: RestartReq,
 ) -> Result<()> {
     let mut operation = format!(
         "restart --expected-instance {}",
@@ -1231,15 +1315,34 @@ async fn restart_host_for_protocol(
             system::process::sh_quote(channel)
         ));
     }
+    if stops.stop_agents {
+        operation.push_str(" --stop-agents");
+    }
+    if stops.stop_sessions {
+        operation.push_str(" --stop-sessions");
+    }
+
     ssh.run(
         Record::Restart,
         &remote_host_cmd(&remote_orx.path, paths, &operation)?,
     )
-    .await?;
-    Ok(())
+    .await
+    .map(drop)
+    .map_err(|error| {
+        let text = error.to_string();
+        match text.find(RESTART_REFUSED) {
+            Some(at) => system::error::Error::new(RestartRefused(text[at..].to_string())),
+            None => error,
+        }
+    })
 }
 
-async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
+async fn update_saved_remote(
+    laptop: &dyn Laptop,
+    host: &str,
+    expected_instance: Option<&str>,
+    stops: RestartReq,
+) -> Result<bool> {
     let target = parse_remote_target(host);
     let (mut ssh, mut paths, before) = tokio::time::timeout(PREPARE_TIMEOUT, async {
         let mut ssh = Session::open(&target, host, None, PREPARE_TIMEOUT).await?;
@@ -1248,13 +1351,15 @@ async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
     })
     .await
     .map_err(|_| anyhow!("Timed out checking OpenResearch on '{host}'."))??;
-    let Some(before) = before else {
+    let Some(before) = before.filter(|orx| !is_desktop_app_path(&orx.path)) else {
         ssh.quit().await?;
         return Ok(false);
     };
     paths.binary = before.path.clone();
     let after =
-        match install_matching_build(laptop, &mut ssh, &paths, None, Some(before.clone())).await {
+        match install_matching_build(laptop, &mut ssh, &paths, None, Some(before.clone()), stops)
+            .await
+        {
             Err(error) if error.is::<RemoteNewer>() => {
                 ssh.quit().await?;
                 return Ok(false);
@@ -1265,7 +1370,8 @@ async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
     tokio::time::timeout(PREPARE_TIMEOUT, async {
         let running = outdated_host(laptop, &mut ssh, &after, &paths).await?;
         if let Some(ref live) = running {
-            restart_host(&mut ssh, &after, &paths, &live.instance_id).await?;
+            let instance = expected_instance.unwrap_or(&live.instance_id);
+            restart_host(&mut ssh, &after, &paths, instance, stops).await?;
         }
         ssh.quit().await?;
         Ok(changed || running.is_some())
@@ -1277,6 +1383,7 @@ async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
 async fn install_and_connect(
     session: Arc<RemoteSession>,
     requested: Option<RemoteInstallPathsInfo>,
+    stops: RestartReq,
 ) -> Result<RemoteSessionInfo> {
     let _operation = session.operation.lock().await;
     let (previous, gated_binary, host) = {
@@ -1321,6 +1428,7 @@ async fn install_and_connect(
             &paths,
             expected.as_deref(),
             None,
+            stops,
         )
         .await?;
         Ok::<_, system::error::Error>((ssh, paths, remote_orx))
@@ -1331,13 +1439,18 @@ async fn install_and_connect(
         Err(error) => {
             let repair_command = repair_command_for(&error);
             let newer = error.downcast_ref::<RemoteNewer>().is_some();
+            let refused = error.downcast_ref::<RestartRefused>().is_some();
             update_session_if_current(&session, generation, |info| {
                 info.status = if newer {
                     RemoteSessionStatus::NeedsLocalUpdate
+                } else if refused {
+                    RemoteSessionStatus::NeedsUpdate
                 } else {
                     RemoteSessionStatus::Disconnected
                 };
-                info.install_paths = None;
+                if !refused {
+                    info.install_paths = None;
+                }
                 info.error = Some(error.to_string());
                 info.repair_command = repair_command;
             })
@@ -1345,12 +1458,7 @@ async fn install_and_connect(
             return Err(error);
         }
     };
-    if !update_session_if_current(&session, generation, |info| {
-        info.set_build(&remote_orx.version, remote_orx.build_id.as_deref());
-        info.install_paths = None;
-    })
-    .await
-    {
+    if !update_session_if_current(&session, generation, |info| info.install_paths = None).await {
         return Ok(session.info.read().await.clone());
     }
     let result = tokio::time::timeout(PREPARE_TIMEOUT, async {
@@ -1365,7 +1473,7 @@ async fn install_and_connect(
             )
             .await;
             let instance = expected.as_deref().unwrap_or(&running.instance_id);
-            restart_host(&mut ssh, &remote_orx, &paths, instance).await?
+            restart_host(&mut ssh, &remote_orx, &paths, instance, stops).await?
         } else {
             ensure_remote_host(&mut ssh, &remote_orx.path, &paths, expected.as_deref()).await?
         };
@@ -1379,8 +1487,14 @@ async fn install_and_connect(
         Ok(descriptor) => descriptor,
         Err(error) => {
             let error_text = error.to_string();
+            let refused = error.downcast_ref::<RestartRefused>().is_some();
             update_session_if_current(&session, generation, |info| {
-                info.status = RemoteSessionStatus::Disconnected;
+                info.status = if refused {
+                    RemoteSessionStatus::NeedsUpdate
+                } else {
+                    RemoteSessionStatus::Disconnected
+                };
+                info.install_paths = refused.then(|| (&paths).into());
                 info.can_start_new_host = can_start_new_host(&error_text, expected.is_some());
                 info.error = Some(error_text);
             })
@@ -1391,6 +1505,10 @@ async fn install_and_connect(
     if !set_expected_instance_if_current(&session, generation, descriptor.instance_id.clone()) {
         return Ok(session.info.read().await.clone());
     }
+    update_session_if_current(&session, generation, |info| {
+        info.set_build(&descriptor.version, descriptor.build_id.as_deref());
+    })
+    .await;
     start_connection(
         session.clone(),
         remote_orx,
@@ -1856,7 +1974,7 @@ async fn attach(
         let session = session.clone();
         let host = host.clone();
         tokio::spawn(async move {
-            if let Err(error) = update_connected(session).await {
+            if let Err(error) = update_connected(session, RestartReq::default()).await {
                 eprintln!("orx up: could not update OpenResearch on {host}; it updates when you next connect: {error:#}");
             }
         });
@@ -2066,18 +2184,22 @@ async fn gateway_install(
     State(session): State<Arc<RemoteSession>>,
     Json(paths): Json<RemoteInstallPathsInfo>,
 ) -> Response {
-    match install_and_connect(session, Some(paths)).await {
+    match install_and_connect(session, Some(paths), RestartReq::default()).await {
         Ok(info) => Json(serde_json::json!(info)).into_response(),
         Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
-async fn gateway_update(State(session): State<Arc<RemoteSession>>) -> Response {
+async fn gateway_update(
+    State(session): State<Arc<RemoteSession>>,
+    stops: Option<Json<Option<RestartReq>>>,
+) -> Response {
     let host = session.info.read().await.host.clone();
     if let Err(error) = set_keeps_matched(&host, true) {
         return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
-    match update_session(session).await {
+    let stops = stops.and_then(|Json(stops)| stops).unwrap_or_default();
+    match update_session(session, stops).await {
         Ok(info) => Json(serde_json::json!(info)).into_response(),
         Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
@@ -2737,7 +2859,7 @@ fn dev_remote_paths(host: &str) -> Result<Option<RemoteInstallPaths>> {
     let raw = match std::fs::read(&entry) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(anyhow!(
-                "Install this worktree's OpenResearch on '{host}' with node dev.ts remote {host}."
+                "Install this worktree's OpenResearch on '{host}' with node scripts/dev.ts remote {host}."
             ));
         }
         result => result.with_context(|| {
@@ -2756,7 +2878,7 @@ fn dev_remote_paths(host: &str) -> Result<Option<RemoteInstallPaths>> {
         })?;
     if !is_posix_absolute(&root) || root == "/" {
         return Err(anyhow!(
-            "Invalid dev root for '{host}': {root}. Run node dev.ts remote {host} again."
+            "Invalid dev root for '{host}': {root}. Run node scripts/dev.ts remote {host} again."
         ));
     }
     Ok(Some(RemoteInstallPaths {
@@ -2778,7 +2900,7 @@ async fn discover(
             RemoteOrxProbe::Trusted(orx) => orx,
             RemoteOrxProbe::Rejected(rejection) => return Err(remote_orx_rejection_error(&host, &rejection)),
             RemoteOrxProbe::Missing => return Err(anyhow!(
-                "Could not find the dev build at {} on '{host}'. Run node dev.ts remote {host} again.",
+                "Could not find the dev build at {} on '{host}'. Run node scripts/dev.ts remote {host} again.",
                 paths.binary
             )),
         };

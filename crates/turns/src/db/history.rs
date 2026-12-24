@@ -1,9 +1,8 @@
 use super::StoredChatTurn;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sql_types::{Bool, Text};
 use store::Store;
 use system::error::Result;
-use system::now_ms;
 
 pub fn get_chat_turn(
     store: &Store,
@@ -43,34 +42,6 @@ pub fn chat_native_thread_has_named_model(
     .get_result(&mut *store.conn())?)
 }
 
-pub fn mark_chat_turn_recovered(store: &Store, id: &str, recovered_by: &str) -> Result<bool> {
-    use super::schema::chat_turns;
-    let changed = diesel::update(
-        chat_turns::table
-            .find(id)
-            .filter(chat_turns::recovered_by_turn_id.is_null())
-            .filter(chat_turns::state.eq_any(["failed", "interrupted"])),
-    )
-    .set((
-        chat_turns::recovered_by_turn_id.eq(recovered_by),
-        chat_turns::recovery_action.eq(None::<String>),
-        chat_turns::updated_at.eq(now_ms()),
-    ))
-    .execute(&mut *store.conn())?;
-    Ok(changed > 0)
-}
-
-pub fn set_chat_turn_settings(store: &Store, id: &str, settings: &serde_json::Value) -> Result<()> {
-    use super::schema::chat_turns;
-    diesel::update(chat_turns::table.find(id))
-        .set((
-            chat_turns::settings_json.eq(settings),
-            chat_turns::updated_at.eq(now_ms()),
-        ))
-        .execute(&mut *store.conn())?;
-    Ok(())
-}
-
 pub fn unconfirmed_chat_replies(
     store: &Store,
     session_id: &str,
@@ -84,17 +55,6 @@ pub fn unconfirmed_chat_replies(
         .load::<String>(&mut *store.conn())?
         .into_iter()
         .collect())
-}
-
-pub fn chat_turn_running_from(store: &Store, chat: &str, at: i64) -> Result<bool> {
-    use super::schema::chat_turns;
-    Ok(diesel::select(diesel::dsl::exists(
-        chat_turns::table
-            .filter(chat_turns::session_id.eq(chat))
-            .filter(chat_turns::created_at.le(at))
-            .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-    ))
-    .get_result(&mut *store.conn())?)
 }
 
 pub fn chat_turn_for_user_message(
@@ -130,32 +90,6 @@ pub fn chat_message_ids_with_prefix(store: &Store, hex: &str) -> Result<Vec<Stri
         .select(chat_messages::id)
         .limit(2)
         .load(&mut *store.conn())?)
-}
-
-pub fn sessions_working_past(
-    store: &Store,
-    now: i64,
-    recent: i64,
-    after: i64,
-    since: impl FnOnce(store_sql::Fragment<Text>) -> store_sql::Fragment<Nullable<BigInt>>,
-    keep: impl FnOnce(store_sql::Fragment<Text>) -> store_sql::Fragment<Bool>,
-) -> Result<Vec<String>> {
-    use super::schema::chat_turns as t;
-    use diesel::dsl::case_when;
-    const ACTIVE: [&str; 3] = ["preparing", "retrying", "running"];
-    let since = since(store_sql::fragment(t::session_id));
-    Ok(t::table
-        .filter(keep(store_sql::fragment(t::session_id)))
-        .filter(since.clone().is_not_null())
-        .filter(t::state.eq_any(ACTIVE).or(t::updated_at.gt(now - recent)))
-        .filter(
-            case_when(t::state.eq_any(ACTIVE), now.into_sql::<BigInt>())
-                .otherwise(t::updated_at)
-                .ge(store_sql::greatest(since.assume_not_null(), t::created_at) + after),
-        )
-        .select(t::session_id)
-        .distinct()
-        .load::<String>(&mut *store.conn())?)
 }
 
 pub type CostSample = (agents::Harness, Option<String>, Option<i64>);

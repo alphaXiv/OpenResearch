@@ -27,6 +27,8 @@ import { harnessLabel } from "./ModelPicker";
 import { HarnessLogo } from "./HarnessLogo";
 import { statusLabel, statusStyle } from "./StatusBadge";
 import { useMeasure, usePopoverPosition } from "./tourGeometry";
+import { RunUsagePeek, showFleetDialog } from "./machines/MachineViews";
+import { useActiveRuns, useAgentMachines } from "./machines/usage";
 import { Badge, Button } from "./ui";
 import { cn } from "./ui/cn";
 
@@ -47,7 +49,7 @@ const ICON_TONES: Partial<Record<RunDisplayStatus, string>> = {
   revising: "text-accent-purple",
 };
 
-function RunPeek({ model, monitor, alone }: { model: RunModel; monitor: StripMonitor; alone: boolean }) {
+function RunPeek({ model, monitor, alone, usage }: { model: RunModel; monitor: StripMonitor; alone: boolean; usage: React.ReactNode }) {
   const data = monitor && monitor.status !== "loading" ? monitor.data : null;
   const chart = useMemo(() => alone ? liveChart(model.live, data) : undefined, [alone, data, model.live]);
   const drawn = useMemo(() => data && chart ? seriesOf(data, chart).filter((line) => !line.ghost).map((line) => autoDir(line.label)).join(" · ") : "", [data, chart]);
@@ -75,6 +77,7 @@ function RunPeek({ model, monitor, alone }: { model: RunModel; monitor: StripMon
           {number && <span className="text-ink-subtext"> · {number}</span>}
         </div>
         {health}
+        {usage}
         {model.live && <div className="relative mt-1.5 h-[3px] overflow-hidden rounded-full"><Rail model={model} kind="edge" /></div>}
       </div>
     );
@@ -94,6 +97,7 @@ function RunPeek({ model, monitor, alone }: { model: RunModel; monitor: StripMon
       </div>
       {number && <div className="mt-0.5 truncate text-ink-subtext">{number}</div>}
       {health}
+      {usage}
       {data && chart && <div className="mt-2">
         {drawn !== autoDir(headline?.label ?? "") && <div className="truncate text-ink-subtext">{drawn}</div>}
         <div className="h-14"><Block monitor={data} block={chart} size="strip" tone={model.tone} live={model.live} /></div>
@@ -168,8 +172,10 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   onReturnToRow: () => void;
   onContinue: () => void;
 }) {
-  const { getSessionExperimentsQuery, useEngineHosts } = useWorkspace().queries;
+  const workspace = useWorkspace();
+  const { getSessionExperimentsQuery, useEngineHosts } = workspace.queries;
   const hosts = useEngineHosts();
+  const agent = useAgentMachines().of(workspace);
 
   const measure = useMeasure();
   const headingId = useId();
@@ -188,6 +194,7 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   const latestRuns = useMemo(() => latest.map((item) => item.run), [latest]);
   const monitors = useRunMonitors(latestRuns, () => true);
   const live = latest.some((item) => runActive(item.run.status));
+  const active = useActiveRuns([agent], live);
   const models = latest.map((item, index) => {
     const monitor = monitors[index];
     const host = hostForRun(hosts, item.run);
@@ -237,6 +244,10 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   const title = session.title?.trim() || m.chat_untitled();
   const offset = { right: "-4px 0", left: "4px 0", above: "0 4px", below: "0 -4px" }[side];
   const experiments = isPending || error || data.length > 0;
+  const usage = (runId: string) => {
+    const entry = active.find((item) => item.run.id === runId);
+    return entry && <RunUsagePeek entry={entry} onOpen={() => showFleetDialog(workspace.dialogs, { kind: "run", machine: agent, runId })} />;
+  };
   const tabbableId = data?.some(({ experiment }) => experiment.id === focusedId) ? focusedId : data?.at(0)?.experiment.id;
 
   return createPortal(
@@ -314,7 +325,7 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
                       return <ExperimentRow
                         key={row.experiment.id}
                         row={row}
-                        peek={index >= 0 && <RunPeek model={models[index]} monitor={monitors[index]} alone={!summary} />}
+                        peek={index >= 0 && <RunPeek model={models[index]} monitor={monitors[index]} alone={!summary} usage={usage(models[index].run.id)} />}
                         sessionProjectId={session.projectId}
                         tabbable={row.experiment.id === tabbableId}
                         onFocus={() => setFocusedId(row.experiment.id)}

@@ -1,0 +1,53 @@
+use super::*;
+pub(super) use compute::commands::mask_token;
+use compute::commands::{ProjectCompute, ProjectRef};
+fn requested_project(
+    caller: &caller::Caller,
+    id: Option<&str>,
+) -> std::result::Result<Option<(Store, store::LocalProject)>, ApiError> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let store = Store::open()?;
+    let project = if id == crate::local::resolve::CURRENT_PROJECT {
+        crate::local::resolve::current_project(&store, caller)?
+    } else {
+        Some(::runs::resolve::resolve_project(&store, id)?)
+    };
+    Ok(project.map(|project| (store, project)))
+}
+
+fn project_compute(store: &Store, project: &store::LocalProject) -> Result<ProjectCompute> {
+    let own = projects::settings(store, &project.id)?;
+    Ok(ProjectCompute {
+        project_default: own.compute,
+        project_slurm: own.slurm,
+        project_k8s_namespace: own.k8s_namespace,
+        project: ProjectRef {
+            id: project.id.clone(),
+            name: project.name.clone(),
+        },
+    })
+}
+
+pub(super) fn requested_project_compute(
+    caller: &caller::Caller,
+    id: Option<&str>,
+) -> std::result::Result<Option<ProjectCompute>, ApiError> {
+    let Some((store, project)) = requested_project(caller, id)? else {
+        return Ok(None);
+    };
+    Ok(Some(project_compute(&store, &project)?))
+}
+
+pub(super) fn set_project_compute(
+    caller: &caller::Caller,
+    id: Option<&str>,
+    target: Option<store::ComputeDefault>,
+) -> std::result::Result<Option<ProjectCompute>, ApiError> {
+    let Some((store, project)) = requested_project(caller, id)? else {
+        return Ok(None);
+    };
+    projects::update_settings(&store, &project.id, |settings| settings.compute = target)?;
+    Ok(Some(project_compute(&store, &project)?))
+}

@@ -160,6 +160,7 @@ pub enum TurnEvent {
 pub struct CodexClient {
     child: KeptHandle,
     terminated: AtomicBool,
+    login_changed: AtomicBool,
     stdin: Mutex<Option<KeptStdin>>,
     durable: std::sync::Mutex<ClientState>,
     reader_ready: tokio::sync::Notify,
@@ -254,7 +255,9 @@ impl CodexClient {
             .await?;
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(anyhow!("codex app-server closed during {method}")),
+            Ok(Err(_)) => {
+                Err(self.closed_error(format!("codex app-server closed during {method}")))
+            }
             Err(_) => Err(anyhow!(
                 "codex app-server did not answer {method} within {}s",
                 timeout.as_secs()
@@ -334,6 +337,14 @@ impl CodexClient {
         }
     }
 
+    pub fn closed_error(&self, detail: impl std::fmt::Display) -> system::error::Error {
+        if self.login_changed.load(Ordering::Acquire) {
+            anyhow!("Codex stopped because its sign-in changed. Send a message to continue.")
+        } else {
+            anyhow!("{detail}")
+        }
+    }
+
     async fn terminate(self: &Arc<Self>) {
         self.end(false).await;
     }
@@ -373,15 +384,15 @@ impl CodexClient {
         let mut stdin = self.stdin.lock().await;
         let stdin = stdin
             .as_mut()
-            .ok_or_else(|| anyhow!("codex app-server stdin: closed to stop Codex"))?;
+            .ok_or_else(|| self.closed_error("codex app-server stdin: closed to stop Codex"))?;
         stdin
             .write_all(format!("{msg}\n").as_bytes())
             .await
-            .map_err(|e| anyhow!("codex app-server stdin: {e}"))?;
+            .map_err(|e| self.closed_error(format!("codex app-server stdin: {e}")))?;
         stdin
             .flush()
             .await
-            .map_err(|e| anyhow!("codex app-server stdin: {e}"))?;
+            .map_err(|e| self.closed_error(format!("codex app-server stdin: {e}")))?;
         Ok(())
     }
 
@@ -967,6 +978,7 @@ fn client_from_kept(
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
+        login_changed: AtomicBool::new(false),
     }))
 }
 
@@ -1048,6 +1060,9 @@ impl CodexHost {
             return Err(anyhow!(
                 "Codex keeper has no completed initialize handshake"
             ));
+        }
+        if state.profile.is_none() && !state.legacy {
+            super::home::check_terminal_login_unlinked()?;
         }
         if self.inner.lock().await.contains_key(&adoption.session_id) {
             return Err(anyhow!(
@@ -1291,7 +1306,12 @@ impl CodexHost {
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
-            if client.profile.as_deref() == profile && client.child.try_wait().is_none() {
+            let uses_terminal_login = client.native_store() == NativeStore::Legacy
+                && super::home::login_separate_from_terminal();
+            if client.profile.as_deref() == profile
+                && !uses_terminal_login
+                && client.child.try_wait().is_none()
+            {
                 return Some(client);
             }
         }
@@ -1390,6 +1410,23 @@ impl CodexHost {
         if let Some(client) = client {
             client.terminate().await;
         }
+    }
+
+    pub async fn close_first_account_clients(&self) {
+        let _spawning = self.spawn_lock.lock().await;
+        let clients: Vec<_> = self
+            .inner
+            .lock()
+            .await
+            .extract_if(|_, client| {
+                client.profile.is_none() && client.native_store() == NativeStore::Isolated
+            })
+            .collect();
+        futures::future::join_all(clients.iter().map(|(_, client)| {
+            client.login_changed.store(true, Ordering::Release);
+            client.terminate()
+        }))
+        .await;
     }
 
     pub async fn shutdown(&self) {

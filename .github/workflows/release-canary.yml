@@ -351,7 +351,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             . -> target
-            windows/launcher -> target
+            packaging/windows/launcher -> target
       - name: Download release hosts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -367,11 +367,11 @@ jobs:
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --release --locked --manifest-path windows/launcher/Cargo.toml
+          cargo build --release --locked --manifest-path packaging/windows/launcher/Cargo.toml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force app-staging, app-dist | Out-Null
           Copy-Item target/release/orx.exe app-staging/orx.exe
-          Copy-Item windows/launcher/target/release/OpenResearch.exe app-staging/OpenResearch.exe
+          Copy-Item packaging/windows/launcher/target/release/OpenResearch.exe app-staging/OpenResearch.exe
           if ((& app-staging/orx.exe --no-telemetry version --build-channel) -ne 'production') { throw 'Not a production build' }
           if ((& app-staging/orx.exe --no-telemetry version --build-id) -ne $env:ORX_DESKTOP_CANARY_TAG) { throw 'Incorrect canary build identity' }
       - uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -393,7 +393,7 @@ jobs:
           VERSION: ${{ needs.identity.outputs.version }}
         run: |
           Copy-Item app-staging/orx.exe app-dist/OpenResearch-Canary-orx.exe
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-dist" windows\OpenResearch.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-dist" packaging\windows\OpenResearch.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Sign the installer
         uses: ./.github/actions/windows-signing

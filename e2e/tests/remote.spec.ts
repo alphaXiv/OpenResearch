@@ -5,26 +5,18 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
-import type { Page, Route } from '@playwright/test'
+import type { Page, Route, WebSocketRoute } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
-import { sshLog, type Orx } from '../src/orx.ts'
-import { composer, expect, send, test } from '../src/test.ts'
-
-async function freePort() {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
+import { freePort, sshLog, type Orx } from '../src/orx.ts'
+import { chatState, composer, expect, send, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
 
@@ -54,6 +46,38 @@ function remotePid(home: string, role: 'host' | 'attach') {
 
 function probes(home: string) {
   return statSync(path.join(home, 'session-probes'), { throwIfNoEntry: false })?.size ?? 0
+}
+
+const remoteEnv = (home: string) => ({
+  HOME: home,
+  XDG_CONFIG_HOME: path.join(home, '.config'),
+  XDG_DATA_HOME: path.join(home, '.local', 'share'),
+  XDG_CACHE_HOME: path.join(home, '.cache'),
+  TMPDIR: path.join(home, 'tmp'),
+  PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+  LANG: 'en_US.UTF-8',
+  ORX_SKIP_DEMO_PREWARM: '1',
+  ORX_TEST_SPEEDUP: '20',
+})
+
+async function startApp(home: string, binary: string, extra: Record<string, string> = {}) {
+  const env = { ...remoteEnv(home), ...extra }
+  mkdirSync(env.TMPDIR, { recursive: true })
+  const url = `http://127.0.0.1:${await freePort()}`
+  const child = spawn(binary, ['up', '--app-window', '--port', new URL(url).port], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  await new Promise<void>((resolve, reject) => {
+    const lines = createInterface({ input: child.stderr! })
+    child.once('exit', (code, signal) => reject(new Error(`app server exited (${signal ?? code})`)))
+    lines.on('line', (line) => {
+      if (line.includes(url)) resolve()
+    })
+  })
+  const stop = async () => {
+    if (child.exitCode === null) child.kill('SIGTERM')
+    await exited
+  }
+  return { url, exited, stop }
 }
 
 async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
@@ -225,7 +249,7 @@ for (const pauseAttach of [false, true]) {
     const before = probes(home)
     const response = page.waitForResponse(`${chat}/message`)
     const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
-    const errors = page.getByText(/Reconnecting to|Message not sent/)
+    const errors = page.getByText(/Reconnecting to|Message not sent|Not confirmed/)
     process.kill(host, 'SIGSTOP')
     try {
       if (pauseAttach) process.kill(attach, 'SIGSTOP')
@@ -352,7 +376,7 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   await expect(page.getByText('Ready to train.')).toBeVisible()
 })
 
-test('a 404 ends the delivery check while the chat is still open', async ({ page, project }) => {
+test('a 404 from the delivery check leaves the message unconfirmed', async ({ page, project }) => {
   await project.open(page)
   await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'))
   const checks = '**/api/chat/sessions/*/submissions/*'
@@ -366,13 +390,21 @@ test('a 404 ends the delivery check while the chat is still open', async ({ page
   const prompt = 'Run another epoch.'
   await send(page, prompt)
   expect((await check).status()).toBe(404)
-  await expect(page.getByRole('alert')).toContainText('Message not sent')
-  await expect(composer(page)).toHaveText(prompt)
+  await expect(page.getByRole('alert')).toContainText('Not confirmed')
+  await expect(composer(page)).not.toContainText(prompt)
   await expect(page.getByRole('feed').getByText(prompt)).toHaveCount(0)
   expect(attempts).toBe(1)
 })
 
-test('retrying a side question after late delivery reuses its turn ID and reaches the agent once', async ({ page, agent, project, orx }) => {
+test('a lost side question survives a reload, and clears on reconnecting if it reached the agent late', async ({ page, agent, project, orx }) => {
+  const sockets: WebSocketRoute[] = []
+  let deaf = false
+  await page.routeWebSocket('**/api/events/ws', (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (!deaf) socket.send(message)
+    })
+    sockets.push(socket)
+  })
   agent.script('Plan the run.', [{ say: 'Use the baseline.' }])
   await project.open(page)
   await send(page, 'Plan the run.')
@@ -387,23 +419,21 @@ test('retrying a side question after late delivery reuses its turn ID and reache
   const question = 'Which batch size?'
   await send(page, `/side ${question}`)
   const request = await first
-  const { clientTurnId } = request.postDataJSON()
-  expect(clientTurnId).toBeTruthy()
   expect(await (await check).json()).toEqual({ accepted: false })
   const side = page.getByRole('complementary').filter({ has: page.getByRole('textbox', { name: 'Side chat title' }) })
-  await expect(side.getByRole('alert')).toContainText('Message not sent')
-  const draft = side.getByRole('textbox', { name: /^Ask a follow-up/ })
-  await expect(draft).toHaveText(question)
+  await expect(side.getByRole('alert')).toContainText('Not confirmed')
+  await page.reload()
+  await expect(side.getByRole('alert')).toContainText('Not confirmed')
 
   agent.script(question, [{ say: 'Use 32.' }])
+  deaf = true
   const late = await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })
   await expect(late).toBeOK()
+  const sideId = /sessions\/([^/]+)/.exec(request.url())![1]
+  await expect.poll(async () => JSON.stringify(await chatState(page, sideId))).toContain('Use 32.')
+  deaf = false
+  await sockets.at(-1)!.close()
   await expect(side.getByText('Use 32.')).toBeVisible()
-  const retry = page.waitForResponse(request.url())
-  await draft.press('Enter')
-  const response = await retry
-  expect(response.request().postDataJSON().clientTurnId).toBe(clientTurnId)
-  expect(await response.json()).toMatchObject({ ok: true, turn: { existing: true } })
   await expect(side.getByRole('alert')).toHaveCount(0)
   await expect(side.getByRole('feed').getByText(question, { exact: true })).toHaveCount(1)
   const { messages } = await (await page.request.get(request.url().replace(/message$/, 'messages'))).json()
@@ -420,8 +450,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.route(checks, (route) => route.abort('connectionfailed'))
   const first = page.waitForRequest(`${chat}/message`)
   await send(page, prompt)
-  const { clientTurnId } = (await first).postDataJSON()
-  const check = `${chat}/submissions/${clientTurnId}`
+  let check = `${chat}/submissions/${(await first).postDataJSON().clientTurnId}`
   const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
   await expect(sending).toBeVisible()
   await page.goBack()
@@ -430,16 +459,17 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.route(checks, (route) => route.continue())
   expect(await (await missing).json()).toEqual({ accepted: false })
   await page.goForward()
-  await expect(composer(page)).toHaveText(prompt)
-  await expect(page.getByRole('alert')).toContainText('Message not sent')
+  await expect(page.getByRole('alert')).toContainText('Not confirmed')
+  await expect(composer(page)).not.toContainText(prompt)
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(0)
   await expect(sending).toBeHidden()
 
   agent.script(prompt, [{ hold: 'submitted' }, { say: 'Validation complete.' }])
   const posted = page.waitForRequest(`${chat}/message`)
+  await page.getByRole('button', { name: `Put back ${prompt}` }).click()
   configureLink(home, { frozen: 'responses' })
   await composer(page).press('Enter')
-  expect((await posted).postDataJSON().clientTurnId).toBe(clientTurnId)
+  check = `${chat}/submissions/${(await posted).postDataJSON().clientTurnId}`
   await agent.reached('submitted')
   const failed = page.waitForResponse(check)
   configureLink(home, { drop: true })
@@ -448,7 +478,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await expect(sending).toBeVisible()
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
   await expect(page.getByText(prompt, { exact: true })).toHaveCount(1)
-  await expect(page.getByText(/Message not sent/)).toHaveCount(0)
+  await expect(page.getByText(/Not confirmed/)).toHaveCount(0)
 
   const confirmed = page.waitForResponse((response) => response.url() === check && response.ok())
   configureLink(home, {})
@@ -467,7 +497,7 @@ test('a remote host is not stopped while its running experiments cannot be count
   const orx = await launchOrx()
   const { home } = await openRemoteChat(page, orx, 'count-box')
   const host = remotePid(home, 'host')
-  const store = new DatabaseSync(path.join(home, '.local', 'share', 'openresearch', 'store.db'))
+  const store = new DatabaseSync(path.join(home, '.local', 'share', 'openresearch', 'store.db'), { timeout: 5000 })
   const dialog = page.getByRole('dialog', { name: /^Disconnect from / })
   const stopHost = async () => {
     await page.getByRole('button', { name: /^Machines/ }).click()
@@ -517,34 +547,9 @@ test('desktop app and SSH remote host coexist in both directions without losing 
   const reverseHome = orx.addRemote('remote-first')
   await project.open(page)
 
-  const desktopEnv = {
-    HOME: desktopHome,
-    XDG_CONFIG_HOME: path.join(desktopHome, '.config'),
-    XDG_DATA_HOME: path.join(desktopHome, '.local', 'share'),
-    XDG_CACHE_HOME: path.join(desktopHome, '.cache'),
-    TMPDIR: path.join(desktopHome, 'tmp'),
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-    LANG: 'en_US.UTF-8',
-    ORX_SKIP_DEMO_PREWARM: '1',
-    ORX_TEST_SPEEDUP: '20',
-  }
-  mkdirSync(desktopEnv.TMPDIR, { recursive: true })
-  const desktopPort = await freePort()
-  const desktopBin = path.join(desktopHome, '.cargo', 'bin', 'orx')
-  const desktopChild = spawn(desktopBin, ['up', '--app-window', '--port', String(desktopPort)], {
-    env: desktopEnv,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const desktopReady = new Promise<void>((resolve, reject) => {
-    const lines = createInterface({ input: desktopChild.stderr! })
-    desktopChild.once('exit', (code, signal) => reject(new Error(`desktop server exited (${signal ?? code})`)))
-    lines.on('line', (line) => {
-      if (line.includes(`http://127.0.0.1:${desktopPort}`)) resolve()
-    })
-  })
+  const desktop = await startApp(desktopHome, path.join(desktopHome, '.cargo', 'bin', 'orx'))
   try {
-    await desktopReady
-    const localHealthBefore = await page.request.get(`http://127.0.0.1:${desktopPort}/api/health`)
+    const localHealthBefore = await page.request.get(`${desktop.url}/api/health`)
     await expect(localHealthBefore).toBeOK()
     expect((await localHealthBefore.json()).instanceId).toBeNull()
 
@@ -558,12 +563,11 @@ test('desktop app and SSH remote host coexist in both directions without losing 
     const remoteHealth = await page.request.get(`${orx.url}/_orx/workspaces/${desktopSession.id}/api/health`)
     await expect(remoteHealth).toBeOK()
     expect((await remoteHealth.json()).instanceId).toBeTruthy()
-    const localHealthAfter = await page.request.get(`http://127.0.0.1:${desktopPort}/api/health`)
+    const localHealthAfter = await page.request.get(`${desktop.url}/api/health`)
     await expect(localHealthAfter).toBeOK()
     expect((await localHealthAfter.json()).instanceId).toBeNull()
   } finally {
-    desktopChild.kill('SIGTERM')
-    await new Promise((resolve) => desktopChild.once('exit', resolve))
+    await desktop.stop()
   }
 
   const reverseDialog = await addRemote(page, 'remote-first')
@@ -575,38 +579,13 @@ test('desktop app and SSH remote host coexist in both directions without losing 
   const firstHealth = await (await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession.id}/api/health`)).json()
   expect(firstHealth.instanceId).toBeTruthy()
 
-  const reverseEnv = {
-    HOME: reverseHome,
-    XDG_CONFIG_HOME: path.join(reverseHome, '.config'),
-    XDG_DATA_HOME: path.join(reverseHome, '.local', 'share'),
-    XDG_CACHE_HOME: path.join(reverseHome, '.cache'),
-    TMPDIR: path.join(reverseHome, 'tmp'),
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-    LANG: 'en_US.UTF-8',
-    ORX_SKIP_DEMO_PREWARM: '1',
-    ORX_TEST_SPEEDUP: '20',
-  }
-  mkdirSync(reverseEnv.TMPDIR, { recursive: true })
   const reverseBin = path.join(reverseHome, '.cargo', 'bin', 'orx')
-  const statusOut = execFileSync(reverseBin, ['remote-host', 'status'], { env: reverseEnv, encoding: 'utf8' })
+  const statusOut = execFileSync(reverseBin, ['remote-host', 'status'], { env: remoteEnv(reverseHome), encoding: 'utf8' })
   const statusLine = statusOut.split('\n').find((line) => line.startsWith('ORX_REMOTE_HOST='))!
   const priorRemotePort: number = JSON.parse(statusLine.slice('ORX_REMOTE_HOST='.length)).descriptor.port
-  const reverseLocalPort = await freePort()
-  const reverseChild = spawn(reverseBin, ['up', '--app-window', '--port', String(reverseLocalPort)], {
-    env: reverseEnv,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const reverseReady = new Promise<void>((resolve, reject) => {
-    const lines = createInterface({ input: reverseChild.stderr! })
-    reverseChild.once('exit', (code, signal) => reject(new Error(`reverse app server exited (${signal ?? code})`)))
-    lines.on('line', (line) => {
-      if (line.includes(`http://127.0.0.1:${reverseLocalPort}`)) resolve()
-    })
-  })
-  const reverseExited = new Promise<void>((resolve) => reverseChild.once('exit', () => resolve()))
+  const reverse = await startApp(reverseHome, reverseBin)
   try {
-    await reverseReady
-    const localHealth = await page.request.get(`http://127.0.0.1:${reverseLocalPort}/api/health`)
+    const localHealth = await page.request.get(`${reverse.url}/api/health`)
     await expect(localHealth).toBeOK()
     expect((await localHealth.json()).instanceId).toBeNull()
 
@@ -624,11 +603,11 @@ test('desktop app and SSH remote host coexist in both directions without losing 
       )
       .toBe(firstHealth.instanceId)
 
-    const quitResponse = await page.request.post(`http://127.0.0.1:${reverseLocalPort}/api/app-window/quit`, {
-      headers: { origin: `http://127.0.0.1:${reverseLocalPort}` },
+    const quitResponse = await page.request.post(`${reverse.url}/api/app-window/quit`, {
+      headers: { origin: reverse.url },
     })
     expect(quitResponse.status()).toBe(204)
-    await reverseExited
+    await reverse.exited
 
     await expect
       .poll(
@@ -641,10 +620,7 @@ test('desktop app and SSH remote host coexist in both directions without losing 
       )
       .toBe(firstHealth.instanceId)
   } finally {
-    if (reverseChild.exitCode === null) {
-      reverseChild.kill('SIGTERM')
-      await reverseExited
-    }
+    await reverse.stop()
   }
 })
 
@@ -989,3 +965,117 @@ for (const auth of ['otp', 'password']) {
     expect(readFileSync(path.join(home, 'ssh.log'), 'utf8').match(/"event":"interactive"/g)).toHaveLength(1)
   })
 }
+
+test('a machine running the desktop app offers its update, asks before stopping an agent and keeps the others working', async ({ page, agent, outside, launchOrx }) => {
+  test.setTimeout(180_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const local = await orx.createProject('Local')
+  const home = orx.addRemote('mac-box')
+  const macOs = path.join(home, 'Applications', 'OpenResearch.app', 'Contents', 'MacOS')
+  mkdirSync(macOs, { recursive: true })
+  const binaryDir = path.dirname(process.env.ORX_E2E_BINARY!)
+  const app = path.join(macOs, 'OpenResearch')
+  copyFileSync(path.join(binaryDir, 'orx'), app)
+  copyFileSync(path.join(binaryDir, 'orx-host'), path.join(macOs, 'orx-host'))
+  const staged = path.join(home, '.config', 'openresearch', 'update-check-app-bundle.json')
+  const installed = path.join(home, 'installed-build')
+  const offline = path.join(home, 'offline')
+  writeFileSync(
+    path.join(macOs, 'orx'),
+    `#!/bin/sh
+case "$*" in
+  update*) [ ! -f '${offline}' ] || { echo 'The download failed.' >&2; exit 1; }
+    echo 'OpenResearch 999.0.0 is ready. The running app installs it when it restarts.' ;;
+  '--no-telemetry version --identity') exit 2 ;;
+  '--no-telemetry version --build-id') cat '${installed}' 2>/dev/null || exec '${app}' "$@" ;;
+  'remote-host restart'*) '${app}' "$@" && echo updated > '${installed}' && rm '${staged}' ;;
+  *) exec '${app}' "$@" ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const server = await startApp(home, app, {
+    ORX_NO_UPDATE_CHECK: '1',
+    ORX_E2E_AGENT: agent.url,
+    ORX_E2E_AGENT_LOG: path.join(home, 'agent.log'),
+    OPENRESEARCH_API_URL: outside.url,
+    ALL_PROXY: outside.url,
+    NO_PROXY: '127.0.0.1,localhost',
+  })
+  try {
+    const instance = async () => (await (await page.request.get(`${server.url}/api/update`)).json()).instance
+    await local.open(page)
+    const setup = await addRemote(page, 'mac-box')
+    await expect(setup.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
+    await setup.getByRole('button', { name: 'Done' }).click()
+
+    const { workspace, project, headers, rename } = await createRemoteChat(page, orx, home)
+    await expect(await rename('Profile the loader')).toBeOK()
+    agent.script('Profile the data loader.', [{ say: 'Profiling the loader. ' }, { hold: 'profiling' }, { say: 'It decodes JPEGs.' }])
+    await page.getByRole('button', { name: /^Profile the loader/ }).click()
+    await send(page, 'Profile the data loader.')
+    await agent.reached('profiling')
+
+    const update = page.getByRole('button', { name: /^Update \W?mac-box\W?$/ })
+    await expect(update).toHaveCount(0)
+    writeFileSync(staged, JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+    await expect(update, 'the machine reports its own waiting update').toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: 'Machines (Update available)' })).toBeVisible()
+
+    const startAgent = async (title: string, say: string) => {
+      const created = await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })
+      await expect(created).toBeOK()
+      const chat = `${workspace}/api/chat/sessions/${(await created.json()).session.id}`
+      await expect(await page.request.patch(chat, { headers, data: { title } })).toBeOK()
+      agent.holdStart(title)
+      agent.script(`${title}.`, [{ say }])
+      await page.getByRole('button', { name: new RegExp(`^${title}`) }).click()
+      await send(page, `${title}.`)
+      await agent.reached(title)
+    }
+    await startAgent('Check the labels', 'The labels match.')
+    const before = await instance()
+    const asking = page.getByRole('dialog', { name: 'Work is still running' })
+    const attempts: string[] = []
+    page.on('request', (request) => {
+      if (request.url().endsWith('/_orx/update')) attempts.push(request.postData() ?? '')
+    })
+
+    writeFileSync(offline, '')
+    await update.click()
+    await asking.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(page.getByText('The download failed.')).toBeVisible({ timeout: 30_000 })
+    expect(attempts, 'a failed download is not tried again with leave to stop agents').toEqual(['{"stopAgents":false,"stopSessions":false}'])
+    rmSync(offline)
+
+    await page.route('**/_orx/update', async (route) => {
+      await startAgent('Check the sizes', 'The sizes match.')
+      await route.continue()
+    }, { times: 1 })
+
+    await update.click()
+    await expect(asking).toContainText('Check the labels')
+    await expect(asking, 'an agent the restart carries over is not listed').not.toContainText('Profile the loader')
+    await asking.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(asking, 'an agent that started since is asked about too').toContainText('Check the sizes', { timeout: 30_000 })
+    expect(await instance(), 'a refused update leaves the app running').toBe(before)
+    await asking.getByRole('button', { name: 'Cancel' }).click()
+    agent.release('Check the labels')
+    agent.release('Check the sizes')
+    await expect.poll(async () => {
+      const { agents } = await (await page.request.get(`${workspace}/api/pending-work`)).json()
+      return agents.filter((agent: { resumesAfterRestart: boolean }) => !agent.resumesAfterRestart)
+    }, { message: 'only work the restart carries over is left' }).toEqual([])
+
+    await update.click()
+    await expect.poll(async () => await instance().catch(() => before) === before, { message: 'the app restarted', timeout: 60_000 }).toBe(false)
+    await page.getByRole('button', { name: /^Profile the loader/ }).click()
+    agent.release('profiling')
+    await expect(page.getByText('Profiling the loader. It decodes JPEGs.', { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText('This turn did not finish.')).toBeHidden()
+    await expect(update, 'nothing is left to update').toHaveCount(0)
+  } finally {
+    await server.stop()
+  }
+})

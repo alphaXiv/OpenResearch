@@ -1,8 +1,9 @@
 use super::schema;
 use super::TurnsDb;
-use crate::Turns;
+use crate::{stored_to_wire, TurnEvent, Turns};
+use agents::transcript::WireMessage;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::{BigInt, Bool, Text};
 use store::Store;
 use system::error::{anyhow, Result};
 use system::lease::Leases;
@@ -151,19 +152,6 @@ impl TurnsDb<'_> {
         })
     }
 
-    pub(crate) fn upsert_chat_message_with_checkpoint(
-        self,
-        owners: store::Owners,
-        m: &StoredChatMessage,
-        checkpoint: TurnCheckpointWrite<'_>,
-    ) -> Result<Option<String>> {
-        let tx = self.begin_immediate()?;
-        self.write_chat_turn_checkpoint(checkpoint)?;
-        let parent = Turns::upsert_message_on_branch(self.0, owners, m)?;
-        tx.commit()?;
-        Ok(parent)
-    }
-
     pub(crate) fn reattach_root_recovery_cards(self) -> Result<()> {
         use schema::chat_messages as m;
         let tx = self.begin_immediate()?;
@@ -200,40 +188,13 @@ impl TurnsDb<'_> {
                 .select(m::id)
                 .first::<String>(&mut *self.conn())
                 .optional()?;
-            diesel::update(m::table.find(&id))
-                .set(m::parent_id.eq(parent))
-                .execute(&mut *self.conn())?;
-        }
-        tx.commit()
-    }
-
-    pub(crate) fn upsert_chat_recovery_message_if_actionable(
-        self,
-        owners: store::Owners,
-        turn_id: &str,
-        message: &StoredChatMessage,
-    ) -> Result<bool> {
-        use schema::{chat_messages, chat_turns};
-        let transaction = self.begin_immediate()?;
-        let actionable: bool = diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .find(turn_id)
-                .filter(chat_turns::state.eq("failed"))
-                .filter(chat_turns::recovery_action.is_not_null())
-                .filter(chat_turns::recovered_by_turn_id.is_null()),
-        ))
-        .get_result(&mut *self.conn())?;
-        if actionable {
-            let exists: bool =
-                diesel::select(diesel::dsl::exists(chat_messages::table.find(&message.id)))
-                    .get_result(&mut *self.conn())?;
-            Turns::upsert_message(self.0, owners, message)?;
-            if !exists {
-                self.set_chat_session_active_leaf(&message.session_id, Some(&message.id))?;
+            if let Some(parent) = parent {
+                diesel::update(m::table.find(&id))
+                    .set(m::parent_id.eq(parent))
+                    .execute(&mut *self.conn())?;
             }
         }
-        transaction.commit()?;
-        Ok(actionable)
+        tx.commit()
     }
 
     pub(crate) fn update_chat_turn_progress(
@@ -428,11 +389,7 @@ impl TurnsDb<'_> {
     }
 }
 
-fn message_row(
-    store: &Store,
-    owners: store::Owners,
-    m: &StoredChatMessage,
-) -> Result<StoredChatMessage> {
+fn insert_message(store: &Store, owners: store::Owners, m: &StoredChatMessage) -> Result<()> {
     let native_harness = match &m.native_harness {
         Some(harness) => Some(harness.clone()),
         None if m.base_native_session_id.is_some() || m.result_native_session_id.is_some() => {
@@ -440,10 +397,120 @@ fn message_row(
         }
         None => None,
     };
-    Ok(StoredChatMessage {
-        native_harness,
-        ..m.clone()
-    })
+    diesel::insert_into(schema::chat_messages::table)
+        .values(StoredChatMessage {
+            native_harness,
+            ..m.clone()
+        })
+        .execute(&mut *store.conn())?;
+    Ok(())
+}
+
+pub(crate) struct MessageWrites<'a> {
+    store: &'a Store,
+    events: Vec<TurnEvent>,
+}
+
+impl MessageWrites<'_> {
+    pub(crate) fn save(
+        &mut self,
+        session_id: &str,
+        mut message: WireMessage,
+    ) -> Result<WireMessage> {
+        crate::targets::cap_tool_parts(&mut message.parts);
+        self.upsert_message(session_id, &mut message, None)?;
+        Ok(message)
+    }
+
+    pub(crate) fn upsert_message(
+        &mut self,
+        session_id: &str,
+        message: &mut WireMessage,
+        turn: Option<&crate::ctx::TurnCtx>,
+    ) -> Result<Option<usize>> {
+        use diesel::query_dsl::methods::FilterDsl;
+        use diesel::upsert::excluded;
+        use schema::{chat_messages as c, turn_sessions as t};
+
+        let exists = diesel::select(diesel::dsl::exists(c::table.find(&message.id)))
+            .get_result::<bool>(&mut *self.store.conn())?;
+        if !exists && message.parent_id.is_none() {
+            message.parent_id = t::table
+                .find(session_id)
+                .select(t::active_leaf_id)
+                .first(&mut *self.store.conn())?;
+        }
+
+        let completed = store_sql::coalesce_nullable(excluded(c::completed_at), c::completed_at);
+        let session = store_sql::coalesce_nullable(
+            excluded(c::result_native_session_id),
+            c::result_native_session_id,
+        );
+        let native = store_sql::coalesce_nullable(
+            excluded(c::result_native_message_id),
+            c::result_native_message_id,
+        );
+        let harness = store_sql::coalesce_nullable(excluded(c::native_harness), c::native_harness);
+
+        let written = diesel::insert_into(c::table)
+            .values((
+                c::id.eq(&message.id),
+                c::session_id.eq(session_id),
+                c::role.eq(&message.role),
+                c::parts_json.eq(serde_json::to_value(&message.parts)?),
+                c::created_at.eq(message.created_at),
+                c::completed_at.eq(message.completed_at),
+                c::parent_id.eq(&message.parent_id),
+                c::result_native_session_id
+                    .eq(turn.and_then(|ctx| ctx.native_session_id.as_deref())),
+                c::result_native_message_id
+                    .eq(turn.and_then(|ctx| ctx.native_message_id.as_deref())),
+                c::native_harness.eq(turn.map(|ctx| &ctx.harness)),
+            ))
+            .on_conflict(c::id)
+            .do_update()
+            .set((
+                c::parts_json.eq(excluded(c::parts_json)),
+                c::completed_at.eq(completed),
+                c::result_native_session_id.eq(session),
+                c::result_native_message_id.eq(native),
+                c::native_harness.eq(harness),
+            ))
+            .filter(
+                c::parts_json
+                    .ne(excluded(c::parts_json))
+                    .or(c::completed_at.is_not(completed))
+                    .or(c::result_native_session_id.is_not(session))
+                    .or(c::result_native_message_id.is_not(native))
+                    .or(c::native_harness.is_not(harness))
+                    .or(turn.is_none().into_sql::<Bool>()),
+            )
+            .returning((
+                c::session_id,
+                c::role,
+                c::created_at,
+                c::completed_at,
+                c::parent_id,
+                store_sql::length(c::parts_json),
+            ))
+            .get_result::<(String, String, i64, Option<i64>, Option<String>, i64)>(
+                &mut *self.store.conn(),
+            )
+            .optional()?;
+        let Some((session_id, role, created_at, completed_at, parent_id, bytes)) = written else {
+            return Ok(None);
+        };
+        if !exists {
+            TurnsDb(self.store).set_chat_session_active_leaf(&session_id, Some(&message.id))?;
+        }
+
+        message.role = role;
+        message.created_at = created_at;
+        message.completed_at = completed_at;
+        message.parent_id = parent_id;
+        self.events.push(TurnEvent::message(message, &session_id));
+        Ok(Some(bytes as usize))
+    }
 }
 
 fn messages_since(store: &Store, session_id: &str, since: i64) -> Result<Vec<StoredChatMessage>> {
@@ -549,78 +616,24 @@ impl Turns {
             .load(&mut *store.conn())?)
     }
 
-    pub fn upsert_message(
+    pub(crate) fn write_messages<T>(
+        &self,
         store: &Store,
-        owners: store::Owners,
-        m: &StoredChatMessage,
-    ) -> Result<()> {
-        use diesel::upsert::excluded;
-        use schema::chat_messages as c;
-        let tx = store.begin_immediate()?;
-        if !owners.chats.chat_session_exists(store, &m.session_id)? {
-            return tx.commit();
-        }
-        diesel::insert_into(c::table)
-            .values(message_row(store, owners, m)?)
-            .on_conflict(c::id)
-            .do_update()
-            .set((
-                c::parts_json.eq(excluded(c::parts_json)),
-                c::completed_at.eq(store_sql::coalesce_nullable(
-                    excluded(c::completed_at),
-                    c::completed_at,
-                )),
-                c::result_native_session_id.eq(store_sql::coalesce_nullable(
-                    excluded(c::result_native_session_id),
-                    c::result_native_session_id,
-                )),
-                c::result_native_message_id.eq(store_sql::coalesce_nullable(
-                    excluded(c::result_native_message_id),
-                    c::result_native_message_id,
-                )),
-                c::native_harness.eq(store_sql::coalesce_nullable(
-                    excluded(c::native_harness),
-                    c::native_harness,
-                )),
-            ))
-            .execute(&mut *store.conn())?;
-        tx.commit()
-    }
-
-    pub fn upsert_message_on_branch(
-        store: &Store,
-        owners: store::Owners,
-        m: &StoredChatMessage,
-    ) -> Result<Option<String>> {
-        use schema::{chat_messages, turn_sessions};
-        let tx = store.begin_immediate()?;
-        let known: Option<Option<String>> = chat_messages::table
-            .find(&m.id)
-            .select(chat_messages::parent_id)
-            .first(&mut *store.conn())
-            .optional()?;
-        let parent = match &known {
-            Some(parent) => parent.clone(),
-            None => turn_sessions::table
-                .find(&m.session_id)
-                .select(turn_sessions::active_leaf_id)
-                .first::<Option<String>>(&mut *store.conn())
-                .optional()?
-                .flatten(),
-        };
-        Self::upsert_message(
+        write: impl FnOnce(&mut MessageWrites<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let tx = store.begin_outer_immediate()?;
+        let mut messages = MessageWrites {
             store,
-            owners,
-            &StoredChatMessage {
-                parent_id: parent.clone(),
-                ..m.clone()
-            },
-        )?;
-        if known.is_none() {
-            TurnsDb(store).set_chat_session_active_leaf(&m.session_id, Some(&m.id))?;
-        }
+            events: Vec::new(),
+        };
+        let result = write(&mut messages)?;
+
+        let _guard = self.msg_write.lock().unwrap();
         tx.commit()?;
-        Ok(parent)
+        for event in messages.events {
+            self.emit(event);
+        }
+        Ok(result)
     }
 
     pub fn set_branch(
@@ -633,7 +646,7 @@ impl Turns {
     ) -> Result<()> {
         use schema::turn_sessions as t;
         for message in messages {
-            Self::upsert_message(store, owners, message)?;
+            insert_message(store, owners, message)?;
         }
         match native {
             Some((native_id, fork_at)) => {
@@ -676,7 +689,7 @@ impl Turns {
         )
         .set(schema::chat_messages::native_harness.eq(harness))
         .execute(&mut *store.conn())?;
-        Self::upsert_message(store, owners, marker)?;
+        insert_message(store, owners, marker)?;
         super::sessions::update!(
             store,
             session_id,
@@ -712,9 +725,7 @@ impl Turns {
             return Ok(ChatTurnAdmission::Conflict);
         }
         if let Some(message) = user_message {
-            diesel::insert_into(schema::chat_messages::table)
-                .values(message_row(store, owners, message)?)
-                .execute(&mut *store.conn())?;
+            insert_message(store, owners, message)?;
             TurnsDb(store).set_chat_session_active_leaf(&message.session_id, Some(&message.id))?;
         }
         diesel::insert_into(chat_turns::table)
@@ -751,8 +762,7 @@ impl Turns {
     }
 
     pub fn reset_for_retry(store: &Store, id: &str, started_at: i64) -> Result<bool> {
-        use schema::{chat_messages, chat_turns};
-        let transaction = store.begin_immediate()?;
+        use schema::chat_turns;
         let changed = diesel::update(
             chat_turns::table
                 .find(id)
@@ -771,23 +781,98 @@ impl Turns {
             chat_turns::updated_at.eq(started_at),
         ))
         .execute(&mut *store.conn())?;
-        if changed > 0 {
-            diesel::update(
-                chat_messages::table.filter(
-                    chat_messages::id.nullable().eq(chat_turns::table
-                        .find(id)
-                        .select(chat_turns::assistant_message_id)
-                        .single_value()),
-                ),
+        Ok(changed > 0)
+    }
+
+    pub fn retry_message(
+        &self,
+        store: &Store,
+        turn: &StoredChatTurn,
+        started_at: i64,
+        settings: &serde_json::Value,
+    ) -> Result<WireMessage> {
+        use schema::{chat_messages as m, chat_turns};
+        self.write_messages(store, |messages| {
+            diesel::update(chat_turns::table.find(&turn.id))
+                .set((
+                    chat_turns::settings_json.eq(settings),
+                    chat_turns::updated_at.eq(now_ms()),
+                ))
+                .execute(&mut *store.conn())?;
+
+            let stored = diesel::update(m::table.find(&turn.assistant_message_id))
+                .set((
+                    m::completed_at.eq(None::<i64>),
+                    m::created_at.eq(started_at),
+                ))
+                .returning(StoredChatMessage::as_returning())
+                .get_result(&mut *store.conn())
+                .optional()?;
+            let mut assistant =
+                stored
+                    .as_ref()
+                    .map(stored_to_wire)
+                    .unwrap_or_else(|| WireMessage {
+                        id: turn.assistant_message_id.clone(),
+                        role: "assistant".into(),
+                        parts: Vec::new(),
+                        created_at: started_at,
+                        completed_at: None,
+                        parent_id: turn.user_message_id.clone(),
+                    });
+            assistant.parts.retain(|part| {
+                !(matches!(part.id.as_str(), "turn-retry" | "turn-recovery")
+                    || part.tool.as_deref() == Some("error")
+                        && part
+                            .state
+                            .as_ref()
+                            .is_some_and(|state| state.status == "error"))
+            });
+            messages.save(&turn.session_id, assistant)
+        })
+    }
+
+    pub fn mark_recovered(&self, store: &Store, turn_id: &str, recovered_by: &str) -> Result<bool> {
+        use schema::chat_turns as t;
+        self.write_messages(store, |messages| {
+            let message_id = diesel::update(
+                t::table
+                    .find(turn_id)
+                    .filter(t::recovered_by_turn_id.is_null())
+                    .filter(t::state.eq_any(["failed", "interrupted"])),
             )
             .set((
-                chat_messages::completed_at.eq(None::<i64>),
-                chat_messages::created_at.eq(started_at),
+                t::recovered_by_turn_id.eq(recovered_by),
+                t::recovery_action.eq(None::<String>),
+                t::updated_at.eq(now_ms()),
             ))
-            .execute(&mut *store.conn())?;
-        }
-        transaction.commit()?;
-        Ok(changed > 0)
+            .returning(t::assistant_message_id)
+            .get_result::<String>(&mut *store.conn())
+            .optional()?;
+            let Some(message_id) = message_id else {
+                return Ok(false);
+            };
+
+            if let Some(stored) = Self::message(store, &message_id)? {
+                let mut assistant = stored_to_wire(&stored);
+                let failure = assistant
+                    .parts
+                    .iter()
+                    .find(|part| part.id == "turn-recovery")
+                    .and_then(|part| part.state.as_ref()?.error.clone());
+                assistant.parts.retain(|part| {
+                    let repeats_failure = failure.is_some()
+                        && matches!(part.tool.as_deref(), Some("error" | "api_error"))
+                        && part
+                            .state
+                            .as_ref()
+                            .is_some_and(|state| state.status == "error" && state.error == failure);
+                    !matches!(part.id.as_str(), "turn-recovery" | "turn-retry") && !repeats_failure
+                });
+                messages.save(&stored.session_id, assistant)?;
+            }
+            Ok(true)
+        })
     }
 }
 

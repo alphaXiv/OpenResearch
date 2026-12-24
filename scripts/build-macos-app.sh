@@ -69,7 +69,7 @@ chmod +x "$CONTENTS/MacOS/OpenResearch"
 # against the *resolved* executable name, and a copy would defeat that.
 ln -sf OpenResearch "$CONTENTS/MacOS/orx"
 iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
-sed "s/__VERSION__/$VERSION/g" "$ROOT/macos/Info.plist" > "$CONTENTS/Info.plist"
+sed "s/__VERSION__/$VERSION/g" "$ROOT/packaging/macos/Info.plist" > "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 
 # Refresh Launch Services so Finder/Dock pick up the new icon immediately.

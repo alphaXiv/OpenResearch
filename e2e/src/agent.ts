@@ -7,6 +7,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
   | { question: string; options: string[] }
+  | { questions: { question: string; options: string[] }[] }
   | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
   | { signOut: true }
   | { background: string }

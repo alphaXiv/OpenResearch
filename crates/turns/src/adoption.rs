@@ -285,7 +285,7 @@ fn resumed_turn(
             parts: Vec::new(),
             created_at: turn.created_at,
             completed_at: None,
-            parent_id: turn.user_message_id.clone(),
+            parent_id: None,
         },
     };
     let mut ctx = turn_ctx_from_stored(chat.clone(), store, &session, project, turn, assistant)
@@ -339,9 +339,7 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
         .filter(|turn| turn.error_kind.as_deref() == Some(crate::db::QUIT_ERROR_KIND))
         .cloned()
         .collect();
-    for (session_id, message) in materialize_unfinished_turns(&store, chat.owners, unfinished)? {
-        chat.emit(TurnEvent::message(&message, &session_id));
-    }
+    materialize_unfinished_turns(chat, &store, unfinished)?;
 
     for (ctx, guard) in claimed {
         let (session_id, turn_id) = (ctx.session_id.clone(), ctx.turn_id.clone());
@@ -440,7 +438,7 @@ impl Survivors {
         }
     }
 
-    pub fn resume(&self, session_id: &str, turn: Option<&TurnState>) -> bool {
+    pub fn resume(&self, session_id: &str, turn: &TurnState) -> bool {
         let (Some(keepers), Some(store)) = (self.keepers.get(session_id), &self.store) else {
             return false;
         };
@@ -453,13 +451,12 @@ impl Survivors {
             .is_some_and(|harness| harness.spec().caps.resume);
         resumes
             && match turn {
-                None => true,
-                Some(TurnState::Active(active)) => TurnsDb(store)
+                TurnState::Active(active) => TurnsDb(store)
                     .chat_turn_checkpoint(&active.turn_id)
                     .ok()
                     .flatten()
                     .is_some_and(|checkpoint| keepers.contains(&checkpoint.keep_id)),
-                Some(_) => false,
+                _ => false,
             }
     }
 }

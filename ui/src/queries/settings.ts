@@ -1128,7 +1128,7 @@ export const mutInstallRemote = mutations.define({
 
 export const mutUpdateRemote = mutations.define({
   id: "remote/update",
-  mutate: (ws: Workspace, id: string | null) => id === null ? ws.api.updateCurrentRemote() : ws.api.updateRemoteSession(id),
+  mutate: (ws: Workspace, stop: api.RestartReq) => ws.api.updateCurrentRemote(stop),
   optimistic: () => {},
   describe: "update OpenResearch on the machine",
   describeResult: null,

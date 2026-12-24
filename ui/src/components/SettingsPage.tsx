@@ -143,6 +143,8 @@ import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type Working
 import { MachineIcon } from "./RemoteIcon";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { remoteConnection } from "./WorkspaceConnection";
+import { ComputeFleetSection } from "./machines/MachineViews";
+import { useAgentMachines } from "./machines/usage";
 import { m } from "../paraglide/messages.js";
 import { autoDir, fmtBytes, fmtClock, ltr } from "../i18n";
 import { setLocale, useLocale } from "../locale";
@@ -524,11 +526,11 @@ export function AgentList({ remote, host, onboarding }: {
       onCancel: "close",
     });
   };
-  const openReplaceProfileKey = (profile: AgentProfile) => {
+  const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">, adding = false) => {
     const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
     showCustomDialog({
       component: KeyDialog,
-      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, save },
+      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
       onConfirm: (run) => run(),
       onCancel: "close",
     });
@@ -645,7 +647,7 @@ export function AgentList({ remote, host, onboarding }: {
             <span className="v">{h.models.length > 0 ? <ModelCount harness={h.id} models={h.models} /> : h.agentReady ? m.settings_no_models() : m.settings_none()}</span>
           </div>
           <div className="mt-3 flex items-center gap-2">
-            {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openReplaceProfileKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
+            {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openCodexKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
           </div>
         </RecordRow>
@@ -667,6 +669,7 @@ export function AgentList({ remote, host, onboarding }: {
     const name = h.label?.name ?? ownName;
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
+    const showCodexKey = !remote && h.id === "codex" && Boolean(h.authEnvKey) && (h.authState === "needsLogin" || h.authMethod === "apiKey");
     const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
       : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
@@ -744,8 +747,9 @@ export function AgentList({ remote, host, onboarding }: {
           onRun={(command, path) => setupRun.start(command, path, h.id)}
         />}
         {!h.installed && h.needsConnectionAdapter && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.acp_adapter_help({ name: h.name })}</p>}
-        {(replaceKey || (remove && !acp)) && (
+        {(replaceKey || showCodexKey || (remove && !acp)) && (
           <div className="mt-3 flex items-center gap-2">
+            {showCodexKey && <Button size="small" onClick={() => openCodexKey({ id: h.id, name, icon: h.label?.icon }, h.authMethod !== "apiKey")} aria-haspopup="dialog">{h.authMethod === "apiKey" ? m.settings_replace_key() : m.onboarding_api_key()}</Button>}
             {replaceKey && <Button size="small" onClick={() => openAuth(h)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             {remove && !acp && <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>}
           </div>
@@ -1206,11 +1210,10 @@ function NestedDelegationRow() {
   );
 }
 
-export function RunWatchingRow() {
+function RunWatchingRow() {
   const workspace = useWorkspace();
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
   if (uiState?.runWatching === undefined) return null;
-  const forNewChats = uiState.statusForNewChats;
   return (
     <>
       <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
@@ -1223,19 +1226,6 @@ export function RunWatchingRow() {
           checked={uiState.runWatching}
           aria-label={m.settings_watch_runs()}
           onClick={() => mutUpdateUiState.run(workspace, { runWatching: !uiState.runWatching })}
-        />
-      </div>
-      <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
-        <div>
-          <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
-          <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
-        </div>
-        <Switch
-          type="button"
-          checked={uiState.runWatching && forNewChats}
-          disabled={!uiState.runWatching}
-          aria-label={m.settings_status_new_chats()}
-          onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
         />
       </div>
       {"keepResearching" in uiState && (
@@ -3248,6 +3238,8 @@ function ComputeTab({
   onOpenEnvironment: () => void;
   remote: boolean;
 }) {
+  const scoped = useWorkspace();
+  const usageAgent = useAgentMachines().of(scoped);
   const { useEngineHosts } = useWorkspace().queries;
   const { pendingHostConnect, onHostConnectRequest } = useWorkspace().events;
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
@@ -3332,6 +3324,7 @@ function ComputeTab({
         </LoadingRow>
       ) : (
         <>
+          <ComputeFleetSection machine={usageAgent} dialogs={scoped.dialogs} />
           <DefaultComputeSection settings={settings} project={project} />
           <section className="mb-8">
             <div className="mb-3 flex items-center justify-between gap-3">

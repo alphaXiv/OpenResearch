@@ -1,13 +1,12 @@
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::process::native::{codex_home, SPEC};
 use agents_shared::accounts::profiles::{link_trees, private_file, secure_home};
 use agents_shared::native_store::{
-    add_session_file, child_paths, file_name, prepare_links, same_home, session_location,
-    tree_files, NativeSessionLocation, NativeStore, SessionFiles,
+    add_session_file, child_paths, file_name, is_managed_link, prepare_links, remove_managed_link,
+    same_home, session_location, tree_files, NativeSessionLocation, NativeStore, SessionFiles,
 };
-use system::error::Result;
+use system::error::{bail, Result};
 
 pub(crate) fn profile_home(id: &str) -> Result<PathBuf> {
     agents_shared::accounts::profiles::home(id, &SPEC)
@@ -19,8 +18,54 @@ pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn profile_login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
-    Ok(vec![("CODEX_HOME", prepare_profile(id)?.into_os_string())])
+pub(crate) fn login_separate_from_terminal() -> bool {
+    (cfg!(windows)
+        || cfg!(debug_assertions)
+            && std::env::var_os("ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL").is_some())
+        && !same_home(
+            &codex_home(NativeStore::Isolated),
+            &codex_home(NativeStore::Legacy),
+        )
+}
+
+pub(crate) fn login_folder(profile: Option<&str>) -> Result<PathBuf> {
+    match profile {
+        Some(id) => profile_home(id),
+        None if login_separate_from_terminal() => Ok(codex_home(NativeStore::Isolated)),
+        None => Ok(codex_home(NativeStore::Legacy)),
+    }
+}
+
+fn link_to_terminal_login() -> Option<PathBuf> {
+    let own = codex_home(NativeStore::Isolated).join("auth.json");
+    let terminal = codex_home(NativeStore::Legacy).join("auth.json");
+    (login_separate_from_terminal() && is_managed_link(&terminal, &own)).then_some(own)
+}
+
+pub(crate) fn unlink_terminal_login() {
+    if let Some(path) = link_to_terminal_login() {
+        if let Err(error) = remove_managed_link(&path) {
+            eprintln!("orx up: could not remove {}: {error}", path.display());
+        }
+    }
+}
+
+pub(crate) fn check_terminal_login_unlinked() -> Result<()> {
+    if let Some(path) = link_to_terminal_login() {
+        bail!(
+            "OpenResearch could not remove {}, the Codex sign-in it shared with your terminal. Quit other programs that use Codex, then restart OpenResearch.",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_login_folder(profile: Option<&str>) -> Result<Option<PathBuf>> {
+    match profile {
+        Some(id) => prepare_profile(id).map(Some),
+        None if login_separate_from_terminal() => prepare_codex(NativeStore::Isolated).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
@@ -74,7 +119,8 @@ pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
         std::fs::create_dir_all(&root)?;
         return Ok(root);
     }
-    prepare_codex_links(&root, &legacy, true)?;
+    check_terminal_login_unlinked()?;
+    prepare_codex_links(&root, &legacy, !login_separate_from_terminal())?;
     Ok(system::paths::canonicalize(&root).unwrap_or(root))
 }
 

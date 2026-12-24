@@ -70,9 +70,9 @@ import type {
   ComputeSettings,
   ComputeTarget,
   ComputeTargetId,
+  ComputeUsage,
   ConnectionView,
-  GpuMachine,
-  GpuReport,
+  GpuUsage,
   Harness,
   HarnessId,
   HarnessModel,
@@ -82,6 +82,7 @@ import type {
   HfValidationStatus,
   Instructions,
   Integration,
+  MachineUsage,
   Me,
   ModalSettings,
   ModalTokenSource,
@@ -94,12 +95,12 @@ import type {
   PendingRun,
   PendingSession,
   PendingWork,
+  PendingWrite,
   PlanUsage,
   Preset,
-  ProcessSample,
+  ProcessUsage,
   ProviderView,
   QueuedMessage,
-  ReportView,
   RestartReq,
   RunLogPage,
   RunStatus,
@@ -116,10 +117,14 @@ import type {
   SwarmConfig,
   SwarmMemberRow,
   SwarmSpendView,
-  SystemMetrics,
   UiState,
   UsageLimit,
+  UsageMachine,
   UsageReport,
+  UsageTarget,
+  UsageRun,
+  UsagePlace,
+  Cost,
   Instance as GeneratedInstance,
 } from "./api.gen";
 export type {
@@ -135,6 +140,8 @@ export type {
   ComputeDefault,
   ComputeSettings,
   ComputeTargetId,
+  ComputeUsage,
+  GpuUsage,
   Harness,
   HarnessId,
   HarnessModel,
@@ -143,6 +150,7 @@ export type {
   HfTokenSource,
   HfValidationStatus,
   Instructions,
+  MachineUsage,
   ModalSettings,
   ModalTokenSource,
   ModelName,
@@ -154,7 +162,9 @@ export type {
   PendingRun,
   PendingSession,
   PendingWork,
+  PendingWrite,
   PlanUsage,
+  ProcessUsage,
   QueuedMessage,
   RestartReq,
   RunStatus,
@@ -164,16 +174,19 @@ export type {
   SshSettings,
   SwarmAgentConfig,
   SwarmConfig,
-  SystemMetrics,
   UiState,
   UsageLimit,
+  UsageMachine,
   UsageReport,
+  UsageTarget,
+  UsageRun,
+  UsagePlace,
+  Cost,
 };
 type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
 export type Instance = Omit<GeneratedInstance, keyof RunProjections> & RunProjections;
 export type LogPage = RunLogPage;
-export type ChatReport = ReportView;
 export type Swarm = StoredSwarm;
 export type SwarmMember = SwarmMemberRow;
 export type SwarmQuestion = StoredSwarmQuestion;
@@ -182,9 +195,6 @@ export type SwarmSpend = Omit<SwarmSpendView, "computeUnpriced" | "computeRunnin
   computeUnpriced?: number;
   computeRunning?: boolean;
 };
-export type SystemProcessSample = ProcessSample;
-export type ComputeGpus = GpuReport;
-export type ComputeMachine = GpuMachine;
 export type LocalModelConnection = ConnectionView;
 export type OpenCodeProvider = ProviderView;
 export type OpenCodeIntegration = Integration;
@@ -295,13 +305,6 @@ export type AgentSelection = StoredAgentSelection;
 
 
 
-export interface ChatReportRoute {
-  harness: HarnessId;
-  profile: string | null;
-  model: string;
-}
-
-export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
 
@@ -764,27 +767,6 @@ export interface SwarmSetupProposal {
 
 export type { ChatShownRun as SwarmShownRun };
 
-
-
-export interface ComputeGpu {
-  index: number;
-  runId: string | null;
-  busy: boolean | null;
-  utilization: number | null;
-  memoryUsedBytes: number | null;
-  memoryTotalBytes: number | null;
-  powerWatts: number | null;
-  temperatureC: number | null;
-}
-
-
-
-
-
-
-
-
-
 export interface ChatPart {
   id: string;
   type: string; // text | reasoning | tool | prompt | image | steer
@@ -1216,7 +1198,6 @@ export function createApi(
     collapsedModelSections?: string[];
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
-    statusForNewChats?: boolean;
     keepResearching?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
@@ -1560,8 +1541,6 @@ export function createApi(
 
   const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null);
 
-  const updateRemoteSession = (id: string) => call("remote.update", { id }, null);
-
   const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
 
   const installRemoteSession = (paths: RemoteInstallPathsInfo) =>
@@ -1569,7 +1548,7 @@ export function createApi(
 
   const reconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/reconnect", undefined, invalidateRemote);
 
-  const updateCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/update", undefined, invalidateRemote);
+  const updateCurrentRemote = (stop: RestartReq) => writeJson<RemoteSessionInfo>("POST", "/_orx/update", stop, invalidateRemote);
 
   const disconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/disconnect", undefined, invalidateRemote);
 
@@ -1997,13 +1976,17 @@ export function createApi(
   };
 
   /** A positive result confirms admission; absence does not prove rejection. */
-  const getChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
+  const getChatSubmission = (sessionId: string, clientTurnId: string) =>
+    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
+      .then((r) => r.accepted)
+      .catch((error: unknown) => error instanceof RejectedResponseError ? false : undefined);
+
+  const awaitChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
     let delay = 500;
     while (active()) {
-      const result = await call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
-        .catch((error: unknown) => error instanceof RejectedResponseError ? { accepted: false } : undefined);
+      const accepted = await getChatSubmission(sessionId, clientTurnId);
       if (!active()) return;
-      if (typeof result?.accepted === "boolean") return result.accepted;
+      if (accepted !== undefined) return accepted;
 
       await new Promise((resolve) => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 5_000);
@@ -2087,27 +2070,6 @@ export function createApi(
     return Array.isArray(data) ? { runs: data } : data;
   };
 
-  const getChatReport = async (sessionId: string, signal?: AbortSignal): Promise<ChatReport | null | false> => {
-    const response = await request("chats.report", { id: sessionId }, null, { signal });
-    if (response.status === 404) return false;
-    return json<ChatReport | null>(response);
-  };
-
-  const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.report.models", { id: sessionId }, null, signal).then((r) => r.models);
-
-  const chooseChatReportModel = (sessionId: string, choice: ChatReportChoice) =>
-    call("chats.report.setModel", { id: sessionId }, choice);
-
-  const setChatReportEnabled = (sessionId: string, enabled: boolean) =>
-    call("chats.report.setEnabled", { id: sessionId }, { enabled });
-
-  const markChatReportRead = (sessionId: string, version: number) =>
-    call("chats.report.markRead", { id: sessionId }, { version });
-
-  const refreshChatReport = (sessionId: string) =>
-    call("chats.report.refresh", { id: sessionId }, null);
-
   const getRunMonitor = (runId: string, signal?: AbortSignal) =>
     get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
 
@@ -2187,12 +2149,12 @@ export function createApi(
   ) =>
     call("swarms.answerQuestion", { id: swarmId, question_id: questionId }, body).then((r) => r.question);
 
-  const getSystemMetrics = () =>
-    call("system.metrics", null, null);
+  const getSystemMetrics = (signal?: AbortSignal) =>
+    call("system.metrics", null, null, signal);
 
-  const getComputeGpus = (backend: string, signal?: AbortSignal) =>
-    request("compute.gpus", null, { backend }, { signal })
-      .then((r) => r.status === 404 ? null : json<Commands["compute.gpus"]["output"]>(r));
+  const getComputeUsage = (signal?: AbortSignal, backend?: string) =>
+    request("compute.usage", null, { backend }, { signal })
+      .then((r) => r.status === 404 ? null : json<Commands["compute.usage"]["output"]>(r));
 
   return {
     projectFileUrl,
@@ -2317,7 +2279,6 @@ export function createApi(
     listRemoteSessions,
     createRemoteSession,
     reconnectRemoteSession,
-    updateRemoteSession,
     disconnectRemoteSession,
     installRemoteSession,
     reconnectCurrentRemote,
@@ -2421,6 +2382,7 @@ export function createApi(
     editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
+    awaitChatSubmission,
     compactChatSession,
     runShellCommand,
     recoverChatTurn,
@@ -2459,12 +2421,6 @@ export function createApi(
     cancelOpenCodeSignIn,
     listChatActiveRuns,
     listChatShownRuns,
-    getChatReport,
-    setChatReportEnabled,
-    listChatReportModels,
-    chooseChatReportModel,
-    refreshChatReport,
-    markChatReportRead,
     getRunMonitor,
     editRunChart,
     dismissShownRun,
@@ -2482,7 +2438,7 @@ export function createApi(
     controlSwarmCheckin,
     answerSwarmQuestion,
     getSystemMetrics,
-    getComputeGpus,
+    getComputeUsage,
   };
 }
 

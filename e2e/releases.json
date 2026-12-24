@@ -3,13 +3,13 @@
     "protects": "The 0.2.x database",
     "until": "0.2.32",
     "tests": ["import.spec.ts"],
-    "code": ["src/store_import.rs", "src/store_import/legacy_upgrade.rs", "crates/store-sql/src/legacy_import.rs", "e2e/fixtures/orx-0.2.19.sql", "e2e/fixtures/orx-0.2.30.sql", "e2e/fixtures/orx-0.2.32.sql"]
+    "code": ["crates/orx/src/store_import.rs", "crates/orx/src/store_import/legacy_upgrade.rs", "crates/store-sql/src/legacy_import.rs", "e2e/fixtures/orx-0.2.19.sql", "e2e/fixtures/orx-0.2.30.sql", "e2e/fixtures/orx-0.2.32.sql"]
   },
   {
     "protects": "A 0.2.x command is told to update",
     "until": "0.2.32",
     "tests": ["upgrade.spec.ts"],
-    "code": ["src/commands/up/api_v2.rs"]
+    "code": ["crates/orx/src/commands/up/api_v2.rs"]
   },
   {
     "protects": "Lines and environment a run script relies on",

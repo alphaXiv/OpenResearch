@@ -129,7 +129,7 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
 
 test('the data folder stays where it is while running experiments cannot be counted', async ({ page, launchOrx }) => {
   const orx = await launchOrx({ appWindow: true })
-  const store = new DatabaseSync(path.join(orx.data, 'store.db'))
+  const store = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
   const move = () => page.request.post(`${orx.url}/api/settings/data-dir/move`, { headers: { origin: orx.url }, data: { path: path.join(orx.root, 'moved-data') } })
 
   store.exec('ALTER TABLE runs RENAME TO runs_out_of_reach')

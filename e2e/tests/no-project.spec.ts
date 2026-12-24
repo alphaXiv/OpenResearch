@@ -68,6 +68,8 @@ test('naming a new project makes it a project of its own, which outlives its las
   const name = page.getByRole('textbox', { name: 'Project name (optional)' })
   await name.fill('Tokenizer probes')
   await name.press('Enter')
+  await page.reload()
+  await expect(name).toHaveValue('Tokenizer probes')
   await expect(page.getByRole('button', { name: 'New project', expanded: false })).toBeVisible()
   await send(page, 'Compare tokenizers on a small corpus.')
   await expect(page.getByText('Comparing tokenizers.', { exact: true })).toBeVisible()

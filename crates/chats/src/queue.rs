@@ -1386,10 +1386,10 @@ impl Chats {
             .is_some_and(|at| *at >= since)
     }
 
-    pub(crate) fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
+    pub(crate) fn forget_steer(&self, session_id: &str, steer_id: &str) {
         let _mutation = self.queue_persistence.lock().unwrap();
         if !self.steer_pending(session_id, steer_id) {
-            return true;
+            return;
         }
         if let Err(error) =
             Store::open().and_then(|store| ChatsDb(&store).consume_queued_steer(steer_id))
@@ -1397,11 +1397,10 @@ impl Chats {
             eprintln!(
                 "orx up: could not remove read steer {steer_id} in chat {session_id}: {error}"
             );
-            return false;
+            return;
         }
         self.take_pending_steer(session_id, steer_id);
         self.emit_queued(session_id);
-        true
     }
 
     pub(crate) fn release_steer(self: &Arc<Self>, session_id: &str, steer_id: &str) {

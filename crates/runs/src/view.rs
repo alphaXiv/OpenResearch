@@ -2709,7 +2709,7 @@ pub(crate) fn instrumentation(
             } else {
                 &phase.name
             };
-            problems.push(format!("Stage {name:?} has no total. Report its actual total with `orx_run.progress(total=...)` or `::orx:: {{\"of\":...}}`; if the total is in a log line, capture it as `of` in the pattern."));
+            problems.push(format!("Stage {name:?} has no total. If the total is known and useful, report it with `orx_run.progress(total=...)` or `::orx:: {{\"of\":...}}`. For a total in the log, capture `of` in the pattern."));
         }
     }
     if phases.is_empty() {

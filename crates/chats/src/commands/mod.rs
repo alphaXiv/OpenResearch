@@ -837,253 +837,6 @@ impl Command for GetChatSession {
     }
 }
 
-pub struct ChatReport;
-
-impl Command for ChatReport {
-    const NAME: &'static str = "chats.report";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let owners = cx.chat.owners;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            Ok(crate::report::report_json(owners, &store, &id)?)
-        })
-        .await
-    }
-}
-
-pub struct RefreshChatReport;
-
-impl Command for RefreshChatReport {
-    const NAME: &'static str = "chats.report.refresh";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            crate::report::retry(&state.chat, &store, &chat)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ReportReadReq {
-    version: i64,
-}
-
-pub struct MarkChatReportRead;
-
-impl Command for MarkChatReportRead {
-    const NAME: &'static str = "chats.report.markRead";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
-    type Path = SessionPath;
-    type Input = ReportReadReq;
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportReadReq,
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            crate::report::mark_read(&state.chat, &store, &id, req.version)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ReportEnabledReq {
-    enabled: bool,
-}
-
-pub struct SetChatReportEnabled;
-
-impl Command for SetChatReportEnabled {
-    const NAME: &'static str = "chats.report.setEnabled";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
-    type Path = SessionPath;
-    type Input = ReportEnabledReq;
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportEnabledReq,
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            crate::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub struct ReportRoute {
-    harness: agents::Harness,
-    profile: Option<String>,
-    model: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub struct ReportRoutes {
-    models: Vec<ReportRoute>,
-}
-
-pub struct ChatReportModels;
-
-impl Command for ChatReportModels {
-    const NAME: &'static str = "chats.report.models";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/models";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = ReportRoutes;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<ReportRoutes, ApiError> {
-        let catalog = cx.catalog.payload(&Default::default()).await;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let models = report_routes(&store, &catalog)?
-                .into_iter()
-                .map(|route| ReportRoute {
-                    harness: route.harness,
-                    profile: route.profile,
-                    model: route.model,
-                })
-                .collect();
-            Ok(ReportRoutes { models })
-        })
-        .await
-    }
-}
-
-pub fn report_routes(
-    store: &Store,
-    catalog: &Value,
-) -> std::result::Result<Vec<runs::watch::WatchRoute>, ApiError> {
-    runs::watch::watch_routes(catalog, &account::ui_state(store)?)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "orx is still reading which models your agents offer. Try again in a moment.".into(),
-        )
-    })
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ReportModelReq {
-    #[serde(default)]
-    same: bool,
-    #[schemars(with = "Option<String>")]
-    harness: Option<agents::Harness>,
-    profile: Option<String>,
-    model: Option<String>,
-}
-
-pub struct SetChatReportModel;
-
-impl Command for SetChatReportModel {
-    const NAME: &'static str = "chats.report.setModel";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
-    type Path = SessionPath;
-    type Input = ReportModelReq;
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportModelReq,
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        let pick = match (req.same, req.harness, req.model) {
-            (true, None, None) => None,
-            (false, Some(harness), Some(model)) => Some(runs::watch::route_id(
-                &harness,
-                req.profile.as_deref(),
-                &model,
-            )),
-            _ => {
-                return Err(bad_request(
-                    "Send either `same: true` or a `harness` and `model`.",
-                ))
-            }
-        };
-        let catalog = state.catalog.payload(&Default::default()).await;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let routes = report_routes(&store, &catalog)?;
-            runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
-            ChatsDb(&store).set_chat_watch_route(&chat.id, pick.as_deref())?;
-            runs::watch::remember_routes(&catalog);
-            Ok(crate::report::picked_model(&state.chat, &store, &chat.id)?)
-        })
-        .await
-    }
-}
-
 pub struct ChatSessionExperiments;
 
 impl Command for ChatSessionExperiments {
@@ -1856,11 +1609,18 @@ impl Command for ChatMessagesList {
         // Messages first: these are two connections, so a turn writing between them
         // can only leave the leaf *ahead* of the list, which the client falls back on
         // safely — the other order hides a reply that is already in the list.
-        let messages = crate::list_messages(&id)?;
+        let mut queued = state.chat.queued_items(&id);
+        let messages = loop {
+            let messages = crate::list_messages(&id)?;
+            let still_queued = state.chat.queued_items(&id);
+            if still_queued == queued {
+                break messages;
+            }
+            queued = still_queued;
+        };
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let queued = state.chat.queued_items(&id);
         Ok(ChatMessages {
             messages,
             queued,
@@ -2536,6 +2296,8 @@ impl Command for InterruptChat {
     }
 }
 
+const MAX_GOAL: usize = 500;
+
 pub struct StartResearch;
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
@@ -2560,12 +2322,11 @@ impl Command for StartResearch {
         StartResearchRequest { goal }: StartResearchRequest,
     ) -> std::result::Result<OkReply, ApiError> {
         let goal = goal.split_whitespace().collect::<Vec<_>>().join(" ");
-        if goal.is_empty() || goal.chars().count() > crate::report::MAX_NOTE {
+        if goal.is_empty() || goal.chars().count() > MAX_GOAL {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
                 format!(
-                    "Name the goal in at most {} characters: `orx research start \"<goal>\"`.",
-                    crate::report::MAX_NOTE
+                    "Name the goal in at most {MAX_GOAL} characters: `orx research start \"<goal>\"`."
                 ),
             ));
         }
@@ -2618,6 +2379,46 @@ impl Command for StopResearch {
         };
         cx.chat.stop_delegates_of_stopped(&id).await;
         cx.chat.emit_session(session).await;
+        Ok(OK)
+    }
+}
+
+pub struct EndResearch;
+
+impl Command for EndResearch {
+    const NAME: &'static str = "chats.endResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/end-research";
+    const AGENT: api::Agent = api::Agent::CLI;
+    type Path = SessionPath;
+    type Input = ();
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        (): (),
+    ) -> std::result::Result<OkReply, ApiError> {
+        let session = {
+            let store = Store::open()?;
+            let ended = ChatsDb(&store).end_chat_research(&id, "agent")?;
+            let Some(session) = store.get_chat_session(&id)? else {
+                return Err(ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so there is no research to stop."),
+                ));
+            };
+            if !ended {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "This chat isn't researching on its own, so there is nothing to stop.".into(),
+                ));
+            }
+            session
+        };
+        cx.chat.emit_session(Some(session)).await;
         Ok(OK)
     }
 }
@@ -3071,89 +2872,6 @@ impl Command for SetChatLitSources {
         Ok(ChatLitSources {
             disabled_lit_sources: disabled,
         })
-    }
-}
-
-pub struct Milestone;
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-pub struct MilestoneRequest {
-    pub note: String,
-    #[serde(default)]
-    pub stop: bool,
-}
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum MilestoneNoted {
-    Skipped { noted: bool, why: String },
-    Noted { noted: bool },
-}
-
-impl Command for Milestone {
-    const NAME: &'static str = "chat.milestone";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
-    const AGENT: api::Agent = api::Agent::CLI;
-    type Path = SessionPath;
-    type Input = MilestoneRequest;
-    type Output = MilestoneNoted;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        request: MilestoneRequest,
-    ) -> std::result::Result<MilestoneNoted, ApiError> {
-        use crate::report;
-        let note = request
-            .note
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                if request.stop {
-                    format!(
-                        "Research wasn't stopped. Say why it ends in at most {} characters: `orx research stop \"<why>\"`.",
-                        report::MAX_NOTE
-                    )
-                } else {
-                    format!(
-                        "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                        report::MAX_NOTE
-                    )
-                },
-            ));
-        }
-        let (noted, stopped) = {
-            let store = Store::open()?;
-            // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-            let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-                ApiError(
-                    StatusCode::GONE,
-                    format!("Chat {id} no longer exists, so it has no status report."),
-                )
-            })?;
-            if request.stop && !ChatsDb(&store).end_chat_research(&id, "agent")? {
-                return Err(ApiError(
-                    StatusCode::CONFLICT,
-                    "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. To note a change, run `orx milestone \"<what changed>\"`.".into(),
-                ));
-            }
-            let noted = match report::milestone(&store, &chat, &note)? {
-                report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-                report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
-            };
-            if !request.stop {
-                return Ok(noted);
-            }
-            (noted, store.get_chat_session(&id)?)
-        };
-        cx.chat.emit_session(stopped).await;
-        Ok(noted)
     }
 }
 
