@@ -13,7 +13,7 @@ if (args.includes('-G') || args.includes('-V')) {
 }
 
 const settings = args[args.indexOf('-F') + 1]
-if (args.includes('-F') && !existsSync(settings)) {
+if (args.includes('-F') && settings !== 'none' && !existsSync(settings)) {
   process.stderr.write(`Can't open user config file ${settings}: No such file or directory\n`)
   process.exit(255)
 }
@@ -150,9 +150,20 @@ async function signIn() {
     }
   }
   if (!faults.prompt) return
+  if (faults.keys) {
+    const identities = [...resolved.stdout.matchAll(/^identityfile (.*)$/gm)].map(([, identity]) => identity.replace(/^~/, process.env.HOME!))
+    log('identities', { identities })
+    const accepted = [...(faults.keys === 'website' ? [] : ['.ssh/authorized_keys']), 'website-keys'].flatMap((name) => read(name).split(/\s+/))
+    const known = identities.some((identity) => {
+      const key = spawnSync('/usr/bin/ssh-keygen', ['-y', '-P', '', '-f', identity], { encoding: 'utf8' }).stdout.split(' ')[1]
+      return key && accepted.includes(key)
+    })
+    if (known && faults.keys !== 'code') return
+    if (known) process.stderr.write('Authenticated using "publickey" with partial success.\n')
+  }
   if (setting('batchmode') === 'yes') {
     if (mux) log('connection')
-    if (!/QUIET|SILENT/.test(setting('loglevel'))) process.stderr.write(`${destination}: Permission denied (password).\n`)
+    if (!/QUIET|SILENT/.test(setting('loglevel'))) process.stderr.write(`${destination}: Permission denied (${faults.keys ? 'publickey,password' : 'password'}).\n`)
     process.exit(255)
   }
   let answer: string
@@ -294,7 +305,7 @@ if (isJump) {
   if (args.includes('-S') && !args.includes('-M')) {
     spawnSync('/usr/bin/ssh', ['-G', ...args.slice(0, separator), destination], { argv0: 'ssh' })
     const operation = args.includes('-O') ? args[args.indexOf('-O') + 1] : 'session'
-    log('control', { operation })
+    log('control', { operation, args })
     const reply = await request(forward ? `${operation} ${forward}` : operation)
     if (!reply) process.exit(255)
     if (operation === 'check') process.stderr.write(`Master running (pid=${reply.split(' ')[1]})\n`)

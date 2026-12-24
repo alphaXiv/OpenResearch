@@ -3861,6 +3861,48 @@
       }
     },
     {
+      "name": "remote.setUpSshKey",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/ssh-key",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RemoteSessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/SetUpSshKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SshKeySetUp"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.stopSshKey",
+      "method": "DELETE",
+      "path": "/api/remote/sessions/{id}/ssh-key",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RemoteSessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/StopSshKeyQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/SshKeyStopped"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "remote.updateHost",
       "method": "PUT",
       "path": "/api/remote/hosts/{host}",
@@ -13666,6 +13708,16 @@
             }
           ]
         },
+        "sshKey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteSshKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installPaths": {
           "anyOf": [
             {
@@ -13702,6 +13754,7 @@
         "error",
         "repairCommand",
         "needsUser",
+        "sshKey",
         "installPaths",
         "uiPreferences",
         "canStartNewHost",
@@ -16190,6 +16243,16 @@
             }
           ]
         },
+        "sshKey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteSshKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installPaths": {
           "anyOf": [
             {
@@ -16226,6 +16289,7 @@
         "error",
         "repairCommand",
         "needsUser",
+        "sshKey",
         "installPaths",
         "uiPreferences",
         "canStartNewHost",
@@ -16270,6 +16334,25 @@
       },
       "required": [
         "sessions"
+      ]
+    },
+    "RemoteSshKey": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "offer": {
+          "type": "boolean"
+        },
+        "inUse": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "account",
+        "offer",
+        "inUse"
       ]
     },
     "RemoteUiPreferences": {
@@ -18254,6 +18337,17 @@
         }
       }
     },
+    "SetUpSshKeyReq": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account"
+      ]
+    },
     "SetUpdateChannelReq": {
       "type": "object",
       "properties": {
@@ -19306,6 +19400,72 @@
         "testedAt"
       ]
     },
+    "SshKeyResult": {
+      "type": "string",
+      "enum": [
+        "done",
+        "wantsMore",
+        "refused",
+        "failed"
+      ]
+    },
+    "SshKeySetUp": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/SshKeyResult"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SshKeyStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publicKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mayRemain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "result",
+        "mayRemain"
+      ]
+    },
+    "SshKeyStep": {
+      "type": "string",
+      "enum": [
+        "make",
+        "add",
+        "check",
+        "save"
+      ]
+    },
+    "SshKeyStopped": {
+      "type": "object",
+      "properties": {
+        "publicKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "SshPreflight": {
       "type": "object",
       "properties": {
@@ -19552,6 +19712,21 @@
         "user",
         "agent",
         "rule"
+      ]
+    },
+    "StopSshKeyQuery": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "onlyIfNotInUse": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "account",
+        "onlyIfNotInUse"
       ]
     },
     "StoredAgentSelection": {

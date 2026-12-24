@@ -50,6 +50,8 @@ pub struct Settings {
     pub auto_update: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matched_remotes: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ssh_keys: std::collections::BTreeMap<String, serde_json::Value>,
     /// Raw, so a channel added by a newer orx reads as this build's channel
     /// instead of making the whole file unreadable.
     #[serde(default)]
@@ -167,6 +169,20 @@ impl Settings {
 
     pub fn set_update_channel(&mut self, channel: ReleaseChannel) {
         self.update_channel = Some(serde_json::json!(channel));
+    }
+
+    pub fn uses_ssh_key(&self, host: &str, account: &str) -> Option<bool> {
+        match self.ssh_keys.get(host)? {
+            serde_json::Value::String(yes) if yes == account => Some(true),
+            serde_json::Value::Bool(false) => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn decline_ssh_key(&mut self, host: &str, account: &str, only_if_not_in_use: bool) {
+        if !only_if_not_in_use || self.uses_ssh_key(host, account) != Some(true) {
+            self.ssh_keys.insert(host.into(), false.into());
+        }
     }
 
     pub fn ssh(&self) -> Result<SshSettings> {

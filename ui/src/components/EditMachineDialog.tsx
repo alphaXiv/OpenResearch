@@ -2,6 +2,7 @@ import { useContext, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Server, X } from "lucide-react";
 import type { SshHost } from "../api";
+import type { SshKeyStopped } from "../api.gen";
 import type { createDialogs, DialogContentProps } from "../dialog";
 import { autoDir } from "../i18n";
 import { defaultLocalName } from "../localMachine";
@@ -13,6 +14,7 @@ import { usable } from "../RemoteRuntime";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { MachineIconButton } from "./RemoteIcon";
+import { KeyRemovalNote } from "./KeyOffer";
 import { machineStatus } from "./MachineStatus";
 import { showRemoteHostDialog, sshAddress } from "./RemoteHostDialog";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, showAlert } from "./ui";
@@ -58,11 +60,14 @@ function EditMachineDialog({
   const initialCommand = host ? (host.command ?? sshAddress(host) ?? host.host) : "";
   const [command, setCommand] = useState(initialCommand);
   const [connecting, setConnecting] = useState(false);
+  const [stoppingKey, setStoppingKey] = useState(false);
+  const [stoppedKey, setStoppedKey] = useState<SshKeyStopped | null>(null);
   const trimmedName = name.trim();
   const trimmed = command.trim();
   const nameChanged = trimmedName !== initialName;
   const sshChanged = host !== null && trimmed !== initialCommand.trim();
   const changed = nameChanged || sshChanged;
+  const sshKey = changed ? null : session?.sshKey;
 
   const tile = (
     <AgentIconTile
@@ -110,6 +115,17 @@ function EditMachineDialog({
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
       setConnecting(false);
+    }
+  };
+
+  const handleStopKey = async (id: string, account: string) => {
+    setStoppingKey(true);
+    try {
+      setStoppedKey(await owner.api.stopSshKey(id, account, false));
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setStoppingKey(false);
     }
   };
 
@@ -194,6 +210,32 @@ function EditMachineDialog({
             />
             <p className="m-0 text-xs text-subtext">{m.machine_edit_ssh_hint()}</p>
           </div>
+        )}
+        {session && sshKey && (
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-text">{m.machine_key_label()}</span>
+              <span className="mt-0.5 block text-xs text-subtext">{sshKey.inUse ? m.machine_key_used() : m.machine_key_unused()}</span>
+            </div>
+            {sshKey.inUse ? (
+              <Button type="button" size="small" disabled={stoppingKey} onClick={() => void handleStopKey(session.id, sshKey.account)}>
+                {stoppingKey && <Spinner />}
+                {m.machine_key_stop()}
+              </Button>
+            ) : (
+              <Button type="button" size="small" onClick={() => {
+                cancel();
+                showRemoteHostDialog(dialogs, { shown: session, offerKey: true });
+              }}>
+                {m.remote_setup_action()}
+              </Button>
+            )}
+          </div>
+        )}
+        {stoppedKey && !changed && (
+          <p role="status" className="-mt-3 mb-0 text-xs text-subtext">
+            <KeyRemovalNote host={autoDir(initialName)} publicKey={stoppedKey.publicKey} />
+          </p>
         )}
         {errorMessage && <p role="alert" className="m-0 text-sm text-accent-red">{errorMessage}</p>}
       </form>

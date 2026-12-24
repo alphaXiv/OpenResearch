@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -152,6 +152,48 @@ impl From<&RemoteInstallPaths> for RemoteInstallPathsInfo {
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct RemoteSshKey {
+    pub account: String,
+    pub offer: bool,
+    pub in_use: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SshKeyResult {
+    Done,
+    WantsMore,
+    Refused,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SshKeyStep {
+    Make,
+    Add,
+    Check,
+    Save,
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SshKeySetUp {
+    pub result: SshKeyResult,
+    pub step: Option<SshKeyStep>,
+    pub reason: Option<String>,
+    pub public_key: Option<String>,
+    pub may_remain: bool,
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SshKeyStopped {
+    pub public_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct RemoteSessionInfo {
     pub id: String,
     pub host: String,
@@ -169,6 +211,8 @@ pub struct RemoteSessionInfo {
     pub repair_command: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<NeedsUser>")]
     pub needs_user: Option<NeedsUser>,
+    #[schemars(schema_with = "system::schema::nullable::<RemoteSshKey>")]
+    pub ssh_key: Option<RemoteSshKey>,
     #[schemars(schema_with = "system::schema::nullable::<RemoteInstallPathsInfo>")]
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
@@ -188,6 +232,7 @@ impl RemoteSessionInfo {
         self.error = error;
         self.repair_command = None;
         self.needs_user = None;
+        self.ssh_key = None;
     }
 
     fn fail(&mut self, error: &system::error::Error) {
@@ -234,6 +279,7 @@ pub struct RemoteSession {
     generation: AtomicU64,
     dev_origin: Option<String>,
     expected_instance: std::sync::RwLock<Option<String>>,
+    refused_without_key: AtomicBool,
     closed: watch::Sender<bool>,
 }
 
@@ -446,6 +492,7 @@ impl RemoteSessionManager {
             error: None,
             repair_command: None,
             needs_user: None,
+            ssh_key: None,
             install_paths: None,
             ui_preferences: preferences,
             can_start_new_host: false,
@@ -473,6 +520,7 @@ impl RemoteSessionManager {
             generation: AtomicU64::new(0),
             dev_origin: validated_dev_origin(),
             expected_instance: std::sync::RwLock::new(saved.map(|saved| saved.instance)),
+            refused_without_key: AtomicBool::new(false),
             closed: watch::Sender::new(false),
         });
         registry.by_host.insert(host, id.clone());
@@ -690,7 +738,13 @@ async fn fail_session_if_current(
         info.fail(error);
         update(info);
 
-        if error.is::<Refused>() {
+        if let Some(refused) = error.downcast_ref::<Refused>() {
+            let could_use_key =
+                refused.takes_keys() && crate::ssh::account(&session.target).is_some();
+            session
+                .refused_without_key
+                .store(could_use_key, Ordering::SeqCst);
+
             if let Err(failed) = save_session(session, info, Some(error.to_string())) {
                 eprintln!(
                     "orx: could not record that {} refused the login: {failed:#}",
@@ -1800,6 +1854,75 @@ async fn typed_login(session: &RemoteSession) -> bool {
         })
 }
 
+async fn ssh_key(session: &RemoteSession, host: &str) -> Option<RemoteSshKey> {
+    let account = crate::ssh::account(&session.target)?;
+    let known = async {
+        let answer = system::settings::read()?.uses_ssh_key(host, &account);
+        let offer = answer != Some(false)
+            && session.refused_without_key.load(Ordering::SeqCst)
+            && crate::ssh::signed_in(&session.target).await?;
+        Ok::<_, system::error::Error>((answer, offer))
+    };
+    match known.await {
+        Ok((answer, offer)) => Some(RemoteSshKey {
+            account,
+            offer,
+            in_use: answer == Some(true),
+        }),
+        Err(error) => {
+            eprintln!("orx: could not check whether {host} uses the SSH key: {error:#}");
+            None
+        }
+    }
+}
+
+async fn refresh_ssh_key(session: &RemoteSession, host: &str) {
+    let fresh = ssh_key(session, host).await;
+    let mut info = session.info.write().await;
+    let account = |key: &Option<RemoteSshKey>| key.as_ref().map(|key| key.account.clone());
+    if account(&info.ssh_key) == account(&fresh) {
+        info.ssh_key = fresh;
+    }
+}
+
+pub async fn set_up_ssh_key(
+    session: Arc<RemoteSession>,
+    host: String,
+    account: String,
+) -> Result<Option<SshKeySetUp>> {
+    let set_up = async move {
+        let _operation = session.operation.lock().await;
+        let set_up = crate::ssh::set_up_key(&session.target, &host, &account).await?;
+        if set_up.result == SshKeyResult::Done {
+            session.refused_without_key.store(false, Ordering::SeqCst);
+        }
+        refresh_ssh_key(&session, &host).await;
+        Some(set_up)
+    };
+    Ok(tokio::spawn(set_up).await?)
+}
+
+pub async fn stop_ssh_key(
+    session: &RemoteSession,
+    host: &str,
+    account: &str,
+    only_if_not_in_use: bool,
+) -> Result<Option<SshKeyStopped>> {
+    if crate::ssh::account(&session.target).as_deref() != Some(account) {
+        return Ok(None);
+    }
+    system::settings::update(|settings| {
+        settings.decline_ssh_key(host, account, only_if_not_in_use);
+    })?;
+    refresh_ssh_key(session, host).await;
+
+    let public_key = crate::ssh::public_key().await.unwrap_or_else(|error| {
+        eprintln!("orx: could not read the public SSH key: {error:#}");
+        None
+    });
+    Ok(Some(SshKeyStopped { public_key }))
+}
+
 async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
     session
         .upstream
@@ -2049,8 +2172,10 @@ async fn attach(
         });
         upstream.instance.clone_from(&descriptor.instance_id);
     });
+    let ssh_key = ssh_key(session, &host).await;
     let connected = update_session_if_current(session, generation, |info| {
         info.set_status(RemoteSessionStatus::Connected, None);
+        info.ssh_key = ssh_key;
         info.connections += 1;
     })
     .await;

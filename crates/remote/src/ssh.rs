@@ -1,6 +1,29 @@
 mod container;
 pub mod hosts;
 #[cfg(unix)]
+mod key;
+#[cfg(not(unix))]
+mod key {
+    use super::{Result, SshTarget};
+    use crate::gateway::SshKeySetUp;
+
+    pub fn account(_: &SshTarget) -> Option<String> {
+        None
+    }
+
+    pub fn login_args(_: &SshTarget, _: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    pub async fn set_up(_: &SshTarget, _: &str, _: &str) -> Option<SshKeySetUp> {
+        None
+    }
+
+    pub async fn public_key() -> Result<Option<String>> {
+        Ok(None)
+    }
+}
+#[cfg(unix)]
 mod prepared;
 pub mod service;
 #[cfg(unix)]
@@ -8,6 +31,7 @@ pub mod sharing;
 #[cfg(unix)]
 pub mod shell;
 pub use container::{resolve as resolve_container, ContainerRun};
+pub(crate) use key::{account, public_key, set_up as set_up_key};
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -285,6 +309,8 @@ const CONNECT_SECONDS: u16 = 10;
 #[cfg(unix)]
 const SIGN_IN_SECONDS: u16 = 300;
 
+pub(crate) const LOGIN_REFUSED: &str = "Permission denied (";
+
 const REUSE_LOGIN: [&str; 2] = ["-oControlMaster=no", "-oProxyCommand=false"];
 
 pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
@@ -311,6 +337,7 @@ pub(crate) struct Forward<'a> {
 
 pub(crate) async fn session_args(
     target: &SshTarget,
+    host: &str,
     forward: Option<Forward<'_>>,
     remote_cmd: &str,
 ) -> Result<Vec<String>> {
@@ -318,6 +345,7 @@ pub(crate) async fn session_args(
     #[cfg(unix)]
     prepared::prepare(target).await?;
     let mut args = ssh_opts(target, true);
+    args.splice(..0, key::login_args(target, host)?);
     if let Some(Forward { spec, reuse_login }) = forward {
         if !mux_supported() {
             args.insert(0, "-oServerAliveInterval=5".into());

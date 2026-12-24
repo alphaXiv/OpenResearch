@@ -13,7 +13,7 @@ use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::mpsc;
 
 use super::{remote_orx_cmd, NeedsUser, SshTarget, REMOTE_ORX_PATH};
-use crate::ssh::Forward;
+use crate::ssh::{Forward, LOGIN_REFUSED};
 use system::process::sh_quote;
 
 fn fields(nonce: &str) -> String {
@@ -161,7 +161,6 @@ impl<'de> Visitor<'de> for PathsOnly {
     }
 }
 
-const LOGIN_REFUSED: &str = "Permission denied (";
 const HOST_KEY_REFUSED: &str = "Host key verification failed";
 const HOST_KEY_CHANGED: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
 const SSH_REFUSALS: &[&str] = &[
@@ -194,6 +193,14 @@ impl Refused {
             needs_user,
             message,
         }
+    }
+
+    pub fn takes_keys(&self) -> bool {
+        self.message
+            .split(LOGIN_REFUSED)
+            .skip(1)
+            .filter_map(|rest| rest.split_once(')'))
+            .any(|(methods, _)| methods.split(',').any(|method| method == "publickey"))
     }
 }
 
@@ -352,7 +359,7 @@ impl Session {
     ) -> Result<Self> {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let cmd = remote_orx_cmd(&format!("{}; {LOOP}", fields(&nonce)));
-        let args = crate::ssh::session_args(target, forward, &cmd)
+        let args = crate::ssh::session_args(target, host, forward, &cmd)
             .await
             .map_err(|error| Error::new(LinkFailure(error.to_string())))?;
         let mut command = system::process::tokio_command("ssh");

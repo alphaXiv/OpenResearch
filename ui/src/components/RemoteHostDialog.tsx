@@ -15,6 +15,7 @@ import { mutAddComputeHost, mutAddRemoteHost } from "../queries/settings";
 import { DebugWithAgent, RemoteSetupBody, RuntimeContext, sessionPollMs, usable } from "../RemoteRuntime";
 
 import { StepBar } from "./AddAgentDialog";
+import { KeyOffer } from "./KeyOffer";
 import { ProgressBar } from "./ProgressBar";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { machineStatus, MachineStatus } from "./MachineStatus";
@@ -31,6 +32,7 @@ interface RemoteHostDialogOptions {
   initialHost?: string;
   onboarding?: boolean;
   forCompute?: boolean;
+  offerKey?: boolean;
   onConnected?: (session: RemoteSessionInfo, workspace: Workspace) => void;
 }
 
@@ -117,6 +119,7 @@ function RemoteHostDialog({
   initialHost = shown?.host,
   onboarding: resumedOnboarding = false,
   forCompute = false,
+  offerKey = false,
   onConnected,
   confirm,
   cancel,
@@ -152,8 +155,10 @@ function RemoteHostDialog({
   const [step, setStep] = useState<Step>(() => {
     if (!initialHost) return "host";
     const existing = sessionByHost.get(initialHost);
-    return existing && usable(existing.status) ? "agents" : "connect";
+    return existing && usable(existing.status) && !offerKey ? "agents" : "connect";
   });
+  const [keyAccount, setKeyAccount] = useState(offerKey ? shown?.sshKey?.account : undefined);
+  const [settingUpKey, setSettingUpKey] = useState(false);
   const [selectedHost, setSelectedHost] = useState<string | null>(initialHost ?? null);
   const [typed, setTyped] = useState<string | null>(null);
   const [viaUse, setViaUse] = useState(false);
@@ -220,14 +225,18 @@ function RemoteHostDialog({
   }, [initialHost, resumedOnboarding, sessionByHost, startConnect]);
 
   useEffect(() => {
-    if (isDisabled || step !== "connect" || connecting || !liveSession || !remoteMachine || !usable(liveSession.status)) return;
+    if (isDisabled || keyAccount || step !== "connect" || connecting || !liveSession || !remoteMachine || !usable(liveSession.status)) return;
+    if (liveSession.sshKey?.offer) {
+      setKeyAccount(liveSession.sshKey.account);
+      return;
+    }
     if (onboarding) {
       setStep("agents");
       return;
     }
     onConnected?.(liveSession, remoteMachine.workspace);
     confirm();
-  }, [isDisabled, step, connecting, liveSession, remoteMachine, onboarding, onConnected, confirm]);
+  }, [isDisabled, keyAccount, step, connecting, liveSession, remoteMachine, onboarding, onConnected, confirm]);
 
   useEffect(() => {
     if (step !== "agents" || !liveSession) return;
@@ -328,6 +337,7 @@ function RemoteHostDialog({
     setConnecting(false);
     setConnectError(null);
     setComputeCheck(null);
+    setKeyAccount(undefined);
   }
 
   function backTo(target: Step) {
@@ -348,9 +358,19 @@ function RemoteHostDialog({
     confirm();
   }
 
+  function leaveKeyOffer() {
+    const connected = liveSession !== null && usable(liveSession.status);
+    if (connected && !onboarding) {
+      finish();
+      return;
+    }
+    setKeyAccount(undefined);
+    if (connected) setStep("agents");
+  }
+
   const steps: Step[] = ["host", ...(viaUse ? ["use" as const] : []), "connect", ...(agentsPath ? ["agents" as const] : [])];
   const stepIndex = steps.indexOf(step);
-  const busy = isDisabled || addingHost || connecting;
+  const busy = isDisabled || addingHost || connecting || settingUpKey;
   const serverTile = <span className="grid size-8 place-items-center text-subtext"><Server size={16} aria-hidden="true" /></span>;
   const savedHost = selectedHost ? hosts?.find((entry) => entry.host === selectedHost) ?? null : null;
   const address = selectedHost
@@ -593,6 +613,16 @@ function RemoteHostDialog({
               </div>
             ) : connectError ? (
               <p role="alert" className="m-0 text-sm text-accent-red">{connectError}</p>
+            ) : liveSession && keyAccount ? (
+              <KeyOffer
+                session={liveSession.id}
+                account={keyAccount}
+                host={shownName}
+                bodyRef={bodyRef}
+                leaveLabel={onboarding ? m.onboarding_continue() : m.status_done()}
+                onBusy={setSettingUpKey}
+                onLeave={leaveKeyOffer}
+              />
             ) : liveSession && remoteMachine ? (
               <ScopedRemoteWorkspace
                 key={remoteMachine.workspace.identity}
