@@ -13,6 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { request } from 'node:http'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -308,6 +309,25 @@ test('a machine stays connected and answers other chats while a big file goes up
   configureLink(home, {})
   await expect(page.getByText('Resumed.')).toBeVisible({ timeout: 30_000 })
   expect(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')).toBe(master)
+})
+
+test('an import whose file stops arriving holds up no attachment to the same machine', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home, workspace } = await openRemoteChat(page, orx, 'gpu-import')
+  configureLink(home, { holdRequest: 'last bytes for now' })
+  const importing = request(`${workspace}/api/projects/import?path=${encodeURIComponent(path.join(home, 'shared'))}`, { method: 'POST', headers: { origin: orx.url, 'content-type': 'application/octet-stream' } })
+  importing.write(Buffer.alloc(64 * 1024))
+  importing.write('last bytes for now')
+  await agent.reached('last bytes for now')
+
+  agent.script('Resume from this.', [{ say: 'Resumed.' }])
+  await composer(page).fill('Resume from this.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(200 * 1024) })
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Resumed.')).toBeVisible()
+  agent.release('last bytes for now')
+  importing.once('error', () => {}).destroy()
 })
 
 for (const pauseAttach of [false, true]) {

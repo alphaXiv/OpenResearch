@@ -6,7 +6,6 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { setTimeout as sleep } from 'node:timers/promises'
 
 const args = process.argv.slice(2)
 if (args.includes('-G') || args.includes('-V')) {
@@ -125,6 +124,11 @@ const shapeTraffic = (direction: 'requests' | 'responses', client: Socket) => as
   }
 }
 
+const until = async (time: number) => {
+  const delay = Math.ceil(time - Date.now())
+  if (delay > 0) await once(AbortSignal.timeout(delay), 'abort')
+}
+
 const SSH_TAKES_IN = 2 * 1024 * 1024
 let uplinkFree = 0
 
@@ -135,8 +139,8 @@ function sharedUplink() {
       const { uplink = Infinity } = shape
       const due = Math.max(uplinkFree, Date.now()) + (chunk.length * 1000) / uplink
       uplinkFree = due
-      sent = sent.then(() => sleep(due - Date.now())).then(() => void this.push(chunk))
-      void sleep(due - (SSH_TAKES_IN * 1000) / uplink - Date.now()).then(() => done())
+      sent = sent.then(() => until(due)).then(() => void this.push(chunk))
+      void until(due - (SSH_TAKES_IN * 1000) / uplink).then(() => done())
     },
     flush: (done) => void sent.then(() => done()),
   })
@@ -291,7 +295,7 @@ if (isJump) {
     if (op === 'session') {
       readShape()
       while (shape.frozen === true) await once(changes, 'shape')
-      await sleep(uplinkFree - Date.now())
+      await until(uplinkFree)
       appendFileSync(file('session-probes'), '.')
       socket.end(shape.refuseSession ? 'refused' : 'ok')
       return

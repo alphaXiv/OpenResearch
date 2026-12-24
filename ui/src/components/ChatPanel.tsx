@@ -1566,6 +1566,7 @@ export function ChatPanel({
 
   const pendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].id.startsWith(LOCAL_UPLOAD_PREFIX)) continue;
       if (messages[i].role === "user" && !shellExchangePart(messages[i])) break;
       for (const part of messages[i].parts) {
         if (part.type === "prompt" && part.prompt?.kind === "plan" && !part.prompt.resolved) {
@@ -2071,7 +2072,7 @@ export function ChatPanel({
           }
           assertNotCancelled(signal);
           markSubmitted();
-          if (showIdle) dispatch({ type: "submitLocal", sessionId: targetSessionId, messageId: local.id });
+          if (uploading) dispatch({ type: "submitLocal", sessionId: targetSessionId, messageId: local.id });
           return sendChatMessage(
             targetSessionId,
             text,
@@ -2098,6 +2099,7 @@ export function ChatPanel({
       if (sid && unconfirmed) {
         if (!showIdle && !showUpload) {
           dispatch({ type: "optimisticUser", sessionId: sid, ...local });
+          dispatch({ type: "submitLocal", sessionId: sid, messageId: local.id });
           if (inSourceScope()) pinTranscriptToBottom();
         }
         const accepted = await awaitChatSubmission(sid, clientTurnId, active);

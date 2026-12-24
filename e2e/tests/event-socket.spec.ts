@@ -873,7 +873,7 @@ test('files on their way to a machine that stops answering arrive whole and once
   await page.keyboard.press('Enter')
   await expect(page.getByText('Epoch 7 is best.')).toBeHidden()
   await reconnected(orx, remote, before.length)
-  shapeLink(remote, { drop: true, master: before.at(-1)!.pid })
+  shapeLink(remote, { uplink: 64 * 1024, master: before.at(-1)!.pid })
   await expect(page.getByText('Epoch 7 is best.')).toHaveCount(1, { timeout: 30_000 })
   await expect(page.getByRole('feed').getByText('Compare these.')).toHaveCount(1)
   for (const { name, bytes } of files) {
@@ -882,6 +882,7 @@ test('files on their way to a machine that stops answering arrive whole and once
     expect(readFileSync(found!.file, 'utf8') === name.padEnd(bytes, name), `${name} is whole`).toBe(true)
   }
   await expect.poll(() => attachedTo(remote).length, { message: 'nothing half sent is left' }).toBe(files.length)
+  expect(readFileSync(path.join(orx.root, 'orx.log'), 'utf8')).not.toContain('panicked')
 })
 
 test('a reload ends an upload on its way to a machine, and the page asks for the file again', async ({ context, page, agent, launchOrx }) => {
