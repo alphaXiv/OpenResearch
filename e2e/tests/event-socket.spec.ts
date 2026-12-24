@@ -1294,6 +1294,35 @@ test('the oldest copies go when the folder is full, and without a folder a pictu
   expect(readFileSync(path.join(orx.root, 'orx.log'), 'utf8').match(/couldn't keep a copy of a picture/g)).toHaveLength(1)
 })
 
+test('New Chat opens in the most recently active project, also while a machine doesn’t answer', async ({ context, page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  await orx.onboard()
+  const here = thisComputer(orx)
+  const [remote] = (await connect(orx, ['gpu-quiet'])) as [Machine]
+  const chat = await startChat(orx, here, 'Written here')
+  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}`, [here, remote], page)
+  const latest = await startChat(orx, remote, 'Trained there')
+  await expect(page.getByRole('button', { name: /^Trained there/ })).toBeVisible()
+  await expect.poll(() => window.loading() + window.waiting()).toBe(0)
+
+  const newChatOpens = async (projectId: string) => {
+    await page.getByRole('button', { name: 'New Chat', exact: true }).click()
+    await expect(page).toHaveURL((url) => url.pathname === `/projects/${projectId}/tasks/new`)
+    await expect(composer(page)).toBeVisible()
+  }
+  await newChatOpens(latest.projectId)
+  await page.goBack()
+  await expect(page).toHaveURL((url) => url.pathname.endsWith(chat.id))
+
+  shapeLink(remote, { frozen: true })
+  await newChatOpens(latest.projectId)
+  await page.goBack()
+  await orx.api(chat.url, { title: 'Written again' }, 'PATCH')
+  await expect(page.getByRole('button', { name: /^Written again/ })).toBeVisible()
+  await newChatOpens(chat.projectId)
+})
+
 test('live updates and a busy terminal go on over a machine’s new connection, and one that wakes delivers what it held first', async ({ context, page, agent, launchOrx, sources }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
