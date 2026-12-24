@@ -1976,13 +1976,17 @@ export function createApi(
   };
 
   /** A positive result confirms admission; absence does not prove rejection. */
-  const getChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
+  const getChatSubmission = (sessionId: string, clientTurnId: string) =>
+    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
+      .then((r) => r.accepted)
+      .catch((error: unknown) => error instanceof RejectedResponseError ? false : undefined);
+
+  const awaitChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
     let delay = 500;
     while (active()) {
-      const result = await call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
-        .catch((error: unknown) => error instanceof RejectedResponseError ? { accepted: false } : undefined);
+      const accepted = await getChatSubmission(sessionId, clientTurnId);
       if (!active()) return;
-      if (typeof result?.accepted === "boolean") return result.accepted;
+      if (accepted !== undefined) return accepted;
 
       await new Promise((resolve) => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 5_000);
@@ -2378,6 +2382,7 @@ export function createApi(
     editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
+    awaitChatSubmission,
     compactChatSession,
     runShellCommand,
     recoverChatTurn,

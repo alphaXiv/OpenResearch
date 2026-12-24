@@ -14,10 +14,10 @@ import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
-import type { Page, Route } from '@playwright/test'
+import type { Page, Route, WebSocketRoute } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import { sshLog, type Orx } from '../src/orx.ts'
-import { composer, expect, send, test } from '../src/test.ts'
+import { chatState, composer, expect, send, test } from '../src/test.ts'
 
 async function freePort() {
   const server = createServer()
@@ -258,7 +258,7 @@ for (const pauseAttach of [false, true]) {
     const before = probes(home)
     const response = page.waitForResponse(`${chat}/message`)
     const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
-    const errors = page.getByText(/Reconnecting to|Message not sent/)
+    const errors = page.getByText(/Reconnecting to|Message not sent|Not confirmed/)
     process.kill(host, 'SIGSTOP')
     try {
       if (pauseAttach) process.kill(attach, 'SIGSTOP')
@@ -385,7 +385,7 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   await expect(page.getByText('Ready to train.')).toBeVisible()
 })
 
-test('a 404 ends the delivery check while the chat is still open', async ({ page, project }) => {
+test('a 404 from the delivery check leaves the message unconfirmed', async ({ page, project }) => {
   await project.open(page)
   await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'))
   const checks = '**/api/chat/sessions/*/submissions/*'
@@ -399,13 +399,21 @@ test('a 404 ends the delivery check while the chat is still open', async ({ page
   const prompt = 'Run another epoch.'
   await send(page, prompt)
   expect((await check).status()).toBe(404)
-  await expect(page.getByRole('alert')).toContainText('Message not sent')
-  await expect(composer(page)).toHaveText(prompt)
+  await expect(page.getByRole('alert')).toContainText('Not confirmed')
+  await expect(composer(page)).not.toContainText(prompt)
   await expect(page.getByRole('feed').getByText(prompt)).toHaveCount(0)
   expect(attempts).toBe(1)
 })
 
-test('retrying a side question after late delivery reuses its turn ID and reaches the agent once', async ({ page, agent, project, orx }) => {
+test('a lost side question survives a reload, and clears on reconnecting if it reached the agent late', async ({ page, agent, project, orx }) => {
+  const sockets: WebSocketRoute[] = []
+  let deaf = false
+  await page.routeWebSocket('**/api/events/ws', (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (!deaf) socket.send(message)
+    })
+    sockets.push(socket)
+  })
   agent.script('Plan the run.', [{ say: 'Use the baseline.' }])
   await project.open(page)
   await send(page, 'Plan the run.')
@@ -420,23 +428,21 @@ test('retrying a side question after late delivery reuses its turn ID and reache
   const question = 'Which batch size?'
   await send(page, `/side ${question}`)
   const request = await first
-  const { clientTurnId } = request.postDataJSON()
-  expect(clientTurnId).toBeTruthy()
   expect(await (await check).json()).toEqual({ accepted: false })
   const side = page.getByRole('complementary').filter({ has: page.getByRole('textbox', { name: 'Side chat title' }) })
-  await expect(side.getByRole('alert')).toContainText('Message not sent')
-  const draft = side.getByRole('textbox', { name: /^Ask a follow-up/ })
-  await expect(draft).toHaveText(question)
+  await expect(side.getByRole('alert')).toContainText('Not confirmed')
+  await page.reload()
+  await expect(side.getByRole('alert')).toContainText('Not confirmed')
 
   agent.script(question, [{ say: 'Use 32.' }])
+  deaf = true
   const late = await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })
   await expect(late).toBeOK()
+  const sideId = /sessions\/([^/]+)/.exec(request.url())![1]
+  await expect.poll(async () => JSON.stringify(await chatState(page, sideId))).toContain('Use 32.')
+  deaf = false
+  await sockets.at(-1)!.close()
   await expect(side.getByText('Use 32.')).toBeVisible()
-  const retry = page.waitForResponse(request.url())
-  await draft.press('Enter')
-  const response = await retry
-  expect(response.request().postDataJSON().clientTurnId).toBe(clientTurnId)
-  expect(await response.json()).toMatchObject({ ok: true, turn: { existing: true } })
   await expect(side.getByRole('alert')).toHaveCount(0)
   await expect(side.getByRole('feed').getByText(question, { exact: true })).toHaveCount(1)
   const { messages } = await (await page.request.get(request.url().replace(/message$/, 'messages'))).json()
@@ -453,8 +459,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.route(checks, (route) => route.abort('connectionfailed'))
   const first = page.waitForRequest(`${chat}/message`)
   await send(page, prompt)
-  const { clientTurnId } = (await first).postDataJSON()
-  const check = `${chat}/submissions/${clientTurnId}`
+  let check = `${chat}/submissions/${(await first).postDataJSON().clientTurnId}`
   const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
   await expect(sending).toBeVisible()
   await page.goBack()
@@ -463,16 +468,17 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.route(checks, (route) => route.continue())
   expect(await (await missing).json()).toEqual({ accepted: false })
   await page.goForward()
-  await expect(composer(page)).toHaveText(prompt)
-  await expect(page.getByRole('alert')).toContainText('Message not sent')
+  await expect(page.getByRole('alert')).toContainText('Not confirmed')
+  await expect(composer(page)).not.toContainText(prompt)
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(0)
   await expect(sending).toBeHidden()
 
   agent.script(prompt, [{ hold: 'submitted' }, { say: 'Validation complete.' }])
   const posted = page.waitForRequest(`${chat}/message`)
+  await page.getByRole('button', { name: `Put back ${prompt}` }).click()
   configureLink(home, { frozen: 'responses' })
   await composer(page).press('Enter')
-  expect((await posted).postDataJSON().clientTurnId).toBe(clientTurnId)
+  check = `${chat}/submissions/${(await posted).postDataJSON().clientTurnId}`
   await agent.reached('submitted')
   const failed = page.waitForResponse(check)
   configureLink(home, { drop: true })
@@ -481,7 +487,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await expect(sending).toBeVisible()
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
   await expect(page.getByText(prompt, { exact: true })).toHaveCount(1)
-  await expect(page.getByText(/Message not sent/)).toHaveCount(0)
+  await expect(page.getByText(/Not confirmed/)).toHaveCount(0)
 
   const confirmed = page.waitForResponse((response) => response.url() === check && response.ok())
   configureLink(home, {})

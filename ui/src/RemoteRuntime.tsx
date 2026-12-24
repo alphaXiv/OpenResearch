@@ -491,7 +491,11 @@ function UpdateThisComputer({ host, checkAgain }: { host: string; checkAgain: Re
   }, [download, workspace]);
 
   useEffect(() => {
-    sessionStorage.setItem(RESUME_CONNECT, host);
+    try {
+      sessionStorage.setItem(RESUME_CONNECT, host);
+    } catch (error) {
+      console.error(`Could not remember to reconnect to ${host} after the restart`, error);
+    }
     return () => sessionStorage.removeItem(RESUME_CONNECT);
   }, [host]);
   useEffect(() => {

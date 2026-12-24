@@ -62,7 +62,7 @@ test('a send confirmed while another chat is open leaves an identical follow-up 
   await expect(page.getByText('Epoch two.')).toBeVisible()
 })
 
-test('clearing a restored draft lets the same message run again after a late delivery', async ({ page, project, agent, orx }) => {
+test('a lost message that arrives late is no longer offered again, and the same text can run once more', async ({ page, project, agent, orx }) => {
   await project.open(page)
   const endpoint = '**/api/chat/sessions/*/message'
   await page.route(endpoint, (route) => route.abort('connectionfailed'), { times: 1 })
@@ -70,14 +70,15 @@ test('clearing a restored draft lets the same message run again after a late del
   const prompt = 'Run the baseline.'
   await send(page, prompt)
   const request = await first
-  await expect(page.getByRole('alert')).toContainText('Message not sent')
-  await expect(composer(page)).toHaveText(prompt)
+  const lost = page.getByRole('alert').filter({ hasText: 'Not confirmed' })
+  await expect(lost).toBeVisible()
+  await expect(page.getByText(/^Lost the connection to OpenResearch/)).toBeVisible()
+  await expect(composer(page)).not.toContainText(prompt)
 
   agent.script(prompt, [{ say: 'First result.' }])
   await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })).toBeOK()
   await expect(page.getByText('First result.')).toBeVisible()
-  await composer(page).clear()
-  await expect(composer(page)).not.toContainText(prompt)
+  await expect(lost).toHaveCount(0)
 
   agent.script(prompt, [{ say: 'Second result.' }])
   await send(page, prompt)

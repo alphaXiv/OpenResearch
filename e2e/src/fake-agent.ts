@@ -147,7 +147,8 @@ async function start(request: Message) {
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
   const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
-  send({ id: request.id, result: { sessionId, models } })
+  const modes = process.env.ORX_E2E_AGENT_MODES && { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] }
+  send({ id: request.id, result: { sessionId, models, ...(modes && { modes }) } })
 }
 
 function handle(message: Message) {
