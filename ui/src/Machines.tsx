@@ -96,10 +96,12 @@ function MachinePane({ machine, open }: { machine: Machine; open: boolean }) {
 function MachineLayer({
   machine,
   streaming,
+  connections,
   replace,
 }: {
   machine: Machine;
   streaming: boolean;
+  connections: number | undefined;
   replace: () => void;
 }) {
   const { workspace, dom } = machine;
@@ -117,6 +119,12 @@ function MachineLayer({
     () => workspace.subscribeReplacement(replace),
     [workspace, replace],
   );
+
+  useEffect(() => {
+    if (!streaming) return;
+    void workspace.persistence.globalWorkspaceWriter.resume();
+    workspace.projects.resumeSaves();
+  }, [workspace, streaming, connections]);
 
   return (
     <WorkspaceContext value={workspace}>
@@ -421,6 +429,13 @@ function MachineWorkspaces({
     setOpenId((id) => (id === "local" || live.has(id) ? id : "local"));
   }, [sessionsQuery.data, placeholder, owner.queryClient, requested]);
 
+  const mounted = useRef(workspaces);
+  useEffect(() => {
+    for (const [id, { workspace }] of mounted.current)
+      if (!workspaces.has(id)) workspace.replaceWorkspace();
+    mounted.current = workspaces;
+  }, [workspaces]);
+
   useEffect(() => {
     if (!restoring) return;
     const failed = ownerRuntime.isError || sessionsQuery.isError || (ownerRuntime.isSuccess && oneMachine);
@@ -508,21 +523,25 @@ function MachineWorkspaces({
           </Shell>
         </WorkspaceDomContext>
       </WorkspaceContext>
-      {[...workspaces].map(([id, machine]) => (
-        <MachineLayer
-          key={machine.workspace.identity}
-          machine={machine}
-          streaming={!placeholder && (id === "local" ? localReachable : usable(sessions.find((session) => session.id === id)?.status ?? "disconnected"))}
-          replace={
-            id === "local"
-              ? replaceLocal
-              : () =>
-                  setWorkspaces((current) =>
-                    new Map(current).set(id, createMachine(owner.queryClient, id)),
-                  )
-          }
-        />
-      ))}
+      {[...workspaces].map(([id, machine]) => {
+        const session = sessions.find((session) => session.id === id);
+        return (
+          <MachineLayer
+            key={machine.workspace.identity}
+            machine={machine}
+            streaming={!placeholder && (id === "local" ? localReachable : usable(session?.status ?? "disconnected"))}
+            connections={session?.connections}
+            replace={
+              id === "local"
+                ? replaceLocal
+                : () =>
+                    setWorkspaces((current) =>
+                      new Map(current).set(id, createMachine(owner.queryClient, id)),
+                    )
+            }
+          />
+        );
+      })}
     </MachineSelectionContext>
   );
 }

@@ -980,7 +980,8 @@ export function createApi(
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
       }
-      const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
+      const ErrorType = [502, 504].includes(res.status) ? ConnectionLostError
+        : res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
     const data = await (res.json() as Promise<T>);

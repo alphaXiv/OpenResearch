@@ -174,6 +174,7 @@ pub struct RemoteSessionInfo {
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,
     pub can_update: bool,
+    pub connections: u64,
 }
 
 impl RemoteSessionInfo {
@@ -449,6 +450,7 @@ impl RemoteSessionManager {
             ui_preferences: preferences,
             can_start_new_host: false,
             can_update: false,
+            connections: 0,
         };
         let refused = saved.as_ref().and_then(|saved| saved.refused.clone());
         if let Some(message) = refused {
@@ -616,15 +618,15 @@ impl RemoteSessionManager {
     pub async fn forget(&self, host: &str) -> Result<()> {
         let session = {
             let mut registry = self.registry.lock().await;
-            let Some(id) = registry.by_host.remove(host) else {
-                return Ok(());
-            };
-            registry.by_id.remove(&id)
+            let id = registry.by_host.remove(host);
+            id.and_then(|id| registry.by_id.remove(&id))
         };
-        match session {
+        let closed = match session {
             Some(session) => close_session(&session).await,
             None => Ok(()),
-        }
+        };
+        crate::ssh::forget_route(&parse_remote_target(host));
+        closed
     }
 
     pub async fn shutdown(&self) {
@@ -2047,9 +2049,12 @@ async fn attach(
         });
         upstream.instance.clone_from(&descriptor.instance_id);
     });
-    if !set_session_state_if_current(session, generation, RemoteSessionStatus::Connected, None)
-        .await
-    {
+    let connected = update_session_if_current(session, generation, |info| {
+        info.set_status(RemoteSessionStatus::Connected, None);
+        info.connections += 1;
+    })
+    .await;
+    if !connected {
         return ConnectionEnd::Cancelled;
     }
 
@@ -2432,7 +2437,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
     if path == "/api" || path.starts_with("/api/") {
         let unavailable = || {
             gateway_error(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::BAD_GATEWAY,
                 "The remote OpenResearch connection is unavailable.".into(),
             )
         };

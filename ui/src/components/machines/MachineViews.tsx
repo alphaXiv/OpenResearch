@@ -8,7 +8,7 @@ import { BackendLogo } from "../BackendLogos";
 import { Button, DialogContent, IconButton, Spinner, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 import { fmtMoney } from "../Usage";
-import { average, BREAK_MS, gpuCounts, history, plural, restOf, useActiveRuns, useComputeGroups, useMachineSample, useRunList, WINDOW_MS, type ActiveRun, type AgentMachine, type Allocation, type ComputeGroup, type FleetTarget, type GpuSample, type Holder, type MachineSample, type RunPlace } from "./usage";
+import { average, BREAK_MS, gpuCounts, history, plural, restOf, usageBlocked, useActiveRuns, useAgentMachines, useComputeGroups, useMachineSample, useRunList, WINDOW_MS, type ActiveRun, type AgentMachine, type Allocation, type ComputeGroup, type FleetTarget, type GpuSample, type Holder, type MachineSample, type RunPlace } from "./usage";
 
 type Dialogs = ReturnType<typeof createDialogs>;
 
@@ -563,17 +563,23 @@ export function GroupDetail({ group, onOpenMachine }: { group: ComputeGroup; onO
 }
 
 function FleetDialog({ target }: DialogContentProps<void> & { target: FleetTarget }) {
-  const own = useMachineSample(target.machine);
-  const compute = useComputeGroups(target.machine, target.kind !== "machine" || target.key !== undefined);
-  const list = useRunList(target.machine, target.kind === "run");
-  const runs = useActiveRuns([target.machine], target.kind === "run");
-  const [machineKey, setMachineKey] = useState<string | null>(target.kind === "machine" ? target.key ?? target.machine.id : null);
+  const machine = useAgentMachines().all.find((entry) => entry.id === target.machine);
+  if (!machine) return <DialogContent className="w-180"><Note text={m.metrics_not_connected()} /></DialogContent>;
+  return <FleetDetails machine={machine} target={target} />;
+}
+
+function FleetDetails({ machine, target }: { machine: AgentMachine; target: FleetTarget }) {
+  const own = useMachineSample(machine);
+  const compute = useComputeGroups(machine, target.kind !== "machine" || target.key !== undefined);
+  const list = useRunList(machine, target.kind === "run");
+  const runs = useActiveRuns([machine], target.kind === "run");
+  const [machineKey, setMachineKey] = useState<string | null>(target.kind === "machine" ? target.key ?? machine.id : null);
   const group = target.kind === "group" ? compute.groups.find((entry) => entry.key === target.group) ?? null : null;
   const run = target.kind === "run" ? runs.find((entry) => entry.run.id === target.runId) ?? null : null;
   const fromGroups = compute.groups.flatMap((entry) => entry.machines.map((sample) => ({ sample, backend: entry.backend }))).find((entry) => entry.sample.key === machineKey);
-  const shown = machineKey === target.machine.id && own ? { sample: own, backend: target.machine.session ? "ssh" : "local" } : fromGroups;
+  const shown = machineKey === machine.id && own ? { sample: own, backend: machine.session ? "ssh" : "local" } : fromGroups;
   const back = group || run ? () => setMachineKey(null) : undefined;
-  const loading = compute.loading || compute.groups.some((entry) => entry.pending) || (machineKey === target.machine.id && !own) || (target.kind === "run" && list.isPending);
+  const loading = compute.loading || compute.groups.some((entry) => entry.pending) || (machineKey === machine.id && !own) || (target.kind === "run" && list.isPending);
   const error = compute.error ?? list.error?.message ?? null;
 
   return (
@@ -607,7 +613,7 @@ export function ComputeFleetSection({ machine, dialogs }: { machine: AgentMachin
         {own && (
           <button
             type="button"
-            onClick={() => showFleetDialog(dialogs, { kind: "machine", machine })}
+            onClick={() => showFleetDialog(dialogs, { kind: "machine", machine: machine.id })}
             className="flex w-full items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus"
           >
             <BackendLogo kind={machine.session ? "ssh_job" : "local_job"} size={18} />
@@ -618,7 +624,7 @@ export function ComputeFleetSection({ machine, dialogs }: { machine: AgentMachin
             <UsageLine sample={own} />
           </button>
         )}
-        {compute.error && <Gap text={compute.error} />}
+        {compute.error && !usageBlocked(machine) && <Gap text={compute.error} />}
         {compute.loading && <Loading />}
         {compute.groups.map((group) => {
           const [only] = group.machines;
@@ -626,7 +632,7 @@ export function ComputeFleetSection({ machine, dialogs }: { machine: AgentMachin
             <div key={group.key} className="rounded-lg border border-border p-1">
               <button
                 type="button"
-                onClick={() => showFleetDialog(dialogs, group.machines.length === 1 ? { kind: "machine", machine, key: only.key } : { kind: "group", machine, group: group.key })}
+                onClick={() => showFleetDialog(dialogs, group.machines.length === 1 ? { kind: "machine", machine: machine.id, key: only.key } : { kind: "group", machine: machine.id, group: group.key })}
                 className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus"
               >
                 <BackendLogo kind={`${group.backend}_job`} size={18} />
@@ -635,7 +641,7 @@ export function ComputeFleetSection({ machine, dialogs }: { machine: AgentMachin
               </button>
               {group.machines.length > 1 && (
                 <div className="flex flex-col border-t border-border-variant pt-1">
-                  {group.machines.map((sample) => <NodeRow key={sample.key} sample={sample} onOpen={() => showFleetDialog(dialogs, { kind: "machine", machine, key: sample.key })} />)}
+                  {group.machines.map((sample) => <NodeRow key={sample.key} sample={sample} onOpen={() => showFleetDialog(dialogs, { kind: "machine", machine: machine.id, key: sample.key })} />)}
                 </div>
               )}
               {group.machines.length === 1 && (
@@ -681,7 +687,7 @@ export function RunningMenuSection({ runs, dialogs, onOpen }: { runs: ActiveRun[
               type="button"
               onClick={() => {
                 onOpen();
-                showFleetDialog(dialogs, { kind: "run", machine: entry.agent, runId: entry.run.id });
+                showFleetDialog(dialogs, { kind: "run", machine: entry.agent.id, runId: entry.run.id });
               }}
               className="flex min-h-8 shrink-0 items-center gap-2 rounded-sm px-2 py-1 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus"
             >

@@ -95,6 +95,7 @@ export function createProjectPersistence(
     let writer = writers.get(id);
     if (!writer) {
       writer = createWorkspaceWriter<ProjectWorkspace>(
+        client,
         async (value, unloading) => {
           if (!isCurrentScope(lifetimeScope)) return;
           const saved = await saveProjectUiState(id, value, unloading);
@@ -112,6 +113,10 @@ export function createProjectPersistence(
       writers.set(id, writer);
     }
     return writer;
+  }
+
+  function resumeSaves() {
+    for (const writer of writers.values()) void writer.resume();
   }
 
   function save(
@@ -261,6 +266,7 @@ export function createProjectPersistence(
   return {
     getCachedProjectWorkspace,
     inheritNewTaskWorkspace,
+    resumeSaves,
     useProjectWorkspace,
   };
 }

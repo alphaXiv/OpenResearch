@@ -13684,6 +13684,11 @@
         },
         "canUpdate": {
           "type": "boolean"
+        },
+        "connections": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -13700,7 +13705,8 @@
         "installPaths",
         "uiPreferences",
         "canStartNewHost",
-        "canUpdate"
+        "canUpdate",
+        "connections"
       ]
     },
     "Operation": {
@@ -16202,6 +16208,11 @@
         },
         "canUpdate": {
           "type": "boolean"
+        },
+        "connections": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -16218,7 +16229,8 @@
         "installPaths",
         "uiPreferences",
         "canStartNewHost",
-        "canUpdate"
+        "canUpdate",
+        "connections"
       ]
     },
     "RemoteSessionPath": {
