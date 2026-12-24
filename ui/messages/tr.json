@@ -1691,7 +1691,7 @@
   "ssh_key_offer_description": "OpenResearch böylece {host} ile bağlantıyı kendi başına yeniden kurabilir, örneğin bu bilgisayar uykudan uyandığında.",
   "ssh_key_private": "Özel anahtar, bu bilgisayarda kalır",
   "ssh_key_public": "Açık anahtar, {account} üzerine eklenir",
-  "ssh_key_offer_caution": "Anahtarın parolası yoktur; bu yüzden bu bilgisayardaki hesabınıza erişebilen herkes onu kullanabilir. Bazı kümeler buna izin vermez. Deneyler ve kendi terminaliniz bu anahtarı kullanmaz.",
+  "ssh_key_offer_caution": "Anahtarın parolası yoktur. Bazı kümeler buna izin vermez.",
   "ssh_key_set_up": "Anahtarı kur",
   "ssh_key_working_title": "SSH anahtarı kuruluyor",
   "ssh_key_working": "Anahtar ekleniyor ve çalıştığı kontrol ediliyor…",

@@ -1660,7 +1660,7 @@
   "ssh_key_offer_description": "設定すると、このコンピューターがスリープから復帰したときなどに、OpenResearch が自動で {host} に再接続できます。",
   "ssh_key_private": "秘密鍵（このコンピューターに保存）",
   "ssh_key_public": "公開鍵（{account} に追加）",
-  "ssh_key_offer_caution": "この鍵にはパスフレーズがないため、このコンピューターのあなたのアカウントにアクセスできる人は誰でも使えます。これを許可していないクラスターもあります。実験とご自身のターミナルでは、この鍵は使われません。",
+  "ssh_key_offer_caution": "この鍵にはパスフレーズがありません。これを許可していないクラスターもあります。",
   "ssh_key_set_up": "鍵を設定",
   "ssh_key_working_title": "SSH 鍵を設定しています",
   "ssh_key_working": "鍵を追加し、使えるか確認しています…",

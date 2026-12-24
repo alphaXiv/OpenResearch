@@ -1660,7 +1660,7 @@
   "ssh_key_offer_description": "OpenResearch can then reconnect to {host} by itself, for example when this computer wakes up.",
   "ssh_key_private": "Private key, stays on this computer",
   "ssh_key_public": "Public key, added on {account}",
-  "ssh_key_offer_caution": "The key has no passphrase, so anyone with access to your account on this computer can use it. Some clusters don't allow that. Experiments and your own terminal won't use the key.",
+  "ssh_key_offer_caution": "The key has no passphrase. Some clusters don't allow that.",
   "ssh_key_set_up": "Set up key",
   "ssh_key_working_title": "Setting up an SSH key",
   "ssh_key_working": "Adding the key and checking that it works…",

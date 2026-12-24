@@ -1654,7 +1654,7 @@
   "ssh_key_offer_description": "这样 OpenResearch 就能自行重新连接 {host}，例如在这台电脑从睡眠中唤醒时。",
   "ssh_key_private": "私钥，保留在这台电脑上",
   "ssh_key_public": "公钥，添加到 {account}",
-  "ssh_key_offer_caution": "该密钥没有密码短语，因此能访问你在这台电脑上的账户的人都可以使用它。有些集群不允许这样做。实验和你自己的终端不会使用该密钥。",
+  "ssh_key_offer_caution": "该密钥没有密码短语。有些集群不允许这样做。",
   "ssh_key_set_up": "设置密钥",
   "ssh_key_working_title": "正在设置 SSH 密钥",
   "ssh_key_working": "正在添加密钥并检查是否可用…",

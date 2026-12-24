@@ -1660,7 +1660,7 @@
   "ssh_key_offer_description": "Khi đó OpenResearch có thể tự kết nối lại với {host}, chẳng hạn khi máy tính này thức dậy.",
   "ssh_key_private": "Khóa riêng tư, ở lại trên máy tính này",
   "ssh_key_public": "Khóa công khai, được thêm trên {account}",
-  "ssh_key_offer_caution": "Khóa không có cụm mật khẩu, nên bất kỳ ai truy cập được tài khoản của bạn trên máy tính này đều có thể dùng nó. Một số cụm máy không cho phép điều đó. Các thí nghiệm và terminal của riêng bạn sẽ không dùng khóa này.",
+  "ssh_key_offer_caution": "Khóa không có cụm mật khẩu. Một số cụm máy không cho phép điều đó.",
   "ssh_key_set_up": "Thiết lập khóa",
   "ssh_key_working_title": "Đang thiết lập khóa SSH",
   "ssh_key_working": "Đang thêm khóa và kiểm tra khóa hoạt động…",

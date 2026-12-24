@@ -1660,7 +1660,7 @@
   "ssh_key_offer_description": "OpenResearch będzie wtedy samodzielnie łączyć się ponownie z {host}, na przykład po wybudzeniu tego komputera.",
   "ssh_key_private": "Klucz prywatny, zostaje na tym komputerze",
   "ssh_key_public": "Klucz publiczny, dodawany na {account}",
-  "ssh_key_offer_caution": "Klucz nie ma hasła, więc może go użyć każdy, kto ma dostęp do Twojego konta na tym komputerze. Niektóre klastry na to nie pozwalają. Eksperymenty i Twój własny terminal nie będą używać tego klucza.",
+  "ssh_key_offer_caution": "Klucz nie ma hasła. Niektóre klastry na to nie pozwalają.",
   "ssh_key_set_up": "Skonfiguruj klucz",
   "ssh_key_working_title": "Konfigurowanie klucza SSH",
   "ssh_key_working": "Dodawanie klucza i sprawdzanie, czy działa…",

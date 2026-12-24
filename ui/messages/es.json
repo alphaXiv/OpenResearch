@@ -1660,7 +1660,7 @@
   "ssh_key_offer_description": "Así OpenResearch podrá volver a conectarse a {host} por sí solo, por ejemplo cuando este equipo se reactive.",
   "ssh_key_private": "Clave privada, se queda en este equipo",
   "ssh_key_public": "Clave pública, se añade en {account}",
-  "ssh_key_offer_caution": "La clave no tiene frase de contraseña, así que cualquiera con acceso a tu cuenta en este equipo puede usarla. Algunos clústeres no lo permiten. Los experimentos y tu propia terminal no usarán la clave.",
+  "ssh_key_offer_caution": "La clave no tiene frase de contraseña. Algunos clústeres no lo permiten.",
   "ssh_key_set_up": "Configurar clave",
   "ssh_key_working_title": "Configurando una clave SSH",
   "ssh_key_working": "Añadiendo la clave y comprobando que funciona…",
