@@ -135,6 +135,7 @@ let uplinkFree = 0
 function sharedUplink() {
   let sent = Promise.resolve()
   return new Transform({
+    readableObjectMode: true,
     transform(chunk: Buffer, _encoding, done) {
       const { uplink = Infinity } = shape
       const due = Math.max(uplinkFree, Date.now()) + (chunk.length * 1000) / uplink
