@@ -9,22 +9,13 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
-import { sshLog, type Orx } from '../src/orx.ts'
+import { freePort, sshLog, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test } from '../src/test.ts'
-
-async function freePort() {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
 
