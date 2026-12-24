@@ -118,6 +118,12 @@ async function startApp(home: string, binary: string, extra: Record<string, stri
   return { url, exited, stop }
 }
 
+function dropConnection(orx: Orx, home: string) {
+  const config = writeSshConfig(orx, 'HalfTyped yes\n')
+  process.kill(Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')), 'SIGKILL')
+  return () => writeFileSync(config, '')
+}
+
 async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
   const sessionsResponse = await page.request.get(`${orx.url}/api/remote/sessions`)
   await expect(sessionsResponse).toBeOK()
@@ -334,7 +340,7 @@ test('the gateway distinguishes a current attachment rejected by the host from a
     }).toBe(0)
     agent.release('current-token')
     const response = await held
-    expect(response.status()).toBe(503)
+    expect(response.status()).toBe(502)
     expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
     const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
     expect(remote.status).toBe('connected')
@@ -345,7 +351,7 @@ test('the gateway distinguishes a current attachment rejected by the host from a
   await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
 })
 
-test('requests on an expired attachment get a gateway 503 before and after reconnecting', async ({ page, agent, launchOrx }) => {
+test('requests on an expired attachment get a gateway 502 before and after reconnecting', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
@@ -373,13 +379,13 @@ test('requests on an expired attachment get a gateway 503 before and after recon
     return (await preview.json()).attachmentCount
   }).toBe(0)
   agent.release('before-reconnect')
-  expect((await disconnected).status()).toBe(503)
+  expect((await disconnected).status()).toBe(502)
 
   await expect(await page.request.post(`${workspace}/_orx/reconnect`, { headers })).toBeOK()
   await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
   agent.release('after-reconnect')
   const response = await rotated
-  expect(response.status()).toBe(503)
+  expect(response.status()).toBe(502)
   expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
 })
 
@@ -1251,6 +1257,105 @@ test('changing a connected machine’s command opens the machine it names now an
 
   expect(sshLog(home).connections, 'the new command opens a connection of its own').toHaveLength(2)
   expect(process.kill(before, 0), 'work on the old machine keeps its connection').toBe(true)
+})
+
+test('a save that a connected machine is too busy for offers Retry', async ({ page, launchOrx }) => {
+  const orx = await launchOrx()
+  const { home, workspace, chat } = await openRemoteChat(page, orx, 'lab')
+  const remembered = async () => (await (await page.request.get(`${workspace}/api/settings/ui-state`)).json()).workspace?.lastLocation
+  await expect.poll(remembered).toContain(chat.split('/').at(-1)!)
+
+  const retry = page.getByRole('button', { name: 'Retry', exact: true })
+  const store = new DatabaseSync(path.join(home, '.local/share/openresearch/store.db'), { timeout: 5000 })
+  try {
+    store.exec('BEGIN IMMEDIATE')
+    await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+    await expect(retry).toHaveCount(2, { timeout: 20_000 })
+  } finally {
+    store.close()
+  }
+  await retry.first().click()
+  await expect(retry).toHaveCount(1)
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect.poll(remembered).toContain('/tasks/new')
+})
+
+test('a chat opened while its machine reconnects is remembered once the machine is back, and forgetting the machine instead leaves no error', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home, workspace, project, chat } = await openRemoteChat(page, orx, 'lab')
+  const headers = { origin: orx.url }
+  const created = await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })
+  await expect(created).toBeOK()
+  const { session } = await created.json()
+  await expect(await page.request.patch(`${workspace}/api/chat/sessions/${session.id}`, { headers, data: { title: 'Compare the runs' } })).toBeOK()
+  const saved = async (route: string) => (await page.request.get(`${workspace}/api/${route}`)).json()
+  const remembered = async () => [(await saved(`projects/${project.id}/ui-state`)).lastTaskId, (await saved('settings/ui-state')).workspace?.lastLocation]
+  const first = chat.split('/').at(-1)!
+  await page.getByRole('button', { name: /^Compare the runs/ }).click()
+  await expect.poll(remembered).toEqual([session.id, expect.stringContaining(session.id)])
+
+  const restore = dropConnection(orx, home)
+  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting to' })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(new RegExp(`/tasks/${first}`))
+  await expect(page.getByRole('textbox', { name: 'Session title' })).toHaveValue('Check remote delivery')
+  restore()
+
+  await expect.poll(remembered, { timeout: 30_000 }).toEqual([first, expect.stringContaining(first)])
+
+  const saving = Promise.withResolvers<Route>()
+  let held = false
+  await page.route('**/api/settings/ui-state', (route) => {
+    if (held || route.request().method() === 'GET') return route.continue()
+    held = true
+    saving.resolve(route)
+  })
+  await page.goForward()
+  const late = await saving.promise
+  const reconnect = dropConnection(orx, home)
+  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting to' })).toBeVisible()
+  reconnect()
+  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting to' })).toHaveCount(0)
+  const rename = () => page.request.patch(`${workspace}/api/chat/sessions/${session.id}`, { headers, data: { title: 'Compare both runs' } })
+  await expect.poll(async () => (await rename()).ok(), { timeout: 30_000 }).toBe(true)
+  await expect(page.getByRole('textbox', { name: 'Session title' })).toHaveValue('Compare both runs')
+  await late.abort('connectionreset')
+  await expect.poll(remembered, { message: 'a save lost with the old connection goes again on the new one' }).toEqual([session.id, expect.stringContaining(session.id)])
+  await expect(page.getByText('The remote OpenResearch connection is unavailable.')).toHaveCount(0)
+
+  const unsaved = ['settings', `projects/${project.id}`].map((owner) => page.waitForResponse((response) =>
+    response.request().method() === 'POST' && response.url().endsWith(`${owner}/ui-state`) && response.status() === 502))
+  await page.waitForResponse(async (response) =>
+    response.url() === `${orx.url}/api/remote/sessions` && (await response.json()).sessions[0].status === 'connected')
+  const listed = Promise.withResolvers<void>()
+  await page.route('**/api/remote/sessions', async (route) => {
+    await listed.promise
+    await route.continue()
+  })
+  await expect(await page.request.post(`${workspace}/_orx/disconnect`, { headers })).toBeOK()
+  const strip = page.getByRole('button', { name: /^Disconnected from / })
+  await expect(strip).toBeVisible()
+  await page.goBack()
+  await Promise.all(unsaved)
+  await strip.click()
+  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('connected')
+  listed.resolve()
+  await expect.poll(remembered, { message: 'a machine that kept running gets the saves it missed', timeout: 30_000 }).toEqual([first, expect.stringContaining(first)])
+
+  dropConnection(orx, home)
+  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting to' })).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL(new RegExp(`/tasks/${session.id}`))
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  await page.getByRole('button', { name: /^Actions for \W?lab\W?$/ }).click()
+  await page.getByRole('menuitem', { name: 'Forget this machine…', exact: true }).click()
+  await page.getByRole('dialog', { name: /^Forget \W?lab/ }).getByRole('button', { name: 'Forget', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting to' })).toHaveCount(0)
+  const error = page.getByText('Remote session not found.')
+  await expect(error).toHaveCount(0)
+  await expect(error.waitFor({ timeout: 5_000 }), 'the unsaved chat of a forgotten machine is no error').rejects.toThrow('Timeout')
 })
 
 test('a login that ends under an open chat waits for a click, and signing in brings the chat back with its draft', async ({ page, launchOrx }) => {

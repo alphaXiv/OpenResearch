@@ -38,7 +38,7 @@ function upsert<T extends { id: string; updatedAt: number }>(rows: T[] | undefin
 }
 
 export function QueryEvents() {
-  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds, unread } = useWorkspace();
+  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds, unread, persistence, projects } = useWorkspace();
   const { invalidateFamilies, repairLiveQueries, removeSession } = useWorkspace().invalidation;
   const {
     useOrxEventStream,
@@ -161,6 +161,8 @@ export function QueryEvents() {
     onReconnect() {
       if (!isCurrentScope(scope)) return;
       void repairLiveQueries();
+      void persistence.globalWorkspaceWriter.resume();
+      projects.resumeSaves();
       emitEntity.onReconnect();
     },
   });
