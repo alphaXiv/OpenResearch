@@ -1,3 +1,5 @@
+use remote::host::{RestartReq, RESTART_REFUSED};
+
 use super::super::*;
 
 #[derive(Serialize, Deserialize)]
@@ -334,7 +336,7 @@ pub(in crate::commands::up) fn spawn_restart_when_idle(state: Server) {
             {
                 continue;
             }
-            if begin_restart(&state, false, false, Duration::ZERO)
+            if begin_restart(&state, RestartReq::default(), Duration::ZERO)
                 .await
                 .is_ok()
             {
@@ -406,8 +408,7 @@ pub(in crate::commands::up) async fn begin_hand_off(
 
 pub(in crate::commands::up) async fn begin_restart(
     state: &Server,
-    stop_agents: bool,
-    stop_sessions: bool,
+    stops: RestartReq,
     wait: Duration,
 ) -> std::result::Result<(), String> {
     let mut committed = RESTART_COMMITTED.lock().await;
@@ -415,8 +416,8 @@ pub(in crate::commands::up) async fn begin_restart(
         return Ok(());
     }
     let drain = Drain::begin();
-    if let Some(blocked) = restart_blocker(state, stop_agents, stop_sessions, wait).await {
-        return Err(format!("OpenResearch can't restart yet: {blocked}"));
+    if let Some(blocked) = restart_blocker(state, stops, wait).await {
+        return Err(format!("{RESTART_REFUSED} {blocked}"));
     }
     state.turns.stop_admitting();
     *committed = true;
@@ -424,12 +425,7 @@ pub(in crate::commands::up) async fn begin_restart(
     Ok(())
 }
 
-async fn restart_blocker(
-    state: &Server,
-    stop_agents: bool,
-    stop_sessions: bool,
-    wait: Duration,
-) -> Option<String> {
+async fn restart_blocker(state: &Server, stops: RestartReq, wait: Duration) -> Option<String> {
     let deadline = tokio::time::Instant::now() + wait;
     loop {
         let writes = system::holds::writes();
@@ -455,7 +451,7 @@ async fn restart_blocker(
     let mut stopped = sessions
         .iter()
         .filter(|session| !session.survives_restart());
-    if let (false, Some(session)) = (stop_sessions, stopped.next()) {
+    if let (false, Some(session)) = (stops.stop_sessions, stopped.next()) {
         let more = match stopped.count() {
             0 => String::new(),
             1 => " One more task is also running.".into(),
@@ -467,7 +463,7 @@ async fn restart_blocker(
         ));
     }
 
-    if !stop_agents && !state.turns.stop_admitting_unless_restart_stops().await {
+    if !stops.stop_agents && !state.turns.stop_admitting_unless_restart_stops().await {
         return Some("an agent is working that a restart would stop.".into());
     }
     None

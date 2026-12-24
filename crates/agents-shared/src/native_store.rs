@@ -203,10 +203,28 @@ pub fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Resu
     Ok(())
 }
 
+fn link_marker(destination: &Path) -> PathBuf {
+    destination.with_added_extension("orx-managed-link")
+}
+
+pub fn is_managed_link(source: &Path, destination: &Path) -> bool {
+    link_marker(destination).exists()
+        || std::fs::read_link(destination).is_ok()
+        || same_file::is_same_file(destination, source).unwrap_or(false)
+}
+
+pub fn remove_managed_link(destination: &Path) -> std::io::Result<()> {
+    for path in [destination, &link_marker(destination)] {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
-    let mut marker_name = destination.file_name().unwrap_or_default().to_os_string();
-    marker_name.push(".orx-managed-link");
-    let marker = destination.with_file_name(marker_name);
+    let marker = link_marker(destination);
     let source_metadata = match std::fs::symlink_metadata(source) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -244,7 +262,9 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
             remove_link(destination)?;
         }
         Ok(metadata) if metadata.is_file() && source_metadata.is_file() && marker.is_file() => {
-            if same_file::is_same_file(destination, source).unwrap_or(false) {
+            if same_file::is_same_file(destination, source).unwrap_or(false)
+                || cfg!(windows) && file_hash(destination)? == file_hash(source)?
+            {
                 write_marker(&marker, source)?;
                 return Ok(());
             }
@@ -269,6 +289,10 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
         Err(error) => return Err(error.into()),
     }
     create_symlink(source, destination)
+        .or_else(|error| match error.kind() {
+            std::io::ErrorKind::CrossesDevices => std::fs::copy(source, destination).map(drop),
+            _ => Err(error),
+        })
         .and_then(|()| {
             if !untrusted_link(destination) {
                 return Ok(());

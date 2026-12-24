@@ -201,20 +201,6 @@ command!(
 );
 
 command!(
-    UpdateRemoteSession,
-    "remote.update",
-    POST,
-    "/api/remote/sessions/{id}/update",
-    Agent::NO,
-    RemoteSessionPath,
-    (),
-    remote::gateway::RemoteSessionInfo,
-    |cx, RemoteSessionPath { id }, ()| {
-        cx.remote_sessions.update(&id).await.map_err(bad_request)
-    }
-);
-
-command!(
     DisconnectRemoteSession,
     "remote.disconnect",
     POST,

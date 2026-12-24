@@ -744,7 +744,7 @@ export type ResolvedPaperOutput = { paper: ResolvedPaper };
 
 export type RespondReq = { promptId: string; approve?: boolean; resumeMode?: string | null; answers?: string[]; note?: string | null; annotations?: TextAnnotation[]; env?: EnvAnswer[] };
 
-export type RestartReq = { stopAgents: boolean; stopSessions?: boolean };
+export type RestartReq = { stopAgents?: boolean; stopSessions?: boolean };
 
 export type Restarting = { restarting: boolean; version: string };
 
@@ -2225,12 +2225,6 @@ export interface Commands {
     output: RemoteSessions;
     error: ApiError;
   };
-  "remote.update": {
-    params: RemoteSessionPath;
-    input: null;
-    output: RemoteSessionInfo;
-    error: ApiError;
-  };
   "remote.updateHost": {
     params: HostPath;
     input: AddSshHostReq;
@@ -2913,6 +2907,8 @@ export interface Commands {
 
 export const dashboardProtocol = 10;
 
+export const restartRefused = "OpenResearch can't restart yet:";
+
 export const commands = {
   "account.openresearch": { method: "GET", path: "/api/account/openresearch" },
   "account.openresearch.logout": { method: "POST", path: "/api/settings/openresearch/logout" },
@@ -3096,7 +3092,6 @@ export const commands = {
   "remote.removeHost": { method: "DELETE", path: "/api/remote/hosts/{host}" },
   "remote.session": { method: "GET", path: "/api/remote/sessions/{id}" },
   "remote.sessions": { method: "GET", path: "/api/remote/sessions" },
-  "remote.update": { method: "POST", path: "/api/remote/sessions/{id}/update" },
   "remote.updateHost": { method: "PUT", path: "/api/remote/hosts/{host}" },
   "runs.abandon": { method: "POST", path: "/api/runs/{id}/abandon" },
   "runs.byProject": { method: "GET", path: "/api/projects/{id}/runs" },

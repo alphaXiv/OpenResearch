@@ -10,7 +10,7 @@ import { machineStatus } from "./MachineStatus";
 import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { MachineIcon } from "./RemoteIcon";
 import { Button, showAlert, Tooltip } from "./ui";
-import { MachineOverflowMenu } from "./WorkspaceConnection";
+import { canUpdate, MachineOverflowMenu, MachineUpdateButton } from "./WorkspaceConnection";
 
 export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kind: "host" }>; toggle?: () => void }) {
   const machines = useMachines();
@@ -55,6 +55,7 @@ export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kin
             <ChevronRight size={14} aria-hidden="true" className={row.collapsed ? "shrink-0" : "shrink-0 rotate-90"} />
           </button>
         ) : <span className="flex min-w-0 flex-1 items-center gap-2 font-medium">{label}</span>}
+        {row.session && canUpdate(row.session) && <MachineUpdateButton session={row.session} name={name} keyboardRow={!toggle} />}
         <MachineOverflowMenu host={host} session={row.session} machineWorkspace={row.workspace}
           className="opacity-0 group-hover/host:opacity-100 group-focus-within/host:opacity-100 has-data-popup-open:opacity-100" />
       </> : <>

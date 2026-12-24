@@ -1,22 +1,25 @@
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { Activity, useCallback, useEffect, useRef, useState } from "react";
-import { QueryClientProvider, useQuery, type QueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider, useRouterState } from "@tanstack/react-router";
 import { createWorkspace, WorkspaceContext } from "./workspace";
 import { createQueryClient } from "./queries/client";
 import { createWorkspaceRouter } from "./router";
 import { MachineSelectionContext } from "./machineSelection";
-import { askBeforeClosing } from "./closeDialog";
+import { askBeforeClosing, restartOnceAgreed } from "./closeDialog";
 import { QueryDevtools } from "./components/QueryDevtools";
 import { ServerStopped, UpdateHandoff } from "./components/UpdateBanner";
 import { Shell } from "./components/Shell";
 import { showAlert, Spinner } from "./components/ui";
-import { mutCreateRemoteSession, mutStartRemoteHost } from "./queries/settings";
+import { withAppUpdate } from "./components/WorkspaceConnection";
+import { mutCreateRemoteSession, mutStartRemoteHost, mutUpdateRemote } from "./queries/settings";
 import { QueryEvents } from "./queries/Events";
 import { sessionPollMs, takeResumedConnect, usable } from "./RemoteRuntime";
 import { showRemoteHostDialog } from "./components/RemoteHostDialog";
 import { defaultLocalName } from "./localMachine";
 import { Laptop, Monitor } from "lucide-react";
+import { autoDir } from "./i18n";
+import type { RemoteSessionInfo, RestartReq } from "./api.gen";
 import { getThemePreference } from "./theme";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
@@ -168,7 +171,12 @@ function MachineWorkspaces({
     const host = takeResumedConnect();
     if (host) showRemoteHostDialog(owner.dialogs, { initialHost: host, onboarding: true });
   }, [owner]);
-  const sessions = sessionsQuery.data ?? [];
+  const remotes = [...workspaces.values()].filter(({ id }) => id !== "local");
+  const appUpdates = useQueries({
+    queries: remotes.map(({ workspace }) => ({ ...workspace.queries.getUpdateStatusQuery(), enabled: false })),
+  });
+  const sessions = (sessionsQuery.data ?? []).map((session) =>
+    withAppUpdate(session, appUpdates[remotes.findIndex(({ id }) => id === session.id)]?.data));
   const savedHosts = savedHostsQuery.data ?? [];
   const hosts = savedHosts.map((saved) => saved.host);
   const machineNames = useQuery(owner.queries.getUiStateQuery()).data?.machineNames;
@@ -303,6 +311,67 @@ function MachineWorkspaces({
     setOpenId(id);
   }
 
+  const updateStarted = useRef(new Set<string>());
+  const [updating, setUpdating] = useState<ReadonlySet<string>>(new Set());
+
+  const askBeforeStoppingUnlisted = (host: string, reason: string) => new Promise<RestartReq | null>((resolve) => {
+    owner.dialogs.showConfirmDialog({
+      title: m.close_pending_title(),
+      description: `${reason} ${m.remote_update_stops_unlisted({ host: autoDir(machineName(host)) })}`,
+      confirmLabel: m.update_banner_restart(),
+      onConfirm: () => resolve({ stopAgents: true, stopSessions: true }),
+      onCancel: () => resolve(null),
+    });
+  });
+
+  async function updateMachine({ id, host, status, error }: RemoteSessionInfo) {
+    const machine = oneMachine ? local : workspaces.get(id);
+    if (!machine || updateStarted.current.has(id)) return;
+
+    const { workspace } = machine;
+    const update = (stop: RestartReq) => mutUpdateRemote.runAsHeadlessPromise(workspace, stop, {});
+    const setRestarting = (restarting: boolean) => setUpdating((current) => {
+      const next = new Set(current);
+      if (restarting) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+    updateStarted.current.add(id);
+    try {
+      if (status === "connected") {
+        const target = { machine: workspace, open: (href: string) => void open(machine.id, href) };
+        const retired = () => workspacesRef.current.get(machine.id) !== machine;
+        await restartOnceAgreed(owner.dialogs, target, { restart: update, retired, setRestarting });
+        return;
+      }
+
+      let refusal = error;
+      if (!refusal) {
+        setRestarting(true);
+        try {
+          await update({});
+          return;
+        } catch (failure) {
+          const runtime = await workspace.queryClient.fetchQuery({ ...workspace.queries.getRuntimeQuery(), staleTime: 0 }).catch(() => null);
+          refusal = runtime?.kind === "ssh" && runtime.session.status === "needsUpdate" ? runtime.session.error : null;
+          if (!refusal) throw failure;
+          setRestarting(false);
+        }
+      }
+
+      const stop = await askBeforeStoppingUnlisted(host, refusal);
+      if (!stop) return;
+      setRestarting(true);
+      await update(stop);
+    } catch (failure) {
+      showAlert(failure instanceof Error ? failure.message : String(failure), "error");
+    } finally {
+      updateStarted.current.delete(id);
+      setRestarting(false);
+    }
+  }
+
   useEffect(() => {
     const openPath = (event: Event) => {
       if (!(event instanceof CustomEvent) || typeof event.detail !== "string") return;
@@ -424,6 +493,8 @@ function MachineWorkspaces({
         openMachineSettings,
         connectBackground,
         open,
+        updating,
+        updateMachine,
       }}
     >
       {!oneMachine && <UpdateHandoff workspace={owner} />}

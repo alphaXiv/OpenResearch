@@ -668,22 +668,29 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
     #[cfg(unix)]
-    let hand_off_channel = if persistent_host {
-        let (tx, mut rx) =
-            tokio::sync::mpsc::channel::<crate::commands::remote_host::HandOffRequest>(4);
+    let host_requests = {
+        use crate::commands::remote_host::HostRequest;
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
         let state = state.clone();
         tokio::spawn(async move {
+            let wait = Duration::from_secs(3);
             while let Some(request) = rx.recv().await {
-                let result = begin_hand_off(&state, Duration::from_secs(3), request.commit).await;
-                let _ = request.reply.send(result);
+                let (result, reply) = match request {
+                    HostRequest::HandOff { commit, reply } => {
+                        (begin_hand_off(&state, wait, commit).await, reply)
+                    }
+                    HostRequest::Restart { stops, reply } => {
+                        (begin_restart(&state, stops, wait).await, reply)
+                    }
+                };
+                let _ = reply.send(result);
             }
         });
-        Some(tx)
-    } else {
-        None
+        tx
     };
     #[cfg(not(unix))]
-    let hand_off_channel: Option<crate::commands::remote_host::HandOffSender> = None;
+    let host_requests = crate::commands::remote_host::HostRequests;
     let control_server = if persistent_host || dual_remote_host {
         Some(
             crate::commands::remote_host::start_control_server(
@@ -703,7 +710,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 state.turns.clone(),
                 stopping.clone(),
                 persistent_host.then_some(stop_tx),
-                hand_off_channel,
+                host_requests,
             )
             .await?,
         )
@@ -741,19 +748,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     // delivers SIGHUP here as the channel tears down — without handling it the
     // remote server would leak, staying bound to its port after the tunnel dies.
     if control_server.is_some() {
-        let state = state.clone();
+        let restart = state.lifecycle.restart.clone();
         tokio::spawn(async move {
             crate::commands::remote_host::RESTART.notified().await;
-            loop {
-                if begin_restart(&state, true, false, Duration::ZERO)
-                    .await
-                    .is_ok()
-                {
-                    state.lifecycle.restart.notify_one();
-                    return;
-                }
-                tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
-            }
+            restart.notify_one();
         });
     }
     let restart = state.lifecycle.restart.clone();

@@ -379,7 +379,14 @@
       "path": "/_orx/update",
       "router": "workspace gateway",
       "request": {
-        "type": "null"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RestartReq"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "response": {
         "anyOf": [
@@ -1226,6 +1233,19 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    "RestartReq": {
+      "type": "object",
+      "properties": {
+        "stopAgents": {
+          "type": "boolean",
+          "default": false
+        },
+        "stopSessions": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

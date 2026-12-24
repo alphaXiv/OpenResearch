@@ -1,7 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomInt } from 'node:crypto'
+import { once } from 'node:events'
 import { constants, existsSync, readFileSync, copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
@@ -47,16 +49,28 @@ export function sshLog(home: string) {
 export type Orx = Awaited<ReturnType<typeof startOrx>>
 export type Project = { id: string; open: (page: Page) => Promise<void> }
 
+export function chatGptLogin(name: string) {
+  const claims = Buffer.from(JSON.stringify({ email: `${name}@example.com` })).toString('base64url')
+  return JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: `fake.${claims}.fake`, refresh_token: `fake-refresh-${name}` } })
+}
+
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
   for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name), constants.COPYFILE_FICLONE)
   return path.join(to, 'orx')
 }
 
-async function freePort() {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
+export async function freePort(): Promise<number> {
+  const first = 20_000 + Number(process.env.TEST_PARALLEL_INDEX) * 1_000
+  const port = randomInt(first, first + 1_000)
+  const server = createServer().listen(port, '127.0.0.1')
+  try {
+    await once(server, 'listening')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') return freePort()
+    throw error
+  }
+
   await new Promise((resolve) => server.close(resolve))
   return port
 }
@@ -102,7 +116,8 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   if (codex) {
     const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
     const login = `[ "$1" = login ] && [ "$2" = --with-api-key ] && printf '{"OPENAI_API_KEY":"%s"}' "$(cat)" > "$CODEX_HOME/auth.json" && exit 0\n`
-    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}${login}exit 1\n`, { mode: 0o755 })
+    const signIn = `[ "$1" = login ] && printf '%s' '${chatGptLogin('orx')}' > "$CODEX_HOME/auth.json" && exit 0\n`
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}${login}${signIn}exit 1\n`, { mode: 0o755 })
     mkdirSync(path.join(home, '.codex'))
     writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-e2e' }))
   }
@@ -136,7 +151,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   let port = 0
   let serves = 0
   const start = async () => {
-    if (appWindow && port === 0) port = await freePort()
+    if (port === 0) port = await freePort()
     const args = ['up', appWindow ? '--app-window' : headless ? '--headless' : '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
@@ -144,12 +159,14 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     started.stdout!.pipe(output, { end: false })
     started.once('close', () => output.end())
     const lines = createInterface({ input: started.stderr! })
+    const stderr: string[] = []
     const exited = new Promise<never>((_, reject) =>
-      started.once('exit', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving; see ${log}`))),
+      started.once('close', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving:\n${stderr.join('\n')}`))),
     )
     const serving = new Promise<number>((resolve) =>
       lines.on('line', (line) => {
         output.write(`${line}\n`)
+        stderr.push(line)
         const match = /^orx up: dashboard on http:\/\/127\.0\.0\.1:(\d+)$/.exec(line)
         if (!match) return
         serves += 1

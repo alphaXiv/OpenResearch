@@ -1,5 +1,6 @@
 {
   "protocol": 10,
+  "restartRefused": "OpenResearch can't restart yet:",
   "commands": [
     {
       "name": "account.openresearch",
@@ -3854,27 +3855,6 @@
       },
       "output": {
         "$ref": "#/$defs/RemoteSessions"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
-      "name": "remote.update",
-      "method": "POST",
-      "path": "/api/remote/sessions/{id}/update",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "$ref": "#/$defs/RemoteSessionPath"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "$ref": "#/$defs/RemoteSessionInfo"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -16537,16 +16517,14 @@
       "type": "object",
       "properties": {
         "stopAgents": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "stopSessions": {
           "type": "boolean",
           "default": false
         }
-      },
-      "required": [
-        "stopAgents"
-      ]
+      }
     },
     "Restarting": {
       "type": "object",

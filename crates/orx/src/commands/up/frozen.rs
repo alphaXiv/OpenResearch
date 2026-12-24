@@ -203,6 +203,7 @@ async fn raw(generator: &mut SchemaGenerator, refusal: &Value) -> Result<Vec<Val
     let none = || json!({ "type": "null" });
     let session = subschema::<remote::gateway::RemoteSessionInfo>(generator);
     let install_paths = subschema::<remote::gateway::RemoteInstallPathsInfo>(generator);
+    let restart_stops = subschema::<Option<remote::host::RestartReq>>(generator);
     let counts = [
         "activeTurnCount",
         "queuedMessageCount",
@@ -355,7 +356,7 @@ async fn raw(generator: &mut SchemaGenerator, refusal: &Value) -> Result<Vec<Val
             "POST",
             "/_orx/update",
             GATEWAY,
-            none(),
+            restart_stops,
             json!({ "anyOf": [session.clone(), gateway_error.clone()] }),
         ),
         route("POST", "/_orx/reconnect", GATEWAY, none(), session.clone()),
