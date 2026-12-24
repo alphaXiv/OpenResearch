@@ -1972,6 +1972,11 @@ pub async fn set_up_ssh_key(
         if !matches!(set_up.result, SshKeyResult::Failed) {
             refresh_ssh_key(&session, &host).await;
         }
+        if matches!(set_up.result, SshKeyResult::Done)
+            && session.info.read().await.needs_user == Some(NeedsUser::SignIn)
+        {
+            reconnect_session(session.clone()).await;
+        }
         Some(set_up)
     };
     Ok(tokio::spawn(set_up).await?)

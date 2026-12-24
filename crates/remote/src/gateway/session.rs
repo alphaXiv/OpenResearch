@@ -356,15 +356,10 @@ impl Session {
     ) -> Result<Self> {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let cmd = remote_orx_cmd(&format!("{}; {LOOP}", fields(&nonce)));
-        let (key, args) = crate::ssh::session_args(target, host, forward, &cmd)
+        let args = crate::ssh::session_args(target, forward, &cmd)
             .await
-            .map_err(|error| {
-                if error.is::<system::settings::Unreadable>() {
-                    error
-                } else {
-                    Error::new(LinkFailure(error.to_string()))
-                }
-            })?;
+            .map_err(|error| Error::new(LinkFailure(error.to_string())))?;
+        let key = crate::ssh::login_args(target, host)?;
         if key.is_empty() {
             return Self::start(target, host, nonce, &args, deadline).await;
         }

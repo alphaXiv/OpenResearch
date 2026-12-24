@@ -1880,9 +1880,14 @@ test('a key that only the machine’s website can add is ready to copy, and work
   await tryAgain.click()
   await expect(failed).toContainText('The key works, but', { timeout: 30_000 })
   chmodSync(orx.config, 0o700)
+  await dropLogin(home)
+  await expect.poll(async () => (await remoteSession(page, orx)).needsUser, { timeout: 30_000 }).toBe('signIn')
   await tryAgain.click()
   await expect(dialog.getByRole('heading', { name: 'SSH key set up' })).toBeVisible({ timeout: 30_000 })
   expect(additions()).toBe(added)
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(agentsStep(dialog)).toBeVisible({ timeout: 30_000 })
+  expect(sshLog(home).prompts).toHaveLength(1)
 })
 
 test('a key is used only for the account it was set up for, and never behind a jump host', async ({ page, launchOrx }) => {
@@ -2092,8 +2097,6 @@ for (const works of [true, false]) test(`a login with the key that is still unde
   changeLogin(home, { keys: true })
   if (!works) writeFileSync(path.join(home, 'rc'), 'exit 1\n')
   agent.release('key')
-  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('disconnected')
-  await orx.api(`/api/remote/sessions/${(await remoteSession(page, orx)).id}/reconnect`, undefined, 'POST')
   await expect(page.getByRole('button', { name: /^Sign in \W?slow\W?$/ })).toBeVisible({ timeout: 30_000 })
 })
 

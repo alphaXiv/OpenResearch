@@ -350,14 +350,12 @@ pub(crate) struct Forward<'a> {
 
 pub(crate) async fn session_args(
     target: &SshTarget,
-    host: &str,
     forward: Option<Forward<'_>>,
     remote_cmd: &str,
-) -> Result<(Vec<String>, Vec<String>)> {
+) -> Result<Vec<String>> {
     prepare_control_dir()?;
     #[cfg(unix)]
     prepared::prepare(target).await?;
-    let key = key::login_args(target, host)?;
     let mut args = ssh_opts(target, true);
     if let Some(Forward { spec, reuse_login }) = forward {
         if !mux_supported() {
@@ -381,7 +379,7 @@ pub(crate) async fn session_args(
         target.dest.clone(),
         remote_cmd.into(),
     ]);
-    Ok((key, args))
+    Ok(args)
 }
 
 pub struct InteractiveConnection {
