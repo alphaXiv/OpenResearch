@@ -535,8 +535,10 @@ impl RemoteSessionManager {
         let client = system::net::loopback_client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .http1_only()
-            .build()?;
+            .http1_only();
+        #[cfg(target_os = "linux")]
+        let client = client.tcp_user_timeout(None);
+        let client = client.build()?;
         let session = Arc::new(RemoteSession {
             laptop: self.laptop.clone(),
             target: parse_remote_target(&host),
