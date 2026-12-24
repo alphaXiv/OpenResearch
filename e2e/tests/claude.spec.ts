@@ -594,6 +594,41 @@ test('a signed-out failure stays where it happened when Claude wakes and keeps w
   await expect(rows.filter({ hasText: /signed out/i })).toContainText('echo counting')
 })
 
+for (const { asks, mode, step, button, result } of [
+  { asks: 'question', mode: /^Manual(?:\s|$)/, step: { question: 'Which split?', options: ['Train', 'Test'] }, button: /Test/, result: JSON.stringify({ 'Which split?': 'Test' }) },
+  { asks: 'Plan mode permission', mode: /^Plan(?:\s|$)/, step: { permission: 'rm -rf checkpoints/stale' }, button: /^Allow$/, result: 'approved' },
+]) {
+  test(`a ${asks} Claude asks as soon as it wakes on its own waits for the answer`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx({ claude: true })
+    await openClaude(orx, page, 'claude-woken')
+    await page.getByRole('button', { name: /^Permissions:/ }).click()
+    await page.getByRole('menuitemradio', { name: mode }).click()
+    agent.script('Count the tokens.', [{ fail: 'Out of memory', wake: 'counted' }])
+    agent.script('counted', [{ hold: 'asking' }, step, { say: 'The count is ready.' }])
+    await send(page, 'Count the tokens.')
+    await agent.reached('counted')
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible()
+
+    writeFileSync(path.join(orx.root, 'bin', 'git'), '#!/bin/sh\n[ "$2" = --git-common-dir ] && curl -s "$ORX_E2E_AGENT/hold/starting"\nexec /usr/bin/git "$@"\n', { mode: 0o755 })
+    agent.release('counted')
+    await agent.reached('starting')
+    await agent.reached('asking')
+    agent.release('asking')
+    const card = page.getByRole('button', { name: button })
+    await expect(card).toBeVisible()
+    agent.release('starting')
+    await expect.poll(async () => (await chatState(page)).messages.flatMap(({ parts }) => parts).some(({ state }) => state?.status === 'running')).toBe(true)
+
+    await expect(card).toBeVisible()
+    await card.click()
+    await expect(page.getByText('The count is ready.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Revise…' })).toBeHidden()
+    const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string }) => block.type === 'tool_result')
+    expect(answered).toMatchObject([{ content: result, is_error: false }])
+  })
+}
+
 test('a Claude turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-restart')

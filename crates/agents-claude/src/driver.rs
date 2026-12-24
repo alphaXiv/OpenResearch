@@ -499,7 +499,9 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(&ctx.events, ctx.skills_fingerprint).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    ctx.sink.take_prompted();
+    if !ctx.sink.permission_pending() {
+        ctx.sink.take_prompted();
+    }
     if ctx.resume.is_none() {
         let _ = ctx.sink.record(Record::StalePrompts);
     }
