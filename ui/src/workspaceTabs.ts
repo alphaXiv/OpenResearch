@@ -199,22 +199,22 @@ function putTab(tabs: RightTab[], tab: RightTab): RightTab[] {
 export function openTab(state: OpenTabs, tab: RightTab, intent?: TabOpenIntent): OpenTabs {
   const key = rightTabKey(tab);
   const open = state.tabs.some((item) => rightTabKey(item) === key);
-  const replaced = open || intent !== "preview" ? undefined : state.tabs.find((item) => rightTabKey(item) === state.previewKey);
-  if (!replaced) {
+  const split = splitOf(state, state.history.at(-1));
+  const replacedKey = state.previewKey;
+  if (open || intent !== "preview" || !replacedKey || splitOf(state, replacedKey) !== split) {
     const promoted = intent === "keepOpen" && state.previewKey === key;
     const previewKey = !open && intent === "preview" ? key : promoted ? null : state.previewKey;
-    const splits = open ? state.splits : { ...state.splits, [key]: splitOf(state, state.history.at(-1)) };
+    const splits = open ? state.splits : { ...state.splits, [key]: split };
     return touchTab({ ...state, tabs: putTab(state.tabs, tab), previewKey, splits }, key);
   }
 
-  const replacedKey = rightTabKey(replaced);
   const { [replacedKey]: _, ...splits } = state.splits;
   return touchTab({
     ...state,
-    tabs: state.tabs.map((item) => item === replaced ? tab : item),
+    tabs: state.tabs.map((item) => rightTabKey(item) === replacedKey ? tab : item),
     previewKey: key,
     history: state.history.filter((item) => item !== replacedKey),
-    splits: { ...splits, [key]: splitOf(state, replacedKey) },
+    splits: { ...splits, [key]: split },
   }, key);
 }
 

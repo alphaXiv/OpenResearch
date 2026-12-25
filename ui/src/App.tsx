@@ -160,6 +160,8 @@ import {
 import { SwarmScope } from "./components/swarm/SwarmScope";
 import { asAgentShape, memberToneClasses } from "./components/swarm/swarmConfig";
 
+const MAX_CLOSED_TABS = 100;
+
 interface ClosedTab {
   chatKey: string;
   tab: StripTab;
@@ -561,7 +563,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const next = openTab(current, tab, intent);
     if (next.previewKey === key && current.previewKey !== key) {
       const replaced = current.tabs.find((item) => rightTabKey(item) === current.previewKey);
-      if (replaced) releaseTab(replaced);
+      if (replaced && !next.tabs.includes(replaced)) releaseTab(replaced);
     }
     setOpenTabs(next);
     navigatePane(tabPane(tab, runId));
@@ -1422,7 +1424,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       index: isSwarmTab(tab) ? swarmTabs.filter(({ swarmId }) => swarmId === tab.swarmId).indexOf(tab) : openKeys.indexOf(rightTabKey(tab)),
       split: splitOf(current, stripTabKey(tab)),
     }));
-    setClosedTabs((prev) => [...prev, ...closed.reverse()]);
+    setClosedTabs((prev) => {
+      const older = prev.filter(({ chatKey: owner, tab }) =>
+        !deletedSessionIds.has(owner) && (owner !== chatKey || !keys.has(stripTabKey(tab))));
+      return [...closed, ...older].slice(0, MAX_CLOSED_TABS);
+    });
+
     for (const tab of closing) if (!isSwarmTab(tab)) releaseTab(tab);
     if (keys.has(rightTabKey("terminal"))) {
       setTerminalStartedFor(null);
@@ -1456,7 +1463,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (pane) closePanel();
     if (focusWasInPanel) bodyRef.current?.querySelector<HTMLElement>(".chat-pane .composer-input .cm-content")?.focus();
     setPanelMax(false);
-  }, [projectId, activeSessionId, chatKey, terminalId, swarmTabs, shownSwarmId, showConfirmDialog, releaseTab, endTerminal, setOpenTabs, selectRightTab, navigatePane, closePanel]);
+  }, [projectId, activeSessionId, chatKey, deletedSessionIds, terminalId, swarmTabs, shownSwarmId, showConfirmDialog, releaseTab, endTerminal, setOpenTabs, selectRightTab, navigatePane, closePanel]);
 
   useEffect(() => {
     if (!sessions) return;
@@ -1494,14 +1501,14 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return onSettingsViewRequest(take);
   }, [onSettingsViewRequest, takeSettingsView]);
 
-  const lastClosed = closedTabs.filter(({ chatKey: owner, tab }) => {
+  const lastClosed = closedTabs.find(({ chatKey: owner, tab }) => {
     if (owner !== chatKey || stripTabs.some((open) => stripTabKey(open) === stripTabKey(tab))) return false;
     if (isSwarmTab(tab)) return tab.swarmId === shownSwarmId;
     if (typeof tab === "string" || isFileTab(tab)) return true;
     if ("kind" in tab) return tab.sessionId === null || sessions?.includes(tab.sessionId);
     const experimentId = isCodeTab(tab) ? tab.experimentId : tab.id;
     return experiments.some((experiment) => experiment.id === experimentId);
-  }).at(-1);
+  });
   const reopenTab = () => {
     if (!lastClosed) return;
     const { tab, index, split } = lastClosed;
@@ -1534,6 +1541,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, { enabled: focusedRegion === "right" ? panelOpen && mainView === "chat" : focusedRegion === "left" && (mainView !== "chat" || activeSessionId !== null) });
 
   useHotkey(appHotkeys["experiments.open"], () => focusOpenedTab("experiments", openExperimentsTab), { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, ignoreInputs: false });
+  useHotkey(appHotkeys["tab.reopen"], reopenTab, { enabled: !!projectId && workspaceReady && lastClosed !== undefined, requireReset: true, capture: true, ignoreInputs: false });
   const openWorkspaceShortcut = (event: KeyboardEvent, open: () => void) => {
     if (event.ctrlKey && !event.metaKey && event.target instanceof Element && event.target.closest(".xterm")) return;
     event.preventDefault();
@@ -1543,7 +1551,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     { hotkey: appHotkeys["files.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("files", () => { setFilesView("files"); openWorktreeTab(); })) },
     { hotkey: appHotkeys["artifacts.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("artifacts", openArtifactsTab)) },
     { hotkey: appHotkeys["terminal.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("terminal", openTerminalTab)) },
-    { hotkey: appHotkeys["tab.reopen"], callback: (event) => openWorkspaceShortcut(event, reopenTab), options: { enabled: !!projectId && workspaceReady && lastClosed !== undefined } },
   ], { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
   const crowding = mainView === "chat" && panelOpen;
   const closePanelRef = useRef(closePanel);
@@ -2298,17 +2305,21 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       return;
                     }
                     const navigation = navigationRef.current;
-                    if (navigation.activeSessionId !== activeSessionId || navigation.pane?.kind !== "side" || navigation.pane.sessionId !== null) return;
                     const { current } = openTabsRef;
+                    if (navigation.activeSessionId !== activeSessionId || !current.tabs.includes(tab)) return;
+
                     const draftKey = rightTabKey(tab);
                     const startedKey = rightTabKey({ kind: "side", sessionId });
+                    const { [draftKey]: split, ...splits } = current.splits;
                     setOpenTabs({
                       ...current,
-                      tabs: current.tabs.map((item) => rightTabKey(item) === draftKey ? { kind: "side", sessionId, mountKey: bodyKey(tab) } : item),
+                      tabs: current.tabs.map((item) => item === tab ? { kind: "side", sessionId, mountKey: bodyKey(tab) } : item),
                       history: current.history.map((key) => key === draftKey ? startedKey : key),
-                      splits: { ...current.splits, [startedKey]: splitOf(current, draftKey) },
+                      splits: split ? { ...splits, [startedKey]: split } : splits,
                     });
-                    openSideTab(sessionId);
+                    if (navigation.pane?.kind === "side" && navigation.pane.sessionId === null) {
+                      navigatePane({ kind: "side", sessionId }, true);
+                    }
                     return;
                   }
                   const deleted = !queryClient.getQueryData(listChatSessionsQuery(projectId).queryKey)

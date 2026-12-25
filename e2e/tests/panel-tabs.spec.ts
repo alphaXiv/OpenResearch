@@ -60,9 +60,11 @@ test('panel tabs open from the keyboard, reorder by dragging, close from their m
     await pick(page, 'ControlOrMeta+t')
     await expect(tabs).toHaveText(['Files', 'Artifacts', 'Terminal'])
     await expect(page.getByRole('region', { name: 'Terminal' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Terminal' }).getByRole('textbox')).toBeFocused()
   })
 
   await test.step('a global shortcut closes the menu when its tab is already showing', async () => {
+    await tab(page, 'Terminal').focus()
     await pick(page, 'ControlOrMeta+Shift+p')
     await pick(page, 'ControlOrMeta+Shift+p')
     await expect(tabs).toHaveText(['Files', 'Artifacts', 'Terminal', 'Progress'])
@@ -174,6 +176,7 @@ test('dragging a tab to an edge splits the panel, and the split closes, reopens 
   })
 
   await test.step('a tab moves to the other split from its menu', async () => {
+    await tab(page, 'Terminal').focus()
     await pick(page, 'p')
     await expect(page.locator('.tabs').filter({ hasText: 'Terminal' }).locator('.tab')).toHaveText(['Terminal', 'Progress'])
     await tab(page, 'Progress').click({ button: 'right' })
@@ -194,4 +197,51 @@ test('dragging a tab to an edge splits the panel, and the split closes, reopens 
     await expect(divider).toHaveCount(2)
     await expect(region('Files')).toBeFocused()
   })
+})
+
+test('opening a preview beside Files keeps the file in the other split', async ({ page, project, agent }) => {
+  agent.script('Write two files.', [
+    { run: "echo baseline > baseline.txt && echo trial > trial.txt" },
+    { say: 'Both files are ready.' },
+  ])
+  await project.open(page)
+  await send(page, 'Write two files.')
+  await expect(page.getByText('Both files are ready.')).toBeVisible()
+  await pick(page, 'f')
+  await page.getByRole('button', { name: 'Expand panel' }).click()
+  const files = page.getByRole('region', { name: 'Files' })
+  await files.locator('[data-keyboard-path="baseline.txt"]').click()
+  await tab(page, 'baseline.txt').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Split right' }).click()
+  await files.locator('[data-keyboard-path="trial.txt"]').click()
+
+  await expect(page.getByRole('region', { name: /^trial\.txt/ })).toBeVisible()
+  await expect(page.getByRole('region', { name: /^baseline\.txt/ })).toBeVisible()
+})
+
+test('a side chat finishes opening without taking focus from another split', async ({ page, project, agent }) => {
+  agent.script('Train a model.', [{ say: 'Starting training.' }])
+  agent.script('What batch size?', [{ say: 'Use 32.' }])
+  await project.open(page)
+  await send(page, 'Train a model.')
+  await expect(page.getByText('Starting training.')).toBeVisible()
+  await pick(page, 'p')
+  await page.getByRole('button', { name: 'Expand panel' }).click()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'New side chat' }).click()
+  await tab(page, 'Side chat').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Split right' }).click()
+
+  await page.route('**/api/chat/sessions/*/side', async (route) => {
+    await tab(page, 'Progress').click()
+    await route.continue()
+  }, { times: 1 })
+  const draft = page.getByRole('region', { name: 'Side chat' }).getByRole('textbox')
+  await draft.fill('What batch size?')
+  await draft.press('Enter')
+
+  await expect(page.getByText('Use 32.', { exact: true })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+w')
+  await expect(tab(page, 'Progress')).toHaveCount(0)
+  await expect(page.getByText('Use 32.', { exact: true })).toBeVisible()
 })
