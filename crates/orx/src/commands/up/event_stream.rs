@@ -229,17 +229,18 @@ fn collect_events(
         .experiments_read_at
         .is_none_or(::runs::experiments_may_differ_since);
     for project in projects::list(store)? {
-        if cursor.projects.get(&project.id) != Some(&project.updated_at) {
-            cursor
-                .projects
-                .insert(project.id.clone(), project.updated_at);
+        let project_changed = cursor.projects.get(&project.id) != Some(&project.updated_at);
+        if project_changed {
             out.push(UiEvent::ProjectUpdated {
                 project: Box::new(ProjectView::of(project.clone())),
             });
         }
-        if read_experiments {
+        if read_experiments || project_changed {
             push_experiment_events(store, &project.id, cursor, &mut out)?;
         }
+        cursor
+            .projects
+            .insert(project.id.clone(), project.updated_at);
         let fp = projects::artifacts::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
