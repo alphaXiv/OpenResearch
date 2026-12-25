@@ -238,10 +238,15 @@ impl<E: QueryFragment<Sqlite>> QueryFragment<Sqlite> for AfterPrefix<E> {
     }
 }
 
-#[derive(Debug, Clone, Copy, QueryId)]
+#[derive(Debug, Clone, Copy)]
 pub struct ContainsText<E> {
     text: E,
     needle: &'static str,
+}
+
+impl<E> QueryId for ContainsText<E> {
+    type QueryId = ();
+    const HAS_STATIC_QUERY_ID: bool = false;
 }
 
 pub fn contains_text<E>(text: E, needle: &'static str) -> ContainsText<E> {
