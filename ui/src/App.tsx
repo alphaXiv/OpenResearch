@@ -1540,6 +1540,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, { enabled: focusedRegion === "right" ? panelOpen && mainView === "chat" : focusedRegion === "left" && (mainView !== "chat" || activeSessionId !== null) });
 
   useHotkey(appHotkeys["experiments.open"], () => focusOpenedTab("experiments", openExperimentsTab), { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, ignoreInputs: false });
+  useHotkey(appHotkeys["tab.reopen"], reopenTab, { enabled: !!projectId && workspaceReady && lastClosed !== undefined, requireReset: true, capture: true, ignoreInputs: false });
   const openWorkspaceShortcut = (event: KeyboardEvent, open: () => void) => {
     if (event.ctrlKey && !event.metaKey && event.target instanceof Element && event.target.closest(".xterm")) return;
     event.preventDefault();
@@ -1549,7 +1550,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     { hotkey: appHotkeys["files.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("files", () => { setFilesView("files"); openWorktreeTab(); })) },
     { hotkey: appHotkeys["artifacts.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("artifacts", openArtifactsTab)) },
     { hotkey: appHotkeys["terminal.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("terminal", openTerminalTab)) },
-    { hotkey: appHotkeys["tab.reopen"], callback: (event) => openWorkspaceShortcut(event, reopenTab), options: { enabled: !!projectId && workspaceReady && lastClosed !== undefined } },
   ], { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
   const crowding = mainView === "chat" && panelOpen;
   const closePanelRef = useRef(closePanel);

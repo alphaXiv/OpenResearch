@@ -60,9 +60,11 @@ test('panel tabs open from the keyboard, reorder by dragging, close from their m
     await pick(page, 'ControlOrMeta+t')
     await expect(tabs).toHaveText(['Files', 'Artifacts', 'Terminal'])
     await expect(page.getByRole('region', { name: 'Terminal' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Terminal' }).getByRole('textbox')).toBeFocused()
   })
 
   await test.step('a global shortcut closes the menu when its tab is already showing', async () => {
+    await tab(page, 'Terminal').focus()
     await pick(page, 'ControlOrMeta+Shift+p')
     await pick(page, 'ControlOrMeta+Shift+p')
     await expect(tabs).toHaveText(['Files', 'Artifacts', 'Terminal', 'Progress'])
