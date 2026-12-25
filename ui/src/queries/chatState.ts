@@ -22,7 +22,7 @@ export type Action =
     annotations: { text: string }[];
     uploadIds?: number[];
   }
-  | { type: "removeLocal" | "confirmLocal"; sessionId: string; messageId: string }
+  | { type: "submitLocal" | "confirmLocal" | "removeLocal"; sessionId: string; messageId: string }
   | { type: "busy"; sessionId: string; busy: boolean }
   | { type: "setQueued"; sessionId: string; items: QueuedMessage[] };
 
@@ -30,6 +30,9 @@ export const LOCAL_PREFIX = "local-";
 export const LOCAL_UPLOAD_PREFIX = "local-upload-";
 export const LOCAL_ERROR_PART_ID = "local-error";
 export const SHELL_TOOL = "bash";
+
+export const outlastsNewMessage = ({ id, submitted }: ChatMessage) =>
+  !id.startsWith(LOCAL_PREFIX) || (id.startsWith(LOCAL_UPLOAD_PREFIX) && !submitted);
 
 export function inputSummaryChanged(event: ChatEvent, promptStates: Map<string, string>): boolean {
   if (event.type === "session" || event.type === "sessionDeleted" || event.type === "branch") return true;
@@ -77,10 +80,7 @@ function upsertMessage(list: ChatMessage[], message: ChatMessage): ChatMessage[]
     return next;
   }
   if (message.role !== "user") return [...list, message];
-  return [
-    ...list.filter((m) => !m.id.startsWith(LOCAL_PREFIX) || m.id.startsWith(LOCAL_UPLOAD_PREFIX)),
-    message,
-  ];
+  return [...list.filter(outlastsNewMessage), message];
 }
 
 function descendsFrom(list: ChatMessage[], leaf: string | null, ancestorId: string): boolean {
@@ -184,13 +184,15 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
           : { ...state.activeLeafBySession, [action.sessionId]: msg.id },
       };
     }
+    case "submitLocal":
     case "confirmLocal":
     case "removeLocal": {
       const list = state.messagesBySession[action.sessionId] ?? [];
       const local = list.find((m) => m.id === action.messageId);
       if (!local) return state;
-      if (action.type === "confirmLocal") {
-        const next = list.map((message) => message === local ? { ...message, completedAt: Date.now() } : message);
+      if (action.type !== "removeLocal") {
+        const completedAt = action.type === "confirmLocal" ? Date.now() : undefined;
+        const next = list.map((message) => message === local ? { ...message, submitted: true, completedAt } : message);
         return { ...state, messagesBySession: { ...state.messagesBySession, [action.sessionId]: next } };
       }
       const next = list.filter((m) => m.id !== action.messageId);

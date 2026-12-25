@@ -1566,6 +1566,7 @@ export function ChatPanel({
 
   const pendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].id.startsWith(LOCAL_UPLOAD_PREFIX) && messages[i].parentId !== messages[i - 1]?.id) continue;
       if (messages[i].role === "user" && !shellExchangePart(messages[i])) break;
       for (const part of messages[i].parts) {
         if (part.type === "prompt" && part.prompt?.kind === "plan" && !part.prompt.resolved) {
@@ -2002,9 +2003,10 @@ export function ChatPanel({
     }
 
     const showIdle = !busySend && !usageLimit && (!queued.length || paused) && mode === null;
-    const showUpload = busySend && composers.uploads.needsUpload(uploadIds);
+    const uploading = composers.uploads.needsUpload(uploadIds);
+    const showUpload = busySend && uploading;
     const local = {
-      id: `${showIdle ? LOCAL_PREFIX : LOCAL_UPLOAD_PREFIX}${clientTurnId}`,
+      id: `${showIdle && !uploading ? LOCAL_PREFIX : LOCAL_UPLOAD_PREFIX}${clientTurnId}`,
       text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
       attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
       annotations: pendingAnnotations,
@@ -2070,6 +2072,7 @@ export function ChatPanel({
           }
           assertNotCancelled(signal);
           markSubmitted();
+          if (uploading) dispatch({ type: "submitLocal", sessionId: targetSessionId, messageId: local.id });
           return sendChatMessage(
             targetSessionId,
             text,
@@ -2096,6 +2099,7 @@ export function ChatPanel({
       if (sid && unconfirmed) {
         if (!showIdle && !showUpload) {
           dispatch({ type: "optimisticUser", sessionId: sid, ...local });
+          dispatch({ type: "submitLocal", sessionId: sid, messageId: local.id });
           if (inSourceScope()) pinTranscriptToBottom();
         }
         const accepted = await awaitChatSubmission(sid, clientTurnId, active);

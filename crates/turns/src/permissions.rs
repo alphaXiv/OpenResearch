@@ -149,8 +149,8 @@ impl Turns {
         self.bridge_prompted.lock().unwrap().contains(session_id)
     }
 
-    pub(crate) fn take_bridge_prompted(&self, session_id: &str) -> bool {
-        self.bridge_prompted.lock().unwrap().remove(session_id)
+    pub(crate) fn clear_bridge_prompted(&self, session_id: &str) {
+        self.bridge_prompted.lock().unwrap().remove(session_id);
     }
 
     pub(crate) async fn turn_resuming(&self, session_id: &str) -> Result<bool> {

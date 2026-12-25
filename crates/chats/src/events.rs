@@ -277,7 +277,7 @@ impl SessionHost for ChatEvents {
         self.host()?
             .turns
             .permissions()
-            .resolve_stale_prompts(&self.session_id, true)
+            .resolve_stale_prompts(&self.session_id)
     }
 
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()> {

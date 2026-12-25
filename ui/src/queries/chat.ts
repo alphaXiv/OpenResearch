@@ -4,6 +4,7 @@ import type { SidebarTotals, RespondReq } from "../api.gen";
 import type { ChatEvent } from "../events";
 import type { WorkspaceClient } from "./client";
 
+import { LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
 import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
@@ -87,11 +88,8 @@ export function createChatQueries(
         signal.throwIfAborted();
         const current = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
         const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before.messages.some((old) => old.id === message.id));
-        const optimistic = newUser
-          ? []
-          : (current?.messages.filter((message) =>
-              message.id.startsWith("local-"),
-            ) ?? []);
+        const optimistic = current?.messages.filter((message) =>
+          message.id.startsWith(LOCAL_PREFIX) && (!newUser || outlastsNewMessage(message))) ?? [];
         const localLeaf = optimistic.some((message) => message.id === current?.activeLeafId);
         return {
           ...data,
