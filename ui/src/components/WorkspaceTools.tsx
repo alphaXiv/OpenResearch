@@ -27,9 +27,10 @@ type WorkspaceTool = {
   pressed?: boolean;
 };
 
-export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, onCompute, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onBoard, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat }: {
+export function WorkspaceTools({ placement, showAddMenu, current = true, activeView, sessionId, onCompute, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onBoard, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat }: {
   placement: "corner" | "tabs" | "max" | "mobile";
   showAddMenu?: boolean;
+  current?: boolean;
   activeView: "files" | "artifacts" | "experiments" | "terminal" | null;
   sessionId: string | null;
   onCompute: () => void;
@@ -63,7 +64,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   if (sideChat) tools.push({ id: "side_chat", label: m.side_chat_new(), Icon: MessagesSquare, menuKey: "S", onClick: sideChat });
   tools.push({ id: "compute", label: m.workspace_default_compute(), Icon: Cpu, menuKey: "C", onClick: opened("compute", onCompute), shortcut: appHotkeys["compute.open"].hotkey });
 
-  if (placement === "tabs") return <WorkspaceAddMenu compact tools={tools} />;
+  if (placement === "tabs") return <WorkspaceAddMenu compact hotkey={current} tools={tools} />;
 
   if (placement === "mobile") {
     const search: WorkspaceTool = { id: "search", label: m.chat_search_title(), Icon: Search, onClick: opened("search", onFind), pressed: findOpen };
@@ -107,7 +108,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
         onSelect={selectSideChat} onRename={onRenameSideChat} onDelete={onDeleteSideChat} />
     );
   }
-  if (placement === "max") return <>{history}<WorkspaceAddMenu compact tools={tools} /></>;
+  if (placement === "max") return <>{history}<WorkspaceAddMenu compact hotkey={current} tools={tools} /></>;
   if (!showAddMenu && !history) return null;
 
   return (
@@ -118,7 +119,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   );
 }
 
-function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; compact?: boolean }) {
+function WorkspaceAddMenu({ tools, compact = false, hotkey = true }: { tools: WorkspaceTool[]; compact?: boolean; hotkey?: boolean }) {
   const label = m.workspace_new_tab();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
@@ -132,7 +133,7 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
     if (open) return;
     opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setOpen(true);
-  }, { requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
+  }, { enabled: hotkey, requireReset: true, capture: true, preventDefault: false, ignoreInputs: false, conflictBehavior: "allow" });
   const item = <MenuItem className="data-highlighted:bg-surface last:after:top-auto last:after:bottom-[calc(100%_+_6px)]" />;
   const runMenuKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing) return;

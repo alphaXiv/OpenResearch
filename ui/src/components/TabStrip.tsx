@@ -1,31 +1,88 @@
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { Component, createRef, useCallback, useEffect, useRef, useState } from "react";
 import { navigateKeyboardRow } from "../keyboardNavigation";
+import { FOLD, reducedMotion } from "../motion";
+import { clamp } from "../panelSplits";
+import { isSwarmKey } from "../workspaceTabs";
 
-const DRAG_THRESHOLD = 4;
-const SCROLL_EDGE = 32;
-
-function glideTabs(row: HTMLElement, tabs: HTMLElement[], change: () => void) {
-  const before = tabs.map((tab) => tab.getBoundingClientRect().left);
-  const { paddingRight } = row.style;
-  for (const item of [row, ...tabs]) for (const animation of item.getAnimations()) animation.cancel();
-  change();
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-  const timing = { duration: 150, easing: "ease" };
-  if (paddingRight) row.animate([{ paddingRight }, { paddingRight: "0px" }], timing);
-  tabs.forEach((tab, index) => {
-    const offset = before[index] - tab.getBoundingClientRect().left;
-    if (!offset) return;
-    tab.animate([{ transform: `translateX(${offset}px)` }, { transform: "none" }], timing);
-  });
+interface TabRowProps {
+  layout: string | null;
+  order: string;
+  tools: React.ReactNode;
+  onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+  children: React.ReactNode;
 }
 
-export function TabStrip({ activeKey, pinned, onMove, children }: {
-  activeKey: string;
-  pinned: number;
-  onMove: (from: number, to: number) => void;
+class TabRow extends Component<TabRowProps> {
+  private row = createRef<HTMLDivElement>();
+  private slides = new WeakMap<HTMLElement, Animation>();
+
+  private places() {
+    const items = [...this.row.current?.querySelectorAll<HTMLElement>(":scope > :not([data-slot])") ?? []];
+    return new Map(items.map((item) => [item, item.getBoundingClientRect()]));
+  }
+
+  override getSnapshotBeforeUpdate({ layout, order }: TabRowProps) {
+    const { props } = this;
+    return layout !== props.layout || order === props.order || reducedMotion() ? null : this.places();
+  }
+
+  override componentDidUpdate(_props: TabRowProps, _state: object, before: Map<HTMLElement, DOMRect> | null) {
+    const { current: row } = this.row;
+    const strip = row?.parentElement;
+    if (!before || !row || !strip) return;
+
+    const [start, end] = getComputedStyle(row).direction === "rtl" ? ["right", "left"] as const : ["left", "right"] as const;
+    const moved = [...this.places()].filter(([item, box]) => Math.abs(box[start] - (before.get(item)?.[start] ?? Infinity)) > 0.01).map(([item]) => item);
+    for (const item of moved) this.slides.get(item)?.cancel();
+    const after = this.places();
+
+    const cropped = end === "right" ? "inset(0 100% 0 0)" : "inset(0 0 0 100%)";
+    for (const item of moved) {
+      const was = before.get(item);
+      const now = after.get(item);
+      if (was && now) this.slides.set(item, item.animate([{ transform: `translateX(${was[start] - now[start]}px)` }, { transform: "none" }], FOLD));
+      else item.animate([{ clipPath: cropped }, { clipPath: "inset(0)" }], FOLD);
+    }
+
+    const origin = strip.getBoundingClientRect().left - strip.scrollLeft;
+    let edge = row.getBoundingClientRect()[start];
+    for (const [item, was] of before) {
+      edge = after.get(item)?.[end] ?? edge;
+      if (item.isConnected) continue;
+
+      item.removeAttribute("id");
+      item.removeAttribute("data-tab-key");
+      item.dataset.slot = "closed";
+      item.inert = true;
+      item.setAttribute("aria-hidden", "true");
+      item.style.left = `${was.left - origin}px`;
+      row.append(item);
+      const closing = item.animate([{ clipPath: "inset(0)" }, { opacity: 0, clipPath: cropped, transform: `translateX(${edge - was[start]}px)` }], { ...FOLD, fill: "forwards" });
+      closing.onfinish = () => item.remove();
+    }
+  }
+
+  override render() {
+    const { tools, onKeyDown, children } = this.props;
+    return (
+      <div ref={this.row} data-tab-row className="flex w-max min-w-full items-end" onKeyDown={onKeyDown}>
+        {children}
+        <div className="sticky end-0 z-2 flex h-8 shrink-0 grow items-center border-b border-border bg-background">
+          <div data-tabs-end className="flex ps-1 transition-transform duration-250 ease-fold motion-reduce:transition-none">{tools}</div>
+        </div>
+      </div>
+    );
+  }
+}
+
+export function TabStrip({ layout, order, activeKey, holding, tools, onMove, children }: {
+  layout: string | null;
+  order: string;
+  activeKey: string | undefined;
+  holding: boolean;
+  tools: React.ReactNode;
+  onMove: (key: string, index: number) => void;
   children: React.ReactNode;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
@@ -37,149 +94,42 @@ export function TabStrip({ activeKey, pinned, onMove, children }: {
   const drag = useRef<{ x: number; scrollLeft: number } | null>(null);
   const followActive = useRef(true);
 
-  const groupOf = (index: number, count: number) => index < pinned ? { first: 0, last: pinned - 1 } : { first: pinned, last: count - 1 };
-
-  const startTabDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    const strip = stripRef.current;
-    const row = event.currentTarget;
-    const { target, pointerId, clientX: startX } = event;
-    if (!strip || event.button !== 0 || event.ctrlKey || event.pointerType === "touch") return;
-    if (!(target instanceof Element) || target.closest(".tab-close")) return;
-    const tabs = [...row.children].filter((child) => child instanceof HTMLElement);
-    const from = tabs.findIndex((tab) => tab.contains(target));
-    if (from < 0) return;
-    const { first, last } = groupOf(from, tabs.length);
-    const endsStrip = last === tabs.length - 1;
-    if (first === last && !endsStrip) return;
-
-    const tab = tabs[from];
-    let boxes: DOMRect[] = [];
-    let minOffset = 0;
-    let maxOffset = 0;
-    let room = 0;
-    let x = startX;
-    let startScroll = strip.scrollLeft;
-    let to = from;
-    let dragging = false;
-    let frame = 0;
-
-    const place = () => {
-      if (tabs.length !== row.children.length || tabs.some((item, index) => item !== row.children[index])) {
-        finish(false);
-        return;
-      }
-      const { left, right } = strip.getBoundingClientRect();
-      if (!room && x < left + SCROLL_EDGE) strip.scrollLeft -= (left + SCROLL_EDGE - x) / 4;
-      else if (!room && x > right - SCROLL_EDGE) strip.scrollLeft += (x - right + SCROLL_EDGE) / 4;
-
-      const box = boxes[from];
-      const offset = Math.min(maxOffset + room, Math.max(minOffset, x - startX + strip.scrollLeft - startScroll));
-      tab.style.transform = `translateX(${offset}px)`;
-      row.style.paddingRight = `${Math.max(0, offset - maxOffset)}px`;
-      to = from;
-      for (let index = first; index <= last; index++) {
-        if (index === from) continue;
-        const other = boxes[index];
-        const centre = other.left + other.width / 2;
-        const passed = other.left > box.left ? box.right + offset > centre : box.left + offset < centre;
-        if (passed) to += index > from ? 1 : -1;
-        const shift = other.left > box.left ? -box.width : box.width;
-        tabs[index].style.transform = passed ? `translateX(${shift}px)` : "";
-      }
-      frame = requestAnimationFrame(place);
-    };
-
-    const onPointerMove = (move: PointerEvent) => {
-      if (move.pointerId !== pointerId) return;
-      x = move.clientX;
-      if (dragging || Math.abs(x - startX) < DRAG_THRESHOLD) return;
-      dragging = true;
-      followActive.current = false;
-      startScroll = strip.scrollLeft;
-      for (const item of [row, ...tabs]) for (const animation of item.getAnimations()) animation.cancel();
-      boxes = tabs.map((item) => item.getBoundingClientRect());
-      const group = boxes.slice(first, last + 1);
-      minOffset = Math.min(...group.map(({ left }) => left)) - boxes[from].left;
-      maxOffset = Math.max(...group.map(({ right }) => right)) - boxes[from].right;
-      if (endsStrip) {
-        const { width } = row.getBoundingClientRect();
-        row.style.paddingRight = "100vw";
-        room = Math.max(0, strip.getBoundingClientRect().width - width);
-      }
-      tab.setPointerCapture(pointerId);
-      tab.dataset.dragged = "";
-      row.dataset.dragging = "";
-
-      const swallowClick = (click: MouseEvent) => click.stopPropagation();
-      const releaseClick = () => setTimeout(() => window.removeEventListener("click", swallowClick, true));
-      window.addEventListener("click", swallowClick, true);
-      window.addEventListener("pointerup", releaseClick, { once: true });
-      window.addEventListener("pointercancel", releaseClick, { once: true });
-      place();
-    };
-
-    const finish = (drop: boolean) => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKeyDown, true);
-      if (!dragging) return;
-      cancelAnimationFrame(frame);
-
-      glideTabs(row, tabs, () => {
-        delete tab.dataset.dragged;
-        delete row.dataset.dragging;
-        row.style.paddingRight = "";
-        for (const item of tabs) item.style.transform = "";
-        if (drop && to !== from) flushSync(() => onMove(from, to));
-      });
-    };
-    const onPointerUp = () => finish(true);
-    const onCancel = () => finish(false);
-    const onKeyDown = (key: KeyboardEvent) => {
-      if (!dragging || key.key !== "Escape") return;
-      key.preventDefault();
-      key.stopPropagation();
-      finish(false);
-    };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKeyDown, true);
-  };
-
   const moveFocusedTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const step = matchesKeyboardEvent(event.nativeEvent, "Control+Shift+PageDown") ? 1
       : matchesKeyboardEvent(event.nativeEvent, "Control+Shift+PageUp") ? -1 : 0;
-    if (!step) return;
-    const tabs = [...event.currentTarget.children].filter((child) => child instanceof HTMLElement);
-    const from = tabs.findIndex((tab) => tab === event.target);
-    const { first, last } = groupOf(from, tabs.length);
-    const to = from + step;
-    if (from < 0) return;
+    const keys = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-tab-key]")].map((tab) => tab.dataset.tabKey ?? "");
+    const key = event.target instanceof HTMLElement ? event.target.dataset.tabKey : undefined;
+    if (!step || key === undefined) return;
     event.preventDefault();
-    if (to >= first && to <= last) glideTabs(event.currentTarget, tabs, () => flushSync(() => onMove(from, to)));
+    const index = keys.indexOf(key) + step;
+    if (index in keys && isSwarmKey(keys[index]) === isSwarmKey(key)) onMove(key, index);
   };
 
   const measure = useCallback(() => {
     const strip = stripRef.current;
-    if (!strip) return;
-    const ratio = strip.clientWidth / strip.scrollWidth;
-    setOverflowing(strip.scrollWidth - strip.clientWidth > 1);
+    const row = strip?.firstElementChild;
+    if (!strip || !row) return;
+    const hidden = row.clientWidth - strip.clientWidth;
+    setOverflowing(hidden > 1);
     const thumb = thumbRef.current;
-    if (!thumb) return;
+    if (!thumb || hidden <= 1) return;
+
+    const ratio = strip.clientWidth / row.clientWidth;
     thumb.style.width = `${strip.clientWidth * ratio}px`;
-    thumb.style.transform = `translateX(${strip.scrollLeft * ratio}px)`;
+    thumb.style.transform = `translateX(${clamp(strip.scrollLeft, -hidden, hidden) * ratio}px)`;
   }, []);
 
   const revealActiveTab = useCallback(() => {
     const strip = stripRef.current;
     const tab = strip?.querySelector<HTMLElement>(".tab.active");
-    if (!strip || !tab) return;
-    if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
-    else if (tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) {
-      strip.scrollLeft = tab.offsetLeft + tab.offsetWidth - strip.clientWidth;
-    }
+    const tools = strip?.querySelector<HTMLElement>("[data-tabs-end]");
+    if (!strip || !tab || !tools) return;
+
+    const rtl = getComputedStyle(strip).direction === "rtl";
+    const least = tab.offsetLeft + tab.offsetWidth - strip.clientWidth + (rtl ? 0 : tools.offsetWidth);
+    const most = tab.offsetLeft - (rtl ? tools.offsetWidth : 0);
+    const left = Math.min(most, Math.max(least, strip.scrollLeft));
+    if (left !== strip.scrollLeft) strip.scrollTo({ left, behavior: reducedMotion() ? "auto" : "smooth" });
   }, []);
 
   const flashThumb = useCallback(() => {
@@ -221,13 +171,13 @@ export function TabStrip({ activeKey, pinned, onMove, children }: {
   }, [overflowing, measure]);
 
   useEffect(() => {
-    followActive.current = true;
-    revealActiveTab();
-  }, [activeKey, revealActiveTab]);
+    followActive.current = !holding && !stripRef.current?.matches(":active");
+    if (followActive.current) revealActiveTab();
+  }, [activeKey, holding, revealActiveTab]);
 
   return (
     <div
-      className="relative z-1 min-w-0"
+      className="relative z-1 min-w-0 flex-1"
       onKeyDown={navigateKeyboardRow}
       onPointerEnter={() => {
         hovered.current = true;
@@ -243,6 +193,7 @@ export function TabStrip({ activeKey, pinned, onMove, children }: {
       <div
         ref={stripRef}
         className="tab-strip relative overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onClick={revealActiveTab}
         onScroll={() => {
           measure();
           flashThumb();
@@ -255,19 +206,13 @@ export function TabStrip({ activeKey, pinned, onMove, children }: {
           strip.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1);
         }}
       >
-        <div
-          className="flex items-end w-max data-dragging:[&>.tab::before]:hidden data-dragging:[&>.tab:not([data-dragged])]:motion-safe:transition-transform data-dragging:[&>.tab:not([data-dragged])]:duration-150 data-dragging:[&>.tab:not([data-dragged])]:ease-standard"
-          onPointerDown={startTabDrag}
-          onKeyDown={moveFocusedTab}
-        >
-          {children}
-        </div>
+        <TabRow layout={layout} order={order} tools={tools} onKeyDown={moveFocusedTab}>{children}</TabRow>
       </div>
       {overflowing && (
         <div
           ref={thumbRef}
           aria-hidden="true"
-          className={`absolute start-0 -bottom-px flex items-end h-0.5 ${thumbVisible ? "" : "pointer-events-none"}`}
+          className={`absolute start-0 -bottom-px z-2 flex items-end h-0.5 ${thumbVisible ? "" : "pointer-events-none"}`}
           onPointerDown={(event) => {
             const strip = stripRef.current;
             if (!strip) return;

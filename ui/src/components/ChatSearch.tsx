@@ -1,5 +1,5 @@
 import { projectLabel } from "./NoProject";
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
@@ -10,6 +10,7 @@ import { useWorkspace } from "../workspace";
 import { chatSearchRanges, chatSearchSnippet } from "../chatSearch";
 import { m } from "../paraglide/messages.js";
 import { useLocale } from "../locale";
+import { CurrentTabContext } from "../currentTab";
 import { commandRegion } from "../keyboardRegion";
 import { EscapeScope } from "./EscapeScope";
 import { Button, IconButton, Spinner } from "./ui";
@@ -110,6 +111,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
     setSelectedId(hits[index].messageId);
     if (navigate) { setExpanded(false); onOpen(hits[index], query); }
   };
+  const currentTab = useContext(CurrentTabContext);
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
       const input = field.current;
@@ -120,7 +122,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
         || event.key.toLowerCase() === "g" && modified;
       if (!find && !next) return;
       const right = commandRegion(event.target) === "right";
-      if (embedded ? !right : right && document.querySelector(".right-pane [role=search]")) return;
+      if (embedded ? !right || !currentTab : right && document.querySelector(".right-pane [data-current] [role=search]")) return;
       event.preventDefault();
       event.stopPropagation();
       if (find) {

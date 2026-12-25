@@ -385,17 +385,14 @@ export function useAnnotationHighlights(annotations: ComposerAnnotation[], name:
     const ranges = annotations.flatMap((annotation) =>
       annotation.range ? [annotation.range] : [],
     );
-    if (ranges.length === 0) {
-      CSS.highlights.delete(name);
-      return;
-    }
+    if (ranges.length === 0) return;
 
-    const highlight = new Highlight(...ranges);
+    const highlight = CSS.highlights.get(name) ?? new Highlight();
+    for (const range of ranges) highlight.add(range);
     CSS.highlights.set(name, highlight);
     return () => {
-      if (CSS.highlights.get(name) === highlight) {
-        CSS.highlights.delete(name);
-      }
+      for (const range of ranges) highlight.delete(range);
+      if (highlight.size === 0) CSS.highlights.delete(name);
     };
   }, [annotations, name]);
 }

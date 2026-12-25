@@ -1,3 +1,4 @@
+import type { SplitTree } from "./panelSplits";
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 
 export type Pane =
@@ -21,6 +22,8 @@ export interface TaskWorkspace {
   scope: "agent" | "project";
   panelMax: boolean;
   terminalId?: string;
+  splitTree?: SplitTree;
+  splits?: Record<string, string>;
 }
 
 export interface ProjectWorkspace {

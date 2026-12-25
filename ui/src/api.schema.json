@@ -19313,6 +19313,55 @@
         "hosts"
       ]
     },
+    "SplitChild": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {
+          "type": "number",
+          "format": "double"
+        },
+        "tree": {
+          "$ref": "#/$defs/SplitTree"
+        }
+      },
+      "required": [
+        "size",
+        "tree"
+      ]
+    },
+    "SplitDirection": {
+      "type": "string",
+      "enum": [
+        "row",
+        "column"
+      ]
+    },
+    "SplitTree": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "direction": {
+              "$ref": "#/$defs/SplitDirection"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SplitChild"
+              }
+            }
+          },
+          "required": [
+            "direction",
+            "children"
+          ]
+        }
+      ]
+    },
     "SshConfigFile": {
       "type": "object",
       "properties": {
@@ -20947,6 +20996,25 @@
             "string",
             "null"
           ]
+        },
+        "splitTree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitTree"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "splits": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [

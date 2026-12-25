@@ -66,6 +66,10 @@
   --color-resizer-hover: color-mix(in oklab, var(--text) 12%, transparent);
   --color-hover-strong: color-mix(in oklab, var(--text) 15%, transparent);
   --color-border-muted: color-mix(in oklab, var(--border) 50%, transparent);
+  --color-tab-lift: color-mix(in srgb, var(--text) 10%, var(--base));
+  --color-tab-lift-edge: color-mix(in srgb, var(--text) 35%, var(--base));
+  --color-drop: color-mix(in srgb, var(--accent-blue) 15%, transparent);
+  --color-drop-edge: color-mix(in srgb, var(--accent-blue) 50%, transparent);
   --color-focus: var(--focus);
   --color-focus-border: var(--focus-border);
   --color-focus-ring: var(--focus-ring);
@@ -141,11 +145,13 @@
   --shadow-file-line: inset 2px 0 0 var(--accent-blue);
   --shadow-diff-active: inset 2px 0 0 var(--text);
   --shadow-selected: 0 0 0 1px var(--text);
+  --shadow-tab-lift: 0 6px 20px rgb(0 0 0 / 22%);
   --shadow-nudge: 0 6px 20px -8px color-mix(in oklab, var(--nudge-from) 45%, transparent), 0 1px 2px rgb(0 0 0 / 8%);
 
   --font-sans: var(--sans);
   --font-mono: var(--mono);
   --ease-standard: ease;
+  --ease-fold: cubic-bezier(0.35, 0.35, 0, 1);
   --animate-dialog-shake: dialog-shake 300ms ease;
   --container-readable: var(--readable-col);
 

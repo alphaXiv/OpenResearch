@@ -4,6 +4,7 @@ import { downloadFile } from "../download";
 import { flushSync } from "react-dom";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -18,6 +19,7 @@ import {
 import { useTitleReveals } from "../titleReveals";
 import { useWorkspace } from "../workspace";
 import { EscapeScope } from "./EscapeScope";
+import { CurrentTabContext } from "../currentTab";
 import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { ChatSearch } from "./ChatSearch";
 import { chatSearchRanges } from "../chatSearch";
@@ -681,7 +683,9 @@ export function ChatPanel({
   const [findRequest, setFindRequest] = find ?? localFind;
   const [editingQueued, setEditingQueued] = useState<{ sessionId: string; id: string; original: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
+  const currentTab = useContext(CurrentTabContext);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
+  const takesKeys = embedded ? currentTab && searchRegion === "right" : searchRegion !== "right";
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
   const closeFind = useCallback(() => {
     const anchor = threadRef.current?.querySelector<HTMLElement>("[data-search-target=true]");
@@ -816,6 +820,7 @@ export function ChatPanel({
     if (folders.length > 0) setAttachError((current) => current ?? m.chat_attachment_folder({ name: ltr(folders[0]) }));
   }
 
+  const sectionRef = useRef<HTMLElement>(null);
   const dropFiles = useRef<(transfer: DataTransfer) => void>(() => {});
   dropFiles.current = addDropped;
   const acceptsDrops = useRef<() => boolean>(() => false);
@@ -830,7 +835,7 @@ export function ChatPanel({
       if (!carriesFiles(e) || !acceptsDrops.current()) return false;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest("[role=dialog], [role=alertdialog]")) return false;
-      return (target?.closest("[data-side-chat]") != null) === embedded;
+      return (target?.closest("[data-side-chat]") ?? null) === (embedded ? sectionRef.current : null);
     };
     const dragenter = (e: DragEvent) => {
       if (carriesFiles(e)) depth += 1;
@@ -2631,7 +2636,7 @@ export function ChatPanel({
   }
 
   useHotkey("Escape", () => {
-    if (commandRegion() !== (embedded ? "right" : "left")) return;
+    if (!currentTab || commandRegion() !== (embedded ? "right" : "left")) return;
     stop();
     composerRef.current?.focus();
   }, { enabled: busy && mainView === "chat", preventDefault: true, stopPropagation: false, conflictBehavior: "allow" });
@@ -2710,11 +2715,11 @@ export function ChatPanel({
   const recoverFailedTurnInBackground = useCallback((turnId: string, action: "retry" | "continue") => { void recoverFailedTurn(turnId, action); }, [recoverFailedTurn]);
 
   const newTask = () => {
-    if (commandRegion() === "right" && document.querySelector(".right-pane [data-side-chat]")) return;
+    if (commandRegion() === "right" && document.querySelector(".right-pane [data-current] [data-side-chat]")) return;
     startChatIn(projectId);
   };
   useHotkey(appHotkeys["task.new"], newTask, { enabled: !embedded, requireReset: true, conflictBehavior: "allow" });
-  useHotkey(appHotkeys["chat.find"], openFind, { enabled: mainView === "chat" && !contentInert && (embedded ? searchRegion === "right" : searchRegion !== "right"), requireReset: true, ignoreInputs: false, capture: true, conflictBehavior: "allow" });
+  useHotkey(appHotkeys["chat.find"], openFind, { enabled: mainView === "chat" && !contentInert && takesKeys, requireReset: true, ignoreInputs: false, capture: true, conflictBehavior: "allow" });
   useHotkey("Mod+Shift+Enter", newTask, { enabled: !embedded, requireReset: true, conflictBehavior: "allow" });
 
   const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
@@ -2748,7 +2753,7 @@ export function ChatPanel({
 
   return (
     <>
-      <section inert={contentInert} data-side-chat={embedded || undefined} className="chat-pane relative flex-1 min-w-0 flex flex-col bg-background min-h-0">
+      <section ref={sectionRef} inert={contentInert} data-side-chat={embedded || undefined} className="chat-pane relative flex-1 min-w-0 flex flex-col bg-background min-h-0">
         {/* Header — session title on the left, end-pane view switchers on the
           right, fading into the chat below (sessions live in the rail). */}
         <div className={shell.railDocked || embedded ? "contents" : "chat-heading-row grid shrink-0 grid-cols-[4.875rem_minmax(0,1fr)_4.875rem] mac-titlebar:grid-cols-titlebar-chat items-center"}>
@@ -3516,7 +3521,7 @@ export function ChatPanel({
                   picked={questions.answer.picked}
                   disabled={questions.busy}
                   hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
-                    && (embedded ? searchRegion === "right" : searchRegion !== "right")}
+                    && takesKeys}
                   searchTarget={focusedMessage?.partId === questions.part.id}
                   onPick={questions.pick}
                 />
@@ -3571,7 +3576,7 @@ export function ChatPanel({
                     picked={activeSwarmDraft.picked}
                     disabled={swarmQuestionBusy || swarmQuestionsPaused}
                     hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
-                      && (embedded ? searchRegion === "right" : searchRegion !== "right")}
+                      && takesKeys}
                     hotkeyScope="dock"
                     searchTarget={false}
                     header={swarmHeader}

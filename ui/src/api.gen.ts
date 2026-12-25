@@ -942,6 +942,12 @@ export type SlurmSaveError = ErrorDetail;
 
 export type SlurmSettings = { host?: string | null; partition?: string | null; account?: string | null; qos?: string | null; timeLimit?: string | null; cpusPerTask?: number | null; mem?: string | null; remoteRoot?: string | null; keepRemoteRuns: boolean; sbatchArgs: string[]; requestOneTask: boolean; hosts: SshHost[] };
 
+export type SplitChild = { size: number; tree: SplitTree };
+
+export type SplitDirection = "row" | "column";
+
+export type SplitTree = string | { direction: SplitDirection; children: SplitChild[] };
+
 export type SshConfigFile = { path: string; content: string };
 
 export type SshHost = { host: string; saved?: boolean; hostname?: string; user?: string; port?: string; identityFile?: string; command?: string; container?: string | null; remoteRoot?: string | null; keepRemoteRuns?: boolean; masterRunning?: boolean | null; lastTest?: SshHostTest };
@@ -1028,7 +1034,7 @@ export type SyncedSource = "env" | "syncedEnv";
 
 export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
-export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
+export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null; splitTree?: SplitTree | null; splits?: Record<string, string> | null };
 
 export type Team = { id: string; name: string; plan: TeamPlan | null };
 
