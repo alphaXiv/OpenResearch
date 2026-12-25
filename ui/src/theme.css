@@ -319,12 +319,6 @@
   --syntax-blue: #4078f2;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --fold: 0s;
-  }
-}
-
 /* `full` trades the cap for a fixed side offset, so a wide pane widens the text and not the margins. */
 :root[data-chat-width="wide"] {
   --readable-col: var(--readable-wide);

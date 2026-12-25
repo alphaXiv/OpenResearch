@@ -39,7 +39,7 @@ Assert on roles, names, states, focus and live regions. Never turn VoiceOver, Na
 
 - **Contrast:** 4.5:1 for text, 3:1 for icons, control edges and focus rings, in light and dark, measured against what is actually behind the element: a translucent or blurred surface, a selected or hovered row, an image.
 - **Targets are at least 24×24 px** (`IconButton` small is 28).
-- **Motion is optional:** Tailwind motion goes behind `motion-safe:`, and a CSS animation in `app.css` gets a rule in its `prefers-reduced-motion: reduce` block, so it becomes an instant change.
+- **Motion is optional:** transitions stop by themselves, and an animation goes behind `motion-safe:` or gets a `[data-reduced-motion]` rule in `app.css`, so it becomes an instant change.
 - **Zoom works.** The desktop app zooms with its zoom shortcuts in `appHotkeys`; check the change at 150% and 200% for clipping and overlap.
 - **Colour is never the only signal.** A failed run is red and says "Failed".
 

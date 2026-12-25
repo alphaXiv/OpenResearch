@@ -88,7 +88,7 @@ export function Watch({ monitor, runId, agent, tone, live, now }: { monitor: Pic
                   });
                 }}
               >
-                <RefreshCw size={13} className={cn(look.isPending && "motion-safe:animate-spin")} />{look.isPending ? m.run_watch_looking() : m.run_watch_look_now()}
+                <RefreshCw size={13} className={look.isPending ? "[@media(prefers-reduced-motion:no-preference)]:animate-spin" : undefined} />{look.isPending ? m.run_watch_looking() : m.run_watch_look_now()}
               </Button>
             </Tooltip>
           )}

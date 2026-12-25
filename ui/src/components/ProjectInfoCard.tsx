@@ -53,7 +53,7 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
       <FolderMark size={16} aria-hidden="true" className="shrink-0" />
       {project.icon && !("brand" in project.icon) && <ProjectIconTile project={project} size="sm" />}
       <span className="truncate">{project.name}</span>
-      {busy && <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-accent-teal animate-[or-pulse_1.2s_infinite]" />}
+      {busy && <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-accent-teal motion-safe:animate-[or-pulse_1.2s_infinite]" />}
     </button>
     <Tooltip interactive content={m.chat_panel_new_chat()} className="rounded-sm">
       <IconButton size="small" className="text-text opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"

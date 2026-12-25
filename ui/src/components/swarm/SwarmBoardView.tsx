@@ -34,6 +34,7 @@ import {
   type SwarmQuestion,
 } from "../../api";
 import { autoDir } from "../../i18n";
+import { reducedMotion } from "../../motion";
 import { m } from "../../paraglide/messages.js";
 import { getLocale } from "../../paraglide/runtime.js";
 import type { TabOpenIntent } from "../../tabPreview";
@@ -359,7 +360,7 @@ export function SwarmBoardView({
     window.requestAnimationFrame(() => {
       const target = feedRef.current?.querySelector<HTMLElement>(`[data-swarm-msg="${id}"]`);
       if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
       } else {
         virtualizerRef.current.scrollToIndex(idx, { align: "center", behavior: "auto" });
       }

@@ -19,7 +19,7 @@ export function StatusIndicator({ tone = "neutral", live = false, stale = false,
       className={cn("status-badge inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-medium text-text", className)}
       {...props}
     >
-      <span className={cn("h-[7px] w-[7px] shrink-0 rounded-full", TONES[tone], stale ? "border-[1.5px] border-current" : "bg-current", live && !stale && "animate-[or-pulse_1.2s_ease-in-out_infinite]")} />
+      <span className={cn("h-[7px] w-[7px] shrink-0 rounded-full", TONES[tone], stale ? "border-[1.5px] border-current" : "bg-current", live && !stale && "motion-safe:animate-[or-pulse_1.2s_ease-in-out_infinite]")} />
       {children}
     </span>
   );

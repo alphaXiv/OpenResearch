@@ -324,6 +324,8 @@
   "settings_appearance_heading": "外観",
   "settings_colored_markdown_heading": "カラーマークダウン",
   "settings_colored_markdown_description": "チャットの太字と斜体に色を付けて強調を目立たせます。太字の斜体は赤いハイライトで表示されます。",
+  "settings_animations_heading": "アニメーション",
+  "settings_animations_description": "パネル、タブ、メニューをスライドやフェードで表示します。OS で動きを減らす設定にしているときは、常にオフになります。",
   "settings_chat_width_heading": "チャットの幅",
   "settings_chat_width_description": "チャット、設定、ドキュメントの本文の幅を設定します。全幅では左右に小さな余白だけを残し、ズームに合わせてペインの幅に追従します。",
   "settings_chat_width_balanced": "標準",

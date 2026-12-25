@@ -139,6 +139,7 @@ import { bugReportsOffered } from "../bugReport";
 import { RuntimeContext, usable, useRuntime } from "../RemoteRuntime";
 import { useColoredMarkdown, useThemePreference, type ThemePreference } from "../theme";
 import { useChatWidth, type ChatWidth } from "../chatWidth";
+import { useAnimations } from "../motion";
 import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { MachineIcon } from "./RemoteIcon";
 import { machineStatus, MachineStatus } from "./MachineStatus";
@@ -4059,6 +4060,7 @@ function AppearanceTab() {
   const locale = useLocale();
   const [preference, setPreference] = useThemePreference();
   const [coloredMarkdown, setColoredMarkdown] = useColoredMarkdown();
+  const [animations, setAnimations] = useAnimations();
   const [chatWidth, setChatWidth] = useChatWidth();
   const [sidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
   const [workingPlace, setWorkingPlace] = useWorkingPlace();
@@ -4155,6 +4157,18 @@ function AppearanceTab() {
               checked={coloredMarkdown}
               aria-label={m.settings_colored_markdown_heading()}
               onClick={() => setColoredMarkdown(!coloredMarkdown)}
+            />
+          </div>
+          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+            <div>
+              <div className="project-default-title text-base font-medium">{m.settings_animations_heading()}</div>
+              <p>{m.settings_animations_description()}</p>
+            </div>
+            <Switch
+              type="button"
+              checked={animations}
+              aria-label={m.settings_animations_heading()}
+              onClick={() => setAnimations(!animations)}
             />
           </div>
           <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>

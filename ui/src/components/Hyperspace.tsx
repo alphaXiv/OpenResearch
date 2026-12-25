@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { reducedMotion } from "../motion";
 
 const STAR_COUNT = 600;
 const RAMP_MS = 700;
@@ -26,7 +27,7 @@ export function Hyperspace({ className }: { className?: string }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!canvas || !ctx || reducedMotion()) return;
 
     const stars = Array.from({ length: STAR_COUNT }, () => spawn());
     let width = 0;

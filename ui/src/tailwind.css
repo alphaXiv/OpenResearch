@@ -12,6 +12,8 @@
 @custom-variant mac-titlebar (&:where(.mac-titlebar *));
 /* The Windows app, where the page draws the caption buttons at the top-right. */
 @custom-variant win-titlebar (&:where(.win-titlebar *));
+@custom-variant motion-reduce (&:where([data-reduced-motion] *));
+@custom-variant motion-safe (&:where(:root:not([data-reduced-motion]) *));
 @source "../index.html";
 @source "../public/update-overlay.js";
 @source ".";

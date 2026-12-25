@@ -49,7 +49,7 @@ The desktop app renders in the system's webview: WKWebView on macOS, WebView2 on
 - **Nothing jumps on render.** Reserve the final size before content arrives, so a placeholder doesn't give way to something taller.
 - **Nothing changes under a drag.** What a selection reveals appears on mouse-up.
 - **A refactor keeps every hover, focus and active state.**
-- **Motion is optional.** Tailwind motion goes behind `motion-safe:`, as the dialog's error shake does; a CSS animation in `app.css` gets a rule in its `prefers-reduced-motion: reduce` block.
+- **Motion is optional.** The Animations setting and the system's reduce motion setting both put `data-reduced-motion` on the page. Transitions then stop by themselves; an animation goes behind `motion-safe:`, as the dialog's error shake does, or gets a `[data-reduced-motion]` rule in `app.css`, and script asks `reducedMotion()`.
 
 ## Colour, icons and logos
 

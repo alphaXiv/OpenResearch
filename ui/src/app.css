@@ -375,29 +375,20 @@
   text-decoration-color: currentColor;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .activity-pulse {
-    animation: none;
-  }
+[data-reduced-motion] *,
+[data-reduced-motion] ::before,
+[data-reduced-motion] ::after {
+  transition: none !important;
+}
 
-  .tool-group-disclosure {
-    transition: none;
-  }
+[data-reduced-motion] :is(.tool-target-reveal, .tool-running-shimmer, .tool-running-shimmer-icon, .title-reveal) {
+  animation: none;
+}
 
-  .tool-target-reveal {
-    animation: none;
-  }
-
-  .tool-running-shimmer {
-    color: var(--subtext);
-    background: none;
-    -webkit-text-fill-color: currentColor;
-    animation: none;
-  }
-
-  .tool-running-shimmer-icon {
-    animation: none;
-  }
+[data-reduced-motion] .tool-running-shimmer {
+  color: var(--subtext);
+  background: none;
+  -webkit-text-fill-color: currentColor;
 }
 
 @media (forced-colors: active) {
@@ -461,12 +452,6 @@
     mask-size: 300% 100%;
     mask-repeat: no-repeat;
     mask-position: 0 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .title-reveal {
-    animation: none;
   }
 }
 
@@ -712,13 +697,6 @@
 
 .resize-bar:is(:active, :focus-visible)::after {
   transition-delay: 0s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dock-preview,
-  .resize-bar::after {
-    transition: none;
-  }
 }
 
 .code-source-text,

@@ -17,6 +17,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
 } from "react";
+import { reducedMotion } from "../motion";
 import { useTitleReveals } from "../titleReveals";
 import { useWorkspace } from "../workspace";
 import { EscapeScope } from "./EscapeScope";
@@ -244,7 +245,7 @@ function riseIntoPlace(
   arrived: (started: boolean) => { rising: HTMLElement[]; fading?: Element | null } | null,
   waitMs: number,
 ) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (reducedMotion()) return;
 
   const userScroll = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
   const giveUpAt = performance.now() + waitMs;
@@ -2876,7 +2877,7 @@ export function ChatPanel({
                   {STARTER_ICONS.map((Icon, index) => (
                     <div
                       key={index}
-                      className={`flex min-h-22 animate-pulse flex-col items-start justify-center gap-2.5 rounded-xl border bg-background px-5 py-4 ${STARTER_TONES[index].box}`}
+                      className={`flex min-h-22 motion-safe:animate-pulse flex-col items-start justify-center gap-2.5 rounded-xl border bg-background px-5 py-4 ${STARTER_TONES[index].box}`}
                     >
                       <span className={`flex w-full items-center gap-2.5 ${STARTER_TONES[index].icon}`}>
                         <Icon size={16} />

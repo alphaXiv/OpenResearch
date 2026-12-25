@@ -324,6 +324,8 @@
   "settings_appearance_heading": "Wygląd",
   "settings_colored_markdown_heading": "Kolorowy markdown",
   "settings_colored_markdown_description": "Koloruje pogrubienie i kursywę w czacie, aby wyróżnienia były lepiej widoczne. Pogrubiona kursywa jest podświetlona na czerwono.",
+  "settings_animations_heading": "Animacje",
+  "settings_animations_description": "Panele, karty i menu płynnie wsuwają się i pojawiają na swoim miejscu. Zawsze wyłączone, gdy w systemie włączono ograniczanie ruchu.",
   "settings_chat_width_heading": "Szerokość czatu",
   "settings_chat_width_description": "Ustawia szerokość kolumn tekstu w czacie, ustawieniach i dokumentach. Pełna szerokość zostawia niewielki margines po bokach i dopasowuje się do panelu przy powiększaniu.",
   "settings_chat_width_balanced": "Zrównoważona",
