@@ -47,7 +47,8 @@ impl QueuedMessage {
             .usage_limit(harness, profile, model)?
             .is_some()
             || ChatsDb(store).chat_limit_timer_stopped(&session.id)?
-            || waits_behind_failure(store, session, FailureCause::UsageLimit)?)
+            || self.agent.is_none()
+                && waits_behind_failure(store, session, FailureCause::UsageLimit)?)
     }
 }
 
@@ -474,10 +475,10 @@ impl Chats {
             {
                 return Ok(Some(limit));
             }
+            let waiting = waits_behind_failure(&store, &session, cause)?;
             turns::Turns::latest_turn(&store, session_id)?.filter(|turn| {
-                session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)
-                    && turn.updated_at >= since
-                    && waiting_for_recovery(turn, cause)
+                let switched = session.active_leaf_id.as_ref() != Some(&turn.assistant_message_id);
+                waiting && (turn.updated_at >= since || switched && session.updated_at >= since)
             })
         };
         let recovery = turn.as_ref().and_then(|turn| {
@@ -495,6 +496,36 @@ impl Chats {
             None => {}
         }
         Ok(None)
+    }
+
+    pub(super) async fn resume_after_switch(self: Arc<Self>, session: StoredChatSession) {
+        let account = (&session.harness, session.profile_id.as_deref());
+        if let Err(error) = self
+            .release_chat(&session.id, account, FailureCause::UsageLimit, 0)
+            .await
+        {
+            eprintln!(
+                "orx up: could not resume chat {} after it switched accounts: {error:#}",
+                session.id
+            );
+        }
+    }
+
+    pub(super) fn waits_for_usage(&self, session_id: &str) -> Result<bool> {
+        let store = Store::open()?;
+        let Some(session) = store.get_chat_session(session_id)? else {
+            return Ok(false);
+        };
+        Ok(ChatsDb(&store)
+            .usage_limit(
+                &session.harness,
+                session.profile_id.as_deref(),
+                session.model.as_deref(),
+            )?
+            .is_some()
+            || ChatsDb(&store).chat_limit_timer_stopped(session_id)?
+            || waits_behind_failure(&store, &session, FailureCause::UsageLimit)?
+            || self.holds_queue(session_id))
     }
 
     pub(super) fn holds_queue(&self, session_id: &str) -> bool {

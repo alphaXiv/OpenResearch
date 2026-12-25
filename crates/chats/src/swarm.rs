@@ -2848,7 +2848,8 @@ async fn trigger_companion_checkin(
     let (swarm, companion_id) = ensure_companion_session(chat, swarm_id).await?;
     if !manual
         && completed_reason.is_none()
-        && chat.turns.state().occupied(&companion_id).await.is_some()
+        && (chat.turns.state().occupied(&companion_id).await.is_some()
+            || chat.waits_for_usage(&companion_id)?)
     {
         return Ok(swarm);
     }
@@ -3271,6 +3272,9 @@ pub async fn coordinator_sweep(
         let mut noticed = false;
         let mut held: HashSet<String> = HashSet::new();
         for member in &members {
+            if chat.waits_for_usage(&member.session_id)? {
+                held.insert(member.session_id.clone());
+            }
             let posted = member_failure(&store, member, now).and_then(|failure| match failure {
                 Some(failure) => {
                     if failure.holds(now) {
