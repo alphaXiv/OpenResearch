@@ -154,6 +154,7 @@ import { SwarmMentions } from "./components/swarm/MentionChip";
 import { asAgentShape, memberToneClasses } from "./components/swarm/swarmConfig";
 
 const SWARM_BOARD_TAB = "swarm:board";
+const MAX_CLOSED_TABS = 100;
 
 interface ClosedTab {
   chatKey: string;
@@ -1425,7 +1426,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       tab,
       index: isSwarmTab(tab) ? swarmTabs.filter(({ swarmId }) => swarmId === tab.swarmId).indexOf(tab) : openKeys.indexOf(rightTabKey(tab)),
     }));
-    setClosedTabs((prev) => [...prev, ...closed.reverse()]);
+    setClosedTabs((prev) => {
+      const older = prev.filter(({ chatKey: owner, tab }) =>
+        !deletedSessionIds.has(owner) && (owner !== chatKey || !keys.has(stripTabKey(tab))));
+      return [...closed, ...older].slice(0, MAX_CLOSED_TABS);
+    });
+
     for (const tab of closing) if (!isSwarmTab(tab)) releaseTab(tab);
     if (keys.has(rightTabKey("terminal"))) {
       setTerminalStartedFor(null);
@@ -1459,7 +1465,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (swarmTab) return;
     if (focusWasInPanel) bodyRef.current?.querySelector<HTMLElement>(".chat-pane .composer-input .cm-content")?.focus();
     setPanelMax(false);
-  }, [projectId, activeSessionId, chatKey, terminalId, swarmTabs, showConfirmDialog, releaseTab, endTerminal, setOpenTabs, setRightTab, closePanel]);
+  }, [projectId, activeSessionId, chatKey, deletedSessionIds, terminalId, swarmTabs, showConfirmDialog, releaseTab, endTerminal, setOpenTabs, setRightTab, closePanel]);
 
   useEffect(() => {
     if (!sessions) return;
@@ -1498,14 +1504,14 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [onSettingsViewRequest, takeSettingsView]);
 
   const stripTabs: StripTab[] = [...shownSwarmTabs, ...tabs];
-  const lastClosed = closedTabs.filter(({ chatKey: owner, tab }) => {
+  const lastClosed = closedTabs.find(({ chatKey: owner, tab }) => {
     if (owner !== chatKey || stripTabs.some((open) => stripTabKey(open) === stripTabKey(tab))) return false;
     if (isSwarmTab(tab)) return tab.swarmId === shownSwarmId;
     if (typeof tab === "string" || isFileTab(tab)) return true;
     if ("kind" in tab) return tab.sessionId === null || sessions?.includes(tab.sessionId);
     const experimentId = isCodeTab(tab) ? tab.experimentId : tab.id;
     return experiments.some((experiment) => experiment.id === experimentId);
-  }).at(-1);
+  });
   const reopenTab = () => {
     if (!lastClosed) return;
     const { tab, index } = lastClosed;
