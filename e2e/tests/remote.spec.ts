@@ -13,6 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { request } from 'node:http'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
@@ -282,6 +283,51 @@ test('a remote reconnects on its own after the link freezes and thaws', async ({
   await expect.poll(() => existsSync(master) && readFileSync(master, 'utf8') !== original, { timeout: 30_000 }).toBe(true)
   await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
   await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the shaped link').toBeOK()
+})
+
+test('a machine stays connected and answers other chats while a big file goes up a slow uplink', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  const { home, workspace, project } = await openRemoteChat(page, orx, 'gpu-uplink')
+  const master = readFileSync(path.join(home, 'tunnel.pid'), 'utf8')
+  const headers = { origin: orx.url }
+  const { session } = await (await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })).json()
+  const other = `${workspace}/api/chat/sessions/${session.id}`
+  agent.script('How far along?', [{ say: 'Halfway there.' }])
+  agent.script('Resume from this.', [{ say: 'Resumed.' }])
+
+  configureLink(home, { uplink: 64 * 1024 })
+  await composer(page).fill('Resume from this.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16 * 1024 * 1024) })
+  await page.keyboard.press('Enter')
+  const uploading = page.getByRole('progressbar', { name: /^Uploading [1-9]\d*%/ })
+  await expect(uploading).toBeVisible()
+  await expect(await page.request.post(`${other}/message`, { headers, data: { text: 'How far along?' }, timeout: 15_000 })).toBeOK()
+  await expect.poll(async () => (await page.request.get(`${other}/messages`)).text()).toContain('Halfway there.')
+  await expect(uploading).toBeVisible()
+
+  configureLink(home, {})
+  await expect(page.getByText('Resumed.')).toBeVisible({ timeout: 30_000 })
+  expect(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')).toBe(master)
+})
+
+test('an import whose file stops arriving holds up no attachment to the same machine', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home, workspace } = await openRemoteChat(page, orx, 'gpu-import')
+  configureLink(home, { holdRequest: 'last bytes for now' })
+  const importing = request(`${workspace}/api/projects/import?path=${encodeURIComponent(path.join(home, 'shared'))}`, { method: 'POST', headers: { origin: orx.url, 'content-type': 'application/octet-stream' } })
+  importing.write(Buffer.alloc(64 * 1024))
+  importing.write('last bytes for now')
+  await agent.reached('last bytes for now')
+
+  agent.script('Resume from this.', [{ say: 'Resumed.' }])
+  await composer(page).fill('Resume from this.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(200 * 1024) })
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Resumed.')).toBeVisible()
+  agent.release('last bytes for now')
+  importing.once('error', () => {}).destroy()
 })
 
 for (const pauseAttach of [false, true]) {
@@ -1644,6 +1690,28 @@ Host gate
 
   process.kill(sshLog(home).connections.at(-1)!.pid, 'SIGKILL')
   await expect.poll(jumpSockets, { timeout: 30_000 }).toEqual([...stalled, 'none', 'none', 'own'])
+})
+
+test('a file on its way to a machine whose login is gone comes back at once', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(150_000)
+  const orx = await launchOrx()
+  const { home } = await openRemoteChat(page, orx, 'asks', 'fixture-answer')
+  const login = Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8'))
+  configureLink(home, { uplink: 256 * 1024 })
+  await composer(page).fill('Resume from this.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16 * 1024 * 1024) })
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('progressbar', { name: /^Uploading [1-9]\d*%/ })).toBeVisible()
+
+  const faults = path.join(home, 'faults.json')
+  writeFileSync(faults, JSON.stringify({ prompt: 'Password:', pauseAt: 'reuse' }))
+  configureLink(home, { frozen: true })
+  await agent.reached('reuse')
+  process.kill(login, 'SIGKILL')
+  writeFileSync(faults, JSON.stringify({ prompt: 'Password:' }))
+  agent.release('reuse')
+  await expect(page.getByRole('alert').filter({ hasText: 'The connection to asks dropped. Try again.' })).toBeVisible({ timeout: 10_000 })
+  expect(await remoteSession(page, orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
 })
 
 test('a changed host key shows what ssh said, starts no sign-in, and connects once the key is accepted', async ({ page, launchOrx }) => {

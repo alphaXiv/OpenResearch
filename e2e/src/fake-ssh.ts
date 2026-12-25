@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync
 import { createServer, connect, Socket } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 const args = process.argv.slice(2)
@@ -62,7 +63,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; stallRequest?: string; dropRequest?: string; breakAnswer?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
+export type LinkShape = { uplink?: number; bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; stallRequest?: string; dropRequest?: string; breakAnswer?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -76,19 +77,21 @@ function readShape() {
   changes.emit('shape')
 }
 
-const shapeTraffic = (direction: 'requests' | 'responses') => async function* (source: AsyncIterable<Buffer>, { signal }: { signal?: AbortSignal } = {}) {
+const shapeTraffic = (direction: 'requests' | 'responses', client: Socket) => async function* (source: AsyncIterable<Buffer>, { signal }: { signal?: AbortSignal } = {}) {
   const frozen = () => shape.frozen === true || shape.frozen === direction
   for await (const chunk of source) {
     if (direction === 'requests') {
       readShape()
       const count = (marks: string) => {
         appendFileSync(file(marks), '+')
-        ;(source as Socket).once('close', () => appendFileSync(file(marks), '-'))
+        const leave = () => appendFileSync(file(marks), '-')
+        if (client.destroyed) leave()
+        else client.once('close', leave)
       }
       if (chunk.includes('GET /api/events HTTP')) count('event-streams')
       if (chunk.includes('GET /api/health HTTP')) appendFileSync(file('health-checks'), '+')
       if (shape.dropRequest && chunk.includes(shape.dropRequest)) {
-        ;(source as Socket).destroy()
+        client.destroy()
         return
       }
       if (shape.holdRequest && chunk.includes(shape.holdRequest)) {
@@ -119,6 +122,29 @@ const shapeTraffic = (direction: 'requests' | 'responses') => async function* (s
       yield chunk
     }
   }
+}
+
+const until = async (time: number) => {
+  const delay = Math.ceil(time - Date.now())
+  if (delay > 0) await once(AbortSignal.timeout(delay), 'abort')
+}
+
+const SSH_TAKES_IN = 2 * 1024 * 1024
+let uplinkFree = 0
+
+function sharedUplink() {
+  let sent = Promise.resolve()
+  return new Transform({
+    readableObjectMode: true,
+    transform(chunk: Buffer, _encoding, done) {
+      const { uplink = Infinity } = shape
+      const due = Math.max(uplinkFree, Date.now()) + (chunk.length * 1000) / uplink
+      uplinkFree = due
+      sent = sent.then(() => until(due)).then(() => void this.push(chunk))
+      void until(due - (SSH_TAKES_IN * 1000) / uplink).then(() => done())
+    },
+    flush: (done) => void sent.then(() => done()),
+  })
 }
 
 if (process.send || forward) {
@@ -214,7 +240,7 @@ async function listen(spec: string) {
     }
     const upstream = connect(Number(remotePort), '127.0.0.1')
     sockets.add(socket).add(upstream)
-    const transfer = [pipeline(socket, shapeTraffic('requests'), upstream), pipeline(upstream, shapeTraffic('responses'), socket)]
+    const transfer = [pipeline(socket, sharedUplink(), shapeTraffic('requests', socket), upstream), pipeline(upstream, shapeTraffic('responses', socket), socket)]
     void Promise.all(transfer).catch(() => {
       socket.destroy()
       upstream.destroy()
@@ -270,6 +296,7 @@ if (isJump) {
     if (op === 'session') {
       readShape()
       while (shape.frozen === true) await once(changes, 'shape')
+      await until(uplinkFree)
       appendFileSync(file('session-probes'), '.')
       socket.end(shape.refuseSession ? 'refused' : 'ok')
       return

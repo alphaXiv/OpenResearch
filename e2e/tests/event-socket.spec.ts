@@ -860,7 +860,7 @@ test('files on their way to a machine that stops answering arrive whole and once
   const files = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ name: `epoch-${n}.bin`, bytes: 16 * 1024 * 1024 }))
 
   const before = masters(remote)
-  const crawl = { bytesPerSecond: 64 * 1024, master: before.at(-1)!.pid }
+  const crawl = { uplink: 1024 * 1024, master: before.at(-1)!.pid }
   shapeLink(remote, crawl)
   await composer(page).click()
   await page.keyboard.type('Compare these.')
@@ -873,7 +873,7 @@ test('files on their way to a machine that stops answering arrive whole and once
   await page.keyboard.press('Enter')
   await expect(page.getByText('Epoch 7 is best.')).toBeHidden()
   await reconnected(orx, remote, before.length)
-  shapeLink(remote, { drop: true, master: before.at(-1)!.pid })
+  shapeLink(remote, { uplink: 64 * 1024, master: before.at(-1)!.pid })
   await expect(page.getByText('Epoch 7 is best.')).toHaveCount(1, { timeout: 30_000 })
   await expect(page.getByRole('feed').getByText('Compare these.')).toHaveCount(1)
   for (const { name, bytes } of files) {
@@ -882,6 +882,49 @@ test('files on their way to a machine that stops answering arrive whole and once
     expect(readFileSync(found!.file, 'utf8') === name.padEnd(bytes, name), `${name} is whole`).toBe(true)
   }
   await expect.poll(() => attachedTo(remote).length, { message: 'nothing half sent is left' }).toBe(files.length)
+  expect(readFileSync(path.join(orx.root, 'orx.log'), 'utf8')).not.toContain('panicked')
+})
+
+test('files on their way to a machine that is disconnected are given up together', async ({ launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-leaves'])) as [Machine]
+  shapeLink(remote, { uplink: 256 * 1024 })
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  for (const id of [1, 2]) {
+    socket.send({ type: 'request', id, method: 'POST', path: `${remote.prefix}/api/chat/attachments?name=epoch-${id}.bin`, headers: {}, upload: `epoch-${id}` })
+    await expect.poll(() => socket.states(id)).toEqual(['ready'])
+    await fetch(`${orx.url}/api/uploads/epoch-${id}`, { method: 'POST', body: Buffer.alloc(16 * 1024 * 1024), headers: { origin: orx.url } })
+  }
+  await expect.poll(() => attachedTo(remote).filter(({ size }) => size > 0).length, { message: 'both files are partly there' }).toBe(2)
+
+  await orx.api(`/api/remote/sessions/${remote.id}/disconnect`, {})
+  const dropped = JSON.stringify({ error: `The connection to ${remote.host} dropped. Try again.` })
+  await expect.poll(() => [1, 2].map((id) => socket.answers.get(id)), { timeout: 15_000 }).toEqual([dropped, dropped])
+  socket.close()
+})
+
+test('the last piece of a file that waits for its machine is not sent once the machine is disconnected', async ({ agent, launchOrx }) => {
+  test.setTimeout(90_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  await orx.onboard()
+  const [remote] = (await connect(orx, ['gpu-last'])) as [Machine]
+  const health = 'GET /api/health HTTP'
+  shapeLink(remote, { holdRequest: health })
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  socket.send({ type: 'request', id: 1, method: 'POST', path: `${remote.prefix}/api/chat/attachments?name=loss.bin`, headers: {}, upload: 'loss' })
+  await expect.poll(() => socket.states(1)).toEqual(['ready'])
+  await fetch(`${orx.url}/api/uploads/loss`, { method: 'POST', body: Buffer.alloc(300 * 1024), headers: { origin: orx.url } })
+  await agent.reached(health)
+  await expect.poll(() => attachedTo(remote).map(({ size }) => size), { message: 'the rest waits for an answer' }).toEqual([256 * 1024])
+
+  await orx.api(`/api/remote/sessions/${remote.id}/disconnect`, {})
+  await expect.poll(() => socket.answers.get(1), { timeout: 15_000 }).toBe(JSON.stringify({ error: `The connection to ${remote.host} dropped. Try again.` }))
+  await expect.poll(() => attachedTo(remote), { message: 'the machine keeps no part of it' }).toEqual([])
+  socket.close()
 })
 
 test('a reload ends an upload on its way to a machine, and the page asks for the file again', async ({ context, page, agent, launchOrx }) => {
@@ -1528,14 +1571,19 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
 
   const elsewhere = createServer(({ url }, answer) => answer.writeHead(url === '/page' ? 200 : 302, { location: orx.url }).end()).listen(0, '127.0.0.1')
   await once(elsewhere, 'listening')
-  const refuse = (url: string) => page.route('**/api/uploads/*', (route) => route.continue({ url }), { times: 1 })
+  const refuse = (url: string, sent?: Promise<void>) => page.route('**/api/uploads/*', async (route) => {
+    await sent
+    await route.continue({ url })
+  }, { times: 1 })
   const notSent = (reason: string) => page.getByRole('alert').filter({ hasText: 'Message not sent' }).filter({ hasText: reason })
-  await refuse(`${orx.url}/api/uploads/unknown`)
+  const entered = Promise.withResolvers<void>()
+  await refuse(`${orx.url}/api/uploads/unknown`, entered.promise)
   agent.script('Read the losses.', [{ say: 'They fall.' }])
   await composer(page).click()
   await page.keyboard.type('Read the losses.')
   await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
   await page.keyboard.press('Enter')
+  entered.resolve()
   await expect(notSent('upload not found')).toHaveCount(1)
   for (const [index, answer] of ['moved', 'page'].entries()) {
     await refuse(`http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}/${answer}`)

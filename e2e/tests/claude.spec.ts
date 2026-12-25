@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
@@ -592,6 +592,92 @@ test('a signed-out failure stays where it happened when Claude wakes and keeps w
   await expect(rows.last()).toContainText('The count is ready.')
   await expect(rows.last()).not.toContainText(/signed out/i)
   await expect(rows.filter({ hasText: /signed out/i })).toContainText('echo counting')
+})
+
+for (const { asks, early, mode, step, button, result } of [
+  { asks: 'question', early: false, mode: /^Manual(?:\s|$)/, step: { question: 'Which split?', options: ['Train', 'Test'] }, button: /Test/, result: JSON.stringify({ 'Which split?': 'Test' }) },
+  { asks: 'Plan mode permission', early: true, mode: /^Plan(?:\s|$)/, step: { permission: 'rm -rf checkpoints/stale' }, button: /^Allow$/, result: 'approved' },
+]) {
+  test(`a ${asks} Claude asks as soon as it wakes on its own ${early ? 'can be answered before the turn starts' : 'waits for the answer'}`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx({ claude: true })
+    await openClaude(orx, page, 'claude-woken')
+    await page.getByRole('button', { name: /^Permissions:/ }).click()
+    await page.getByRole('menuitemradio', { name: mode }).click()
+    agent.script('Count the tokens.', [{ fail: 'Out of memory', wake: 'counted' }])
+    agent.script('counted', [{ hold: 'asking' }, step, { say: 'The count is ready.' }])
+    await send(page, 'Count the tokens.')
+    await agent.reached('counted')
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible()
+
+    writeFileSync(path.join(orx.root, 'bin', 'git'), '#!/bin/sh\n[ "$2" = --git-common-dir ] && curl -s "$ORX_E2E_AGENT/hold/starting"\nexec /usr/bin/git "$@"\n', { mode: 0o755 })
+    agent.release('counted')
+    await agent.reached('starting')
+    await agent.reached('asking')
+    agent.release('asking')
+    const card = page.getByRole('button', { name: button })
+    await expect(card).toBeVisible()
+    if (early) {
+      await card.click()
+      await expect(card).toBeHidden()
+    }
+    agent.release('starting')
+    if (!early) {
+      await expect.poll(async () => (await chatState(page)).messages.flatMap(({ parts }) => parts).some(({ state }) => state?.status === 'running')).toBe(true)
+      await expect(card).toBeVisible()
+      await card.click()
+    }
+    await expect(page.getByText('The count is ready.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Revise…' })).toBeHidden()
+    const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string }) => block.type === 'tool_result')
+    expect(answered).toMatchObject([{ content: result, is_error: false }])
+  })
+}
+
+test('a plan another window asked for can be answered while a file is still uploading', async ({ page, context, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-upload-plan')
+  agent.script('Count the tokens.', [{ say: 'Forty tokens.' }])
+  await send(page, 'Count the tokens.')
+  await expect(page.getByText('Forty tokens.')).toBeVisible()
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await expect(other.getByText('Forty tokens.')).toBeVisible()
+
+  const uploading = Promise.withResolvers<Route>()
+  await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+  await composer(page).fill('Read the seeds.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'seeds.csv', mimeType: 'text/csv', buffer: Buffer.from('seed,loss\n1,0.4\n') })
+  const upload = await uploading.promise
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('progressbar', { name: /upload/i })).toBeVisible()
+
+  agent.script('Plan the sweep.', [{ plan: 'Sweep five learning rates.' }, { say: 'One rate it is.' }])
+  await send(other, '/plan Plan the sweep.')
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByText('One rate it is.')).toBeVisible()
+
+  agent.script('Read the seeds.', [{ say: 'Three seeds.' }])
+  await upload.continue()
+  await expect(page.getByText('Three seeds.')).toBeVisible()
+
+  await test.step('and is gone once this window answers it with a file', async () => {
+    agent.script('Plan it again.', [{ say: 'Sweep three learning rates.' }])
+    await send(page, '/plan Plan it again.')
+    const revise = page.getByRole('button', { name: 'Revise…' })
+    await expect(revise).toBeVisible()
+    const uploading = Promise.withResolvers<Route>()
+    await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+    await composer(page).fill('Use these rates.')
+    await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'rates.csv', mimeType: 'text/csv', buffer: Buffer.from('rate\n0.1\n') })
+    const upload = await uploading.promise
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('progressbar', { name: /upload/i })).toBeVisible()
+    await expect(revise).toBeHidden()
+    agent.script('Use these rates.', [{ say: 'Three rates it is.' }])
+    await upload.continue()
+    await expect(page.getByText('Three rates it is.').first()).toBeVisible()
+  })
 })
 
 test('a Claude turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {

@@ -3,9 +3,9 @@ use std::future::Future;
 use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio::sync::{watch, Mutex, RwLock, Semaphore};
+use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 use crate::events::relay::unless_silent;
@@ -41,6 +42,10 @@ const QUICK_ANSWER: Duration = Duration::from_secs(2);
 const PICTURES_AT_ONCE: usize = 6;
 const LATE_FILES_AT_ONCE: usize = 2;
 static LATE_FILES: Semaphore = Semaphore::const_new(LATE_FILES_AT_ONCE);
+const UPLOAD_PIECE: usize = 64 * 1024;
+const FIRST_ROUND: f64 = 256.0 * 1024.0;
+const ROUND_KEPT: Duration = Duration::from_secs(10);
+const QUESTION_LEAD: Duration = Duration::from_millis(5);
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -228,7 +233,7 @@ impl Upload {
         Body::from_stream(try_unfold((self.clone(), 0), |(upload, at)| async move {
             upload.sent.send_replace(at);
 
-            let mut piece = vec![0; 64 * 1024];
+            let mut piece = vec![0; UPLOAD_PIECE];
             let mut file = upload.file.lock().await;
             file.seek(SeekFrom::Start(at)).await?;
             let length = file.read(&mut piece).await?;
@@ -254,6 +259,14 @@ pub(crate) struct UpstreamRoute {
     port: u16,
     token: String,
     contact: Arc<watch::Sender<Contact>>,
+    round: Arc<Mutex<Option<UploadRound>>>,
+}
+
+struct UploadRound {
+    size: f64,
+    sent: f64,
+    used: Instant,
+    first_answer: JoinHandle<Result<Instant>>,
 }
 
 impl UpstreamRoute {
@@ -272,7 +285,7 @@ pub(crate) struct Upstream {
 
 struct ConnectionControl {
     cancel: watch::Sender<bool>,
-    task: tokio::task::JoinHandle<()>,
+    task: JoinHandle<()>,
 }
 
 pub struct RemoteSession {
@@ -285,7 +298,7 @@ pub struct RemoteSession {
     pub(crate) upstream: watch::Sender<Upstream>,
     operation: Mutex<()>,
     connection: Mutex<Option<ConnectionControl>>,
-    gateway_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    gateway_task: Mutex<Option<JoinHandle<()>>>,
     generation: AtomicU64,
     dev_origin: Option<String>,
     expected_instance: std::sync::RwLock<Option<String>>,
@@ -522,8 +535,10 @@ impl RemoteSessionManager {
         let client = system::net::loopback_client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .http1_only()
-            .build()?;
+            .http1_only();
+        #[cfg(target_os = "linux")]
+        let client = client.tcp_user_timeout(Duration::from_secs(120));
+        let client = client.build()?;
         let session = Arc::new(RemoteSession {
             laptop: self.laptop.clone(),
             target: parse_remote_target(&host),
@@ -2125,6 +2140,7 @@ async fn attach(
         port: local_port,
         token: token.clone(),
         contact: Arc::default(),
+        round: Arc::default(),
     };
     let route = &route;
     session.upstream.send_modify(|upstream| {
@@ -2557,6 +2573,11 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             Some(upload) => upload.body(),
             None => std::mem::take(&mut body),
         };
+        let body = if streams_up {
+            in_rounds(session.clone(), upstream.clone(), body)
+        } else {
+            body
+        };
         let sent = proxy_request(
             &session.client,
             session.laptop.build_id(),
@@ -2575,6 +2596,20 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             let patience = if crowded { 0 } else { FILE_SILENT_TICKS };
             unless_stuck(&session, &upstream, file.then_some(patience), sent).await
         };
+
+        if upload.is_some() && matches!(answer, Ok(Err(_))) && !session.is_current(route) {
+            use RemoteSessionStatus::{Connected, Connecting, Reconnecting};
+            let deadline = Instant::now() + HEALTH_TIMEOUT;
+            while Instant::now() < deadline
+                && session.upstream.borrow().route.is_none()
+                && matches!(
+                    session.info.read().await.status,
+                    Connected | Connecting | Reconnecting
+                )
+            {
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(250))).await;
+            }
+        }
 
         let (status, error) = match answer {
             Ok(Ok(response)) => {
@@ -2628,6 +2663,66 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
         };
         return gateway_error(status, text);
     }
+}
+
+fn in_rounds(session: Arc<RemoteSession>, upstream: Upstream, body: Body) -> Body {
+    let start = (session, upstream, body.into_data_stream(), Bytes::new());
+    let pieces = try_unfold(
+        start,
+        |(session, upstream, mut data, mut rest)| async move {
+            while rest.is_empty() {
+                let Some(next) = data.try_next().await? else {
+                    return Ok(None);
+                };
+                rest = next;
+            }
+            let piece = rest.split_to(rest.len().min(UPLOAD_PIECE));
+
+            join_round(&session, &upstream, piece.len() as f64).await?;
+            Ok::<_, Error>(Some((piece, (session, upstream, data, rest))))
+        },
+    );
+    Body::from_stream(pieces)
+}
+
+async fn join_round(session: &Arc<RemoteSession>, upstream: &Upstream, piece: f64) -> Result<()> {
+    let route = upstream.route.as_ref().context("it is not connected")?;
+    let mut round = route.round.lock().await;
+    if !session.is_current(route) {
+        bail!("its SSH connection was replaced");
+    }
+
+    let mut size = FIRST_ROUND;
+    let recent = round.as_mut().filter(|it| it.used.elapsed() < ROUND_KEPT);
+    if let Some(recent) = recent {
+        if recent.sent < recent.size {
+            recent.sent += piece;
+            recent.used = Instant::now();
+            return Ok(());
+        }
+
+        size = 0.0;
+        tokio::task::yield_now().await;
+        if let Ok(last) = ask_health(session, upstream).await {
+            if let Ok(Ok(first)) = (&mut recent.first_answer).await {
+                let per_second = recent.sent / (last - first).as_secs_f64();
+                size = per_second.min(2.0 * recent.sent);
+            }
+        }
+    }
+
+    let (asking, upstream) = (session.clone(), upstream.clone());
+    *round = Some(UploadRound {
+        size,
+        sent: piece,
+        used: Instant::now(),
+        first_answer: tokio::spawn(async move { ask_health(&asking, &upstream).await }),
+    });
+    tokio::time::sleep(QUESTION_LEAD).await;
+    if !session.is_current(route) {
+        bail!("its SSH connection was replaced");
+    }
+    Ok(())
 }
 
 async fn unless_stuck<T, E>(
@@ -2722,7 +2817,7 @@ async fn still_answers(
     Ok(())
 }
 
-async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<()> {
+async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<Instant> {
     let route = upstream
         .route
         .as_ref()
@@ -2738,7 +2833,7 @@ async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<()> 
         if !matches!(sent, Ok(Ok(answer)) if answer.status().is_success()) {
             std::future::pending::<()>().await;
         }
-        Ok::<_, Error>(())
+        Ok::<_, Error>(Instant::now())
     };
     unless_silent(session, upstream, Some(FILE_SILENT_TICKS), answer).await?
 }
