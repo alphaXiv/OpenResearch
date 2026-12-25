@@ -44,9 +44,9 @@ export function Tooltip({
     tooltip.style.top = `${Math.max(8, Math.min(top, window.innerHeight - bounds.height - 8))}px`;
   }
 
-  function hide() {
+  function hideUnless(state: ":hover" | ":focus-visible") {
     const trigger = triggerRef.current;
-    if (!trigger?.matches(":hover, :focus-visible") && !trigger?.querySelector(":focus-visible")) tooltipRef.current?.hidePopover();
+    if (!trigger?.matches(state) && !trigger?.querySelector(state)) tooltipRef.current?.hidePopover();
   }
 
   useEffect(() => {
@@ -77,11 +77,11 @@ export function Tooltip({
       aria-label={interactive ? undefined : content}
       onPointerDown={() => tooltipRef.current?.hidePopover()}
       onMouseEnter={show}
-      onMouseLeave={hide}
+      onMouseLeave={() => hideUnless(":focus-visible")}
       onFocus={(event) => {
         if (event.target.matches(":focus-visible")) show();
       }}
-      onBlur={hide}
+      onBlur={() => hideUnless(":hover")}
       onKeyDown={(event) => {
         if (event.key === "Escape" && tooltipRef.current?.matches(":popover-open")) {
           event.preventDefault();

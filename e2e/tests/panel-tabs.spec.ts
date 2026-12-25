@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, send, test } from '../src/test.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 const tab = (page: Page, name: string) => page.locator('[data-tab-key]').filter({ hasText: name })
 
@@ -139,7 +139,7 @@ test('dragging a tab to an edge splits the panel, and the split closes, reopens 
     await tab(page, name).hover({ position: { x: 30, y: 16 } })
     await page.mouse.down()
     await page.mouse.move(panel.x + panel.width * x, panel.y + panel.height * y, { steps: 8 })
-    await expect(page.locator('[data-shown]')).toBeVisible()
+    await expect(page.locator('.dock-preview[data-shown]')).toBeVisible()
   }
 
   await test.step('an edge makes a split and Escape does not', async () => {
@@ -244,4 +244,24 @@ test('a side chat finishes opening without taking focus from another split', asy
   await page.keyboard.press('ControlOrMeta+w')
   await expect(tab(page, 'Progress')).toHaveCount(0)
   await expect(page.getByText('Use 32.', { exact: true })).toBeVisible()
+})
+
+test('an expanded panel covers the chat but not the sidebar, and closing it hands the chat back', async ({ page, project }) => {
+  await project.open(page)
+  await expect(page.getByRole('button', { name: 'New tab' })).toBeVisible()
+  await pick(page, 'f')
+  const panel = page.locator('.right-pane')
+  const sidebar = await page.locator('.session-rail').boundingBox()
+
+  await page.getByRole('button', { name: 'Expand panel' }).click()
+  await expect.poll(async () => (await panel.boundingBox())?.x).toBe(sidebar?.width)
+
+  await page.getByRole('button', { name: 'Close panel' }).click()
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('orx:command', { detail: 'tab.new' })))
+  await expect(page.getByRole('menu', { name: 'New tab' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(page.locator('.tab')).toHaveCount(0)
+  await composer(page).click()
+  await expect(composer(page)).toBeFocused()
 })

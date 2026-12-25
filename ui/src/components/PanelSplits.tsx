@@ -187,7 +187,7 @@ export function PanelSplits({ layout, tree, splits, bodies, renderTab, controls,
         return (
           <div key={id} data-part="strip" data-split={id} data-top-end={top && end ? "" : undefined} data-aside={id !== current ? "" : undefined} style={stripPlace(rect)}
             onPointerDownCapture={focusSplit(id)} onKeyDownCapture={focusSplit(id)}
-            className={cn("tabs absolute z-10 flex h-(--tabs-height) items-end bg-background ps-2 pe-1.5 data-top-end:pe-[calc(var(--panel-end,0px)+4.25rem)] after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border data-aside:[&_.tab.active]:text-subtext", top && rect.left < 1e-6 && headerClassName)}>
+            className={cn("tabs absolute z-10 flex h-(--tabs-height) items-end bg-background ps-2 pe-1.5 transition-[padding-inline-start] duration-fold ease-fold data-top-end:pe-[calc(var(--panel-end,0px)+4.25rem)] after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border data-aside:[&_.tab.active]:text-subtext", top && rect.left < 1e-6 && headerClassName)}>
             {renderStrip(split)}
           </div>
         );

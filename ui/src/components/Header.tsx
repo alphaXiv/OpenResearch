@@ -3,13 +3,11 @@ import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Popover } from "@base-ui/react/popover";
-import { formatForDisplay } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bug, ChevronRight, PanelLeft, RefreshCw } from "lucide-react";
+import { Bug, ChevronRight, RefreshCw } from "lucide-react";
 
 import { bugReportsOffered, bugReportUrl, copyScreenshot, devCheckoutQuery, type Screenshot } from "../bugReport";
 
-import { appHotkeys } from "../hotkeys";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { useRuntime } from "../RemoteRuntime";
@@ -17,24 +15,11 @@ import { mutApplyUpdate } from "../queries/settings";
 import { setQueryDevtoolsOpen, useQueryDevtoolsOpen } from "./QueryDevtools";
 import { BuildNotes, describeChanges, holdUpdateBanner, releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { BrandMark } from "./Wordmark";
-import { Badge, Button, IconButton, Switch, Tooltip } from "./ui";
+import { Badge, Button, IconButton, Switch } from "./ui";
 
-export function SidebarToggle({ open, onClick, className }: { open: boolean; onClick: () => void; className?: string }) {
-  const label = open ? m.header_hide_sidebar() : m.chat_panel_show_sidebar();
+export function RailHeader() {
   return (
-    <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["sidebar.toggle"].hotkey ?? [])})`} className={`sidebar-toggle rounded-md ${className ?? ""}`}>
-      <IconButton aria-label={label} aria-expanded={open} onClick={onClick}>
-        <PanelLeft size={18} />
-      </IconButton>
-    </Tooltip>
-  );
-}
-
-export function RailHeader({ onCollapse }: { onCollapse?: () => void }) {
-  return (
-    <div className="rail-brand mac-titlebar-spacer flex h-12 shrink-0 items-center gap-1.5 ps-2.5 pe-2 max-md:ps-1 mac-titlebar:h-titlebar mac-titlebar:-mb-1 mac-titlebar:ps-[calc(var(--spacing-titlebar-toggle)+2.375rem)]">
-      {/* The macOS app keeps one toggle beside the traffic lights for both states. */}
-      {onCollapse && <SidebarToggle open onClick={onCollapse} className="mac-titlebar:hidden" />}
+    <div className="rail-brand mac-titlebar-spacer flex h-12 shrink-0 items-center ps-12 pe-2 mac-titlebar:h-titlebar mac-titlebar:-mb-1 mac-titlebar:ps-[calc(var(--spacing-titlebar-toggle)+2.375rem)]">
       <Brand />
     </div>
   );

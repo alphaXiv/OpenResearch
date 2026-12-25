@@ -69,7 +69,7 @@ class TabRow extends Component<TabRowProps> {
       <div ref={this.row} data-tab-row className="flex w-max min-w-full items-end" onKeyDown={onKeyDown}>
         {children}
         <div className="sticky end-0 z-2 flex h-8 shrink-0 grow items-center border-b border-border bg-background">
-          <div data-tabs-end className="flex ps-1 transition-transform duration-250 ease-fold motion-reduce:transition-none">{tools}</div>
+          <div data-tabs-end className="flex ps-1 transition-transform duration-fold ease-fold">{tools}</div>
         </div>
       </div>
     );

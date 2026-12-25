@@ -5,7 +5,7 @@ let lastRegion: "left" | "right" | null = null;
 
 function elementRegion(target: Element): "left" | "right" | null {
   if (target.closest(".right-pane")) return "right";
-  if (target.closest(".session-rail, .chat-pane")) return "left";
+  if (target.closest(".session-rail, .rail-corner, .chat-pane")) return "left";
   return null;
 }
 
