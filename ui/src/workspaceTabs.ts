@@ -1,7 +1,8 @@
 import type { ExperimentView } from "./components/DetailDrawer";
 import type { CodeView } from "./components/CodeTab";
 import type { WorktreeView } from "./components/WorktreeTab";
-import { DEMO_MAIN_SESSION_ID } from "./api";
+import { DEMO_MAIN_SESSION_ID, type SwarmMember } from "./api";
+import type { TabOpenIntent } from "./tabPreview";
 import type { Pane, TaskWorkspace } from "./workspaceState";
 
 export function tabPane(tab: RightTab, runId?: string | null): Pane {
@@ -30,22 +31,14 @@ export function paneTab(pane: Pane): RightTab {
 }
 
 export function rememberWorkspace(state: RightPaneSessionState, scroll: TaskWorkspace["scroll"], sourceModes: TaskWorkspace["sourceModes"]): TaskWorkspace {
-  const home: RightTab[] = [];
-  if (state.filesTabOpen) home.push("files");
-  if (state.terminalTabOpen) home.push("terminal");
-  if (state.artifactsTabOpen) home.push("artifacts");
-  if (state.experimentsTabOpen) home.push("experiments");
-  const content = [...state.expTabs, ...state.fileTabs, ...state.planTabs, ...state.subagentTabs, ...state.sideTabs, ...state.codeTabs];
-  const byKey = new Map(content.map((tab) => [rightTabKey(tab), tab]));
-  const ordered = state.contentTabOrder.flatMap((key) => { const tab = byKey.get(key); return tab ? [tab] : []; });
   const activeKey = rightTabKey(state.rightTab);
-  const tabs = [...home, ...ordered].map((tab) => tabPane(tab, rightTabKey(tab) === activeKey ? state.selectedRunId : undefined));
+  const tabs = state.tabs.map((tab) => tabPane(tab, rightTabKey(tab) === activeKey ? state.selectedRunId : undefined));
+  const expanded: TaskWorkspace["expanded"] = { files: [...state.filesToggled] };
+  for (const tab of state.tabs) if (isCodeTab(tab)) expanded[rightTabKey(tab)] = [...tab.toggled];
   return { tabs, active: state.panelOpen ? tabPane(state.rightTab, state.selectedRunId) : null,
-    previewKey: state.previewTab ? rightTabKey(state.previewTab) : null,
-    history: state.tabHistory.map(rightTabKey),
-    expanded: Object.fromEntries([["files", [...state.filesToggled]], ...state.codeTabs.map((tab): [string, string[]] => [rightTabKey(tab), [...tab.toggled]])]),
-    scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
-    ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
+    previewKey: state.previewKey, history: state.history,
+    expanded, scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
+    ...(state.tabs.includes("terminal") && state.terminalId ? { terminalId: state.terminalId } : {}) };
 }
 
 export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | undefined): RightPaneSessionState {
@@ -55,38 +48,18 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
     state.filesToggled = new Set(saved.expanded.files);
     state.scope = saved.scope;
     state.panelMax = saved.panelMax;
+    state.tabs = saved.tabs.map((item) => {
+      const tab = paneTab(item);
+      return isCodeTab(tab) ? { ...tab, toggled: new Set(saved.expanded[rightTabKey(tab)] ?? []) } : tab;
+    });
+    const open = new Set(state.tabs.map(rightTabKey));
+    state.history = saved.history.filter((key) => open.has(key));
+    state.previewKey = saved.previewKey && open.has(saved.previewKey) ? saved.previewKey : null;
   }
-  const tabs = [...(saved?.tabs ?? [])];
-  if (pane) {
-    const index = tabs.findIndex((item) => rightTabKey(paneTab(item)) === rightTabKey(paneTab(pane)));
-    if (index === -1) tabs.push(pane);
-    else tabs[index] = pane;
-  }
-  for (const item of tabs) {
-    const tab = paneTab(item);
-    if (typeof tab === "string") {
-      if (tab === "experiments") state.experimentsTabOpen = true;
-      if (tab === "files") state.filesTabOpen = true;
-      if (tab === "artifacts") state.artifactsTabOpen = true;
-      if (tab === "terminal") state.terminalTabOpen = true;
-      continue;
-    }
-    if ("code" in tab) { tab.toggled = new Set(saved?.expanded[rightTabKey(tab)] ?? []); state.codeTabs.push(tab); }
-    else if ("path" in tab) state.fileTabs.push(tab);
-    else if ("kind" in tab) {
-      if (tab.kind === "plan") state.planTabs.push(tab);
-      else if (tab.kind === "side") state.sideTabs.push(tab);
-      else state.subagentTabs.push(tab);
-    } else state.expTabs.push(tab);
-    state.contentTabOrder.push(rightTabKey(tab));
-  }
-  const byKey = new Map(tabs.map((item) => { const tab = paneTab(item); return [rightTabKey(tab), tab]; }));
-  state.tabHistory = (saved?.history ?? []).flatMap((key) => { const tab = byKey.get(key); return tab ? [tab] : []; });
-  state.previewTab = saved?.previewKey ? byKey.get(saved.previewKey) ?? null : null;
   state.rightTab = pane ? paneTab(pane) : saved?.active ? paneTab(saved.active) : "experiments";
   state.panelOpen = pane !== undefined;
   state.selectedRunId = pane?.kind === "experiment" ? pane.runId ?? null : null;
-  if (state.terminalTabOpen) state.terminalId = saved?.terminalId ?? crypto.randomUUID();
+  if (state.tabs.includes("terminal")) state.terminalId = saved?.terminalId ?? crypto.randomUUID();
   return applyPane(state, pane);
 }
 
@@ -95,8 +68,6 @@ export interface ExpViewDef {
   view: ExperimentView;
   runId?: string;
 }
-
-export const sameExpTab = (a: ExpViewDef, b: ExpViewDef) => a.id === b.id && a.view === b.view;
 
 export interface FileViewDef {
   path: string;
@@ -108,28 +79,11 @@ export interface FileViewDef {
   lineScrollRequest?: number;
 }
 
-export const sameFileTab = (a: FileViewDef, b: FileViewDef) =>
-  a.path === b.path &&
-  (a.source ?? "repo") === (b.source ?? "repo") &&
-  a.sessionId === b.sessionId &&
-  a.ref === b.ref;
-
 export const fileTabKey = (t: FileViewDef) =>
   `${t.source ?? "repo"}:${t.sessionId ?? ""}:${t.ref ?? ""}:${t.path}`;
 
 export const fileScrollKey = (projectId: string, ownerSessionId: string | null, tab: FileViewDef) =>
   `${projectId}:${ownerSessionId ?? ""}:${fileTabKey(tab)}`;
-
-export const persistentFileTab = (tab: FileViewDef): FileViewDef => ({
-  ...tab,
-  lineScrollRequest: undefined,
-});
-
-export function persistentRightTab(tab: RightTab): RightTab {
-  return typeof tab === "object" && "path" in tab
-    ? persistentFileTab(tab)
-    : tab;
-}
 
 export interface PlanViewDef {
   kind: "plan";
@@ -158,8 +112,6 @@ export interface CodeTabDef {
   toggled: ReadonlySet<string>;
 }
 
-export const sameCodeTab = (a: CodeTabDef, b: CodeTabDef) => a.branch === b.branch;
-
 export type RightTab =
   | "experiments"
   | "files"
@@ -172,7 +124,21 @@ export type RightTab =
   | SideChatViewDef
   | CodeTabDef;
 
-export type ContentTab = Exclude<RightTab, string>;
+export interface SwarmTab {
+  key: string;
+  swarmId: string;
+  member: SwarmMember | null;
+}
+
+export type StripTab = RightTab | SwarmTab;
+
+export const isCodeTab = (tab: StripTab): tab is CodeTabDef => typeof tab === "object" && "code" in tab;
+export const isFileTab = (tab: StripTab): tab is FileViewDef => typeof tab === "object" && "path" in tab;
+export const isPlanTab = (tab: StripTab): tab is PlanViewDef => typeof tab === "object" && "promptId" in tab;
+export const isSubagentTab = (tab: StripTab): tab is SubagentViewDef => typeof tab === "object" && "spawnPartId" in tab;
+export const isSwarmTab = (tab: StripTab): tab is SwarmTab => typeof tab === "object" && "swarmId" in tab;
+
+export const stripTabKey = (tab: StripTab) => isSwarmTab(tab) ? tab.key : rightTabKey(tab);
 
 export function rightTabKey(tab: RightTab): string {
   if (typeof tab === "string") return `home:${tab}`;
@@ -185,31 +151,48 @@ export function rightTabKey(tab: RightTab): string {
   return `experiment:${tab.id}:${tab.view}`;
 }
 
-export function withoutTab<T extends RightTab>(tabs: T[], key: string): T[] {
-  const next = tabs.filter((tab) => rightTabKey(tab) !== key);
-  return next.length === tabs.length ? tabs : next;
+export interface OpenTabs {
+  tabs: RightTab[];
+  previewKey: string | null;
+  history: string[];
 }
 
-export function isPresent<T>(value: T | undefined): value is T {
-  return value !== undefined;
+function putTab(tabs: RightTab[], tab: RightTab): RightTab[] {
+  const key = rightTabKey(tab);
+  const open = tabs.find((item) => rightTabKey(item) === key);
+  if (!open) return [...tabs, tab];
+  if (JSON.stringify(tabPane(open)) === JSON.stringify(tabPane(tab))) return tabs;
+  const next = isCodeTab(tab) && isCodeTab(open) ? { ...tab, toggled: open.toggled } : tab;
+  return tabs.map((item) => item === open ? next : item);
 }
 
-export interface RightPaneSessionState {
+export function openTab(state: OpenTabs, tab: RightTab, intent: TabOpenIntent): OpenTabs {
+  const key = rightTabKey(tab);
+  if (state.tabs.some((item) => rightTabKey(item) === key)) {
+    const promoted = intent === "keepOpen" && state.previewKey === key;
+    return { ...state, tabs: putTab(state.tabs, tab), previewKey: promoted ? null : state.previewKey };
+  }
+  if (intent === "keepOpen") return { ...state, tabs: [...state.tabs, tab] };
+
+  const replaced = state.tabs.find((item) => rightTabKey(item) === state.previewKey);
+  return {
+    tabs: replaced ? state.tabs.map((item) => item === replaced ? tab : item) : [...state.tabs, tab],
+    previewKey: key,
+    history: state.history.filter((item) => item !== state.previewKey),
+  };
+}
+
+export function closeTabs(state: OpenTabs, closing: ReadonlySet<string>): OpenTabs {
+  return {
+    tabs: state.tabs.filter((tab) => !closing.has(rightTabKey(tab))),
+    previewKey: state.previewKey && closing.has(state.previewKey) ? null : state.previewKey,
+    history: state.history.filter((key) => !closing.has(key)),
+  };
+}
+
+export interface RightPaneSessionState extends OpenTabs {
   rightTab: RightTab;
-  tabHistory: RightTab[];
-  experimentsTabOpen: boolean;
-  filesTabOpen: boolean;
-  artifactsTabOpen: boolean;
-  terminalTabOpen: boolean;
   terminalId: string | null;
-  expTabs: ExpViewDef[];
-  fileTabs: FileViewDef[];
-  planTabs: PlanViewDef[];
-  subagentTabs: SubagentViewDef[];
-  sideTabs: SideChatViewDef[];
-  codeTabs: CodeTabDef[];
-  contentTabOrder: string[];
-  previewTab: RightTab | null;
   filesView: WorktreeView;
   filesToggled: ReadonlySet<string>;
   selectedRunId: string | null;
@@ -222,40 +205,20 @@ export function initialRightPaneSessionState(
   sessionId?: string,
   firstDemoOpen = false,
 ): RightPaneSessionState {
-  const initial: RightPaneSessionState = {
+  const showProgress = sessionId === DEMO_MAIN_SESSION_ID && firstDemoOpen;
+  return {
     rightTab: "experiments",
-    tabHistory: [],
-    experimentsTabOpen: false,
-    filesTabOpen: false,
-    artifactsTabOpen: false,
-    terminalTabOpen: false,
+    tabs: showProgress ? ["experiments"] : [],
+    previewKey: null,
+    history: showProgress ? [rightTabKey("experiments")] : [],
     terminalId: null,
-    expTabs: [],
-    fileTabs: [],
-    planTabs: [],
-    subagentTabs: [],
-    sideTabs: [],
-    codeTabs: [],
-    contentTabOrder: [],
-    previewTab: null,
     filesView: "files",
     filesToggled: new Set(),
     selectedRunId: null,
     scope: "project",
-    panelOpen: false,
+    panelOpen: showProgress,
     panelMax: false,
   };
-  if (sessionId === DEMO_MAIN_SESSION_ID && firstDemoOpen) {
-    const experimentsTab: RightTab = "experiments";
-    return {
-      ...initial,
-      rightTab: experimentsTab,
-      tabHistory: [experimentsTab],
-      experimentsTabOpen: true,
-      panelOpen: true,
-    };
-  }
-  return initial;
 }
 
 export function defaultTaskWorkspace(sessionId: string | undefined, firstDemoOpen: boolean): TaskWorkspace | undefined {
@@ -267,30 +230,10 @@ export function applyPane(state: RightPaneSessionState, pane: Pane | undefined):
   if (!pane) return state;
   const tab = paneTab(pane);
   const key = rightTabKey(tab);
-  const existing = [...state.expTabs, ...state.fileTabs, ...state.codeTabs, ...state.planTabs, ...state.subagentTabs, ...state.sideTabs].find((item) => rightTabKey(item) === key);
-  const update = <T extends ContentTab>(tabs: T[], target: T): T[] => {
-    const index = tabs.findIndex((item) => rightTabKey(item) === key);
-    if (index < 0) return [...tabs, target];
-    if (JSON.stringify(tabPane(tabs[index])) === JSON.stringify(tabPane(target))) return tabs;
-    return tabs.map((item, i) => i === index ? { ...item, ...target } : item);
+  return {
+    ...state,
+    tabs: putTab(state.tabs, tab),
+    history: [...state.history.filter((item) => item !== key), key],
+    terminalId: tab === "terminal" ? state.terminalId ?? crypto.randomUUID() : state.terminalId,
   };
-  const next = { ...state };
-  if (typeof tab === "string") {
-    if (tab === "files") next.filesTabOpen = true;
-    else if (tab === "artifacts") next.artifactsTabOpen = true;
-    else if (tab === "terminal") { next.terminalTabOpen = true; next.terminalId = state.terminalId ?? crypto.randomUUID(); }
-    else next.experimentsTabOpen = true;
-  } else {
-    if ("path" in tab) next.fileTabs = update(state.fileTabs, tab);
-    else if ("id" in tab) next.expTabs = update(state.expTabs, { ...tab, runId: pane.kind === "experiment" ? pane.runId : undefined });
-    else if ("code" in tab) next.codeTabs = update(state.codeTabs, { ...tab, toggled: existing && "code" in existing ? existing.toggled : tab.toggled });
-    else if (tab.kind === "plan") next.planTabs = update(state.planTabs, tab);
-    else if (tab.kind === "side") next.sideTabs = update(state.sideTabs, tab);
-    else next.subagentTabs = update(state.subagentTabs, tab);
-    if (!state.contentTabOrder.includes(key)) next.contentTabOrder = [...state.contentTabOrder, key];
-  }
-  const last = state.tabHistory.at(-1);
-  if (last && rightTabKey(last) === key && JSON.stringify(tabPane(last)) === JSON.stringify(tabPane(tab))) return next;
-  next.tabHistory = [...state.tabHistory.filter((item) => rightTabKey(item) !== key), tab];
-  return next;
 }
