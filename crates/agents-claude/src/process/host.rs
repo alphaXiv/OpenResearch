@@ -744,8 +744,9 @@ impl Drop for TurnRoute {
 }
 
 pub fn starts_segment(event: &Value) -> bool {
-    event.get("type").and_then(Value::as_str) == Some("system")
-        && event.get("subtype").and_then(Value::as_str) == Some("init")
+    started_command(event).is_some()
+        || (event.get("type").and_then(Value::as_str) == Some("system")
+            && event.get("subtype").and_then(Value::as_str) == Some("init"))
 }
 
 pub fn started_command(event: &Value) -> Option<&str> {
