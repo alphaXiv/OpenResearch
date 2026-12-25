@@ -1,3 +1,4 @@
+use super::chat_runs::unsettled;
 use super::rows::RunRow;
 use super::schema;
 use super::NewFlag;
@@ -283,6 +284,7 @@ impl RunsDb<'_> {
     pub fn list_active_runs(self) -> Result<Vec<StoredRun>> {
         use schema::runs;
         let rows = runs::table
+            .filter(unsettled())
             .filter(runs::status.eq_any(["starting", "running"]))
             .order(runs::created_at.desc())
             .select(RunRow::as_select())

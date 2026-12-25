@@ -1,3 +1,4 @@
+use super::chat_runs::active;
 use super::schema::{local_experiments, run_notices, runs};
 use diesel::dsl::{count, count_star, max};
 use diesel::prelude::*;
@@ -15,7 +16,7 @@ pub fn count_active_runs(
     processes_alive: impl Fn(&Path) -> Result<bool>,
 ) -> Result<usize> {
     let active = runs::table
-        .filter(runs::status.eq_any(["submitting", "starting", "running"]))
+        .filter(active())
         .select(runs::id)
         .load::<String>(&mut *store.conn())?
         .into_iter()
@@ -130,21 +131,16 @@ impl store::RunTables for RunTables {
 
 pub fn chat_has_active_run(session: Fragment<Text>) -> Fragment<Nullable<diesel::sql_types::Bool>> {
     use super::schema::chat_runs;
-    const ACTIVE: [&str; 3] = ["submitting", "starting", "running"];
     fragment(
         session
             .clone()
             .nullable()
-            .eq_any(
-                runs::table
-                    .filter(runs::status.eq_any(ACTIVE))
-                    .select(runs::chat_session_id),
-            )
+            .eq_any(runs::table.filter(active()).select(runs::chat_session_id))
             .or(session.eq_any(
                 chat_runs::table
                     .inner_join(runs::table)
                     .filter(chat_runs::subscribed_at.is_not_null())
-                    .filter(runs::status.eq_any(ACTIVE))
+                    .filter(active())
                     .select(chat_runs::chat_session_id),
             )),
     )
