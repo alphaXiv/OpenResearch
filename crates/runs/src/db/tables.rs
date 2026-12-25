@@ -11,6 +11,33 @@ use system::error::Result;
 
 pub struct RunTables;
 
+pub struct ProjectCounts {
+    pub experiments: i64,
+    pub runs: i64,
+    pub active_runs: i64,
+}
+
+pub fn project_counts(store: &Store, project_id: &str) -> Result<ProjectCounts> {
+    let mut conn = store.conn();
+    Ok(ProjectCounts {
+        experiments: local_experiments::table
+            .filter(local_experiments::project_id.eq(project_id))
+            .count()
+            .get_result(&mut *conn)?,
+        runs: runs::table
+            .filter(runs::project_id.eq(project_id))
+            .count()
+            .get_result(&mut *conn)?,
+        active_runs: runs::table
+            .filter(active())
+            .select((runs::project_id, runs::status))
+            .load::<(String, String)>(&mut *conn)?
+            .into_iter()
+            .filter(|(project, status)| project == project_id && status != "submitting")
+            .count() as i64,
+    })
+}
+
 pub fn count_active_runs(
     store: &Store,
     processes_alive: impl Fn(&Path) -> Result<bool>,
