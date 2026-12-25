@@ -75,7 +75,7 @@ pub(super) async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        let _data_dir_guard = state.lifecycle.data_dir_gate.lock().await;
+        let _data_dir_guard = state.lifecycle.data_dir_gate.read().await;
         if changes.lagged {
             state.events.emit(UiEvent::ResyncRequired {});
             continue;

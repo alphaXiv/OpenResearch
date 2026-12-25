@@ -118,7 +118,7 @@ impl Terminals {
                 .map_err(|error| anyhow!(error.1))
         };
         moving(state)?;
-        let _data = state.lifecycle.data_dir_gate.lock().await;
+        let _data = state.lifecycle.data_dir_gate.read().await;
         moving(state)?;
         let admit = || {
             let admission = state

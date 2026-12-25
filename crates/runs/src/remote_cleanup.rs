@@ -97,7 +97,7 @@ async fn clean(
     engine: &Runs,
     batches: Vec<HostBatch>,
     moving: &AtomicBool,
-    gate: &tokio::sync::Mutex<()>,
+    gate: &tokio::sync::RwLock<()>,
 ) -> Vec<HostResult> {
     let mut results = Vec::new();
     for mut batch in batches {
@@ -184,13 +184,13 @@ fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
 
 async fn with_gated_store<T: Send + 'static>(
     moving: &AtomicBool,
-    gate: &tokio::sync::Mutex<()>,
+    gate: &tokio::sync::RwLock<()>,
     f: impl FnOnce(&Store) -> Result<T> + Send + 'static,
 ) -> Option<Result<T>> {
     if moving.load(Ordering::SeqCst) {
         return None;
     }
-    let _gate = gate.lock().await;
+    let _gate = gate.read().await;
     if moving.load(Ordering::SeqCst) {
         return None;
     }
@@ -205,7 +205,7 @@ impl Runs {
     pub async fn sweep_remote_cleanups(
         self: Arc<Self>,
         moving: Arc<AtomicBool>,
-        gate: Arc<tokio::sync::Mutex<()>>,
+        gate: Arc<tokio::sync::RwLock<()>>,
     ) {
         tokio::time::sleep(Duration::from_secs(30)).await;
         let mut reported = HashSet::new();

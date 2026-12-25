@@ -3148,7 +3148,7 @@ pub async fn run_coordinator(
         if gate.moving() {
             continue;
         }
-        let _guard = gate.lock().await;
+        let _guard = gate.read().await;
         if gate.moving() {
             continue;
         }

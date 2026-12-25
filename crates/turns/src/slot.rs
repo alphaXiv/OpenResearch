@@ -596,7 +596,7 @@ pub(crate) async fn keep_leases(turns: Weak<Turns>, gate: LeaseGate) {
         if gate.moving() {
             continue;
         }
-        let _data_dir_guard = gate.lock().await;
+        let _data_dir_guard = gate.read().await;
         if gate.moving() {
             continue;
         }
