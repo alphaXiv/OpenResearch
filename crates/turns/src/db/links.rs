@@ -179,11 +179,8 @@ pub fn message_native_ids(
 
 const PROMPT_PART_JSONB: &str = "\x47type\x67prompt";
 
-pub fn prompt_messages(
-    store: &Store,
-    session_id: &str,
-) -> Result<Vec<(String, serde_json::Value)>> {
-    Ok(chat_messages::table
+fn with_prompts(session_id: &str) -> chat_messages::BoxedQuery<'_, diesel::sqlite::Sqlite> {
+    chat_messages::table
         .filter(chat_messages::session_id.eq(session_id))
         .filter(store_sql::contains_text(
             chat_messages::parts_json,
@@ -193,6 +190,21 @@ pub fn prompt_messages(
             chat_messages::parts_json,
             PROMPT_PART_JSONB,
         ))
+        .into_boxed()
+}
+
+pub fn has_prompts(store: &Store, session_id: &str) -> Result<bool> {
+    Ok(
+        diesel::select(diesel::dsl::exists(with_prompts(session_id)))
+            .get_result(&mut *store.conn())?,
+    )
+}
+
+pub fn prompt_messages(
+    store: &Store,
+    session_id: &str,
+) -> Result<Vec<(String, serde_json::Value)>> {
+    Ok(with_prompts(session_id)
         .select((chat_messages::id, chat_messages::parts_json))
         .load(&mut *store.conn())?)
 }
