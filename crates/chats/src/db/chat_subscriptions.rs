@@ -203,6 +203,7 @@ impl ChatsDb<'_> {
         leases: &Leases,
         subscriber: Option<&str>,
     ) -> Result<Vec<ReadyChatSubscription>> {
+        let tx = self.begin_read()?;
         let mut untold =
             self.latest_subscribed_turns(subscriber.as_ref().map(std::slice::from_ref))?;
         untold.retain(|latest| latest.idle && latest.pending && !latest.row.paused);
@@ -212,6 +213,7 @@ impl ChatsDb<'_> {
                 .map(|latest| latest.row.target_session_id.as_str())
                 .collect::<Vec<_>>(),
         )?;
+        tx.commit()?;
         let mut ready: Vec<(i64, ReadyChatSubscription)> = Vec::new();
         for Latest { row, .. } in untold {
             let Some(turn) = row.turn else {
