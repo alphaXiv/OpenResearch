@@ -3123,7 +3123,8 @@ pub async fn run_coordinator(
         tokio::select! {
             _ = coordinator.wake.notified() => {},
             event = runs.recv() => match event {
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
+                Ok(runs::RunEvent::Changed { .. } | runs::RunEvent::Spend)
+                | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
             },
             event = chats.recv() => match event {
@@ -3134,6 +3135,7 @@ pub async fn run_coordinator(
             },
             _ = tick.tick() => {},
         }
+                _ => continue,
         if gate.moving() {
             continue;
         }
