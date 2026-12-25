@@ -29,7 +29,7 @@ impl SidebarChanges {
 
     fn chat_event(
         &mut self,
-        event: std::result::Result<UiEvent, broadcast::error::RecvError>,
+        event: std::result::Result<Arc<UiEvent>, broadcast::error::RecvError>,
     ) -> bool {
         match event {
             Ok(event) => self.chats.extend(sidebar_change(&event)),
@@ -55,7 +55,7 @@ impl SidebarChanges {
 
 pub(super) async fn publish_sidebar_rows(
     state: Server,
-    mut events: broadcast::Receiver<UiEvent>,
+    mut events: broadcast::Receiver<Arc<UiEvent>>,
     mut runs: broadcast::Receiver<::runs::RunEvent>,
 ) {
     loop {

@@ -173,6 +173,9 @@ impl Turns {
     }
 
     fn emit(&self, event: TurnEvent) {
+        if matches!(event, TurnEvent::ChatMessage { .. }) {
+            return (self.forward)(event);
+        }
         (self.forward)(event.clone());
         let _ = self.events.send(event);
     }

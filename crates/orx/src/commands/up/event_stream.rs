@@ -23,7 +23,7 @@ pub(super) async fn events(State(state): State<Server>) -> Response {
         .into_response()
 }
 
-pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<UiEvent> {
+pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<Arc<UiEvent>> {
     let (tx, rx) = mpsc::channel(16);
     // Subscribed before the snapshot, so no run change between them is lost.
     let engine = state.runs.runs.clone();
@@ -35,8 +35,8 @@ pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<UiEvent> {
 }
 
 async fn forward_chat_events(
-    mut chat_rx: tokio::sync::broadcast::Receiver<UiEvent>,
-    tx: mpsc::Sender<UiEvent>,
+    mut chat_rx: tokio::sync::broadcast::Receiver<Arc<UiEvent>>,
+    tx: mpsc::Sender<Arc<UiEvent>>,
 ) {
     loop {
         let event = tokio::select! {
@@ -50,7 +50,7 @@ async fn forward_chat_events(
                 }
             }
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                if tx.send(UiEvent::ResyncRequired {}).await.is_err() {
+                if tx.send(UiEvent::ResyncRequired {}.into()).await.is_err() {
                     break;
                 }
                 continue;
@@ -79,7 +79,7 @@ pub(super) struct EventCursor {
 pub(super) const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
-    tx: mpsc::Sender<UiEvent>,
+    tx: mpsc::Sender<Arc<UiEvent>>,
     engine: Arc<::runs::Runs>,
     mut runs: Option<tokio::sync::broadcast::Receiver<::runs::RunEvent>>,
 ) {
@@ -112,7 +112,7 @@ async fn event_loop(
         match &event {
             Some(Ok(RunEvent::Monitor { event, .. })) => {
                 if tx
-                    .send(UiEvent::RunMonitor(event.as_ref().clone()))
+                    .send(UiEvent::RunMonitor(event.as_ref().clone()).into())
                     .await
                     .is_err()
                 {
@@ -126,13 +126,13 @@ async fn event_loop(
                     offset: *len,
                     generation: None,
                 };
-                if tx.send(event).await.is_err() {
+                if tx.send(event.into()).await.is_err() {
                     return;
                 }
                 continue;
             }
             Some(Ok(RunEvent::Spend)) => {
-                if tx.send(UiEvent::UsageChanged {}).await.is_err() {
+                if tx.send(UiEvent::UsageChanged {}.into()).await.is_err() {
                     return;
                 }
                 continue;
@@ -182,7 +182,7 @@ async fn event_loop(
         store = connection;
         first = false;
         for ev in batch {
-            if tx.send(ev).await.is_err() {
+            if tx.send(ev.into()).await.is_err() {
                 return;
             }
         }
