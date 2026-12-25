@@ -16,6 +16,10 @@ use turns::db::StoredChatTurn;
 
 pub type Account<'a> = (&'a agents::Harness, Option<&'a str>);
 
+const SESSION_WINDOW_MS: i64 = 5 * 60 * 60 * 1000;
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+const RELEASE_ATTEMPTS: usize = 12;
+
 pub(super) type Rejections = HashMap<(agents::Harness, Option<String>, Option<String>), Instant>;
 
 impl QueuedMessage {
@@ -156,12 +160,13 @@ impl Chats {
                 return;
             }
             let reset_at = window.resets_at.as_deref().and_then(system::parse_iso_ms);
-            if reset_at.is_none_or(|at| at <= now) {
+            let unused = window.resets_at.is_none() && window.remaining_percent >= 100.0;
+            if !unused && reset_at.is_none_or(|at| at <= now) {
                 return;
             }
             match window.minutes {
                 Some(300) => session = true,
-                Some(10080) => weekly = reset_at,
+                Some(10080) => weekly = Some(reset_at),
                 _ => {}
             }
         }
@@ -170,8 +175,17 @@ impl Chats {
         };
 
         let account = (&plan.harness, plan.profile.as_deref());
-        let matching_deadline = (!session).then_some(weekly);
-        if let Err(error) = self.lift(account, None, matching_deadline, Some(started)) {
+        let lifted = Store::open().and_then(|store| {
+            let Some(limit) = ChatsDb(&store).usage_limit(account.0, account.1, None)? else {
+                return Ok(());
+            };
+            let outlasts_session = limit.reset_at > now + SESSION_WINDOW_MS;
+            if session || outlasts_session || weekly == Some(limit.reset_at) {
+                self.lift(account, None, Some(limit.reset_at), Some(started))?;
+            }
+            Ok(())
+        });
+        if let Err(error) = lifted {
             eprintln!(
                 "orx up: could not clear {}'s usage limit after checking the plan: {error:#}",
                 plan.harness
@@ -226,7 +240,8 @@ impl Chats {
             rejections.remove(&key);
             drop(rejections);
             self.emit(turns::TurnEvent::UsageChanged {});
-            self.release_account(limit);
+            let host = self.clone();
+            tokio::spawn(async move { host.release_account(limit).await });
         }
         Ok(())
     }
@@ -252,35 +267,38 @@ impl Chats {
                 let slice = Duration::from_millis(left.min(60_000) as u64);
                 tokio::time::sleep(system::clock::paced(slice)).await;
             }
-            if host.turns.state().exiting() {
-                return;
-            }
-            if let Err(error) = host.lift(
-                (&limit.harness, limit.profile.as_deref()),
-                limit.model.as_deref(),
-                Some(limit.reset_at),
-                None,
-            ) {
+            while !host.turns.state().exiting() {
+                let Err(error) = host.lift(
+                    (&limit.harness, limit.profile.as_deref()),
+                    limit.model.as_deref(),
+                    Some(limit.reset_at),
+                    None,
+                ) else {
+                    return;
+                };
                 eprintln!(
-                    "orx up: could not clear {}'s usage limit: {error:#}",
+                    "orx up: could not clear {}'s usage limit, so it tries again: {error:#}",
                     limit.harness
                 );
+                tokio::time::sleep(system::clock::paced(RETRY_AFTER)).await;
             }
         });
     }
 
-    fn release_account(self: &Arc<Self>, limit: UsageLimit) {
-        let sessions =
+    async fn release_account(self: Arc<Self>, limit: UsageLimit) {
+        let sessions = loop {
             match Store::open().and_then(|store| ChatsDb(&store).list_all_chat_sessions()) {
-                Ok(sessions) => sessions,
-                Err(error) => {
-                    eprintln!(
-                        "orx up: could not find the chats {} held for its usage limit: {error:#}",
-                        limit.harness
-                    );
-                    return;
-                }
-            };
+                Ok(sessions) => break sessions,
+                Err(error) => eprintln!(
+                    "orx up: could not find the chats {} held for its usage limit, so it tries again: {error:#}",
+                    limit.harness
+                ),
+            }
+            tokio::time::sleep(system::clock::paced(RETRY_AFTER)).await;
+            if self.turns.state().exiting() {
+                return;
+            }
+        };
         let matches =
             |(harness, profile, model): (&agents::Harness, Option<&str>, Option<&str>)| {
                 *harness == limit.harness
@@ -293,12 +311,7 @@ impl Chats {
                 session.profile_id.as_deref(),
                 session.model.as_deref(),
             )) {
-                let host = self.clone();
-                tokio::spawn(async move {
-                    let account = (&session.harness, session.profile_id.as_deref());
-                    host.release_chat(&session.id, account, FailureCause::UsageLimit, limit.since)
-                        .await
-                });
+                tokio::spawn(self.clone().release_limited(session, limit.since));
                 continue;
             }
             let wakes_queue = self
@@ -312,6 +325,35 @@ impl Chats {
                 self.kick_queue(session.id, Duration::ZERO);
             }
         }
+    }
+
+    async fn release_limited(self: Arc<Self>, session: StoredChatSession, since: i64) {
+        let account = (&session.harness, session.profile_id.as_deref());
+        for _ in 0..RELEASE_ATTEMPTS {
+            let released = self
+                .release_chat(&session.id, account, FailureCause::UsageLimit, since)
+                .await
+                .and_then(|blocked| match blocked {
+                    Some(limit) => ChatsDb(&Store::open()?).widen_usage_limit(&limit, since),
+                    None => Ok(true),
+                });
+            match released {
+                Ok(true) => return,
+                Ok(false) => continue,
+                Err(error) => eprintln!(
+                    "orx up: could not resume chat {} once {} was available again: {error:#}",
+                    session.id, session.harness
+                ),
+            }
+            tokio::time::sleep(system::clock::paced(RETRY_AFTER)).await;
+            if self.turns.state().exiting() {
+                return;
+            }
+        }
+        eprintln!(
+            "orx up: chat {} waits for Try again: it could not be resumed",
+            session.id
+        );
     }
 
     pub(crate) async fn restore_sign_in_waits(self: &Arc<Self>) -> Result<()> {
@@ -372,8 +414,12 @@ impl Chats {
                         && host.turns.state().occupied(&session_id).await.is_none()
                         && !host.is_paused(&session_id)
                     {
-                        host.release_chat(&session_id, account, FailureCause::SignIn, 0)
-                            .await;
+                        if let Err(error) = host
+                            .release_chat(&session_id, account, FailureCause::SignIn, 0)
+                            .await
+                        {
+                            eprintln!("orx up: could not resume chat {session_id} after its sign-in: {error:#}");
+                        }
                     }
                     tokio::time::sleep(interval).await;
                 }
@@ -411,35 +457,28 @@ impl Chats {
         (harness, profile): Account<'_>,
         cause: FailureCause,
         since: i64,
-    ) {
-        let failed = Store::open().and_then(|store| {
+    ) -> Result<Option<UsageLimit>> {
+        let turn = {
+            let store = Store::open()?;
             let Some(session) = store.get_chat_session(session_id)? else {
                 return Ok(None);
             };
             if session.archived
                 || (&session.harness, session.profile_id.as_deref()) != (harness, profile)
                 || ChatsDb(&store).chat_limit_timer_stopped(session_id)?
-                || ChatsDb(&store)
-                    .usage_limit(
-                        &session.harness,
-                        session.profile_id.as_deref(),
-                        session.model.as_deref(),
-                    )?
-                    .is_some()
             {
                 return Ok(None);
             }
-            Ok(turns::Turns::latest_turn(&store, session_id)?
-                .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
-        });
-        let turn = match failed {
-            Ok(turn) => {
-                turn.filter(|turn| turn.updated_at >= since && waiting_for_recovery(turn, cause))
+            if let Some(limit) =
+                ChatsDb(&store).usage_limit(harness, profile, session.model.as_deref())?
+            {
+                return Ok(Some(limit));
             }
-            Err(error) => {
-                eprintln!("orx up: could not read chat {session_id}'s last turn: {error:#}");
-                return;
-            }
+            turns::Turns::latest_turn(&store, session_id)?.filter(|turn| {
+                session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)
+                    && turn.updated_at >= since
+                    && waiting_for_recovery(turn, cause)
+            })
         };
         let recovery = turn.as_ref().and_then(|turn| {
             let action = turn.recovery_action.as_deref()?;
@@ -447,20 +486,15 @@ impl Chats {
         });
         match recovery {
             Some((turn_id, action)) => {
-                if let Err(error) = self
-                    .recover_turn(session_id, turn_id, action, RecoveryOverrides::default())
-                    .await
-                {
-                    eprintln!(
-                        "orx up: chat {session_id} could not {action} once {harness} was available again: {error:#}"
-                    );
-                }
+                self.recover_turn(session_id, turn_id, action, RecoveryOverrides::default())
+                    .await?;
             }
             None if self.drains_queue(session_id) => {
                 self.kick_queue(session_id.to_string(), Duration::ZERO)
             }
             None => {}
         }
+        Ok(None)
     }
 
     pub(super) fn holds_queue(&self, session_id: &str) -> bool {
@@ -503,7 +537,7 @@ impl Chats {
         if !stopped {
             let account = (&session.harness, session.profile_id.as_deref());
             self.release_chat(session_id, account, FailureCause::UsageLimit, 0)
-                .await;
+                .await?;
         }
         Ok(())
     }

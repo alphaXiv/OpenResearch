@@ -36,7 +36,7 @@ impl ChatsDb<'_> {
         reset_at: i64,
         since: i64,
     ) -> Result<UsageLimit> {
-        Ok(diesel::insert_into(usage_limits::table)
+        let limit = diesel::insert_into(usage_limits::table)
             .values((
                 usage_limits::harness.eq(harness),
                 usage_limits::profile.eq(profile.unwrap_or_default()),
@@ -52,7 +52,23 @@ impl ChatsDb<'_> {
             .do_update()
             .set(usage_limits::reset_at.eq(reset_at))
             .returning(UsageLimit::as_returning())
-            .get_result(&mut *self.conn())?)
+            .get_result(&mut *self.conn())?;
+        self.widen_usage_limit(&limit, since)?;
+        Ok(limit)
+    }
+
+    pub fn widen_usage_limit(self, limit: &UsageLimit, since: i64) -> Result<bool> {
+        if limit.since <= since {
+            return Ok(true);
+        }
+        let widened = diesel::update(usage_limits::table)
+            .filter(usage_limits::harness.eq(&limit.harness))
+            .filter(usage_limits::profile.eq(limit.profile.as_deref().unwrap_or_default()))
+            .filter(usage_limits::model.eq(limit.model.as_deref().unwrap_or_default()))
+            .filter(usage_limits::since.gt(since))
+            .set(usage_limits::since.eq(since))
+            .execute(&mut *self.conn())?;
+        Ok(widened > 0)
     }
 
     pub fn clear_usage_limit(
