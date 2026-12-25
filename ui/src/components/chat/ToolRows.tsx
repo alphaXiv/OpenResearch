@@ -834,8 +834,12 @@ function isSpawnTool(tool: string | undefined): boolean {
   return name === "subagent" || name === "task" || name === "agent";
 }
 
-export function isSubagentPart(part: ChatPart): boolean {
-  return part.type === "tool" && (isParentUpdate(part) || isSpawnTool(part.tool) || part.state?.title === "subagent" || (part.children?.length ?? 0) > 0);
+export function isSpawnPart(part: ChatPart): boolean {
+  return part.type === "tool" && !isParentUpdate(part) && (isSpawnTool(part.tool) || part.state?.title === "subagent");
+}
+
+function isSubagentPart(part: ChatPart): boolean {
+  return part.type === "tool" && (isParentUpdate(part) || isSpawnPart(part) || (part.children?.length ?? 0) > 0);
 }
 
 export function findPartById(parts: ChatPart[], id: string): ChatPart | null {

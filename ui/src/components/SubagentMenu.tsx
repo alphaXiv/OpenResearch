@@ -4,14 +4,14 @@ import { Menu } from "@base-ui/react/menu";
 import { ChevronRight, Users } from "lucide-react";
 
 import type { ChatMessage, ChatPart, ChatSession } from "../api";
-import { agentTranscript, isParentUpdate, ownTranscript } from "../chatRendering";
+import { agentTranscript, ownTranscript } from "../chatRendering";
 import { delegateModelLabel, delegateStatus, mainChatId, type DelegateStatus } from "../delegates";
 import { autoDir, fmtNumber } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { useWorkspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { spawnRowTitle } from "./chat/SubagentTranscript";
-import { isSubagentPart } from "./chat/ToolRows";
+import { isSpawnPart } from "./chat/ToolRows";
 import { delegateStatusColor, delegateStatusLabel } from "./DelegateCard";
 import { HarnessLogo } from "./HarnessLogo";
 import { useModelName } from "./pickerAgents";
@@ -26,7 +26,7 @@ function nativeSubagents(messages: ChatMessage[]): NativeSubagent[] {
   const threads = new Set<string>();
   const found: NativeSubagent[] = [];
   const visit = (part: ChatPart, startedAt: number) => {
-    if (isSubagentPart(part) && !isParentUpdate(part)) {
+    if (isSpawnPart(part)) {
       const { agentThreadIds, tool } = part.state?.input ?? {};
       const ids = Array.isArray(agentThreadIds) ? agentThreadIds.filter((id: unknown): id is string => typeof id === "string") : [];
       const known = ids.length ? ids.every((id) => threads.has(id)) : typeof tool === "string" && tool !== "spawnAgent";
@@ -88,7 +88,7 @@ export function SubagentMenu({ sessionId, sessions, onOpenChat, onOpenSubagent }
       };
     }),
   ].sort((a, b) => (a.status ? STATUS_ORDER[a.status] : 1) - (b.status ? STATUS_ORDER[b.status] : 1) || b.startedAt - a.startedAt);
-  const error = transcripts.find((query) => query.error)?.error;
+  const error = [...transcripts, ...snapshots].find((query) => query.error)?.error;
   if (rows.length === 0 && !error) return null;
 
   const label = m.workspace_subagents();
