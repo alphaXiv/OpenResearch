@@ -816,12 +816,14 @@ impl TurnCtx {
             "ctx": self.ctx_checkpoint(),
             "harness": state,
         });
-        self.save(crate::db::TurnCheckpointWrite::Set {
+        let saved = self.save(crate::db::TurnCheckpointWrite::Set {
             turn_id: &self.turn_id.clone(),
             keep_id: keeper.id(),
             offset,
             state_json: &state_json,
-        })?;
+        });
+        self.last_flush = Instant::now();
+        saved?;
         self.checkpointed = true;
         keeper.ack(offset);
         Ok(())
