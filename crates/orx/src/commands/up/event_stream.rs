@@ -64,6 +64,7 @@ async fn forward_chat_events(
 pub(super) struct EventCursor {
     projects: HashMap<String, i64>,
     experiments: HashMap<String, i64>,
+    experiments_read_at: Option<std::time::Instant>,
     files: HashMap<String, u64>,
     runs: HashMap<String, String>,
     tailed: HashSet<String>,
@@ -223,6 +224,10 @@ fn collect_events(
         out.push(UiEvent::UpdateStatus(update.clone()));
     }
 
+    let read_at = std::time::Instant::now();
+    let read_experiments = cursor
+        .experiments_read_at
+        .is_none_or(::runs::experiments_may_differ_since);
     for project in projects::list(store)? {
         if cursor.projects.get(&project.id) != Some(&project.updated_at) {
             cursor
@@ -232,7 +237,9 @@ fn collect_events(
                 project: Box::new(ProjectView::of(project.clone())),
             });
         }
-        push_experiment_events(store, &project.id, cursor, &mut out)?;
+        if read_experiments {
+            push_experiment_events(store, &project.id, cursor, &mut out)?;
+        }
         let fp = projects::artifacts::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
@@ -240,6 +247,10 @@ fn collect_events(
                 project_id: project.id.to_string(),
             });
         }
+    }
+
+    if read_experiments {
+        cursor.experiments_read_at = Some(read_at);
     }
 
     let mut log_budget: u64 = 2_000_000;

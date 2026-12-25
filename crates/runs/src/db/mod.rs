@@ -16,7 +16,7 @@ pub use artifacts::*;
 pub use chat_runs::*;
 pub use collections::*;
 pub use costs::*;
-pub use experiments::experiments;
+pub use experiments::{experiments, experiments_may_differ_since};
 pub use flags::*;
 pub use notices::*;
 pub use research::*;

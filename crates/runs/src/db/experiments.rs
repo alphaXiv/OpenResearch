@@ -6,6 +6,8 @@ use compute::StoredRun;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
 use serde::Serialize;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use store::LocalExperiment;
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -16,6 +18,21 @@ pub struct SessionExperiment {
     pub experiment: LocalExperiment,
     pub project_name: String,
     pub current_run: Option<StoredRun>,
+}
+
+const COMMITS_WITHIN: Duration = Duration::from_secs(30);
+
+static WRITTEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn experiments_written() {
+    *WRITTEN_AT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+}
+
+pub fn experiments_may_differ_since(read_at: Instant) -> bool {
+    WRITTEN_AT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|written_at| written_at + COMMITS_WITHIN >= read_at)
 }
 
 pub fn experiments(store: &store::Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
@@ -49,6 +66,7 @@ impl RunsDb<'_> {
                 local_experiments::run_monitor_json.eq(monitor),
             ))
             .execute(&mut *self.conn())?;
+        experiments_written();
         tx.commit()
     }
 
@@ -163,6 +181,7 @@ impl RunsDb<'_> {
                 local_experiments::updated_at.eq(now_ms()),
             ))
             .execute(&mut *self.conn())?;
+        experiments_written();
         Ok(())
     }
 
@@ -174,6 +193,7 @@ impl RunsDb<'_> {
                 local_experiments::updated_at.eq(bumped_updated_at()),
             ))
             .execute(&mut *self.conn())?;
+        experiments_written();
         Ok(())
     }
 
@@ -196,6 +216,7 @@ impl RunsDb<'_> {
                 changed.push(id.clone());
             }
         }
+        experiments_written();
         tx.commit()?;
         Ok(changed)
     }
@@ -298,6 +319,7 @@ impl RunsDb<'_> {
                 schema::local_experiments::updated_at.eq(bumped_updated_at()),
             ))
             .execute(&mut *self.conn())?;
+        experiments_written();
         if refold {
             self.queue_signal_refolds(experiment)?;
         }
