@@ -3666,6 +3666,7 @@ fn sync_swarm_run_cards(
 ) -> Result<()> {
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
+    let mut experiments = None;
     let mut posted_any = false;
     for run in swarm_runs(store, swarm, members)? {
         let Some(owner) = run
@@ -3682,10 +3683,17 @@ fn sync_swarm_run_cards(
         {
             continue;
         }
-        let slug = ::runs::experiments(store, &swarm.project_id)?
-            .into_iter()
+        if experiments.is_none() {
+            experiments = Some(::runs::experiments(store, &swarm.project_id)?);
+        }
+        let slug = experiments
+            .iter()
+            .flatten()
             .find(|experiment| experiment.id == run.experiment_id)
-            .map_or_else(|| run.experiment_id.clone(), |experiment| experiment.slug);
+            .map_or_else(
+                || run.experiment_id.clone(),
+                |experiment| experiment.slug.clone(),
+            );
 
         if !terminal {
             let meta = SwarmPostMeta {
