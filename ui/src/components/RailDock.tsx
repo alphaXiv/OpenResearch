@@ -69,7 +69,7 @@ export function RailDock({ open, mobile, covered, ready, width, maxWidth, onWidt
 
   const label = open ? m.header_hide_sidebar() : m.chat_panel_show_sidebar();
   const corner = (
-    <div ref={cornerRef} inert={covered} {...zone(0)}
+    <div ref={cornerRef} {...zone(0)}
       className="rail-corner absolute start-0 top-0 z-46 flex h-12 items-center ps-2.5 pe-1 max-md:z-10 max-md:ps-1 mac-titlebar:fixed mac-titlebar:h-titlebar mac-titlebar:ps-titlebar-toggle">
       <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["sidebar.toggle"].hotkey ?? [])})`} disabled={!open && !mobile} className="sidebar-toggle rounded-md">
         <IconButton aria-label={label} aria-expanded={open} onClick={onToggle}>
@@ -81,7 +81,7 @@ export function RailDock({ open, mobile, covered, ready, width, maxWidth, onWidt
   if (mobile) {
     return (
       <>
-        {corner}
+        {!covered && corner}
         <Dialog.Root open={open} onOpenChange={onToggle}>
           <Dialog.Portal container={portalContainer}>
             <Dialog.Backdrop className="fixed inset-0 z-70 bg-modal-backdrop" />
@@ -102,7 +102,7 @@ export function RailDock({ open, mobile, covered, ready, width, maxWidth, onWidt
   return (
     <>
       <div ref={dockRef} data-docked={open ? "" : undefined} data-shown={shown ? "" : undefined} style={size} className="rail-dock">
-        <aside inert={!shown} {...zone(0)} style={size} className="session-rail flex flex-col bg-background">
+        <aside inert={!shown} aria-hidden={!shown} {...zone(0)} style={size} className="session-rail flex flex-col bg-background">
           {children}
           {open && (
             <ResizeHandle label={m.sidebar_resize()} edge="end" size={width} min={RAIL_MIN_WIDTH} max={maxWidth}

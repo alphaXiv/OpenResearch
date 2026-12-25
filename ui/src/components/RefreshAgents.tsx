@@ -27,7 +27,7 @@ export function RefreshAgents({ refresh, disabled, label = m.settings_page_refre
   return (
     <div className="flex flex-wrap items-center gap-2">
       {label !== null && <Button type="button" onClick={refresh.start} disabled={disabled || refresh.isPending} aria-busy={refresh.isPending}>
-        <RefreshCw size={14} aria-hidden="true" className={cn("text-subtext", refresh.isPending && "motion-safe:animate-spin")} />{label}
+        <RefreshCw size={14} aria-hidden="true" className={cn("text-subtext", refresh.isPending && "[@media(prefers-reduced-motion:no-preference)]:animate-spin")} />{label}
       </Button>}
       <span role="status" className="text-sm text-subtext">
         {refresh.isPending ? m.common_checking() : refresh.isSuccess ? m.harness_refresh_complete() : null}

@@ -2727,7 +2727,7 @@ export function ChatPanel({
   const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 mx-[max(0px,var(--heading-gutter)_-_var(--rail)*var(--dock,0),(100%_-_var(--readable-col))_/_2)] transition-[--dock] duration-fold ease-fold [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
   const railClosed = !shell.railDocked && !embedded;
   const newChatButton = !embedded && (
-    <div inert={!railClosed} style={{ marginInlineStart: railClosed ? 0 : -shell.railWidth }}
+    <div inert={!railClosed} aria-hidden={!railClosed} style={{ marginInlineStart: railClosed ? 0 : -shell.railWidth }}
       className="absolute start-11.5 top-0 z-5 flex h-12 items-center transition-[margin] duration-fold ease-fold max-md:start-13 mac-titlebar:start-titlebar-sidebar-controls mac-titlebar:h-titlebar">
       <Tooltip interactive content={m.chat_panel_new_chat()} className="rounded-md">
         <IconButton aria-label={m.chat_panel_new_chat()} onClick={shell.newChat}><SquarePen size={16} /></IconButton>

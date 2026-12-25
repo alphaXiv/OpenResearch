@@ -194,7 +194,21 @@ test('a hidden sidebar floats over the chat on hover and docks from its toggle',
   })
 })
 
-test('turning Animations off in Settings stops the interface moving, and a reload keeps it off', async ({ page, project }) => {
+test('on a narrow screen the sidebar can open and close over a panel', async ({ page, project }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  await project.open(page)
+  await page.getByRole('button', { name: 'Progress', exact: true }).click()
+  const progress = page.getByRole('region', { name: 'Progress' })
+  await expect(progress).toBeVisible()
+
+  await page.keyboard.press('ControlOrMeta+b')
+  const sidebar = page.getByRole('dialog', { name: 'Show sidebar' })
+  await sidebar.getByRole('button', { name: 'Hide sidebar' }).click()
+  await expect(sidebar).toBeHidden()
+  await expect(progress).toBeVisible()
+})
+
+test('Animations follows system motion changes and stays off after a reload when disabled', async ({ page, project }) => {
   await page.addInitScript(() => {
     document.addEventListener('transitionrun', () => document.documentElement.setAttribute('data-moved', ''))
   })
@@ -209,7 +223,15 @@ test('turning Animations off in Settings stops the interface moving, and a reloa
 
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByRole('tab', { name: 'Appearance' }).click()
-  await page.getByRole('switch', { name: 'Animations' }).click()
+  const animations = page.getByRole('switch', { name: 'Animations' })
+  await expect(animations).toBeChecked()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(animations).toHaveCSS('transition-property', 'none')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(animations).not.toHaveCSS('transition-property', 'none')
+
+  await animations.click()
+  await expect(animations).toHaveCSS('transition-property', 'none')
 
   await page.reload()
   await page.getByRole('button', { name: 'New Chat' }).click()
