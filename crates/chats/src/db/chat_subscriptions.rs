@@ -51,7 +51,7 @@ struct Latest {
 }
 
 impl ChatsDb<'_> {
-    fn latest_subscribed_turns(self, subscriber: Option<&str>) -> Result<Vec<Latest>> {
+    fn latest_subscribed_turns(self, subscribers: Option<&[&str]>) -> Result<Vec<Latest>> {
         use schema::{chat_queued_messages as q, chat_subscriptions as s};
         let tx = self.begin_read()?;
         let mut query = s::table
@@ -64,8 +64,8 @@ impl ChatsDb<'_> {
                 s::created_at,
             ))
             .into_boxed();
-        if let Some(subscriber) = subscriber {
-            query = query.filter(s::subscriber_session_id.eq(subscriber));
+        if let Some(subscribers) = subscribers {
+            query = query.filter(s::subscriber_session_id.eq_any(subscribers));
         }
         let subscriptions: Vec<SubscriptionRow> = query.load(&mut *self.conn())?;
         let latest = turns::db::latest_turns(
@@ -180,7 +180,8 @@ impl ChatsDb<'_> {
         self,
         subscriber: Option<&str>,
     ) -> Result<Vec<ChatSubscription>> {
-        let mut latest = self.latest_subscribed_turns(subscriber)?;
+        let mut latest =
+            self.latest_subscribed_turns(subscriber.as_ref().map(std::slice::from_ref))?;
         latest.sort_by(|a, b| {
             (a.row.created_at, &a.row.target_session_id)
                 .cmp(&(b.row.created_at, &b.row.target_session_id))
@@ -200,51 +201,35 @@ impl ChatsDb<'_> {
     pub fn list_ready_chat_subscriptions(
         self,
         leases: &Leases,
+        subscriber: Option<&str>,
     ) -> Result<Vec<ReadyChatSubscription>> {
-        use schema::chat_sessions as c;
-        let latest = self.latest_subscribed_turns(None)?;
-        let targets: Vec<&str> = latest
-            .iter()
-            .map(|latest| latest.row.target_session_id.as_str())
-            .collect();
-        let delegates: std::collections::HashMap<String, Option<String>> = c::table
-            .filter(c::id.eq_any(&targets))
-            .select((c::id, c::delegate_parent_id))
-            .load::<(String, Option<String>)>(&mut *self.conn())?
-            .into_iter()
-            .collect();
-        let waits_on_own_delegate = |subscriber: &str| {
-            latest.iter().any(|own| {
-                own.pending
-                    && own.row.subscriber_session_id == subscriber
-                    && delegates
-                        .get(&own.row.target_session_id)
-                        .and_then(Option::as_deref)
-                        == Some(own.row.subscriber_session_id.as_str())
-            })
-        };
+        let mut untold =
+            self.latest_subscribed_turns(subscriber.as_ref().map(std::slice::from_ref))?;
+        untold.retain(|latest| latest.idle && latest.pending && !latest.row.paused);
+        let waiting = self.chats_waiting_on_own_delegates(
+            &untold
+                .iter()
+                .map(|latest| latest.row.target_session_id.as_str())
+                .collect::<Vec<_>>(),
+        )?;
         let mut ready: Vec<(i64, ReadyChatSubscription)> = Vec::new();
-        for l in &latest {
-            let Some(turn) = l.row.turn.as_ref() else {
+        for Latest { row, .. } in untold {
+            let Some(turn) = row.turn else {
                 continue;
             };
-            if !l.idle
-                || l.row.paused
-                || l.row.told_turn_id.as_deref() == Some(turn.id.as_str())
-                || waits_on_own_delegate(&l.row.target_session_id)
-            {
+            if waiting.contains(&row.target_session_id) {
                 continue;
             }
             ready.push((
                 turn.updated_at,
                 ReadyChatSubscription {
-                    subscriber_session_id: l.row.subscriber_session_id.clone(),
-                    target_session_id: l.row.target_session_id.clone(),
-                    turn_id: turn.id.clone(),
-                    turn_state: turn.state.clone(),
-                    assistant_message_id: turn.assistant_message_id.clone(),
-                    subscribed_at: l.row.created_at,
-                    told_turn_id: l.row.told_turn_id.clone(),
+                    subscriber_session_id: row.subscriber_session_id,
+                    target_session_id: row.target_session_id,
+                    turn_id: turn.id,
+                    turn_state: turn.state,
+                    assistant_message_id: turn.assistant_message_id,
+                    subscribed_at: row.created_at,
+                    told_turn_id: row.told_turn_id,
                 },
             ));
         }
@@ -259,6 +244,36 @@ impl ChatsDb<'_> {
             }
         }
         Ok(unclaimed)
+    }
+
+    fn chats_waiting_on_own_delegates(
+        self,
+        chats: &[&str],
+    ) -> Result<std::collections::HashSet<String>> {
+        use schema::chat_sessions as c;
+        let mut own = self.latest_subscribed_turns(Some(chats))?;
+        own.retain(|latest| latest.pending);
+        let parents: std::collections::HashMap<String, Option<String>> = c::table
+            .filter(
+                c::id.eq_any(
+                    own.iter()
+                        .map(|latest| latest.row.target_session_id.as_str()),
+                ),
+            )
+            .select((c::id, c::delegate_parent_id))
+            .load::<(String, Option<String>)>(&mut *self.conn())?
+            .into_iter()
+            .collect();
+        Ok(own
+            .into_iter()
+            .filter(|latest| {
+                parents
+                    .get(&latest.row.target_session_id)
+                    .and_then(Option::as_deref)
+                    == Some(latest.row.subscriber_session_id.as_str())
+            })
+            .map(|latest| latest.row.subscriber_session_id)
+            .collect())
     }
 
     pub fn untold_chat_answers(self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {

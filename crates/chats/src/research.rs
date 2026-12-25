@@ -107,7 +107,7 @@ impl Waiting {
             busy,
             pending: runs::Runs::chats_with_pending_notices(&store)?,
             news: ChatsDb(&store)
-                .list_ready_chat_subscriptions(chat.leases())?
+                .list_ready_chat_subscriptions(chat.leases(), None)?
                 .into_iter()
                 .map(|ready| ready.subscriber_session_id)
                 .collect(),

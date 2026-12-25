@@ -203,6 +203,12 @@ pub(crate) fn turn_ctx_from_stored(
     })
 }
 
+pub(crate) fn unflushed_store() -> Result<Store> {
+    let store = Store::open()?;
+    store_sql::skip_flush(&mut store.conn())?;
+    Ok(store)
+}
+
 impl TurnCtx {
     pub fn record_cumulative_usage(
         &self,
@@ -215,7 +221,7 @@ impl TurnCtx {
         if !self.durable {
             return;
         }
-        if let Err(error) = Store::open().and_then(|store| {
+        if let Err(error) = unflushed_store().and_then(|store| {
             TurnsDb(&store).record_cumulative_usage(
                 &self.usage_execution_id,
                 crate::db::UsageSource {
@@ -247,7 +253,7 @@ impl TurnCtx {
         if !self.durable {
             return;
         }
-        if let Err(error) = Store::open().and_then(|store| {
+        if let Err(error) = unflushed_store().and_then(|store| {
             TurnsDb(&store).replace_native_usage_aggregate(
                 &self.usage_execution_id,
                 prefix,
@@ -283,7 +289,7 @@ impl TurnCtx {
             Some(cost) => crate::db::SampleCost::Reported(cost),
             None => crate::db::SampleCost::Unreported { one_request: false },
         };
-        if let Err(error) = Store::open().and_then(|store| {
+        if let Err(error) = unflushed_store().and_then(|store| {
             TurnsDb(&store).record_usage_sample(
                 &self.usage_execution_id,
                 sample_id,
@@ -668,7 +674,7 @@ impl TurnCtx {
             return;
         }
         if self.durable {
-            let _ = Store::open().and_then(|store| {
+            let _ = unflushed_store().and_then(|store| {
                 TurnsDb(&store).set_chat_session_context_usage(
                     &self.session_id,
                     &serde_json::to_value(&usage)?,
@@ -910,7 +916,7 @@ impl TurnCtx {
             self.mark_delivery(self.delivery_state);
         }
         if self.assistant.parts.is_empty() {
-            return TurnsDb(&Store::open()?).write_chat_turn_checkpoint(checkpoint);
+            return TurnsDb(&unflushed_store()?).write_chat_turn_checkpoint(checkpoint);
         }
 
         self.apply_target_events();

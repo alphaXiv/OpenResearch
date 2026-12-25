@@ -259,15 +259,14 @@ impl Store {
         let mut migrated = MIGRATED.lock().map_err(|_| {
             anyhow!("internal: the store's migration guard was poisoned by a panic")
         })?;
-        let fresh = !migrated.contains(&dir);
-        if fresh {
-            require_imported(&dir, &db)?;
+        if migrated.contains(&dir) {
+            drop(migrated);
+            return Ok(Self::wrap(connect(&db)?, dir));
         }
+        require_imported(&dir, &db)?;
         let mut conn = connect(&db)?;
-        if fresh {
-            migrate(&mut conn, &db)?;
-            migrated.push(dir.clone());
-        }
+        migrate(&mut conn, &db)?;
+        migrated.push(dir.clone());
         Ok(Self::wrap(conn, dir))
     }
 
