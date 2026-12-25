@@ -193,3 +193,17 @@ test('a hidden sidebar floats over the chat on hover and docks from its toggle',
     await expect(newChat).toBeVisible()
   })
 })
+
+test('on a narrow screen the sidebar can open and close over a panel', async ({ page, project }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  await project.open(page)
+  await page.getByRole('button', { name: 'Progress', exact: true }).click()
+  const progress = page.getByRole('region', { name: 'Progress' })
+  await expect(progress).toBeVisible()
+
+  await page.keyboard.press('ControlOrMeta+b')
+  const sidebar = page.getByRole('dialog', { name: 'Show sidebar' })
+  await sidebar.getByRole('button', { name: 'Hide sidebar' }).click()
+  await expect(sidebar).toBeHidden()
+  await expect(progress).toBeVisible()
+})

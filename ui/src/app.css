@@ -576,7 +576,7 @@
 .workspace-body {
   padding-inline-end: calc(var(--panel-size) * var(--panel-open));
   overflow: hidden;
-  overflow: clip;
+  overflow: clip visible;
   transition: --panel-open var(--fold) var(--ease-fold);
 }
 
