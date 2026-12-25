@@ -306,6 +306,19 @@ impl RunsDb<'_> {
         Ok(rows)
     }
 
+    pub fn list_runs_owned_by(self, chats: &[&str], since: i64) -> Result<Vec<StoredRun>> {
+        use schema::runs;
+        Ok(runs::table
+            .filter(runs::chat_session_id.eq_any(chats))
+            .filter(runs::created_at.ge(since))
+            .order(runs::created_at.desc())
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect())
+    }
+
     pub fn list_runs_by_experiment(self, experiment_id: &str) -> Result<Vec<StoredRun>> {
         use schema::runs;
         let rows = runs::table

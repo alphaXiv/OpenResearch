@@ -1384,27 +1384,36 @@ pub fn mcp_swarm_status(chat: &Chats, caller_session_id: &str, args: &Value) -> 
     Ok(format!("Updated @{} status to: {status}", member.name))
 }
 
+fn swarm_runs(
+    store: &Store,
+    swarm: &StoredSwarm,
+    members: &[StoredSwarmMember],
+) -> Result<Vec<StoredRun>> {
+    let chats: Vec<&str> = members.iter().map(|m| m.session_id.as_str()).collect();
+    let mut runs = runs::Runs::find(
+        store,
+        runs::Find::OwnedBy {
+            chats: &chats,
+            since: swarm.started_at,
+        },
+    )?;
+    runs.retain(|run| run.project_id == swarm.project_id);
+    Ok(runs)
+}
+
 fn swarm_run_counts(
     store: &Store,
     swarm: &StoredSwarm,
     members: &[StoredSwarmMember],
 ) -> Result<(usize, usize, usize, HashMap<String, usize>)> {
-    let member_sessions: HashSet<&str> = members.iter().map(|m| m.session_id.as_str()).collect();
-    let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
     let mut running = 0usize;
     let mut queued = 0usize;
     let mut done = 0usize;
     let mut active_by_session: HashMap<String, usize> = HashMap::new();
-    for run in &runs {
-        if run.created_at < swarm.started_at {
-            continue;
-        }
+    for run in &swarm_runs(store, swarm, members)? {
         let Some(sid) = run.chat_session_id.as_deref() else {
             continue;
         };
-        if !member_sessions.contains(sid) {
-            continue;
-        }
         if is_terminal_status(&run.status) {
             if run.status == "done" {
                 done += 1;
@@ -3126,6 +3135,7 @@ pub async fn run_coordinator(
                 Ok(runs::RunEvent::Changed { .. } | runs::RunEvent::Spend)
                 | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
+                _ => continue,
             },
             event = chats.recv() => match event {
                 Ok(turns::TurnEvent::ChatBusy { busy: false, .. }) => {},
@@ -3135,7 +3145,6 @@ pub async fn run_coordinator(
             },
             _ = tick.tick() => {},
         }
-                _ => continue,
         if gate.moving() {
             continue;
         }
@@ -3657,17 +3666,8 @@ fn sync_swarm_run_cards(
 ) -> Result<()> {
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
-    let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
-    let experiments: HashMap<String, String> = ::runs::experiments(store, &swarm.project_id)?
-        .into_iter()
-        .map(|exp| (exp.id, exp.slug))
-        .collect();
-
     let mut posted_any = false;
-    for run in runs {
-        if run.created_at < swarm.started_at {
-            continue;
-        }
+    for run in swarm_runs(store, swarm, members)? {
         let Some(owner) = run
             .chat_session_id
             .as_deref()
@@ -3675,15 +3675,19 @@ fn sync_swarm_run_cards(
         else {
             continue;
         };
-        let slug = experiments
-            .get(&run.experiment_id)
-            .cloned()
-            .unwrap_or_else(|| run.experiment_id.clone());
-
-        if !terminal_only
-            && !is_terminal_status(&run.status)
-            && !ChatsDb(store).has_swarm_run_post(&swarm.id, &run.id, "launched")?
+        let terminal = is_terminal_status(&run.status);
+        let phase = if terminal { "terminal" } else { "launched" };
+        if (terminal_only && !terminal)
+            || ChatsDb(store).has_swarm_run_post(&swarm.id, &run.id, phase)?
         {
+            continue;
+        }
+        let slug = ::runs::experiments(store, &swarm.project_id)?
+            .into_iter()
+            .find(|experiment| experiment.id == run.experiment_id)
+            .map_or_else(|| run.experiment_id.clone(), |experiment| experiment.slug);
+
+        if !terminal {
             let meta = SwarmPostMeta {
                 kind: "run_launched".into(),
                 run_id: Some(run.id.clone()),
@@ -3706,11 +3710,9 @@ fn sync_swarm_run_cards(
                 &body,
                 Some(&meta),
             )?;
-            ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, "launched", post.id)?;
+            ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, phase, post.id)?;
             posted_any = true;
-        } else if is_terminal_status(&run.status)
-            && !ChatsDb(store).has_swarm_run_post(&swarm.id, &run.id, "terminal")?
-        {
+        } else {
             let reviewer = if !terminal_only && swarm.config.assign_reviewers {
                 pick_reviewer(store, &swarm.id, owner)?
             } else {
@@ -3763,7 +3765,7 @@ fn sync_swarm_run_cards(
                 &body,
                 Some(&meta),
             )?;
-            ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, "terminal", post.id)?;
+            ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, phase, post.id)?;
             posted_any = true;
         }
     }

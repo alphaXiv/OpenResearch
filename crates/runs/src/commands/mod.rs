@@ -189,6 +189,7 @@ impl Runs {
         match find {
             Find::Id(id) => Ok(db.get_run(id)?.into_iter().collect()),
             Find::Project(id) => db.list_runs_by_project(id),
+            Find::OwnedBy { chats, since } => db.list_runs_owned_by(chats, since),
             Find::Experiment(id) => db.list_runs_by_experiment(id),
             Find::Latest(limit) => db.list_runs(limit),
             Find::StartedInChats => Ok(db
@@ -310,6 +311,7 @@ impl Runs {
 pub enum Find<'a> {
     Id(&'a str),
     Project(&'a str),
+    OwnedBy { chats: &'a [&'a str], since: i64 },
     Experiment(&'a str),
     Latest(usize),
     StartedInChats,
