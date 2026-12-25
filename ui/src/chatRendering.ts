@@ -50,6 +50,13 @@ export function agentTranscript(messages: ChatMessage[], eventId: string): ChatP
   };
 }
 
+export function ownTranscript(part: ChatPart | null | undefined): { native: unknown; opencode: string | null } {
+  return {
+    native: part?.state?.input?.nativeTranscript ?? null,
+    opencode: part?.state?.output?.match(/\(sessionID: (ses_\w+)\)/)?.[1] ?? null,
+  };
+}
+
 export function hasPendingInput(messages: ChatMessage[], busy: boolean): boolean {
   return messages.some((message) => message.parts.some((part) => {
     const { prompt } = part;

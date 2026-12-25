@@ -666,6 +666,15 @@ test('a message sent while only Codex sub-agents still run waits for them and ru
   agent.script('Focus on 2024 papers.', [{ say: 'Focusing on 2024.' }])
   await send(page, 'Survey the literature.')
   await agent.reached('reading')
+  const subagents = page.getByRole('menu', { name: 'Sub-agents' }).getByRole('menuitem')
+  const openSubagents = async () => {
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: /^Sub-agents/ }).click()
+  }
+  await openSubagents()
+  await expect(subagents).toHaveText([/Running$/])
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   await expect.poll(() => codexLog(orx).filter(({ direction, message }) => direction === '→' && message.method === 'turn/completed').length).toBe(1)
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
   await send(page, 'Focus on 2024 papers.')
@@ -679,6 +688,9 @@ test('a message sent while only Codex sub-agents still run waits for them and ru
   expect(state.queued).toEqual([])
   expect(agent.steers()).toEqual([])
   expect(requests(orx, 'turn/start')).toHaveLength(2)
+  await openSubagents()
+  await subagents.filter({ hasText: /Finished$/ }).click()
+  await expect(page.locator('.subagent-tab-content').getByText('The sub-agent finished reading.')).toBeVisible()
 })
 
 test('Stop closes a pending Codex approval card without accepting it', async ({ page, agent, launchOrx }) => {

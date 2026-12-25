@@ -1387,6 +1387,8 @@
   "app_settings": "cài đặt",
   "app_startup_load_failed": "Không thể tải {items} của OpenResearch.",
   "app_subagent": "Agent phụ",
+  "workspace_subagents": "Agent phụ",
+  "workspace_subagents_failed": "Không thể tải tất cả agent phụ: {error}",
   "app_files": "Tệp",
   "app_artifacts": "Tệp đầu ra",
   "app_experiments": "Thí nghiệm",

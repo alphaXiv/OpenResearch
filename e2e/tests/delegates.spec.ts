@@ -61,6 +61,14 @@ test('a side chat and its sub-agent open in tabs beside the main chat', async ({
     await expectMainChat()
   })
 
+  await test.step('the main chat lists the sub-agent its side chat started', async () => {
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: /^Sub-agents/ }).click()
+    await expect(page.getByRole('menu', { name: 'Sub-agents' }).getByRole('menuitem')).toHaveText([/^Test warmup.*Finished$/])
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  })
+
   await test.step('a search result in the main chat uncovers it', async () => {
     await page.getByRole('button', { name: 'Expand panel' }).click()
     await subAgent.getByRole('button', { name: 'Find in chats' }).click()
@@ -95,4 +103,64 @@ test("the Current task filter lists the experiments a chat's sub-agents started"
   await page.getByRole('button', { name: 'Current task' }).click()
   await expect(experiments).toHaveCount(2)
   await expect(experiments.filter({ hasText: 'Another idea' })).toHaveCount(0)
+})
+
+test("New tab lists the main chat's sub-agents with their status and opens them", async ({ page, project, agent }) => {
+  const newTab = page.getByRole('button', { name: 'New tab' })
+  const submenu = page.getByRole('menu', { name: 'Sub-agents' })
+  const openList = async () => {
+    await newTab.click()
+    await page.getByRole('menuitem', { name: /^Sub-agents/ }).click()
+    await expect(submenu).toBeVisible()
+  }
+
+  agent.script('Plan the study.', [{ say: 'Three runs cover it.' }])
+  await project.open(page)
+  await send(page, 'Plan the study.')
+  await expect(page.getByText('Three runs cover it.')).toBeVisible()
+
+  await test.step('a chat without sub-agents has no list', async () => {
+    await newTab.click()
+    await expect(page.getByRole('menuitem', { name: 'Progress' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: /^Sub-agents/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  })
+
+  agent.script('Survey the field.', [{ delegate: { title: 'Read papers', task: 'Read them all.' } }])
+  agent.script('Read them all.', [{ say: 'Papers read.' }])
+  agent.script('Papers read.', [{ say: 'The survey is in.' }])
+  await send(page, 'Survey the field.')
+  await expect(page.getByText('The survey is in.')).toBeVisible()
+
+  agent.script('Check the data.', [{ delegate: { title: 'Broken loader', task: 'Load the shards.' } }])
+  agent.script('Load the shards.', [{ say: 'Loading. ' }, { exit: 1 }])
+  agent.script('finished its turn: **failed**', [{ say: 'The loader is broken.' }])
+  await send(page, 'Check the data.')
+  await expect(page.getByText('The loader is broken.')).toBeVisible()
+
+  agent.script('Tune the rates.', [{ delegate: { title: 'Long sweep', task: 'Sweep the rates.' } }])
+  agent.script('Sweep the rates.', [{ hold: 'sweep' }, { say: 'Sweep done.' }])
+  agent.script('Sweep done.', [{ say: 'The rates are tuned.' }])
+  await send(page, 'Tune the rates.')
+  await agent.reached('sweep')
+
+  await openList()
+  await expect(submenu.getByRole('menuitem')).toHaveText([/^Long sweep.*Running$/, /^Broken loader.*Failed$/, /^Read papers.*Finished$/])
+  await submenu.getByRole('menuitem', { name: /^Long sweep/ }).click()
+  await expect(page.getByRole('region', { name: /^Long sweep/ }).getByText('Sweep the rates.')).toBeVisible()
+
+  await test.step('the open list follows a sub-agent that finishes', async () => {
+    await openList()
+    agent.release('sweep')
+    await expect(submenu.getByRole('menuitem', { name: /^Long sweep.*Finished$/ })).toBeVisible()
+  })
+
+  await test.step('letters typed in the list do not open other tools', async () => {
+    await page.keyboard.press('ArrowRight')
+    await expect(submenu.getByRole('menuitem').first()).toBeFocused()
+    await page.keyboard.press('t')
+    await expect(submenu).toBeVisible()
+    await expect(page.getByRole('region', { name: /^Terminal/ })).toHaveCount(0)
+  })
+  await expect(page.getByText('The rates are tuned.')).toBeVisible()
 })

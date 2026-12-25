@@ -1387,6 +1387,8 @@
   "app_settings": "ustawienia",
   "app_startup_load_failed": "Nie udało się wczytać elementów OpenResearch: {items}.",
   "app_subagent": "Podagent",
+  "workspace_subagents": "Podagenty",
+  "workspace_subagents_failed": "Nie udało się wczytać wszystkich podagentów: {error}",
   "app_files": "Pliki",
   "app_artifacts": "Artefakty",
   "app_experiments": "Eksperymenty",

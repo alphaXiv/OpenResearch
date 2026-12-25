@@ -1387,6 +1387,8 @@
   "app_settings": "సెట్టింగ్‌లు",
   "app_startup_load_failed": "OpenResearch {items} లోడ్ చేయలేకపోయాము.",
   "app_subagent": "సబ్-ఏజెంట్",
+  "workspace_subagents": "సబ్-ఏజెంట్‌లు",
+  "workspace_subagents_failed": "అన్ని సబ్-ఏజెంట్‌లను లోడ్ చేయలేకపోయాం: {error}",
   "app_files": "ఫైల్‌లు",
   "app_artifacts": "ఆర్టిఫ్యాక్ట్‌లు",
   "app_experiments": "ప్రయోగాలు",

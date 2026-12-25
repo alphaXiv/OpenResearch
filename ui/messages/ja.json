@@ -1387,6 +1387,8 @@
   "app_settings": "設定",
   "app_startup_load_failed": "OpenResearch の {items} を読み込めませんでした。",
   "app_subagent": "サブエージェント",
+  "workspace_subagents": "サブエージェント",
+  "workspace_subagents_failed": "一部のサブエージェントを読み込めませんでした: {error}",
   "app_files": "ファイル",
   "app_artifacts": "成果物",
   "app_experiments": "実験",

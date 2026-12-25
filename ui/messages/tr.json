@@ -1413,6 +1413,8 @@
   "app_settings": "ayarlar",
   "app_startup_load_failed": "OpenResearch {items} yüklenemedi.",
   "app_subagent": "Alt ajan",
+  "workspace_subagents": "Alt ajanlar",
+  "workspace_subagents_failed": "Tüm alt ajanlar yüklenemedi: {error}",
   "app_files": "Dosyalar",
   "app_artifacts": "Çıktılar",
   "app_experiments": "Deneyler",
