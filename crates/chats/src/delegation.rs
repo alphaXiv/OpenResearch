@@ -331,6 +331,9 @@ impl PendingPrompt {
 }
 
 pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingPrompt>> {
+    if turns::db::prompt_messages(store, session_id)?.is_empty() {
+        return Ok(None);
+    }
     Ok(turns::Turns::latest_replies(store, session_id)?
         .iter()
         .find_map(|message| {
@@ -521,10 +524,7 @@ pub fn session_links(
     let Some(parent) = delegation.parent else {
         return Ok(None);
     };
-    let notifies = ChatsDb(store)
-        .list_chat_subscriptions(Some(&parent))?
-        .into_iter()
-        .any(|sub| sub.target_session_id == session.id && !sub.paused);
+    let notifies = ChatsDb(store).chat_subscription_active(&parent, &session.id)?;
     let turn = turns::Turns::latest_turn(store, &session.id)?;
     let answer = turn
         .as_ref()

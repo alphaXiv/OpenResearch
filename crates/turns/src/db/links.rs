@@ -177,6 +177,8 @@ pub fn message_native_ids(
         .load(&mut *store.conn())?)
 }
 
+const PROMPT_PART_JSONB: &str = "\x47type\x67prompt";
+
 pub fn prompt_messages(
     store: &Store,
     session_id: &str,
@@ -186,6 +188,10 @@ pub fn prompt_messages(
         .filter(store_sql::contains_text(
             chat_messages::parts_json,
             "prompt",
+        ))
+        .filter(store_sql::contains_text(
+            chat_messages::parts_json,
+            PROMPT_PART_JSONB,
         ))
         .select((chat_messages::id, chat_messages::parts_json))
         .load(&mut *store.conn())?)
