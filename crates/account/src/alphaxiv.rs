@@ -975,6 +975,14 @@ pub async fn forward_mcp(message: &Value, signed_in: bool) -> Result<Value> {
             .await?
             .error_for_status()?
     };
+    mcp_reply(response, message, "alphaXiv").await
+}
+
+pub async fn mcp_reply(
+    response: reqwest::Response,
+    message: &Value,
+    service: &str,
+) -> Result<Value> {
     if !response
         .headers()
         .get("content-type")
@@ -1000,5 +1008,5 @@ pub async fn forward_mcp(message: &Value, signed_in: bool) -> Result<Value> {
             data.push('\n');
         }
     }
-    Err(anyhow!("alphaXiv closed the stream before replying."))
+    Err(anyhow!("{service} closed the stream before replying."))
 }
