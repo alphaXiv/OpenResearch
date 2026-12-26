@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
@@ -174,7 +176,7 @@ impl From<ChatEvent> for UiEvent {
 }
 
 #[derive(Clone)]
-pub struct UiEvents(broadcast::Sender<UiEvent>);
+pub struct UiEvents(broadcast::Sender<Arc<UiEvent>>);
 
 impl Default for UiEvents {
     fn default() -> Self {
@@ -183,11 +185,11 @@ impl Default for UiEvents {
 }
 
 impl UiEvents {
-    pub fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<UiEvent>> {
         self.0.subscribe()
     }
 
     pub fn emit(&self, event: impl Into<UiEvent>) {
-        let _ = self.0.send(event.into());
+        let _ = self.0.send(Arc::new(event.into()));
     }
 }

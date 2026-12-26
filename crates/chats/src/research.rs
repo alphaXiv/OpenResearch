@@ -58,7 +58,7 @@ pub(crate) async fn run_research(
         if gate.moving() {
             continue;
         }
-        let _guard = gate.lock().await;
+        let _guard = gate.read().await;
         if gate.moving() {
             continue;
         }
@@ -101,17 +101,16 @@ struct Waiting {
 
 impl Waiting {
     async fn now(chat: &Arc<Chats>) -> Result<Self> {
-        let busy = chat.turns.busy().await.into_iter().collect();
         let store = Store::open()?;
         Ok(Self {
-            busy,
             pending: runs::Runs::chats_with_pending_notices(&store)?,
             news: ChatsDb(&store)
-                .list_ready_chat_subscriptions(chat.leases())?
+                .list_ready_chat_subscriptions(chat.leases(), None)?
                 .into_iter()
                 .map(|ready| ready.subscriber_session_id)
                 .collect(),
             running: runs::Runs::chats_with_active_runs(&store)?,
+            busy: chat.turns.busy().await.into_iter().collect(),
         })
     }
 }

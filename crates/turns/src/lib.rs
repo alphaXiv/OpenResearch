@@ -47,7 +47,7 @@ use std::sync::{Arc, Weak};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, Mutex, RwLock};
 
 use crate::adoption::Resumable;
 use crate::db::{StoredChatMessage, StoredChatTurn};
@@ -74,7 +74,7 @@ pub struct TurnsConfig {
 #[derive(Clone)]
 pub struct LeaseGate {
     moving: Arc<AtomicBool>,
-    lock: Arc<Mutex<()>>,
+    lock: Arc<RwLock<()>>,
     leases: system::lease::Leases,
 }
 
@@ -82,7 +82,7 @@ impl LeaseGate {
     pub fn new(
         leases: system::lease::Leases,
         moving: Arc<AtomicBool>,
-        lock: Arc<Mutex<()>>,
+        lock: Arc<RwLock<()>>,
     ) -> Self {
         Self {
             moving,
@@ -95,8 +95,8 @@ impl LeaseGate {
         self.moving.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.lock.lock().await
+    pub async fn read(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.lock.read().await
     }
 
     pub fn leases(&self) -> &system::lease::Leases {
@@ -173,6 +173,9 @@ impl Turns {
     }
 
     fn emit(&self, event: TurnEvent) {
+        if matches!(event, TurnEvent::ChatMessage { .. }) {
+            return (self.forward)(event);
+        }
         (self.forward)(event.clone());
         let _ = self.events.send(event);
     }

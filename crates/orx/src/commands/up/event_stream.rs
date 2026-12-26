@@ -23,7 +23,7 @@ pub(super) async fn events(State(state): State<Server>) -> Response {
         .into_response()
 }
 
-pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<UiEvent> {
+pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<Arc<UiEvent>> {
     let (tx, rx) = mpsc::channel(16);
     // Subscribed before the snapshot, so no run change between them is lost.
     let engine = state.runs.runs.clone();
@@ -35,8 +35,8 @@ pub(super) fn subscribe(state: &Server) -> mpsc::Receiver<UiEvent> {
 }
 
 async fn forward_chat_events(
-    mut chat_rx: tokio::sync::broadcast::Receiver<UiEvent>,
-    tx: mpsc::Sender<UiEvent>,
+    mut chat_rx: tokio::sync::broadcast::Receiver<Arc<UiEvent>>,
+    tx: mpsc::Sender<Arc<UiEvent>>,
 ) {
     loop {
         let event = tokio::select! {
@@ -50,7 +50,7 @@ async fn forward_chat_events(
                 }
             }
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                if tx.send(UiEvent::ResyncRequired {}).await.is_err() {
+                if tx.send(UiEvent::ResyncRequired {}.into()).await.is_err() {
                     break;
                 }
                 continue;
@@ -64,6 +64,7 @@ async fn forward_chat_events(
 pub(super) struct EventCursor {
     projects: HashMap<String, i64>,
     experiments: HashMap<String, i64>,
+    experiments_read_at: Option<std::time::Instant>,
     files: HashMap<String, u64>,
     runs: HashMap<String, String>,
     tailed: HashSet<String>,
@@ -78,7 +79,7 @@ pub(super) struct EventCursor {
 pub(super) const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
-    tx: mpsc::Sender<UiEvent>,
+    tx: mpsc::Sender<Arc<UiEvent>>,
     engine: Arc<::runs::Runs>,
     mut runs: Option<tokio::sync::broadcast::Receiver<::runs::RunEvent>>,
 ) {
@@ -111,7 +112,7 @@ async fn event_loop(
         match &event {
             Some(Ok(RunEvent::Monitor { event, .. })) => {
                 if tx
-                    .send(UiEvent::RunMonitor(event.as_ref().clone()))
+                    .send(UiEvent::RunMonitor(event.as_ref().clone()).into())
                     .await
                     .is_err()
                 {
@@ -125,13 +126,13 @@ async fn event_loop(
                     offset: *len,
                     generation: None,
                 };
-                if tx.send(event).await.is_err() {
+                if tx.send(event.into()).await.is_err() {
                     return;
                 }
                 continue;
             }
             Some(Ok(RunEvent::Spend)) => {
-                if tx.send(UiEvent::UsageChanged {}).await.is_err() {
+                if tx.send(UiEvent::UsageChanged {}.into()).await.is_err() {
                     return;
                 }
                 continue;
@@ -181,7 +182,7 @@ async fn event_loop(
         store = connection;
         first = false;
         for ev in batch {
-            if tx.send(ev).await.is_err() {
+            if tx.send(ev.into()).await.is_err() {
                 return;
             }
         }
@@ -223,16 +224,23 @@ fn collect_events(
         out.push(UiEvent::UpdateStatus(update.clone()));
     }
 
+    let read_at = std::time::Instant::now();
+    let read_experiments = cursor
+        .experiments_read_at
+        .is_none_or(::runs::experiments_may_differ_since);
     for project in projects::list(store)? {
-        if cursor.projects.get(&project.id) != Some(&project.updated_at) {
-            cursor
-                .projects
-                .insert(project.id.clone(), project.updated_at);
+        let project_changed = cursor.projects.get(&project.id) != Some(&project.updated_at);
+        if project_changed {
             out.push(UiEvent::ProjectUpdated {
                 project: Box::new(ProjectView::of(project.clone())),
             });
         }
-        push_experiment_events(store, &project.id, cursor, &mut out)?;
+        if read_experiments || project_changed {
+            push_experiment_events(store, &project.id, cursor, &mut out)?;
+        }
+        cursor
+            .projects
+            .insert(project.id.clone(), project.updated_at);
         let fp = projects::artifacts::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
@@ -240,6 +248,10 @@ fn collect_events(
                 project_id: project.id.to_string(),
             });
         }
+    }
+
+    if read_experiments {
+        cursor.experiments_read_at = Some(read_at);
     }
 
     let mut log_budget: u64 = 2_000_000;

@@ -139,7 +139,7 @@ async fn readers(state: &Server) -> Vec<Reader> {
     while payload_is_provisional(&payload) {
         let checked = async {
             loop {
-                match events.recv().await {
+                match events.recv().await.as_deref() {
                     Ok(UiEvent::HarnessCatalog {}) | Err(RecvError::Lagged(_)) => return true,
                     Ok(_) => {}
                     Err(RecvError::Closed) => return false,

@@ -133,6 +133,7 @@ pub fn move_data_dir(
             .map_err(|e| anyhow!("Could not checkpoint the database before moving: {e}"))?,
         Err(e) => return Err(anyhow!("Could not open the store to checkpoint it: {e}")),
     }
+    store::close_idle();
 
     // Size the tree AFTER the checkpoint — TRUNCATE reclaims the WAL, so a
     // pre-checkpoint total would mismatch the post-checkpoint copy and fail

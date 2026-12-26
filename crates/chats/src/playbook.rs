@@ -12,9 +12,9 @@ const SWARM_DIRECTOR_SKILL: &str =
 
 #[derive(Default)]
 pub struct ProjectState {
-    experiments: usize,
-    runs: usize,
-    active_runs: usize,
+    experiments: i64,
+    runs: i64,
+    active_runs: i64,
     compute: Option<projects::ComputeTarget>,
     pub instructions: String,
 }
@@ -22,23 +22,18 @@ pub struct ProjectState {
 impl ProjectState {
     fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
-        let experiments = ::runs::experiments(&store, project_id)?.len();
-        let runs = runs::Runs::find(&store, runs::Find::Project(project_id))?;
-        let active_runs = runs
-            .iter()
-            .filter(|run| matches!(run.status.as_str(), "starting" | "running"))
-            .count();
+        let counts = runs::project_counts(&store, project_id)?;
         Ok(Self {
-            experiments,
-            runs: runs.len(),
-            active_runs,
+            experiments: counts.experiments,
+            runs: counts.runs,
+            active_runs: counts.active_runs,
             compute: projects::compute_default(&store, project_id)?,
             instructions: crate::instructions::read(&crate::instructions::path())?.content,
         })
     }
 }
 
-fn plural(count: usize, singular: &str, plural: &str) -> String {
+fn plural(count: i64, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
 }
 

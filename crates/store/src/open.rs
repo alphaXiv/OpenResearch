@@ -10,6 +10,7 @@ use diesel::result::{DatabaseErrorKind, Error as DieselError};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
+use super::idle::{self, FileId};
 use super::owner::require_owner;
 use system::error::{anyhow, bail, Context, Result};
 use system::paths::data_dir;
@@ -24,8 +25,22 @@ const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 static MIGRATED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub struct Store {
-    conn: RefCell<SqliteConnection>,
+    conn: RefCell<Option<SqliteConnection>>,
     pub(super) data_dir: PathBuf,
+    reusable: Option<FileId>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        if let (Some(file), Some(conn)) = (self.reusable, self.conn.take()) {
+            idle::keep(std::mem::take(&mut self.data_dir), file, conn);
+        }
+    }
+}
+
+fn held(conn: &mut Option<SqliteConnection>) -> &mut SqliteConnection {
+    conn.as_mut()
+        .expect("a store keeps its connection until it is dropped")
 }
 
 #[must_use = "a transaction rolls back unless it is committed"]
@@ -47,10 +62,11 @@ impl Drop for Transaction<'_> {
         if !self.open {
             return;
         }
-        let Ok(mut conn) = self.store.conn.try_borrow_mut() else {
+        let Ok(conn) = self.store.conn.try_borrow_mut() else {
             eprintln!("orx up: could not roll back a store transaction: its connection is in use");
             return;
         };
+        let mut conn = RefMut::map(conn, held);
         if let Err(error) = AnsiTransactionManager::rollback_transaction(&mut *conn) {
             eprintln!("orx up: could not roll back a store transaction: {error}");
         }
@@ -196,18 +212,21 @@ impl Store {
     }
 
     pub fn conn(&self) -> RefMut<'_, SqliteConnection> {
-        self.conn.borrow_mut()
+        RefMut::map(self.conn.borrow_mut(), held)
     }
 
     pub fn wrap(conn: SqliteConnection, data_dir: PathBuf) -> Self {
         Self {
-            conn: RefCell::new(conn),
+            conn: RefCell::new(Some(conn)),
             data_dir,
+            reusable: None,
         }
     }
 
     pub fn into_conn(self) -> SqliteConnection {
-        self.conn.into_inner()
+        self.conn
+            .take()
+            .expect("a store keeps its connection until it is dropped")
     }
 
     pub fn open() -> Result<Self> {
@@ -259,15 +278,21 @@ impl Store {
         let mut migrated = MIGRATED.lock().map_err(|_| {
             anyhow!("internal: the store's migration guard was poisoned by a panic")
         })?;
-        let fresh = !migrated.contains(&dir);
-        if fresh {
-            require_imported(&dir, &db)?;
+        if migrated.contains(&dir) {
+            drop(migrated);
+            let reusable = FileId::of(&db);
+            let conn = match reusable.and_then(|file| idle::take(&dir, file)) {
+                Some(conn) => conn,
+                None => connect(&db)?,
+            };
+            let mut store = Self::wrap(conn, dir);
+            store.reusable = reusable;
+            return Ok(store);
         }
+        require_imported(&dir, &db)?;
         let mut conn = connect(&db)?;
-        if fresh {
-            migrate(&mut conn, &db)?;
-            migrated.push(dir.clone());
-        }
+        migrate(&mut conn, &db)?;
+        migrated.push(dir.clone());
         Ok(Self::wrap(conn, dir))
     }
 
