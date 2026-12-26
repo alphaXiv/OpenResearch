@@ -473,7 +473,8 @@ impl Chats {
             let Some(next) = queued.get(session_id).and_then(VecDeque::front) else {
                 return Ok(false);
             };
-            Ok(self.is_paused(session_id)
+            Ok(next.after_task.is_some()
+                || self.is_paused(session_id)
                 || next.held(&store, &session)?
                 || self.sign_in_waits.lock().unwrap().contains_key(session_id)
                     && waits_behind_failure(&store, &session, FailureCause::SignIn)?)

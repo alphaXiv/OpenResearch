@@ -146,6 +146,37 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   expect(requests(orx, 'turn/start')).toHaveLength(1)
 })
 
+test('a Codex steer reaches a turn while its long command runs, without starting the command again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-steer-background-command')
+  agent.script('Run the long experiment.', [{ background: 'long-experiment' }])
+  await send(page, 'Run the long experiment.')
+  await agent.reached('long-experiment')
+  await expect(page.getByRole('button', { name: 'Output', exact: true })).toBeVisible()
+  await expect.poll(() => {
+    const request = requests(orx, 'thread/backgroundTerminals/list').at(-1)?.message
+    return codexLog(orx).find(({ direction, message }) => direction === '→' && message.id === request?.id && message.result)?.message.result?.data?.length ?? 0
+  }).toBe(1)
+  const terminalRequest = requests(orx, 'thread/backgroundTerminals/list').at(-1)!.message
+  const terminalResponse = codexLog(orx).find(({ direction, message }) => direction === '→' && message.id === terminalRequest.id && message.result)!.message.result
+  const processId = terminalResponse.data[0].processId as string
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]!
+  const output = await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/background/${processId}/output`)
+  expect(output.ok()).toBe(true)
+  expect(await output.text()).toContain('Started once; continuing in the background.')
+  await send(page, 'Use the existing run and report its result.')
+  await expect(page.getByText('Steer received: Use the existing run and report its result.')).toBeVisible()
+  const stopped = await page.request.post(`${orx.url}/api/chat/sessions/${sessionId}/background/${processId}/stop`)
+  expect(stopped.ok()).toBe(true)
+  expect(requests(orx, 'turn/start')).toHaveLength(1)
+  expect(requests(orx, 'turn/steer')).toHaveLength(1)
+  expect(codexLog(orx).filter(({ direction, message }) => direction === '→' && message.method === 'item/started' && message.params?.item?.type === 'commandExecution' && message.params.item.command === 'long-experiment')).toHaveLength(1)
+  const threadStart = requests(orx, 'thread/start')[0]!
+  expect(threadStart.message.params.developerInstructions).toContain('continue in the background and return promptly')
+  agent.release('long-experiment')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+})
+
 test('a Codex message steers after permissions change mid-turn, and the next turn uses them', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-steer-permissions')
@@ -201,6 +232,8 @@ test('a Codex steer the app-server never confirms is recorded once with a warnin
   await send(page, 'Skip rates above 1e-3.')
   await agent.reached('steering')
   await expect(page.getByText(/codex did not confirm the steering message/), 'orx waits STEER_TIMEOUT (5s, unpaced) for turn/steer').toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('status').filter({ hasText: 'Delivery unconfirmed' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Delivered' })).toBeHidden()
   agent.release('steering')
   agent.release('sweeping')
   await expect(page.getByText('The sweep finished.')).toBeVisible()
@@ -300,6 +333,8 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
   await expect(page.getByText('Compare against cosine decay.', { exact: true })).toBeVisible()
   await expect(page.locator('[data-work-toggle]')).toHaveCount(2)
+  await expect(page.getByRole('status').filter({ hasText: 'Delivered' })).toHaveCount(2)
+  await expect(page.locator('[data-work-toggle]').last()).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('an action the Codex auto-reviewer denied stays inside the work fold', async ({ page, agent, launchOrx }) => {

@@ -81,6 +81,7 @@ impl SessionHost for ChatEvents {
             }
             SessionNote::BackgroundChanged => {
                 if let Some(host) = self.host.upgrade() {
+                    host.check_task_dependencies(&self.session_id);
                     host.emit(turns::TurnEvent::ChatBackground {
                         session_id: self.session_id.clone(),
                     });

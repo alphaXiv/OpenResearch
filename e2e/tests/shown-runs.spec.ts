@@ -136,3 +136,47 @@ test('a finished run leaves the strip once read while a run from the same turn k
   await expect(page.getByText('Read the slow result.', { exact: true })).toBeVisible()
   await expect(banner).toHaveCount(0)
 })
+
+test('switching chats removes the run banner even with a background task beside it', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const notes = await orx.createProject('notes')
+  const project = await orx.createProject('training')
+  agent.script('Review the notes.', [{ say: 'Notes reviewed.' }])
+  await notes.open(page)
+  await send(page, 'Review the notes.')
+  await expect(page.getByText('Notes reviewed.', { exact: true })).toBeVisible()
+
+  const seeds = ['First', 'Second']
+  agent.script('Train both models.', [
+    { run: ['set -e', ...seeds.flatMap((name) => [
+      `id=$(orx create-experiment ${project.id} --title ${name} --run-command '${runs.script([{ hold: name }])}' | sed -n 's/^ *id: *//p')`,
+      'orx exp run "$id" --backend local',
+    ])].join('\n') },
+    { background: 'evaluation' },
+    { say: 'Both runs started.' },
+  ])
+  await project.open(page)
+  await send(page, 'Train both models.')
+  await expect(page.getByText('Both runs started.', { exact: true })).toBeVisible()
+  const sidebar = page.getByRole('complementary')
+  const banner = page.getByRole('region', { name: 'Runs in this chat' })
+  const output = page.getByRole('button', { name: 'Output', exact: true })
+  await expect(output).toBeVisible()
+  await expect(banner.getByRole('listitem')).toHaveCount(2)
+  for (let i = 0; i < 3; i++) {
+    await banner.getByRole('button', { name: 'Show less', exact: true }).click()
+    await expect(banner.getByRole('listitem')).toHaveCount(0)
+    await sidebar.getByRole('button', { name: /^Review the notes\./ }).click()
+    await expect(page.getByText('Notes reviewed.', { exact: true })).toBeVisible()
+    await expect(banner).toHaveCount(0)
+    await expect(output).toHaveCount(0)
+    await sidebar.getByRole('button', { name: /^Train both models\./ }).click()
+    await expect(output).toBeVisible()
+    await expect(banner).toHaveCount(1)
+    await banner.getByRole('button', { name: 'Show each run', exact: true }).click()
+    await expect(banner.getByRole('listitem')).toHaveCount(2)
+  }
+  agent.release('evaluation')
+  for (const name of seeds) runs.release(name)
+})

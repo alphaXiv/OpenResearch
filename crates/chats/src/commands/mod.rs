@@ -1687,6 +1687,7 @@ pub struct SendChatReq {
     #[serde(default)]
     annotations: Vec<agents::transcript::TextAnnotation>,
     mode: Option<SendMode>,
+    after_task: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1913,6 +1914,39 @@ pub async fn submit_chat_message(
     let harness = takeover
         .as_ref()
         .map_or(session.harness, |agent| agent.harness.clone());
+    let after_task = if let Some(task) = req.after_task {
+        if takeover.is_some() || !matches!(req.mode, Some(SendMode::Queue)) {
+            return Err(bad_request(
+                "A message waiting for a task must stay in the same chat queue.",
+            ));
+        }
+        let agent = agents::agent(&harness).ok_or_else(|| not_found("agent"))?;
+        let background = agent
+            .background()
+            .ok_or_else(|| bad_request("This agent does not track tasks."))?;
+        let submitted = req
+            .client_turn_id
+            .as_deref()
+            .map(|client_id| ChatsDb(&store).has_chat_submission(&id, client_id))
+            .transpose()?
+            .unwrap_or(false);
+        if submitted {
+            None
+        } else {
+            let status = background.task_status(&id, &task).await?;
+            if !status.running {
+                return Err(bad_request(
+                    "That task has ended. Send the message again without waiting.",
+                ));
+            }
+            Some(crate::queue::TaskDependency {
+                id: task,
+                owner: status.owner,
+            })
+        }
+    } else {
+        None
+    };
     let slash_skills = crate::builtin_slash_skill_names(&project, &req.text);
     let text = req.text.trim().to_string();
     let annotations = req
@@ -1984,7 +2018,7 @@ pub async fn submit_chat_message(
             .map_err(conflict_or)?
     } else {
         let admission = if matches!(req.mode, Some(SendMode::Queue)) {
-            crate::TurnAdmission::Queue
+            crate::TurnAdmission::Queue(after_task)
         } else {
             crate::TurnAdmission::QueueIfBusy
         };
@@ -2569,6 +2603,38 @@ pub struct BackgroundTaskPath {
     task: String,
 }
 
+pub struct GetBackgroundTaskOutput;
+
+impl Command for GetBackgroundTaskOutput {
+    const NAME: &'static str = "chats.backgroundOutput";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/chat/sessions/{id}/background/{task}/output";
+    type Path = BackgroundTaskPath;
+    type Input = ();
+    type Output = String;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        BackgroundTaskPath { id, task }: BackgroundTaskPath,
+        (): (),
+    ) -> std::result::Result<String, ApiError> {
+        cx.host.admit(Admit::DataDir)?;
+        let session = Store::open()?
+            .get_chat_session(&id)?
+            .ok_or_else(|| not_found("chat session"))?;
+        let agent = agents::agent(&session.harness).ok_or_else(|| not_found("agent"))?;
+        let background = agent
+            .background()
+            .ok_or_else(|| bad_request("This agent does not provide task output."))?;
+        background
+            .output(&id, &task)
+            .await?
+            .ok_or_else(|| not_found("running background task"))
+    }
+}
+
 pub struct StopBackgroundTask;
 
 impl Command for StopBackgroundTask {
@@ -2609,6 +2675,34 @@ pub struct QueueItemPath {
 pub struct QueueRemoved {
     ok: bool,
     removed: bool,
+}
+
+pub struct PrioritizeQueuedChat;
+
+impl Command for PrioritizeQueuedChat {
+    const NAME: &'static str = "chats.queue.prioritize";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}/prioritize";
+    type Path = QueueItemPath;
+    type Input = ();
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        QueueItemPath { id, item_id }: QueueItemPath,
+        (): (),
+    ) -> std::result::Result<OkReply, ApiError> {
+        cx.host.admit(Admit::DataDir)?;
+        if !cx.chat.prioritize_queued(&id, &item_id).await? {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "This message can no longer move to the front of the queue.".into(),
+            ));
+        }
+        Ok(OK)
+    }
 }
 
 pub struct CancelQueuedChat;

@@ -245,6 +245,18 @@ impl Background for ClaudeCode {
         host().background_tasks().await
     }
 
+    async fn task_status(
+        &self,
+        session_id: &str,
+        task_id: &str,
+    ) -> Result<agents_contract::TaskStatus> {
+        host().task_status(session_id, task_id).await
+    }
+
+    async fn output(&self, session_id: &str, task_id: &str) -> Result<Option<String>> {
+        host().task_output(session_id, task_id).await
+    }
+
     async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool> {
         host().stop_task(session_id, task_id).await
     }

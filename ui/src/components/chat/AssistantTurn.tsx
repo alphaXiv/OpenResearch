@@ -116,7 +116,7 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
 type WorkTurn = { id: string; parts: ChatPart[] };
 
 type WorkSegment =
-  | { kind: "work"; key: string; turns: WorkTurn[]; elapsed: number | null }
+  | { kind: "work"; key: string; turns: WorkTurn[]; elapsed: number | null; replyOnly?: boolean }
   | { kind: "part"; key: string; part: ChatPart };
 
 function formatWorkDuration(elapsed: number | null): string | null {
@@ -154,11 +154,27 @@ function partitionWork(
   let foldIndex = 0;
   const pushFold = (endedAt: number | null) => {
     if (currentTurns.length === 0) return;
+    const previous = segments.at(-1);
+    let replyOnly = false;
+    if (previous?.kind === "part" && previous.part.type === "steer" && !previous.part.orx) {
+      const first = currentTurns[0];
+      const visible = first.parts.filter((part) => partIsVisible(part, activePermissionId));
+      const reply = visible.at(0);
+      if (reply?.type === "text" && reply.text && !reply.orx) {
+        replyOnly = currentTurns.length === 1 && visible.length === 1;
+        if (!replyOnly) {
+          segments.push({ kind: "part", key: reply.id, part: reply });
+          if (visible.length === 1) currentTurns.shift();
+          else first.parts = first.parts.filter((part) => part !== reply);
+        }
+      }
+    }
     const elapsed = currentStart !== null && endedAt !== null ? Math.max(0, endedAt - currentStart) : null;
     segments.push({
       kind: "work",
       key: foldIndex === 0 ? messages[0].id : `${messages[0].id}:work:${foldIndex}`,
       turns: currentTurns,
+      replyOnly,
       elapsed,
     });
     foldIndex += 1;
@@ -192,6 +208,7 @@ function partitionWork(
 
 function WorkFold({
   foldKey,
+  replyOnly,
   turns,
   elapsed,
   messageId,
@@ -207,6 +224,7 @@ function WorkFold({
   options,
 }: {
   foldKey: string;
+  replyOnly?: boolean;
   turns: WorkTurn[];
   elapsed: number | null;
   messageId: string;
@@ -222,7 +240,7 @@ function WorkFold({
   options: Parameters<typeof renderParts>[1];
 }) {
   const [chosen, setChosen] = useState(() => options.expansionState?.get(foldKey));
-  const expanded = chosen ?? latestCheckin === true;
+  const expanded = chosen ?? (latestCheckin === true || replyOnly === true);
   const [opened, setOpened] = useState(false);
   const hasOpened = opened || expanded;
   useLayoutEffect(() => {
@@ -371,6 +389,7 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
         <WorkFold
           key={segment.key}
           foldKey={segment.key}
+          replyOnly={segment.replyOnly}
           turns={segment.turns}
           elapsed={segment.elapsed}
           messageId={message.id}
@@ -524,6 +543,8 @@ export function renderParts(
     else if (part.type === "steer") {
       const { orx } = part;
       const children = part.children ?? [];
+      const receipt = part.state?.status === "accepted" ? m.chat_delivered()
+        : part.state?.status === "unknown" ? m.chat_delivery_unconfirmed() : null;
       const steerImages = children
         .filter((child) => child.type === "image" && child.text)
         .map((child) => child.text ?? "");
@@ -540,15 +561,17 @@ export function renderParts(
           />
         </div>
       ) : (
-        <SteerUserBubble
-          key={part.id}
-          text={replies?.textById.get(part.id) ?? part.text ?? ""}
-          question={replies?.questionById.get(part.id)}
-          images={steerImages}
-          annotations={steerAnnotations}
-          className="msg-steer my-4 first:mt-0 last:mb-0 ms-auto w-fit max-w-[88%]"
-          bubbleClassName={USER_MESSAGE_BUBBLE_CLASS_NAME}
-        />
+        <div key={part.id} className="msg-steer my-4 first:mt-0 last:mb-0 ms-auto flex w-fit max-w-[88%] flex-col items-end gap-1">
+          <SteerUserBubble
+            text={replies?.textById.get(part.id) ?? part.text ?? ""}
+            question={replies?.questionById.get(part.id)}
+            images={steerImages}
+            annotations={steerAnnotations}
+            className="max-w-full"
+            bubbleClassName={USER_MESSAGE_BUBBLE_CLASS_NAME}
+          />
+          {receipt && <span role="status" className="pe-1 text-end text-xs text-subtext">{receipt}</span>}
+        </div>
       ));
     }
     else if (part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved)

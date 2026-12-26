@@ -695,15 +695,17 @@ impl TurnCtx {
             .find(|steer| sent(steer) && !self.read_steers.contains(&steer.id))
     }
 
-    pub fn record_steer(&mut self, steer: &SteerMessage) {
-        self.record_steer_at(steer, self.assistant.parts.len());
-    }
-
-    pub fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
+    pub fn record_steer(
+        &mut self,
+        steer: &SteerMessage,
+        index: Option<usize>,
+        delivery: DeliveryState,
+    ) {
         self.clear_retry_status();
         let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
-        let part = WirePart::from_steer(id, steer);
-        let pos = index.min(self.assistant.parts.len());
+        let part = WirePart::from_steer(id, steer, delivery);
+        let len = self.assistant.parts.len();
+        let pos = index.unwrap_or(len).min(len);
         self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
         if self.checkpointed {

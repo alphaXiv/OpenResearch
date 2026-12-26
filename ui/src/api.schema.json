@@ -447,6 +447,27 @@
       }
     },
     {
+      "name": "chats.backgroundOutput",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/background/{task}/output",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/BackgroundTaskPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "type": "string"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.cancelProjectMove",
       "method": "DELETE",
       "path": "/api/chat/sessions/{id}/project",
@@ -900,6 +921,27 @@
       },
       "input": {
         "$ref": "#/$defs/EditQueuedReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.queue.prioritize",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}/prioritize",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/QueueItemPath"
+      },
+      "input": {
+        "type": "null"
       },
       "output": {
         "$ref": "#/$defs/OkReply"
@@ -16003,6 +16045,12 @@
             "steering"
           ]
         },
+        "afterTask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "nextRetryAt": {
           "type": [
             "integer",
@@ -17399,6 +17447,12 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "afterTask": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },
@@ -20862,6 +20916,12 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "afterTask": {
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

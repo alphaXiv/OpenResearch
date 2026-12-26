@@ -1,4 +1,7 @@
-use agents_contract::SessionNote;
+mod background;
+
+use agents_contract::{BackgroundTasks, SessionNote};
+use background::BackgroundState;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -182,6 +185,9 @@ pub struct CodexClient {
     events: Arc<dyn SessionHost>,
     turn_models: std::sync::Mutex<HashMap<(String, String), String>>,
     last_active: std::sync::Mutex<Instant>,
+    background: std::sync::Mutex<BackgroundState>,
+    background_refresh: Mutex<()>,
+    background_polling: AtomicBool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -469,6 +475,7 @@ impl CodexClient {
             }
         }
         self.reader_ready.notify_one();
+        self.sync_background_terminals();
         TurnRoute {
             client: self.clone(),
             tx,
@@ -490,6 +497,7 @@ impl CodexClient {
         if self.terminated.load(Ordering::Acquire)
             || self.turn.lock().unwrap().is_some()
             || !self.pending.lock().unwrap().is_empty()
+            || self.has_background_tasks()
         {
             return None;
         }
@@ -976,6 +984,9 @@ fn client_from_kept(
         events,
         turn_models: std::sync::Mutex::new(state.models.iter().cloned().collect()),
         last_active: std::sync::Mutex::new(Instant::now()),
+        background: std::sync::Mutex::new(BackgroundState::default()),
+        background_refresh: Mutex::new(()),
+        background_polling: AtomicBool::new(false),
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
@@ -1091,6 +1102,9 @@ impl CodexHost {
             .lock()
             .await
             .insert(adoption.session_id, client.clone());
+        if adoption.resume_at.is_none() {
+            client.sync_background_terminals();
+        }
         tokio::spawn(async move {
             if adoption.resume_at.is_some() {
                 client.reader_ready.notified().await;
@@ -1301,6 +1315,16 @@ impl CodexHost {
         drop(guard);
         dead.terminate().await;
         None
+    }
+
+    pub async fn background_tasks(&self) -> Vec<BackgroundTasks> {
+        self.inner
+            .lock()
+            .await
+            .values()
+            .filter(|client| !client.terminated.load(Ordering::Acquire))
+            .filter_map(|client| client.cached_background_tasks())
+            .collect()
     }
 
     pub async fn live_client(&self, profile: Option<&str>) -> Option<Arc<CodexClient>> {

@@ -12,7 +12,7 @@ use agents_acp::process::host::host;
 use agents_contract::transcript::{PromptAnswer, WirePrompt};
 use agents_contract::HarnessInfo;
 use agents_contract::{
-    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    Account, AgentSpec, Background, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
     SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use agents_contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
@@ -113,5 +113,9 @@ impl Driver for Antigravity {
 
     fn skills(&self) -> SkillPaths {
         SkillPaths::new(process::config_home(), process::native_skill_roots())
+    }
+
+    fn background(&self) -> Option<&dyn Background> {
+        Some(host().as_ref())
     }
 }

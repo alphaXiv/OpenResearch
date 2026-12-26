@@ -12,6 +12,7 @@ const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: Message) => void>()
 const turns = new Map<string, Turn>()
+const backgroundTerminals = new Map<string, Map<string, { itemId: string; processId: string; command: string; cwd: string; terminated?: boolean }>>()
 let nextId = 0
 let active: Turn | undefined
 let weeklyReset: number | undefined
@@ -58,6 +59,22 @@ async function command(turn: Turn, line: string) {
   })
   child.stderr.on('data', (chunk) => (output += chunk))
   const exitCode = await new Promise<number>((resolve) => child.once('close', (code) => resolve(code ?? 1)))
+  completed(turn, { id, type: 'commandExecution', command: line, status: exitCode === 0 ? 'completed' : 'failed', exitCode, aggregatedOutput: output })
+}
+
+async function backgroundCommand(turn: Turn, line: string, hold: string) {
+  const id = `command-${nextId++}`
+  const processId = `process-${nextId++}`
+  const terminals = backgroundTerminals.get(turn.threadId) ?? new Map()
+  backgroundTerminals.set(turn.threadId, terminals)
+  const terminal: { itemId: string; processId: string; command: string; cwd: string; terminated?: boolean } = { itemId: id, processId, command: line, cwd: process.cwd() }
+  terminals.set(processId, terminal)
+  started(turn, { id, type: 'commandExecution', command: line, processId, status: 'inProgress' })
+  notify('item/commandExecution/outputDelta', { threadId: turn.threadId, turnId: turn.id, itemId: id, delta: 'Started once; continuing in the background.\n' })
+  if (control) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { signal: turn.abort.signal })
+  terminals.delete(processId)
+  const exitCode = terminal.terminated ? 143 : 0
+  const output = terminal.terminated ? 'Terminated.\n' : 'Finished.\n'
   completed(turn, { id, type: 'commandExecution', command: line, status: exitCode === 0 ? 'completed' : 'failed', exitCode, aggregatedOutput: output })
 }
 
@@ -136,6 +153,7 @@ async function play(turn: Turn, text: string) {
         notify('item/plan/delta', { threadId: turn.threadId, turnId: turn.id, itemId: id, delta: step.plan })
         completed(turn, { id, type: 'plan', text: step.plan })
       } else if ('run' in step) await command(turn, step.run)
+      else if ('background' in step) await backgroundCommand(turn, step.background, step.background)
       else if ('permission' in step) {
         await approval(turn, step.permission)
         if (turn.abort.signal.aborted) return
@@ -245,6 +263,18 @@ async function handle(message: Message) {
     case 'thread/read': {
       const owned = [...turns.values()].filter((turn) => turn.threadId === message.params.threadId)
       return reply({ thread: { id: message.params.threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
+    }
+    case 'thread/backgroundTerminals/list':
+      return reply({ data: [...(backgroundTerminals.get(message.params.threadId)?.values() ?? [])], nextCursor: null })
+    case 'thread/backgroundTerminals/terminate': {
+      const terminals = backgroundTerminals.get(message.params.threadId)
+      const terminal = terminals?.get(message.params.processId)
+      if (terminal) {
+        terminal.terminated = true
+        terminals?.delete(message.params.processId)
+      }
+      const terminated = terminal !== undefined
+      return reply({ terminated })
     }
     case 'thread/compact/start':
       return void compact(message)
