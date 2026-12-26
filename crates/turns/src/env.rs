@@ -194,11 +194,15 @@ fn set_chat_session_env(
     let data_dir = system::paths::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
-    let project_vars = Store::open_read_only(data_dir.clone())
+    let (project_vars, repo) = Store::open_read_only(data_dir.clone())
         .and_then(
             |store| match env.chats.get_chat_session(&store, session_id)? {
-                Some(session) => ::projects::project_env(&store, &session.project_id),
-                None => Ok(Vec::new()),
+                Some(session) => Ok((
+                    ::projects::project_env(&store, &session.project_id)?,
+                    ::projects::get_local_project(&store, &session.project_id)?
+                        .map(|project| PathBuf::from(project.repo_path)),
+                )),
+                None => Ok((Vec::new(), None)),
             },
         )
         .map_err(|error| {
@@ -221,6 +225,11 @@ fn set_chat_session_env(
         if system::shell_env::var(&key).is_none() {
             cmd.env(key, value);
         }
+    }
+    if let Some(repo) = repo {
+        crate::git_guard::install(cmd.as_std_mut(), &repo).map_err(|error| {
+            anyhow!("This project's Git history could not be protected from the agent: {error:#}")
+        })?;
     }
     cmd.env(CHAT_SESSION_ENV, session_id);
     cmd.env(CHAT_HARNESS_ENV, harness.to_string());

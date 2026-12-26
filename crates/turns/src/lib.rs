@@ -6,6 +6,7 @@ mod compaction;
 mod ctx;
 pub mod db;
 mod env;
+mod git_guard;
 mod interrupt;
 mod launch;
 mod permissions;
