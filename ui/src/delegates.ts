@@ -7,7 +7,7 @@ export type DelegateRow = { session: ChatSession; status: DelegateStatus };
 export function delegateStatus(session: ChatSession, sessions: ChatSession[]): DelegateStatus {
   if (session.delegate?.asking === "question" || session.delegate?.asking === "env") return "asking";
   if (session.delegate?.asking) return "approval";
-  if (session.busy || delegatesOf(sessions, session.id).some((child) => delegateStatus(child, sessions) === "running")) {
+  if (session.busy || session.background || delegatesOf(sessions, session.id).some((child) => delegateStatus(child, sessions) === "running")) {
     return "running";
   }
   switch (session.delegate?.state) {

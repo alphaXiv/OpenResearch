@@ -1387,6 +1387,8 @@
   "app_settings": "설정",
   "app_startup_load_failed": "OpenResearch {items}을(를) 불러올 수 없습니다.",
   "app_subagent": "하위 에이전트",
+  "workspace_subagents": "하위 에이전트",
+  "workspace_subagents_failed": "일부 하위 에이전트를 불러오지 못했습니다: {error}",
   "app_files": "파일",
   "app_artifacts": "결과물",
   "app_experiments": "실험",

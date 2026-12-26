@@ -91,6 +91,13 @@ function finish(turn: Turn, status: 'completed' | 'interrupted') {
   notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status, items: [] } })
 }
 
+function finishReader(threadId: string, turnId: string, text: string, status: 'completed' | 'failed') {
+  const item = { id: `agentMessage-${nextId++}`, type: 'agentMessage', text }
+  notify('item/started', { threadId, turnId, item: { ...item, text: '' } })
+  notify('item/completed', { threadId, turnId, item })
+  notify('turn/completed', { threadId, turn: { id: turnId, status, items: [] } })
+}
+
 async function play(turn: Turn, text: string) {
   const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
   try {
@@ -110,6 +117,18 @@ async function play(turn: Turn, text: string) {
         notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })
         return
       }
+      if ('collab' in step) {
+        const status = step.failed ? 'failed' : 'completed'
+        completed(turn, { id: `collab-${nextId++}`, type: 'collabAgentToolCall', tool: step.tool, receiverThreadIds: step.collab, agentPath: step.agentPath, status })
+        for (const threadId of step.collab) {
+          const turnId = `turn-${nextId++}`
+          if (step.report) {
+            notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress', items: [] } })
+            finishReader(threadId, turnId, step.report, status)
+          } else notify('turn/completed', { threadId, turn: { id: turnId, status, items: [] } })
+        }
+        continue
+      }
       if ('subagent' in step) {
         const threadId = `thread-sub-${nextId++}`
         const subTurn = `turn-${nextId++}`
@@ -117,11 +136,7 @@ async function play(turn: Turn, text: string) {
         finish(turn, 'completed')
         notify('turn/started', { threadId, turn: { id: subTurn, status: 'inProgress', items: [] } })
         await fetch(`${control}/hold/${encodeURIComponent(step.subagent)}`, { method: 'POST' })
-        const id = `agentMessage-${nextId++}`
-        const item = { id, type: 'agentMessage', text: 'The sub-agent finished reading.' }
-        notify('item/started', { threadId, turnId: subTurn, item: { ...item, text: '' } })
-        notify('item/completed', { threadId, turnId: subTurn, item })
-        notify('turn/completed', { threadId, turn: { id: subTurn, status: 'completed', items: [] } })
+        finishReader(threadId, subTurn, 'The sub-agent finished reading.', 'completed')
         return
       }
       if ('nativeRetry' in step) {

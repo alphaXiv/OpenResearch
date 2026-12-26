@@ -1386,6 +1386,8 @@
   "app_settings": "الإعدادات",
   "app_startup_load_failed": "تعذّر تحميل {items} في OpenResearch.",
   "app_subagent": "وكيل فرعي",
+  "workspace_subagents": "الوكلاء الفرعيون",
+  "workspace_subagents_failed": "تعذّر تحميل كل الوكلاء الفرعيين: {error}",
   "app_files": "الملفات",
   "app_artifacts": "المُخرَجات",
   "app_experiments": "التجارب",

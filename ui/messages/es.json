@@ -1387,6 +1387,8 @@
   "app_settings": "la configuración",
   "app_startup_load_failed": "Error al cargar {items} de OpenResearch.",
   "app_subagent": "Subagente",
+  "workspace_subagents": "Subagentes",
+  "workspace_subagents_failed": "No se pudieron cargar todos los subagentes: {error}",
   "app_files": "Archivos",
   "app_artifacts": "Artefactos",
   "app_experiments": "Experimentos",

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { m } from "../paraglide/messages.js";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
-import { agentTranscript } from "../chatRendering";
+import { agentTranscript, ownTranscript } from "../chatRendering";
 
 import { SubagentTranscript } from "./chat/SubagentTranscript";
 import type { TabOpenIntent } from "../tabPreview";
@@ -55,20 +55,12 @@ export function SubagentTab({
     intent: TabOpenIntent,
   ) => void;
 }) {
-  const { getChatMessagesQuery } = useWorkspace().queries;
-  const { workspaceKey } = useWorkspace();
-  const { getSubagentTranscript } = useWorkspace().api;
+  const { getChatMessagesQuery, getSubagentTranscriptQuery } = useWorkspace().queries;
 
   const query = useQuery(getChatMessagesQuery(sessionId));
   const messages = useMemo(() => query.data?.messages ?? (query.isError ? [] : null), [query.data?.messages, query.isError]);
   const selectedSpawn = agentTranscript(messages ?? [], spawnPartId);
-  const nativeTranscript = useQuery({
-    queryKey: workspaceKey("getSubagentTranscript", sessionId, spawnPartId, selectedSpawn?.state?.input?.nativeTranscript ?? null, selectedSpawn?.state?.output?.match(/\(sessionID: (ses_\w+)\)/)?.[1] ?? null),
-    queryFn: ({ signal }) => getSubagentTranscript(sessionId, spawnPartId, signal),
-    refetchInterval: (query) => query.state.data?.state?.status === "running" ? 1500 : false,
-    refetchIntervalInBackground: true,
-    refetchOnMount: "always",
-  });
+  const nativeTranscript = useQuery(getSubagentTranscriptQuery(sessionId, spawnPartId, ownTranscript(selectedSpawn)));
   const loading = messages === null || nativeTranscript.isPending;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
