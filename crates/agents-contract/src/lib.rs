@@ -715,10 +715,17 @@ pub trait Driver: Send + Sync {
     }
 }
 
+pub struct TaskStatus {
+    pub owner: String,
+    pub running: bool,
+}
+
 #[async_trait]
 pub trait Background: Send + Sync {
     async fn held_reply(&self, session_id: &str) -> Option<Arc<dyn HeldReply>>;
     async fn tasks(&self) -> Vec<BackgroundTasks>;
+    async fn task_status(&self, session_id: &str, task_id: &str) -> Result<TaskStatus>;
+    async fn output(&self, session_id: &str, task_id: &str) -> Result<Option<String>>;
     async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool>;
     async fn interrupt(&self, session_id: &str) -> bool;
 }

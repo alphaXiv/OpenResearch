@@ -151,6 +151,9 @@ impl TurnSlot {
         let task_id = text(event, "task_id");
         let changed = match event.get("subtype").and_then(Value::as_str) {
             Some("task_started") => {
+                if event["task_type"] == "local_bash" && event["is_backgrounded"] == false {
+                    return false;
+                }
                 let Some(id) = task_id else { return false };
                 let description = text(event, "description").unwrap_or_default();
                 if self.background.get(&id) == Some(&description) {
@@ -520,6 +523,36 @@ impl ClaudeClient {
         }
         self.send_user_message(&steer.text, &steer_uuid(steer))
             .await
+    }
+
+    pub fn background_shell(
+        self: &Arc<Self>,
+        tool_use_id: String,
+        results: tokio::sync::mpsc::UnboundedSender<(String, bool)>,
+    ) {
+        let client = self.clone();
+        tokio::spawn(async move {
+            let request = json!({ "subtype": "background_tasks", "tool_use_id": tool_use_id });
+            let (backgrounded, error) = match client.control_request(request).await {
+                Ok(Ok(reply)) if reply.get("backgrounded") == Some(&Value::Bool(true)) => {
+                    (true, None)
+                }
+                Ok(Ok(reply)) if reply.get("backgrounded") == Some(&Value::Bool(false)) => (
+                    false,
+                    Some("Claude Code declined to background the shell".to_string()),
+                ),
+                Ok(Ok(_)) => (
+                    false,
+                    Some("Claude Code returned no background confirmation".to_string()),
+                ),
+                Ok(Err(reason)) => (false, Some(reason)),
+                Err(error) => (false, Some(error.to_string())),
+            };
+            if let Some(error) = error {
+                eprintln!("orx up: Claude Code could not move Bash to the background: {error}");
+            }
+            let _ = results.send((tool_use_id, backgrounded));
+        });
     }
 
     pub fn hold_steers(&self, steers: &[SteerMessage]) {
@@ -1664,12 +1697,58 @@ impl ClaudeHost {
             .collect()
     }
 
-    pub async fn stop_task(&self, session_id: &str, task_id: &str) -> Result<bool> {
-        let Some(client) = self
+    pub async fn task_status(
+        &self,
+        session_id: &str,
+        task_id: &str,
+    ) -> Result<agents_contract::TaskStatus> {
+        let client = self
             .live(session_id)
             .await
-            .filter(|client| client.turn.lock().unwrap().background.contains_key(task_id))
-        else {
+            .ok_or_else(|| anyhow!("Claude Code is disconnected."))?;
+        let turn = client.turn.lock().unwrap();
+        if client.terminated.load(Ordering::Acquire) {
+            return Err(anyhow!(
+                "Claude Code stopped before confirming the task status."
+            ));
+        }
+        Ok(agents_contract::TaskStatus {
+            owner: client.keeper.id().to_owned(),
+            running: turn.background.contains_key(task_id),
+        })
+    }
+
+    async fn task_owner(
+        &self,
+        session_id: &str,
+        task_id: &str,
+    ) -> Result<Option<Arc<ClaudeClient>>> {
+        let client = self
+            .live(session_id)
+            .await
+            .filter(|client| !client.terminated.load(Ordering::Acquire))
+            .ok_or_else(|| anyhow!("Claude Code is disconnected."))?;
+        let running = client.turn.lock().unwrap().background.contains_key(task_id);
+        Ok(running.then_some(client))
+    }
+
+    pub async fn task_output(&self, session_id: &str, task_id: &str) -> Result<Option<String>> {
+        let Some(client) = self.task_owner(session_id, task_id).await? else {
+            return Ok(None);
+        };
+        let reply = client
+            .control_request(json!({ "subtype": "get_task_output", "task_id": task_id }))
+            .await?
+            .map_err(|msg| anyhow!("Claude Code could not read the task output: {msg}"))?;
+        let output = reply["output"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Claude Code returned invalid task output."))?;
+        let start = output.ceil_char_boundary(output.len().saturating_sub(8192));
+        Ok(Some(output[start..].to_owned()))
+    }
+
+    pub async fn stop_task(&self, session_id: &str, task_id: &str) -> Result<bool> {
+        let Some(client) = self.task_owner(session_id, task_id).await? else {
             return Ok(false);
         };
         client

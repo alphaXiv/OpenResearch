@@ -106,6 +106,33 @@ test('Antigravity gets its playbook as a system prompt when its session starts, 
   expect(prompts(orx).map(promptText).filter((text) => text.includes('Read and follow'))).toEqual([])
 })
 
+test('Antigravity exposes its managed terminal while the command is running', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  const project = await openAntigravity(orx, page, 'agy-background-terminal')
+  agent.script('Run the long check.', [{ run: 'printf agy-managed-output; sleep 30' }, { say: 'The check finished.' }])
+  await send(page, 'Run the long check.')
+  await expect(page.getByRole('button', { name: 'Output', exact: true })).toBeVisible()
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]!
+  let task: { id: string; name: string } | undefined
+  await expect.poll(async () => {
+    const { sessions } = await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json() as {
+      sessions: { id: string; background: { tasks?: { id: string; name: string }[] } | null }[]
+    }
+    task = sessions.find((session) => session.id === sessionId)?.background?.tasks?.[0]
+    return task?.id
+  }).toBeTruthy()
+  const output = await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/background/${task!.id}/output`)
+  expect(output.ok()).toBe(true)
+  expect(await output.text()).toContain('agy-managed-output')
+  await send(page, 'Use the existing command and report when it finishes.')
+  await expect.poll(() => agent.steers().length).toBe(1)
+  await expect(page.getByText('Steer received: Use the existing command and report when it finishes.')).toBeVisible()
+  expect(agent.steers()).toHaveLength(1)
+  const stopped = await page.request.post(`${orx.url}/api/chat/sessions/${sessionId}/background/${task!.id}/stop`)
+  expect(stopped.ok()).toBe(true)
+  await expect(page.getByText('The check finished.')).toBeVisible()
+})
+
 test('an Antigravity build without the system-prompt append is told to read its playbook instead', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true, env: { ORX_E2E_AGENT_NO_SYSTEM_PROMPT: '1' } })
   await openAntigravity(orx, page, 'agy-playbook-prefix')

@@ -6,7 +6,7 @@ use serde_json::Value;
 use agents_contract::transcript::{PromptAnswer, WirePrompt};
 use agents_contract::HarnessInfo;
 use agents_contract::{
-    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    Account, AgentSpec, Background, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
     NativeConfig, NativeOptions, OrxTools, SessionHost, SessionRef, SkillPaths, TurnHost,
     TurnInput,
 };
@@ -120,6 +120,14 @@ impl Driver for Acp {
 
     fn native_config(&self) -> Option<&dyn NativeConfig> {
         Some(self)
+    }
+
+    fn background(&self) -> Option<&dyn Background> {
+        if process::native::is_gemini_cli(&self.launch) {
+            Some(host().as_ref())
+        } else {
+            None
+        }
     }
 }
 

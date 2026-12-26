@@ -287,6 +287,26 @@ impl Client {
             || system::process::runs_a_detached_command(self.wire.keeper.pid())
     }
 
+    pub fn background_tasks(&self) -> Vec<(String, String, i64)> {
+        self.delegated.background_tasks()
+    }
+
+    pub fn task_output(&self, task_id: &str) -> Option<String> {
+        self.delegated.task_output(task_id)
+    }
+
+    pub fn task_status(&self, task_id: &str) -> Option<bool> {
+        self.delegated.task_status(task_id)
+    }
+
+    pub async fn stop_task(&self, task_id: &str) -> Result<bool> {
+        self.delegated.stop_task(task_id).await
+    }
+
+    pub async fn interrupt_background(&self) -> bool {
+        self.delegated.interrupt_background().await
+    }
+
     pub fn native_id(&self) -> Option<String> {
         self.io.native_id.lock().unwrap().clone()
     }
