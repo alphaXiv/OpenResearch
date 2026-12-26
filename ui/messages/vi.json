@@ -1304,6 +1304,7 @@
   "chat_recheck_setup": "Kiểm tra lại thiết lập của nó.",
   "chat_pasted_image": "Ảnh đã dán",
   "chat_type_custom_answer": "Nhập câu trả lời tùy chỉnh…",
+  "chat_load_earlier": "Tải tin nhắn trước đó",
   "chat_steering": "Đang điều hướng…",
   "chat_sends_after_compacting": "Sẽ gửi sau khi nén…",
   "chat_new_chat_placeholder": "Mô tả việc nên thử tiếp theo, thêm bài nghiên cứu và tệp bằng @, hoặc gõ / để dùng lệnh và kỹ năng.",

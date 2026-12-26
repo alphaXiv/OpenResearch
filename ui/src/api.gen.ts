@@ -114,7 +114,7 @@ export type ChatCompute = { runs: number; costMicros: number; currency: string; 
 
 export type ChatLitSources = { disabledLitSources?: string[] | null };
 
-export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null };
+export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null; hasEarlier?: boolean; branchOnly?: boolean; pageBefore?: string | null };
 
 export type ChatProjectMove = { project: ProjectView; pending: boolean } | { pending: boolean };
 
@@ -471,6 +471,8 @@ export type MemberFailing = { cause: FailureCause | null; resetsAt: number | nul
 export type MessagePhase = "commentary" | "final_answer";
 
 export type MessageReply = { message: WireMessage };
+
+export type MessagesQuery = { compact?: boolean; before?: string | null; from?: string | null };
 
 export type MethodKind = "oauth" | "key";
 
@@ -1323,6 +1325,12 @@ export interface Commands {
     params: SessionPath;
     input: null;
     output: ChatSessionDetail;
+    error: ApiError;
+  };
+  "chats.history": {
+    params: SessionPath;
+    input: MessagesQuery;
+    output: ChatMessages;
     error: ApiError;
   };
   "chats.interrupt": {
@@ -2942,6 +2950,7 @@ export const commands = {
   "chats.experiments": { method: "GET", path: "/api/chat/sessions/{id}/experiments" },
   "chats.fork": { method: "POST", path: "/api/chat/sessions/{id}/fork" },
   "chats.get": { method: "GET", path: "/api/chat/sessions/{id}" },
+  "chats.history": { method: "GET", path: "/api/chat/sessions/{id}/history" },
   "chats.interrupt": { method: "POST", path: "/api/chat/sessions/{id}/interrupt" },
   "chats.list": { method: "GET", path: "/api/chat/sessions" },
   "chats.litSources.get": { method: "GET", path: "/api/chat/sessions/{id}/lit-sources" },

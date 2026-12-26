@@ -518,6 +518,7 @@ commands![
     chats::commands::CancelQueuedChat,
     runs::commands::CancelRun,
     chats::commands::ChatActiveRuns,
+    chats::commands::ChatHistory,
     chats::commands::ChatMessagesList,
     chats::commands::ChatSessionExperiments,
     chats::commands::ChatShownRuns,
