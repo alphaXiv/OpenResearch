@@ -1632,6 +1632,7 @@
   "remote_stop_checking": "Проверка запущенных задач…",
   "ssh_remove_host": "Удалить хост",
   "ssh_no_hosts": "Хостов пока нет. Добавьте хост выше или в ~/.ssh/config.",
+  "ssh_host_not_listed": "{host} нет среди ваших SSH-хостов. Чтобы подключиться, добавьте его под тем же именем в ~/.ssh/config.",
   "remote_dialog_close": "Закрыть выбор удалённого хоста",
   "remote_install_title": "Установить OpenResearch?",
   "remote_update_title": "Обновить OpenResearch?",

@@ -1626,6 +1626,7 @@
   "remote_stop_checking": "در حال بررسی موارد در حال اجرا…",
   "ssh_remove_host": "حذف میزبان",
   "ssh_no_hosts": "هنوز میزبانی ندارید. یکی را در بالا یا در ~/.ssh/config اضافه کنید.",
+  "ssh_host_not_listed": "{host} در میان میزبان‌های SSH شما نیست. برای اتصال، آن را با همین نام در ~/.ssh/config اضافه کنید.",
   "remote_dialog_close": "بستن انتخاب‌گر میزبان راه‌دور",
   "remote_install_title": "OpenResearch نصب شود؟",
   "remote_update_title": "OpenResearch به‌روزرسانی شود؟",
