@@ -653,6 +653,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let hostname =
         (persistent_host || dual_remote_host).then(crate::commands::remote_host::hostname);
     record.publish(&data_dir)?;
+    tokio::spawn(usage::keep_checking_limits(state.clone()));
     if args.headless {
         tokio::spawn(async move {
             let mut idle = api_v2::Idle::default();

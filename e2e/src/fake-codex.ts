@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import type { Fault, SteerFault, Step } from './agent.ts'
 
@@ -96,7 +96,8 @@ async function play(turn: Turn, text: string) {
   try {
     for (const step of steps) {
       if ('usageLimit' in step) {
-        const delay = existsSync(process.env.HOME + '/hold-reset') ? 7200 : 3600
+        const custom = process.env.HOME + '/reset-in'
+        const delay = existsSync(custom) ? Number(readFileSync(custom, 'utf8')) : existsSync(process.env.HOME + '/hold-reset') ? 7200 : 3600
         const resetsAt = Math.ceil(Date.now() / 1000) + delay
         if (step.usageLimit === 'weekly') weeklyReset = resetsAt
         const primary = { usedPercent: 100, windowDurationMins: weeklyReset ? 10080 : 300, resetsAt }
@@ -222,6 +223,10 @@ async function handle(message: Message) {
       const held = existsSync(process.env.HOME + '/hold-reset')
       const reset = held || existsSync(process.env.HOME + '/reset')
       if (held) await fetch(`${control}/hold/usage-report`, { method: 'POST' })
+      if (existsSync(process.env.HOME + '/reset-in')) {
+        const primary = { usedPercent: 5, windowDurationMins: 10080, resetsAt: Math.ceil(Date.now() / 1000) + 7 * 86_400 }
+        return reply({ rateLimits: { limitId: 'codex', primary } })
+      }
       if (weeklyReset) {
         const primary = { usedPercent: 5, windowDurationMins: 10080, resetsAt: reset ? weeklyReset : weeklyReset + 3600 }
         return reply({ rateLimits: { limitId: 'codex', primary } })
