@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use crate::process::native::{codex_home, SPEC};
 use agents_shared::accounts::profiles::{link_trees, private_file, secure_home};
-use agents_shared::native_store::{
+use agents_shared::agent_home::{
     add_session_file, child_paths, file_name, is_managed_link, prepare_links, remove_managed_link,
-    same_home, session_location, tree_files, NativeSessionLocation, NativeStore, SessionFiles,
+    same_home, session_location, tree_files, AgentHome, NativeSessionLocation, SessionFiles,
 };
 use system::error::{bail, Result};
 
@@ -23,22 +23,22 @@ pub(crate) fn login_separate_from_terminal() -> bool {
         || cfg!(debug_assertions)
             && std::env::var_os("ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL").is_some())
         && !same_home(
-            &codex_home(NativeStore::Isolated),
-            &codex_home(NativeStore::Legacy),
+            &codex_home(AgentHome::Isolated),
+            &codex_home(AgentHome::Personal),
         )
 }
 
 pub(crate) fn login_folder(profile: Option<&str>) -> Result<PathBuf> {
     match profile {
         Some(id) => profile_home(id),
-        None if login_separate_from_terminal() => Ok(codex_home(NativeStore::Isolated)),
-        None => Ok(codex_home(NativeStore::Legacy)),
+        None if login_separate_from_terminal() => Ok(codex_home(AgentHome::Isolated)),
+        None => Ok(codex_home(AgentHome::Personal)),
     }
 }
 
 fn link_to_terminal_login() -> Option<PathBuf> {
-    let own = codex_home(NativeStore::Isolated).join("auth.json");
-    let terminal = codex_home(NativeStore::Legacy).join("auth.json");
+    let own = codex_home(AgentHome::Isolated).join("auth.json");
+    let terminal = codex_home(AgentHome::Personal).join("auth.json");
     (login_separate_from_terminal() && is_managed_link(&terminal, &own)).then_some(own)
 }
 
@@ -63,7 +63,7 @@ pub(crate) fn check_terminal_login_unlinked() -> Result<()> {
 pub(crate) fn prepare_login_folder(profile: Option<&str>) -> Result<Option<PathBuf>> {
     match profile {
         Some(id) => prepare_profile(id).map(Some),
-        None if login_separate_from_terminal() => prepare_codex(NativeStore::Isolated).map(Some),
+        None if login_separate_from_terminal() => prepare_codex(AgentHome::Isolated).map(Some),
         None => Ok(None),
     }
 }
@@ -71,21 +71,21 @@ pub(crate) fn prepare_login_folder(profile: Option<&str>) -> Result<Option<PathB
 pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
     secure_home(root)?;
     private_file(&root.join("auth.json"))?;
-    prepare_codex_links(root, &codex_home(NativeStore::Legacy), false)?;
+    prepare_codex_links(root, &codex_home(AgentHome::Personal), false)?;
     link_trees(
         root,
-        &codex_home(NativeStore::Isolated),
+        &codex_home(AgentHome::Isolated),
         &["sessions", "archived_sessions"],
     )
 }
 
-pub fn codex_sqlite_override(store: NativeStore, home: &Path, profile: bool) -> Option<String> {
+pub fn codex_sqlite_override(agent_home: AgentHome, home: &Path, profile: bool) -> Option<String> {
     let home = if profile {
-        codex_home(NativeStore::Isolated)
+        codex_home(AgentHome::Isolated)
     } else {
         home.to_path_buf()
     };
-    (store == NativeStore::Isolated || profile)
+    (agent_home == AgentHome::Isolated || profile)
         .then(|| format!("sqlite_home={}", toml_string(&home)))
 }
 
@@ -112,24 +112,24 @@ pub fn prepare_codex_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
-    let root = codex_home(store);
-    let legacy = codex_home(NativeStore::Legacy);
-    if store == NativeStore::Legacy || same_home(&root, &legacy) {
+pub fn prepare_codex(agent_home: AgentHome) -> Result<PathBuf> {
+    let root = codex_home(agent_home);
+    let personal = codex_home(AgentHome::Personal);
+    if agent_home == AgentHome::Personal || same_home(&root, &personal) {
         std::fs::create_dir_all(&root)?;
         return Ok(root);
     }
     check_terminal_login_unlinked()?;
-    prepare_codex_links(&root, &legacy, !login_separate_from_terminal())?;
+    prepare_codex_links(&root, &personal, !login_separate_from_terminal())?;
     Ok(system::paths::canonicalize(&root).unwrap_or(root))
 }
 
-pub fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) -> Result<()> {
+pub fn prepare_codex_links(root: &Path, personal: &Path, share_auth: bool) -> Result<()> {
     std::fs::create_dir_all(root)?;
     let isolated = system::paths::canonicalize(root)?;
-    let mut sources = child_paths(legacy)?;
+    let mut sources = child_paths(personal)?;
     sources.extend(child_paths(root)?.into_iter().filter_map(|path| {
-        (path.extension()? == "orx-managed-link").then_some(legacy.join(path.file_stem()?))
+        (path.extension()? == "orx-managed-link").then_some(personal.join(path.file_stem()?))
     }));
     sources.retain(|path| {
         let name = path
@@ -179,13 +179,13 @@ pub fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) -> Resu
     });
     sources.sort_unstable();
     sources.dedup();
-    prepare_links(root, legacy, &sources)
+    prepare_links(root, personal, &sources)
 }
 
 pub fn isolated_session_files(agents: &Path) -> Result<SessionFiles> {
     let mut sessions = SessionFiles::new();
     let codex = agents.join("codex");
-    if same_home(&codex, &codex_home(NativeStore::Legacy)) {
+    if same_home(&codex, &codex_home(AgentHome::Personal)) {
         return Ok(sessions);
     }
     for tree in ["sessions", "archived_sessions"] {

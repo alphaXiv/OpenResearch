@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use agents_contract::native_chats::{NativeChat, NativeChats, NativeMessage, NativeSource};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::native_chats::{
     content_text, is_temporary, iso_ms, modified_ms, pick_lines, probe_tail, read_window,
     without_injected_blocks,
 };
-use agents_shared::native_store::NativeStore;
 use system::error::Result;
 
 const PROMPT_TITLE_CHARS: usize = 80;
@@ -101,7 +101,7 @@ fn claude_message(record: &Value) -> Option<NativeMessage> {
 }
 
 fn sources() -> Vec<NativeSource> {
-    let projects = crate::process::native::claude_home(NativeStore::Legacy).join("projects");
+    let projects = crate::process::native::claude_home(AgentHome::Personal).join("projects");
     let Ok(entries) = std::fs::read_dir(&projects) else {
         return Vec::new();
     };

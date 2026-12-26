@@ -10,8 +10,8 @@ use crate::process::native::{
 };
 use agents_contract::options::REASONING_DEFAULT_ID;
 use agents_contract::{HarnessAuthState, HarnessInfo, ModelInfo};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::{api_key, nonempty_str, read_json};
-use agents_shared::native_store::NativeStore;
 use agents_shared::prepare_env;
 use system::error::Result;
 
@@ -247,7 +247,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         }
         let (models, default) = models.unwrap_or_default();
         info.configured_model = read_json(
-            crate::process::native::cursor_home(NativeStore::Legacy).join("cli-config.json"),
+            crate::process::native::cursor_home(AgentHome::Personal).join("cli-config.json"),
         )
         .as_ref()
         .and_then(cursor_configured_model)
@@ -286,7 +286,7 @@ pub(super) fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
     }
 
     let cfg =
-        read_json(crate::process::native::cursor_home(NativeStore::Legacy).join("cli-config.json"));
+        read_json(crate::process::native::cursor_home(AgentHome::Personal).join("cli-config.json"));
     info.account = cfg
         .as_ref()
         .and_then(|cfg| cfg.get("authInfo"))

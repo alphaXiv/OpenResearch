@@ -606,12 +606,12 @@ async fn prepare_database_waiting(
 
 async fn copy_user_credentials(lease: &DatabaseLease) {
     use crate::process::native::opencode_db;
-    use agents_shared::native_store::NativeStore;
-    let user = match system::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
+    use agents_shared::agent_home::AgentHome;
+    let user = match system::paths::canonicalize(opencode_db(AgentHome::Personal)) {
         Ok(user) => user,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
-            let path = opencode_db(NativeStore::Legacy);
+            let path = opencode_db(AgentHome::Personal);
             eprintln!(
                 "orx up: could not read OpenCode database {}: {error}",
                 path.display()

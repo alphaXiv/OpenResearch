@@ -17,8 +17,8 @@ use agents_contract::options::OptionChoice;
 use agents_contract::usage::{PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot};
 use agents_contract::{HarnessInfo, ModelInfo};
 use agents_shared::accounts::usage::{remaining_percent, Unanswered};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::{jwt_payload, nonempty_str, parse_version, read_json};
-use agents_shared::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
@@ -583,13 +583,13 @@ pub(super) fn codex_plan_label(plan: &str) -> String {
     }
 }
 
-pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>) -> bool {
+pub(super) fn has_chatgpt_oauth(agent_home: AgentHome, profile: Option<&str>) -> bool {
     let home = match profile {
         Some(id) => match super::process::home::profile_home(id) {
             Ok(home) => home,
             Err(_) => return false,
         },
-        None => crate::process::native::codex_home(native_store),
+        None => crate::process::native::codex_home(agent_home),
     };
     let Some(auth) = read_json(home.join("auth.json")) else {
         return false;
@@ -609,7 +609,7 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
 
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
-    let home = crate::process::native::codex_home(NativeStore::Legacy);
+    let home = crate::process::native::codex_home(AgentHome::Personal);
     let separate_login = super::process::home::login_separate_from_terminal();
     let login_folder = super::process::home::check_terminal_login_unlinked()
         .and_then(|()| super::process::home::login_folder(None));
@@ -738,7 +738,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
 pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
     type Inventory = (std::time::Instant, PathBuf, Vec<(String, PathBuf)>);
     static CACHE: std::sync::Mutex<Option<Inventory>> = std::sync::Mutex::new(None);
-    let home = crate::process::native::codex_home(NativeStore::Legacy);
+    let home = crate::process::native::codex_home(AgentHome::Personal);
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

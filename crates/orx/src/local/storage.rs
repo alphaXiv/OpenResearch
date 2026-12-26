@@ -258,10 +258,10 @@ fn scan(
             }
             repos.insert(new);
         }
-        let legacy = agents::native_chats::legacy_session_database();
-        if legacy != native {
+        let personal = agents::native_chats::personal_session_database();
+        if personal != native {
             let changes =
-                agents::native_chats::plan_relocation(&legacy, |path| mapped(path, mappings));
+                agents::native_chats::plan_relocation(&personal, |path| mapped(path, mappings));
             if !matches!(changes, Ok(None)) {
                 let sessions = store_sql::layout::native_session_ids(
                     &mut connection,
@@ -272,7 +272,7 @@ fn scan(
                 })?;
                 for id in sessions {
                     if !agents::native_chats::has_session(&native, &id)?
-                        && agents::native_chats::has_session(&legacy, &id).unwrap_or(false)
+                        && agents::native_chats::has_session(&personal, &id).unwrap_or(false)
                     {
                         if let Some(changes) = changes? {
                             result.opencode.push(changes);
