@@ -23,12 +23,13 @@ import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
 import { LOCAL_PREFIX } from "./queries/chatState";
 import { EMPTY_COMPOSER_STASH } from "./composerStash";
 
-import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
+import { useBlocker, useMatches, useRouter } from "@tanstack/react-router";
 import {
   getTaskWorkspace,
   parseDestination,
   safeLocation,
   taskLocation,
+  withPane,
   type Pane,
   type TaskWorkspace,
 } from "./workspaceState";
@@ -284,12 +285,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const machines = useMachines();
 
   const router = useRouter();
-  const location = useRouterState({
-    select: (state) => (state.matches.some((match) => match.status === "pending")
-      ? state.location
-      : (state.resolvedLocation ?? state.location)),
-  });
-  const destination = parseDestination(location.pathname);
+  const pathname = useMatches({ select: (matches) => matches[matches.length - 1].pathname });
+  const location = withPane(pathname, pane);
+  const destination = parseDestination(pathname);
   const mainView = destination?.kind === "skills" ? "agents" : destination?.kind === "settings" ? destination.section ?? "settings" : "chat";
   const rememberedSessionRef = useRef<string | null>(null);
   const rememberedProjectRef = useRef(projectId);
@@ -329,7 +327,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [consumedLine, setConsumedLine] = useState<number | null>(null);
   const [lineJump, setLineJump] = useState(0);
   const paneKey = JSON.stringify(pane ?? null);
-  const visitKey = `${location.href}\n${paneKey}\n${lineJump}`;
+  const visitKey = `${location}\n${lineJump}`;
   const lineVisit = useRef({ key: "", value: 0 });
   if (lineVisit.current.key !== visitKey) lineVisit.current = { key: visitKey, value: lineVisit.current.value + 1 };
   const lineVisitValue = lineVisit.current.value;
@@ -703,7 +701,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     }
   }, [setContentTabOrder, setPreviewTab]);
   const { ready: workspaceReady, loaded: workspaceLoaded, error: workspaceError, retry: retryWorkspace, capture: captureWorkspace, workspace: workspaceRef } = useProjectWorkspace({
-    projectId: uiState && sessions !== null && (destination?.kind !== "task" || !activeSessionId || sessions.includes(activeSessionId)) ? projectId : null, taskKey: activeSessionId ?? "new", location: location.href, pane,
+    projectId: uiState && sessions !== null && (destination?.kind !== "task" || !activeSessionId || sessions.includes(activeSessionId)) ? projectId : null, taskKey: activeSessionId ?? "new", location, pane,
     isTask: destination?.kind === "task", firstDemoOpen: uiState?.tourCompleted === false, state: rightPaneState,
     apply: applyWorkspace, getScroll: getFileScroll,
     sourceModes: sourceModesRef.current, revision: metadataRevision,
@@ -751,11 +749,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   });
   const lastGlobalLocation = useRef<string | null>(null);
   useEffect(() => {
-    const savedLocation = safeLocation(location.href);
+    const savedLocation = safeLocation(location);
     if (!uiState || !workspaceReady || !savedLocation) return;
     globalWorkspaceWriter.save({ lastLocation: savedLocation }, lastGlobalLocation.current === savedLocation ? 250 : 0);
     lastGlobalLocation.current = savedLocation;
-  }, [location.href, uiState, workspaceReady, globalWorkspaceWriter]);
+  }, [location, uiState, workspaceReady, globalWorkspaceWriter]);
   const onboarded = uiState?.onboardingCompleted ?? false;
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const closeDemoWelcome = useCallback(async (choice: "explore_demo" | "create_project" | "dismiss") => {
