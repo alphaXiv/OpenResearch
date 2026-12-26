@@ -26,8 +26,9 @@ export function createChatQueries(
     queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, async (): Promise<api.ChatSession[]> => {
       const rows = await api.listChatSessions(projectId, signal);
       const previous = client.getQueryData<api.ChatSession[]>(queryKey);
+      const usage = previous && new Map(previous.map((row) => [row.id, row.contextUsage]));
       return rows.filter((row) => !deletedSessionIds.has(row.id)).map((row) => ({
-        ...row, contextUsage: row.contextUsage ?? previous?.find((old) => old.id === row.id)?.contextUsage,
+        ...row, contextUsage: row.contextUsage ?? usage?.get(row.id),
       }));
     }, (incoming, current, changed) => {
       const summaries = new Map(incoming.map((row) => [row.id, row.awaitingInput]));
