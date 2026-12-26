@@ -96,6 +96,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
     install: Some(&crate::install::Installer),
 };
 
+pub(crate) const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];
+
 #[derive(Deserialize)]
 pub(crate) struct CodexConfig {
     model: Option<String>,
