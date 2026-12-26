@@ -32,7 +32,7 @@ use agents_contract::{
     next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionHost, TurnHost,
     TurnInput,
 };
-use agents_shared::native_store::{self, NativeStore};
+use agents_shared::agent_home::{self, AgentHome};
 use agents_shared::{within_budget, Turn};
 use agents_shared::{Waited, TURN_WATCHDOG};
 pub(super) use cards::answer;
@@ -229,13 +229,13 @@ fn append_native_recovery_context(ctx: &mut Turn<'_>, setup: &mut Value) -> Resu
 
 async fn ensure_codex_pre_accept(
     ctx: &mut Turn<'_>,
-    native_store: NativeStore,
+    agent_home: AgentHome,
 ) -> Result<Arc<CodexClient>> {
     loop {
         let remaining = ctx.sink.view().retry_remaining;
         let ensure = host().ensure(
             &ctx.session_id,
-            native_store,
+            agent_home,
             ctx.profile.as_deref(),
             ctx.events.clone(),
             ctx.skills_fingerprint,
@@ -397,11 +397,11 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 Some(id) => codex_native_session(id, ctx.profile.is_some()).await?,
                 None => None,
             };
-            let preferred_store = native_session
+            let preferred_home = native_session
                 .as_ref()
-                .map(|session| session.store)
-                .unwrap_or(NativeStore::Isolated);
-            let mut client = ensure_codex_pre_accept(ctx, preferred_store).await?;
+                .map(|session| session.agent_home)
+                .unwrap_or(AgentHome::Isolated);
+            let mut client = ensure_codex_pre_accept(ctx, preferred_home).await?;
             let config_client = client.clone();
             let mut config = match codex_turn_config(&client, &repo).await {
                 Err(_) if ctx.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
@@ -410,7 +410,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             let auto_review_supported = config_supports_auto_review(&config)
                 && agents_shared::detect::api_key("OPENAI_BASE_URL").is_none();
             let chatgpt_auth = auto_review_supported
-                && has_chatgpt_oauth(client.native_store(), ctx.profile.as_deref());
+                && has_chatgpt_oauth(client.agent_home(), ctx.profile.as_deref());
             let (_, approval_policy, approvals_reviewer) =
                 codex_policies(ctx.permission_mode, auto_review_supported);
 
@@ -457,10 +457,9 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                                 });
                                 return Err(anyhow!("codex thread/resume failed: {err}"));
                             }
-                            if client.native_store() != NativeStore::Isolated {
+                            if client.agent_home() != AgentHome::Isolated {
                                 host().kill_session(&ctx.session_id).await;
-                                client =
-                                    ensure_codex_pre_accept(ctx, NativeStore::Isolated).await?;
+                                client = ensure_codex_pre_accept(ctx, AgentHome::Isolated).await?;
                             }
                             append_native_recovery_context(ctx, &mut thread_setup)?;
                             start_thread(ctx, &client, thread_setup).await?
@@ -1011,8 +1010,8 @@ async fn codex_resume_thread(
                 );
                 host().kill_session(&ctx.session_id).await;
                 tokio::time::sleep(delay).await;
-                let native_store = client.native_store();
-                client = ensure_codex_pre_accept(ctx, native_store).await?;
+                let agent_home = client.agent_home();
+                client = ensure_codex_pre_accept(ctx, agent_home).await?;
             }
         }
     }
@@ -1155,11 +1154,11 @@ fn codex_reasoning(level: Option<&str>) -> Option<&str> {
 async fn codex_native_session(
     native_id: &str,
     profile: bool,
-) -> Result<Option<native_store::NativeSessionLocation>> {
+) -> Result<Option<agent_home::NativeSessionLocation>> {
     let native_id = native_id.to_string();
     tokio::task::spawn_blocking(move || {
         super::process::home::codex_session(&native_id).map(|session| {
-            session.filter(|location| !profile || location.store == NativeStore::Isolated)
+            session.filter(|location| !profile || location.agent_home == AgentHome::Isolated)
         })
     })
     .await

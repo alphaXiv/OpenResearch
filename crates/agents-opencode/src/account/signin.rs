@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::super::process::DatabaseLease;
 use crate::process::native::local_models;
 use crate::process::{prepare_database, start_server, AgentEndpoint, ResolvedBinary, ServerChild};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use system::error::{anyhow, Result};
 
 const ATTEMPT_LIMIT: usize = 8;
@@ -25,7 +25,7 @@ struct Server {
 
 impl Server {
     async fn start(binary: &ResolvedBinary, provider: Option<(&str, &str)>) -> Result<Self> {
-        let db = super::super::process::prepare_opencode(NativeStore::Isolated)?;
+        let db = super::super::process::prepare_opencode(AgentHome::Isolated)?;
         let lease = prepare_database(binary, &db).await?;
         let directory = db
             .parent()

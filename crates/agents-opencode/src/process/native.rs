@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use agents_contract::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
 use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
-use agents_shared::native_store::{home_dir, user_env_path, NativeStore};
+use agents_shared::agent_home::{home_dir, user_env_path, AgentHome};
 use local_models::is_loopback_url;
 use system::error::{anyhow, Result};
 
@@ -75,10 +75,10 @@ pub(crate) fn config_home() -> PathBuf {
     agents_shared::xdg_config_home().join("opencode")
 }
 
-pub fn opencode_db(store: NativeStore) -> PathBuf {
-    match store {
-        NativeStore::Isolated => system::paths::data_dir().join("agents/opencode/opencode.db"),
-        NativeStore::Legacy => {
+pub fn opencode_db(agent_home: AgentHome) -> PathBuf {
+    match agent_home {
+        AgentHome::Isolated => system::paths::data_dir().join("agents/opencode/opencode.db"),
+        AgentHome::Personal => {
             let data = user_env_path("XDG_DATA_HOME")
                 .unwrap_or_else(|| home_dir().join(".local/share"))
                 .join("opencode");

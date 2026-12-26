@@ -28,7 +28,7 @@ fn asset() -> Option<String> {
 impl Install for Installer {
     async fn latest(&self, client: &reqwest::Client) -> Result<Release> {
         let platform = asset().ok_or_else(|| unsupported(crate::COPY.key))?;
-        let settings = crate::claude_home(agents_shared::native_store::NativeStore::Legacy)
+        let settings = crate::claude_home(agents_shared::agent_home::AgentHome::Personal)
             .join("settings.json");
         let stable = std::fs::read(settings)
             .ok()

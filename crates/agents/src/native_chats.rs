@@ -87,16 +87,16 @@ pub fn session_database(data: &Path) -> PathBuf {
     data.join("agents/opencode/opencode.db")
 }
 
-pub fn legacy_session_database() -> PathBuf {
-    agents_opencode::opencode_db(agents_shared::native_store::NativeStore::Legacy)
+pub fn personal_session_database() -> PathBuf {
+    agents_opencode::opencode_db(agents_shared::agent_home::AgentHome::Personal)
 }
 
 pub fn relocate_sessions(from: &Path, to: &Path) {
     use agents_opencode::{opencode_db, opencode_relocation};
-    use agents_shared::native_store::NativeStore;
+    use agents_shared::agent_home::AgentHome;
     for database in [
-        opencode_db(NativeStore::Isolated),
-        opencode_db(NativeStore::Legacy),
+        opencode_db(AgentHome::Isolated),
+        opencode_db(AgentHome::Personal),
     ] {
         let relocated = opencode_relocation(&database, |path| {
             path.strip_prefix(from)

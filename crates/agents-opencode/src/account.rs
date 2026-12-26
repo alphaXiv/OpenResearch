@@ -17,8 +17,8 @@ use crate::process::native::{
 };
 use agents_contract::DetectInput;
 use agents_contract::{HarnessAuthState, HarnessInfo, ModelInfo};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::BinProbe;
-use agents_shared::native_store::NativeStore;
 use providers::{env_only_providers, found_providers, opencode_providers};
 use system::error::{anyhow, Result};
 
@@ -71,7 +71,7 @@ async fn detect(
     let refreshed = signin::refresh_alias_models(&binary).await;
     let records = crate::process::native::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
-        let db = super::process::prepare_opencode(NativeStore::Isolated)?;
+        let db = super::process::prepare_opencode(AgentHome::Isolated)?;
         let _lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
         crate::process::native::local_models::prepare_env(&mut cmd, None)?;
@@ -193,7 +193,7 @@ async fn detect(
                         info.agent_note = Some(format!(
                             "Connect a provider for OpenResearch's OpenCode V2 database: `{}`",
                             reconnect_command(&crate::process::native::opencode_db(
-                                NativeStore::Isolated
+                                AgentHome::Isolated
                             ))
                         ));
                     }

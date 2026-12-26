@@ -2,7 +2,7 @@ use std::path::Path;
 
 use system::error::Result;
 
-use agents_shared::native_store::{newest_modified, remove_session_path, SessionFiles};
+use agents_shared::agent_home::{newest_modified, remove_session_path, SessionFiles};
 
 pub fn delete_isolated_sessions(
     ids: &std::collections::BTreeSet<String>,

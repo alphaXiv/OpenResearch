@@ -15,7 +15,7 @@ use agents_contract::{
     SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use agents_contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 pub use driver::proposed_plan;
 pub use process::isolated_session_files;
 pub use process::native::COPY;
@@ -90,7 +90,7 @@ impl Driver for Cursor {
 
     fn skills(&self) -> SkillPaths {
         SkillPaths::new(
-            Some(cursor_home(NativeStore::Legacy)),
+            Some(cursor_home(AgentHome::Personal)),
             vec![cursor_skills_dir()],
         )
     }

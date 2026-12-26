@@ -7,14 +7,15 @@ use system::error::{anyhow, Context, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum NativeStore {
+pub enum AgentHome {
     Isolated,
-    Legacy,
+    #[serde(rename = "legacy")]
+    Personal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeSessionLocation {
-    pub store: NativeStore,
+    pub agent_home: AgentHome,
     pub path: PathBuf,
 }
 
@@ -46,11 +47,11 @@ pub fn newest_modified(path: &Path) -> Option<std::time::SystemTime> {
     Some(newest)
 }
 
-pub fn same_home(isolated: &Path, legacy: &Path) -> bool {
-    isolated == legacy
+pub fn same_home(isolated: &Path, personal: &Path) -> bool {
+    isolated == personal
         || matches!(
-            (system::paths::canonicalize(isolated), system::paths::canonicalize(legacy)),
-            (Ok(isolated), Ok(legacy)) if isolated == legacy
+            (system::paths::canonicalize(isolated), system::paths::canonicalize(personal)),
+            (Ok(isolated), Ok(personal)) if isolated == personal
         )
 }
 
@@ -114,16 +115,16 @@ pub fn remove_session_path(path: &Path) -> Result<()> {
 }
 
 pub fn session_location(
-    home: impl Fn(NativeStore) -> PathBuf,
+    home: impl Fn(AgentHome) -> PathBuf,
     trees: &[&str],
     native_id: &str,
 ) -> Result<Option<NativeSessionLocation>> {
-    let isolated = home(NativeStore::Isolated);
-    for (store, root) in [
-        (NativeStore::Isolated, isolated.clone()),
-        (NativeStore::Legacy, home(NativeStore::Legacy)),
+    let isolated = home(AgentHome::Isolated);
+    for (agent_home, root) in [
+        (AgentHome::Isolated, isolated.clone()),
+        (AgentHome::Personal, home(AgentHome::Personal)),
     ] {
-        if store == NativeStore::Legacy && root == isolated {
+        if agent_home == AgentHome::Personal && root == isolated {
             continue;
         }
         for tree in trees {
@@ -134,7 +135,7 @@ pub fn session_location(
                 )
             })?;
             if let Some(path) = path {
-                return Ok(Some(NativeSessionLocation { store, path }));
+                return Ok(Some(NativeSessionLocation { agent_home, path }));
             }
         }
     }
