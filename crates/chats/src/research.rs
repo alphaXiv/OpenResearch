@@ -159,6 +159,13 @@ fn review_due(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<bo
     {
         return Ok(false);
     }
+    if family
+        .iter()
+        .chain(&side_chats)
+        .any(|chat| waiting.running.contains(chat))
+    {
+        return Ok(false);
+    }
     let unsent = woke_at.is_some_and(|woke_at| woke_at > ended_at);
     let quiet = match woke_at {
         Some(woke_at) if !unsent => {
@@ -167,14 +174,6 @@ fn review_due(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<bo
         }
         _ => false,
     };
-    if quiet
-        && family
-            .iter()
-            .chain(&side_chats)
-            .any(|chat| waiting.running.contains(chat))
-    {
-        return Ok(false);
-    }
     let wait = if unsent || quiet {
         paced(IDLE_WAIT)
     } else {
@@ -217,7 +216,7 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
                 format!(
                     "{ORX_MESSAGE_PREFIX}**Review your progress.** Continuous research is on for this chat. Goal: {goal}\n\n\
                      Use `delegate` with `review: true` and no `model`, `route` or `effort` to start a fresh reviewer with the brief from `orx skill experiment-runs/review`, then end your turn; its answer arrives here. If you can't delegate, review it yourself.\n\n\
-                     When it answers, decide. If there is a step worth taking, take it now, without relaunching anything still running. If the runs in flight already are that step, end your turn and wait for them. If the goal is met, nothing left is worth its compute, or only the user can unblock you, run `orx research stop \"<why>\"` and end with what you found; until you do, orx keeps asking."
+                     When it answers, decide. If that drops, postpones or replaces something the user proposed, tell them plainly what changed, why, and what would bring it back. Update the goal with `orx research start` when the user's direction changes. If there is a step worth taking, take it now, without relaunching anything still running. If the runs in flight already are that step, end your turn and wait for them. If the goal is met, nothing left is worth its compute, or only the user can unblock you, run `orx research stop \"<why>\"` and end with what you found; until you do, orx keeps asking."
                 ),
                 OrxDisplay {
                     text: "Reviewed its progress".to_string(),

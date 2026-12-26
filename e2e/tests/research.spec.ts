@@ -154,3 +154,49 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
   await expect(page.getByText('The gain is one seed.', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('Judge the runs.', { exact: true }).first()).toBeVisible()
 })
+
+test('research waits for the chat’s own run to finish before asking for a review', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx()
+  await orx.onboard()
+  expect((await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { keepResearching: true } })).ok()).toBe(true)
+  const project = await orx.createProject('waits-for-run')
+  await project.open(page)
+  const training = runs.script([
+    { hold: 'started' },
+    { orx: { step: 1, of: 2, m: { loss: 1.5 } } },
+    { hold: 'halfway' },
+    { log: 'loss=1.45\n' },
+  ])
+
+  agent.script('Run a baseline.', [
+    { run: 'orx research start "Beat a loss of 1.47"' },
+    {
+      run: [
+        'set -e',
+        `id=$(orx create-experiment ${project.id} --title Baseline --run-command '${training}' | sed -n 's/^ *id: *//p')`,
+        'orx exp run "$id" --backend local',
+        'orx exp wake "$id"',
+      ].join('\n'),
+    },
+    { say: 'Launched the baseline.' },
+  ])
+  agent.script('finished with status **done**', [{ say: 'The baseline finished at loss 1.45.' }])
+  agent.script('Goal: Beat a loss of 1.47', [
+    { run: 'orx research stop "Beat the target"' },
+    { say: 'Done: beat 1.47.' },
+  ])
+
+  await send(page, 'Run a baseline.')
+  await runs.reached('started')
+  await expect(page.getByText('Launched the baseline.', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).agents).toEqual([])
+  runs.release('started')
+  await runs.reached('halfway')
+  await expect(page.getByText('Reviewed its progress')).toHaveCount(0)
+  await expect(page.getByText('Reviewing its progress')).toHaveCount(0)
+
+  runs.release('halfway')
+  await expect(page.getByText('The baseline finished at loss 1.45.', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('Done: beat 1.47.', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('Reviewed its progress')).toHaveCount(1)
+})
