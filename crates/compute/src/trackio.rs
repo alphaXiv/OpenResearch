@@ -40,22 +40,35 @@ pub fn base_url(raw: &str) -> Option<String> {
     Some(url.as_str().trim_end_matches('/').to_string())
 }
 
-pub fn local_dir() -> Option<PathBuf> {
-    let saved_or_env = |key: &str| {
-        synced_env_var(key)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| system::paths::env_path(key))
-    };
-    if let Some(dir) = saved_or_env(DIR) {
-        return Some(dir);
-    }
-    let hf_home = saved_or_env("HF_HOME").or_else(|| {
-        saved_or_env("XDG_CACHE_HOME")
+fn saved_or_env(key: &str) -> Option<PathBuf> {
+    synced_env_var(key)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| system::paths::env_path(key))
+}
+
+fn hf_path(key: &str) -> Option<PathBuf> {
+    let path = saved_or_env(key)?;
+    let expanded = path
+        .to_str()
+        .and_then(|text| system::paths::expand_path(text).ok());
+    Some(expanded.unwrap_or(path))
+}
+
+fn hf_home() -> Option<PathBuf> {
+    hf_path("HF_HOME").or_else(|| {
+        hf_path("XDG_CACHE_HOME")
             .or_else(|| system::paths::home_dir().map(|home| home.join(".cache")))
             .map(|cache| cache.join("huggingface"))
-    })?;
-    Some(hf_home.join("trackio"))
+    })
+}
+
+pub(crate) fn hf_token_path() -> Option<PathBuf> {
+    hf_path("HF_TOKEN_PATH").or_else(|| Some(hf_home()?.join("token")))
+}
+
+pub fn local_dir() -> Option<PathBuf> {
+    saved_or_env(DIR).or_else(|| Some(hf_home()?.join("trackio")))
 }
 
 pub fn local_run_env(env: &HashMap<String, String>) -> Option<(String, String)> {
