@@ -1,6 +1,34 @@
 mod container;
 pub mod hosts;
 #[cfg(unix)]
+mod key;
+#[cfg(not(unix))]
+mod key {
+    use super::{Result, SshTarget};
+    use crate::gateway::SshKeySetUp;
+
+    pub fn account(_: &SshTarget) -> Option<String> {
+        None
+    }
+
+    pub fn login_args(_: &SshTarget, _: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    pub async fn set_up(
+        _: &SshTarget,
+        _: &str,
+        _: &str,
+        _: &tokio::sync::watch::Sender<bool>,
+    ) -> Option<SshKeySetUp> {
+        None
+    }
+
+    pub async fn public_key() -> Result<Option<String>> {
+        Ok(None)
+    }
+}
+#[cfg(unix)]
 mod prepared;
 pub mod service;
 #[cfg(unix)]
@@ -8,6 +36,7 @@ pub mod sharing;
 #[cfg(unix)]
 pub mod shell;
 pub use container::{resolve as resolve_container, ContainerRun};
+pub(crate) use key::{account, login_args, public_key, set_up as set_up_key};
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -285,6 +314,16 @@ const CONNECT_SECONDS: u16 = 10;
 #[cfg(unix)]
 const SIGN_IN_SECONDS: u16 = 300;
 
+pub(crate) const LOGIN_REFUSED: &str = "Permission denied (";
+
+pub(crate) fn takes_keys(refusal: &str) -> bool {
+    refusal
+        .split(LOGIN_REFUSED)
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')'))
+        .any(|(methods, _)| methods.split(',').any(|method| method == "publickey"))
+}
+
 const REUSE_LOGIN: [&str; 2] = ["-oControlMaster=no", "-oProxyCommand=false"];
 
 pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
@@ -536,13 +575,20 @@ pub(crate) async fn abandon_login(target: &SshTarget) -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn stop_own_login(target: &SshTarget) -> Result<()> {
+    if route(target).is_some_and(|path| path.is_symlink()) || signed_in(target).await? {
+        return Ok(());
+    }
+    stop_master(target).await
+}
+
 async fn stop_master(target: &SshTarget) -> Result<()> {
     #[cfg(unix)]
     if master_running(target).await? == Some(true) {
         let stopped = control_master(target, &control_path(target), "stop", None).await?;
         if !stopped.status.success() {
             return Err(anyhow!(
-                "Could not close the connection to '{}' that stopped answering. Try again.",
+                "Could not close the connection to '{}'. Try again.",
                 target.dest
             ));
         }

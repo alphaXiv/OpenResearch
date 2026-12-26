@@ -14,7 +14,7 @@ if (args.includes('-G') || args.includes('-V')) {
 }
 
 const settings = args[args.indexOf('-F') + 1]
-if (args.includes('-F') && !existsSync(settings)) {
+if (args.includes('-F') && settings !== 'none' && !existsSync(settings)) {
   process.stderr.write(`Can't open user config file ${settings}: No such file or directory\n`)
   process.exit(255)
 }
@@ -155,7 +155,7 @@ if (process.send || forward) {
 }
 
 const complain = (text: string) => { if (!faults.quiet) process.stderr.write(text) }
-const pause = async (at: 'prompt' | 'reuse') => {
+const pause = async (at: 'prompt' | 'reuse' | 'check' | 'key') => {
   if (faults.pauseAt === at) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${at}`)
 }
 const refusesLogin = nonce && faults.refuse && (!faults.forwardOnly || forward)
@@ -166,6 +166,7 @@ const refuseLogin = () => new Promise<never>(() => {
 })
 
 let transport: ChildProcess | undefined
+let method = 'none'
 
 async function signIn() {
   const resolved = spawnSync('/usr/bin/ssh', ['-vv', '-G', ...args.slice(0, separator), destination, ...(command ? ['true'] : [])], { argv0: 'ssh', encoding: 'utf8' })
@@ -188,9 +189,33 @@ async function signIn() {
     }
   }
   if (!faults.prompt) return
+  if (faults.keys) {
+    const identities = [...resolved.stdout.matchAll(/^identityfile (.*)$/gm)].map(([, identity]) => identity.replace(/^~/, process.env.HOME!))
+    log('identities', { identities })
+    const accepted = [...(faults.keys === 'website' ? [] : ['.ssh/authorized_keys']), 'website-keys'].flatMap((name) => read(name).split(/\s+/))
+    const agent = setting('identitiesonly') === 'yes' ? {} : faults.agent ?? {}
+    const skipped = !setting('pubkeyacceptedalgorithms').split(',').includes('ssh-ed25519')
+    if (skipped && args.includes('-v')) process.stderr.write(`debug1: Skipping ssh-ed25519 key ${identities[0]} - corresponding algorithm not in PubkeyAcceptedAlgorithms\n`)
+    const known = agent.accepted || !skipped && identities.some((identity) => {
+      const key = spawnSync('/usr/bin/ssh-keygen', ['-y', '-P', '', '-f', identity], { encoding: 'utf8' }).stdout.split(' ')[1]
+      return key && accepted.includes(key)
+    })
+    if (known && faults.keys !== 'code') {
+      if (mux) await pause('key')
+      method = 'publickey'
+      if (faults.keys === 'locksHome') env.HOME = '/nonexistent'
+      return
+    }
+    if (known) process.stderr.write('Authenticated using "publickey" with partial success.\n')
+    if (identities.filter((identity) => existsSync(identity)).length + (agent.declined ?? 0) >= faults.maxTries) {
+      if (mux) log('connection')
+      process.stderr.write('Received disconnect from 127.0.0.1 port 22:2: Too many authentication failures\n')
+      process.exit(255)
+    }
+  }
   if (setting('batchmode') === 'yes') {
     if (mux) log('connection')
-    if (!/QUIET|SILENT/.test(setting('loglevel'))) process.stderr.write(`${destination}: Permission denied (password).\n`)
+    if (!/QUIET|SILENT/.test(setting('loglevel'))) process.stderr.write(`${destination}: Permission denied (${faults.keys ? 'publickey,password' : 'password'}).\n`)
     process.exit(255)
   }
   let answer: string
@@ -234,7 +259,7 @@ async function listen(spec: string) {
   const [, localPort, , remotePort] = spec.split(':')
   const server = createServer((socket) => {
     readShape()
-    if (shape.drop) {
+    if (shape.drop || faults.keys === 'locksForwards' && process.env.ORX_E2E_SSH_METHOD === 'publickey') {
       socket.destroy()
       return
     }
@@ -336,7 +361,7 @@ if (isJump) {
   if (args.includes('-S') && !args.includes('-M')) {
     spawnSync('/usr/bin/ssh', ['-G', ...args.slice(0, separator), destination], { argv0: 'ssh' })
     const operation = args.includes('-O') ? args[args.indexOf('-O') + 1] : 'session'
-    log('control', { operation })
+    log('control', { operation, args })
     const reply = await request(forward ? `${operation} ${forward}` : operation)
     if (!reply) process.exit(255)
     if (operation === 'check') process.stderr.write(`Master running (pid=${reply.split(' ')[1]})\n`)
@@ -348,7 +373,9 @@ if (isJump) {
     }
   } else {
     log('connection')
+    if (settings === 'none') await pause('check')
     await signIn()
+    if (args.includes('-v')) process.stderr.write(`Authenticated to ${destination} ([127.0.0.1]:22) using "${method}".\n`)
     openConfiguredForward()
   }
   if (mux && (!args.includes('-S') || args.includes('-M'))) {
@@ -368,7 +395,7 @@ if (isJump) {
       openConfiguredForward()
       const master = fork(import.meta.filename, [...args, home], {
         detached: true,
-        env: { ...process.env, ORX_E2E_SSH_THROUGH: transport ? '1' : '' },
+        env: { ...process.env, ORX_E2E_SSH_THROUGH: transport ? '1' : '', ORX_E2E_SSH_METHOD: method },
         stdio: ['ignore', 'ignore', 'ignore', 'ipc', transport?.stdin ?? 'ignore', transport?.stdout ?? 'ignore'],
       })
       master.unref()

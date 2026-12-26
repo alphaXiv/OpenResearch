@@ -536,7 +536,7 @@ export type OpenResearchSettings = SignedOut | SignedIn;
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
-export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
+export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; sshKey: RemoteSshKey | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
@@ -714,13 +714,15 @@ export type RemoteHosts = { hosts: SshHost[] };
 
 export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
 
-export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
+export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; sshKey: RemoteSshKey | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
 export type RemoteSessionPath = { id: string };
 
 export type RemoteSessionStatus = "connecting" | "needsInstall" | "needsUpdate" | "needsLocalUpdate" | "applying" | "connected" | "reconnecting" | "restarting" | "disconnected";
 
 export type RemoteSessions = { sessions: RemoteSessionInfo[] };
+
+export type RemoteSshKey = { account: string; offer: boolean; inUse: boolean };
 
 export type RemoteUiPreferences = { theme?: string | null; locale?: string | null };
 
@@ -878,6 +880,8 @@ export type SetTinkerKeyReq = { key: string };
 
 export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; keepResearching?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
 
+export type SetUpSshKeyReq = { account: string };
+
 export type SetUpdateChannelReq = { channel: ReleaseChannel };
 
 export type SetVercelReq = { token?: string | null; teamId: string; projectId?: string | null; newProject?: string | null };
@@ -948,6 +952,14 @@ export type SshHost = { host: string; saved?: boolean; hostname?: string; user?:
 
 export type SshHostTest = { reachable: boolean; toolsFound: boolean; missingTools: string[]; error: string | null; testedAt: number };
 
+export type SshKeyResult = "done" | "wantsMore" | "refused" | "failed";
+
+export type SshKeySetUp = { result: SshKeyResult; step?: SshKeyStep | null; reason?: string | null; publicKey?: string | null; mayRemain: boolean };
+
+export type SshKeyStep = "make" | "add" | "check" | "save";
+
+export type SshKeyStopped = { publicKey?: string | null };
+
 export type SshPreflight = { reachable: boolean; toolsFound: boolean; missingTools: string[]; error: string | null; testedAt: number; container: ContainerCheck | null };
 
 export type SshPreflightReq = { host: string; container?: string | null };
@@ -969,6 +981,8 @@ export type StatusQuery = { scheduler?: boolean; run?: string | null };
 export type StatusView = { experiment: LocalExperiment; parentBranch?: string | null; projectRunCommand?: string | null; runs: ApiRun[]; selected?: string | null; monitor: unknown; monitorError?: string | null; scheduler?: unknown };
 
 export type StopBy = "user" | "agent" | "rule";
+
+export type StopSshKeyQuery = { account: string; onlyIfNotInUse: boolean };
 
 export type StoredAgentSelection = { profile?: string | null; harness: HarnessId; model: string | null; serviceTier?: string | null; permissionMode: string | null; reasoningLevel: string | null };
 
@@ -2225,6 +2239,18 @@ export interface Commands {
     output: RemoteSessions;
     error: ApiError;
   };
+  "remote.setUpSshKey": {
+    params: RemoteSessionPath;
+    input: SetUpSshKeyReq;
+    output: SshKeySetUp;
+    error: ApiError;
+  };
+  "remote.stopSshKey": {
+    params: RemoteSessionPath;
+    input: StopSshKeyQuery;
+    output: SshKeyStopped;
+    error: ApiError;
+  };
   "remote.updateHost": {
     params: HostPath;
     input: AddSshHostReq;
@@ -3092,6 +3118,8 @@ export const commands = {
   "remote.removeHost": { method: "DELETE", path: "/api/remote/hosts/{host}" },
   "remote.session": { method: "GET", path: "/api/remote/sessions/{id}" },
   "remote.sessions": { method: "GET", path: "/api/remote/sessions" },
+  "remote.setUpSshKey": { method: "POST", path: "/api/remote/sessions/{id}/ssh-key" },
+  "remote.stopSshKey": { method: "DELETE", path: "/api/remote/sessions/{id}/ssh-key" },
   "remote.updateHost": { method: "PUT", path: "/api/remote/hosts/{host}" },
   "runs.abandon": { method: "POST", path: "/api/runs/{id}/abandon" },
   "runs.byProject": { method: "GET", path: "/api/projects/{id}/runs" },
