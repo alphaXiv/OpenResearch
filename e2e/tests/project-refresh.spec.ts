@@ -2,7 +2,10 @@ import type { Page } from '@playwright/test'
 import { expect, send, test } from '../src/test.ts'
 
 function countReads(page: Page, matches: (url: URL) => boolean) {
-  const reads = { answered: 0 }
+  const reads = { started: 0, answered: 0 }
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && matches(new URL(request.url()))) reads.started++
+  })
   page.on('response', (response) => {
     if (response.request().method() === 'GET' && matches(new URL(response.url()))) reads.answered++
   })
@@ -26,12 +29,21 @@ test("a chat's updates read only its own project's chats again", async ({ page, 
   agent.script('Start the sweep.', [{ hold: 'sweeping' }, { say: 'Sweep done.' }])
   await send(page, 'Start the sweep.')
   await agent.reached('sweeping')
-  const before = { own: own.answered, others: others.answered }
+  const before = { own: own.answered, others: others.started }
   const { sessions } = await orx.api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${project.id}`)
   await orx.api(`/api/chat/sessions/${sessions[0].id}`, { title: 'Learning rate sweep' }, 'PATCH')
   await expect(page.getByRole('complementary').getByRole('button', { name: /^Learning rate sweep/ })).toBeVisible()
   await expect.poll(() => own.answered).toBeGreaterThan(before.own)
   agent.release('sweeping')
   await expect(page.getByText('Sweep done.')).toBeVisible()
-  expect(others.answered).toBe(before.others)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const refreshed = page.waitForResponse(async (response) => {
+    const url = new URL(response.url())
+    if (response.request().method() !== 'GET' || url.pathname !== '/api/chat/sessions' || url.searchParams.get('projectId') !== project.id) return false
+    const { sessions: rows } = await response.json() as { sessions: { id: string; title: string }[] }
+    return rows.some((row) => row.id === sessions[0].id && row.title === 'Sweep complete')
+  })
+  await orx.api(`/api/chat/sessions/${sessions[0].id}`, { title: 'Sweep complete' }, 'PATCH')
+  await refreshed
+  expect(others.started).toBe(before.others)
 })
