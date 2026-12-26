@@ -11,7 +11,7 @@ orx exp run <expId> --backend local
 - There is no flavor, host, image, or timeout flag.
 - Prefer this backend for small or CPU-scale work; use remote compute for heavy
   jobs unless the user requests otherwise.
-- The committed snapshot is extracted into an isolated run directory before
+- The committed files are written from git into an isolated run directory before
   executing the fixed command. Never train directly from the worktree.
 - Runs live under `<orx data dir>/local-runs/<runId>/`. Cancellation terminates
   the process group.

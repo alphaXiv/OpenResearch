@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
-use crate::SourceSnapshot;
+use crate::Source;
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";
@@ -17,7 +17,7 @@ pub fn settings_for(spec: &RunSpec) -> Result<k8s::K8sSettings> {
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    source: &SourceSnapshot,
+    source: &Source,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
@@ -66,13 +66,13 @@ pub async fn launch_spec(
         .collect::<String>();
     let spec = k8s::ManifestSpec {
         manifest,
-        script: crate::gated_script("/tmp/orx-source/source.tar", command),
+        script: crate::gated_script(command),
         run_token,
         env: HashMap::new(),
         timeout_seconds,
         labels: super::run_labels(spec, run_id),
         pod_env: Vec::new(),
-        source_archive: source.path.clone(),
+        source_archive: None,
     };
     let mut options = serde_json::to_value(spec)?;
     options["context"] = serde_json::json!(settings.context);

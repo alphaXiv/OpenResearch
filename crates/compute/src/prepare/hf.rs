@@ -2,15 +2,9 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::huggingface as hf;
-use crate::SourceSnapshot;
 use system::error::{anyhow, Result};
 
-pub async fn launch_spec(
-    spec: &RunSpec,
-    _source: &SourceSnapshot,
-    run_id: &str,
-    command: &str,
-) -> Result<LaunchSpec> {
+pub async fn launch_spec(spec: &RunSpec, run_id: &str, command: &str) -> Result<LaunchSpec> {
     let flavor = spec.flavor.clone().ok_or_else(|| {
         anyhow!(
             "--backend hf requires --flavor: t4-small, a10g-small/large, l4x1, \
@@ -32,7 +26,7 @@ pub async fn launch_spec(
         command: vec![
             "bash".to_string(),
             "-c".to_string(),
-            crate::snapshot_script("/orx-source/source.tar", command),
+            format!("set -eo pipefail; mkdir -p repo; tar -xf /orx-source/source.tar -C repo; cd repo; {command}"),
         ],
         docker_image: image,
         flavor,

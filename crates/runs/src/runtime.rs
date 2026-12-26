@@ -1443,14 +1443,11 @@ impl super::Runs {
                 }
             }
             let backend = self.runtime.backend_for(&key)?;
-            let mut metadata =
-                compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
-            submission.source.apply_to_descriptor(&mut metadata);
             let digest = hex(&Sha256::digest(
                 serde_json::to_vec(&json!([
                     submission.launch,
                     submission.command,
-                    submission.source.digest,
+                    submission.source.revision,
                 ]))?
                 .as_slice(),
             ));
@@ -1458,7 +1455,7 @@ impl super::Runs {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
                 project_id: &submission.experiment.project_id,
-                backend_json: compute::handle::backend_json(&submission.run_id, None, &metadata)?,
+                backend_json: compute::handle::backend_json(&submission.run_id, None)?,
                 command: &submission.command,
                 created_at: system::now_ms(),
                 commit_sha: Some(&submission.source.revision),

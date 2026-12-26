@@ -32,7 +32,6 @@ sha2.workspace = true
 store = { path = "../store" }
 system = { path = "../system" }
 tokio.workspace = true
-tokio-util = { version = "0.7", features = ["io"] }
 toml = "0.8"
 uuid.workspace = true
 

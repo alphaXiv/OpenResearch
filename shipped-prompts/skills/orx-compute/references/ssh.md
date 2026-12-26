@@ -25,8 +25,8 @@ orx exp run <expId> --backend ssh --host lab --no-container
 ```
 
 Machine-local SSH settings can save a container name or ID for each host, and
-an absolute remote storage root (`--remote-root /data/alice/orx`). Runs and
-cached source archives live under `<root>/engine/` (`~/.orx/engine/` by
+an absolute remote storage root (`--remote-root /data/alice/orx`). Runs
+live under `<root>/engine/` (`~/.orx/engine/` by
 default); runs from orx 0.2 live directly under `<root>`. Each run keeps the
 root it was launched with.
 A saved default SSH host lets launches omit `--host`.
@@ -55,7 +55,7 @@ access and an already running, unpaused Linux container with Bash, tar, working
 configured user. There is no `sudo`, user override, Podman support, container
 creation or lifecycle management. `--image` and `--flavor` are unsupported.
 
-The committed source archive is cached on the host, then streamed into the
+The committed source is streamed to the host, then into the
 container's `$HOME/.orx/runs/<runId>/repo`. Host logs and exit status stay in the
 host's run directory (`<root>/engine/runs/<runId>/`; `<root>/runs/<runId>/` for runs from orx 0.2),
 so container removal does not erase them.

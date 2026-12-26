@@ -8,7 +8,7 @@ prints the branch to check out. If it's already checked out in another
 worktree, leave it to its owner. A delegate working on another branch needs
 `worktree: "own"`.
 
-Runs archive the experiment branch's committed code. Keep its inherited run
+Runs use the experiment branch's committed code. Keep its inherited run
 command and environment fixed. Never push to launch a run or publish back to
 a paper's upstream repository.
 

@@ -47,6 +47,10 @@ impl Ledger for Engine {
             .and_then(|state| state.launch))
     }
 
+    fn source(&self, run_id: &str) -> Result<compute::Source> {
+        crate::env::run_source(&Engine::load(self, run_id)?.0)
+    }
+
     fn observe(&self, run_id: &str, observation: Observation) -> Result<()> {
         Engine::observe(self, run_id, observation)
     }

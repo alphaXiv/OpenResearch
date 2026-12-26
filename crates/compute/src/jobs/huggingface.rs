@@ -1,6 +1,5 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -14,8 +13,8 @@ use crate::backend::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
-import contextlib, json, sys
-from huggingface_hub import HfApi
+import io, json, sys
+from huggingface_hub import HfApi, Volume
 
 def attempt(step, call):
     try:
@@ -23,31 +22,33 @@ def attempt(step, call):
     except Exception as error:
         status = getattr(getattr(error, "response", None), "status_code", None)
         failure = {"failed": step, "status": status, "message": str(error)}
-        sys.__stdout__.write(json.dumps(failure))
+        print(json.dumps(failure))
         sys.exit(1)
 
 spec = json.load(sys.stdin)
 api = HfApi(endpoint=spec["endpoint"], token=spec["token"])
-# sync_job_volume prints its sync plan to stdout, which must carry only the job JSON.
-with contextlib.redirect_stdout(sys.stderr):
-    volume = attempt("staging", lambda: api.sync_job_volume(
-        spec["sourceDir"],
-        "/orx-source",
-        namespace=spec["namespace"],
-        remote_name="orx-" + spec["digest"],
-        read_only=True,
-    ))
-    job = attempt("job", lambda: api.run_job(
-        image=spec["image"],
-        command=spec["command"],
-        env=spec["environment"],
-        secrets=spec["secrets"],
-        flavor=spec["flavor"],
-        timeout=spec["timeoutSeconds"],
-        labels=spec["labels"],
-        volumes=[volume],
-        namespace=spec["namespace"],
-    ))
+def stage():
+    archive = io.BytesIO()
+    for chunk in _source(spec):
+        archive.write(chunk)
+    bucket = spec["namespace"] + "/" + spec["bucket"]
+    folder = "orx-" + spec["revision"]
+    api.create_bucket(bucket, private=True, exist_ok=True)
+    api.batch_bucket_files(bucket, add=[(archive.getvalue(), folder + "/source.tar")])
+    return Volume(type="bucket", source=bucket, path=folder, mount_path="/orx-source", read_only=True)
+
+volume = attempt("staging", stage)
+job = attempt("job", lambda: api.run_job(
+    image=spec["image"],
+    command=spec["command"],
+    env=spec["environment"],
+    secrets=spec["secrets"],
+    flavor=spec["flavor"],
+    timeout=spec["timeoutSeconds"],
+    labels=spec["labels"],
+    volumes=[volume],
+    namespace=spec["namespace"],
+))
 print(json.dumps({"id": job.id}))
 "#;
 
@@ -417,26 +418,17 @@ pub async fn run_job_with_source(
     token: &str,
     namespace: &str,
     spec: &JobSubmission,
-    archive: &Path,
-    digest: &str,
+    source: &crate::Source,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
-    let source_dir = archive
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!("{digest}.hf"));
-    std::fs::create_dir_all(&source_dir)?;
-    let staged = source_dir.join("source.tar");
-    if !staged.exists() && std::fs::hard_link(archive, &staged).is_err() {
-        std::fs::copy(archive, &staged)?;
-    }
     let body = json!({
         "endpoint": endpoint(),
         "token": token,
         "namespace": namespace,
-        "sourceDir": source_dir,
-        "digest": digest,
+        "source": source.command("tar"),
+        "revision": source.revision,
+        "bucket": STAGING_BUCKET,
         "image": spec.docker_image,
         "command": spec.command,
         "environment": super::default_python_env(&spec.environment),
@@ -446,7 +438,8 @@ pub async fn run_job_with_source(
         "labels": spec.labels,
     });
     let mut child = system::process::tokio_command(python)
-        .args(["-c", SOURCE_LAUNCHER])
+        .arg("-c")
+        .arg(format!("{}{SOURCE_LAUNCHER}", super::SOURCE_PY))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

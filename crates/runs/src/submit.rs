@@ -6,7 +6,7 @@ use super::{
 use crate::db::RunsDb;
 use crate::db::SubmittingRun;
 use compute::backend::ExpRunArgs;
-use compute::SourceSnapshot;
+use compute::Source;
 use compute::{Contact, EngineRunState, LaunchSpec, SubmissionFence};
 use store::{LocalExperiment, Store};
 use system::clock::backoff;
@@ -341,7 +341,7 @@ fn invocation_identity(
 pub struct Submission {
     pub run_id: String,
     pub experiment: LocalExperiment,
-    pub source: SourceSnapshot,
+    pub source: Source,
     pub command: String,
     pub launch: LaunchSpec,
     pub monitor_config: Option<serde_json::Value>,
@@ -474,7 +474,7 @@ where
             &project.github_repo,
         ) {
             eprintln!(
-                "GitHub sync could not start; compute is already running from the source snapshot: {error}"
+                "GitHub sync could not start; compute is already running from the local commit: {error}"
             );
         }
     }
