@@ -367,7 +367,7 @@ test('an agent picked again runs the model picked with it, not one picked earlie
   await expect(picker).toHaveAccessibleName(/Claude E2E/)
 })
 
-test.fail('a Claude steer the agent reads only after its turn ended is recorded once and never sent again (bug: the continuation turn never records it and it stays "steering" in the queue)', async ({ page, agent, launchOrx }) => {
+test('a Claude steer the agent reads only after its turn ended is recorded once and never sent again', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-steer-late')
   agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
