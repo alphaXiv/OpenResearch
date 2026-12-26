@@ -28,6 +28,8 @@ const MIN_COLUMN_WIDTH = 64;
 const MAX_INITIAL_COLUMN_WIDTH = 360;
 const CHAR_WIDTH = 8;
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const INFINITE = /^([+-]?)inf(?:inity)?$/i;
+const MISSING = /^(?:nan|n\/a|na|null|none|-)$/i;
 
 const features = tableFeatures({
   columnSizingFeature,
@@ -45,13 +47,20 @@ type Row = string[];
 const includesCell = (row: { original: Row }, columnId: string, query: string) =>
   row.original[Number(columnId)]?.toLowerCase().includes(query) ?? false;
 
+function toNumber(cell: string | undefined) {
+  const value = cell?.trim() ?? "";
+  if (NUMBER.test(value)) return Number(value);
+  const infinite = INFINITE.exec(value);
+  return infinite ? Number(`${infinite[1]}Infinity`) : undefined;
+}
+
 function buildSchema(rows: Row[]) {
   const [head = [], ...body] = rows;
   const columnCount = rows.reduce((width, row) => Math.max(width, row.length), 0);
 
   const numeric = Array.from({ length: columnCount }, (_, i) => {
-    const values = body.map((row) => row[i]?.trim()).filter(Boolean);
-    return values.length > 0 && values.every((value) => NUMBER.test(value));
+    const values = body.map((row) => row[i]?.trim()).filter((value) => value && !MISSING.test(value));
+    return values.length > 0 && values.every((value) => toNumber(value) !== undefined);
   });
   const labels = Array.from({ length: columnCount }, (_, i) => head[i] || `#${i + 1}`);
   const widths = labels.map((label, i) => {
@@ -62,10 +71,7 @@ function buildSchema(rows: Row[]) {
   const columns: ColumnDef<typeof features, Row>[] = labels.map((_, i) => ({
     id: String(i),
     accessorFn: numeric[i]
-      ? (row) => {
-          const value = row[i]?.trim();
-          return value ? Number(value) : undefined;
-        }
+      ? (row) => toNumber(row[i])
       : (row) => row[i] || undefined,
     size: widths[i],
     minSize: MIN_COLUMN_WIDTH,
