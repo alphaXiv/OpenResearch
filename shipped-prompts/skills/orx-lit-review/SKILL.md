@@ -71,9 +71,11 @@ alphaXiv sign-in on the computer running this chat.
    acronym tokens (2–10 characters, starting with a letter, only letters,
    digits or hyphens, at least two uppercase), concurrently run one more keyword
    call of exactly those tokens joined by spaces; it belongs to the initial round.
-5. Deduplicate every candidate: exact `id`, then a visible DOI or arXiv id, then
-   exact normalized title across sources. Prefer the alphaXiv copy of an arXiv
-   duplicate; it supports full-text reading.
+5. Deduplicate by exact `id`, then by a shared DOI or arXiv id. For matching
+   normalized titles across sources, merge only if the available abstracts or
+   metadata also identify the same work. Keep both when the evidence conflicts
+   or is inconclusive. Prefer the alphaXiv copy of an arXiv duplicate for
+   full-text reading.
 6. With solid topical coverage, stop immediately and rank 5–15 IDs. Fast and
    slightly less complete beats an exploratory search; prefer fewer strong
    papers over padding. Otherwise spend follow-up rounds up to the budget.
