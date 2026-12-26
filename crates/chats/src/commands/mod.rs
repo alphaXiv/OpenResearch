@@ -1477,6 +1477,7 @@ impl Command for UpdateChatSession {
 #[serde(rename_all = "camelCase")]
 pub struct SubagentQuery {
     part_id: String,
+    message_id: Option<String>,
 }
 
 pub struct ChatSubagent;
@@ -1496,10 +1497,23 @@ impl Command for ChatSubagent {
         SessionPath { id }: SessionPath,
         query: SubagentQuery,
     ) -> std::result::Result<Option<agents::transcript::WirePart>, ApiError> {
-        let session = Store::open()?
+        let store = Store::open()?;
+        let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let mut messages = crate::list_messages(&id)?;
+        let mut messages = match &query.message_id {
+            Some(message_id) => turns::Turns::message(&store, message_id)?
+                .filter(|message| message.session_id == id)
+                .iter()
+                .map(turns::transcript::stored_to_wire)
+                .collect(),
+            None => Vec::new(),
+        };
+        if !messages.iter_mut().any(|message| {
+            agents::transcript::find_part_mut(&mut message.parts, &query.part_id).is_some()
+        }) {
+            messages = crate::list_messages(&id)?;
+        }
         let spawn = messages
             .iter_mut()
             .find_map(|message| {

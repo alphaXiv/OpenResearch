@@ -2109,8 +2109,8 @@ export function createApi(
   const dismissShownRun = (sessionId: string, runId: string) =>
     call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);
 
-  const getSubagentTranscript = (sessionId: string, partId: string, signal?: AbortSignal) =>
-    call("chats.subagent", { id: sessionId }, { partId }, signal) as Promise<ChatPart | null>;
+  const getSubagentTranscript = (sessionId: string, partId: string, messageId?: string, signal?: AbortSignal) =>
+    call("chats.subagent", { id: sessionId }, { partId, messageId }, signal) as Promise<ChatPart | null>;
 
   const listProjectSwarms = (projectId: string, signal?: AbortSignal) =>
     call("swarms.list", { id: projectId }, null, signal).then((r) => r.swarms);
