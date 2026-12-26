@@ -184,6 +184,20 @@ function DayDivider({ label }: { label: string }) {
   );
 }
 
+function messageTop(row: HTMLElement) {
+  const divider = row.querySelector(":scope > div > [role=separator]");
+  return divider?.getBoundingClientRect().bottom ?? row.getBoundingClientRect().top;
+}
+
+function visibleAnchor(scroll: HTMLElement | null) {
+  if (!scroll) return;
+  const viewport = scroll.getBoundingClientRect();
+  for (const row of scroll.querySelectorAll<HTMLElement>("[data-message-id]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > viewport.top && rect.top < viewport.bottom) return { row, top: messageTop(row) - viewport.top };
+  }
+}
+
 export const Transcript = memo(({
   messages: branch,
   scrollRef,
@@ -344,9 +358,15 @@ export const Transcript = memo(({
   const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) =>
     [rowIds[index], ...group.map((message) => message.id)].map((id) => [id, index] as const))), [visibleMessages, rowIds]);
   const targetIndex = focusedRowId ? rowIndexes.get(focusedRowId) : undefined;
+  const previousFirst = useRef(rowIds[0]);
+  const previousIndex = previousFirst.current !== rowIds[0] ? rowIndexes.get(previousFirst.current) : undefined;
+  const prepending = previousIndex !== undefined;
+  const anchor = prepending && !stickToBottom.current ? visibleAnchor(scrollRef.current) : undefined;
+  useLayoutEffect(() => { previousFirst.current = rowIds[0]; }, [rowIds]);
   const getItemKey = useCallback((index: number) => rowIds[index], [rowIds]);
   const rangeExtractor = useCallback((range: VirtualRange) => {
     const indexes = new Set(defaultRangeExtractor(range));
+    if (previousIndex !== undefined) indexes.add(previousIndex);
     for (const id of [...selectedRows, ...(focusedRow ? [focusedRow] : [])]) {
       const index = rowIndexes.get(id);
       if (index !== undefined) indexes.add(index);
@@ -359,7 +379,7 @@ export const Transcript = memo(({
     }
     if (jumping && targetIndex !== undefined) indexes.add(targetIndex);
     return [...indexes].sort((a, b) => a - b);
-  }, [rowIndexes, focusedRow, selectedRows, jumping, targetIndex, scrollRef]);
+  }, [rowIndexes, focusedRow, selectedRows, jumping, targetIndex, scrollRef, previousIndex]);
   const estimates = useRef(new WeakMap<ChatMessage[], number>());
   const estimateSize = useCallback((index: number) => {
     const group = visibleMessages[index];
@@ -385,9 +405,6 @@ export const Transcript = memo(({
   }));
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
-  const previousFirst = useRef(rowIds[0]);
-  const prepending = previousFirst.current !== rowIds[0] && rowIndexes.has(previousFirst.current);
-  useLayoutEffect(() => { previousFirst.current = rowIds[0]; }, [rowIds]);
   const virtualizer = useVirtualizer({
     useFlushSync: false,
     count: visibleMessages.length,
@@ -423,6 +440,16 @@ export const Transcript = memo(({
       elementScroll(target, { behavior: options.behavior }, instance);
     },
   });
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll || !anchor?.row.isConnected) return;
+    for (const row of scroll.querySelectorAll<HTMLElement>("[data-message-id]")) {
+      virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
+      if (row === anchor.row) break;
+    }
+    const delta = messageTop(anchor.row) - scroll.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) > 0.5) virtualizer.scrollToOffset(scroll.scrollTop + delta);
+  }, [anchor, scrollRef, virtualizer]);
   const setFeed = useCallback((node: HTMLDivElement | null) => { feedRef.current = node; virtualizer.containerRef(node); }, [virtualizer]);
   useLayoutEffect(() => {
     const scroll = () => virtualizer.scrollToOffset(scrollRef.current?.scrollHeight ?? 0);

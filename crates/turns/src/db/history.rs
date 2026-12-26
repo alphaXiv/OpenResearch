@@ -6,7 +6,9 @@ use system::error::Result;
 
 pub struct MessageWindow {
     pub messages: Vec<super::StoredChatMessage>,
+    pub active_leaf_id: Option<String>,
     pub has_earlier: bool,
+    pub branch_only: bool,
     pub page_before: Option<String>,
 }
 
@@ -15,6 +17,7 @@ pub fn message_window(
     session: &str,
     before: Option<&str>,
     from: Option<&str>,
+    compact: bool,
 ) -> Result<MessageWindow> {
     use super::schema::{chat_messages as m, turn_sessions as t};
     const PAGE: usize = 64;
@@ -26,35 +29,46 @@ pub fn message_window(
             ordered
                 .select((m::id, m::parent_id, m::role))
                 .load::<(String, Option<String>, String)>(conn)?;
+        let leaf = t::table
+            .find(session)
+            .select(t::active_leaf_id)
+            .first::<Option<String>>(conn)
+            .optional()?
+            .flatten();
         let full = |conn: &mut SqliteConnection| -> Result<MessageWindow> {
             Ok(MessageWindow {
                 messages: ordered
                     .select(super::StoredChatMessage::as_select())
                     .load(conn)?,
+                active_leaf_id: leaf.clone(),
                 has_earlier: false,
+                branch_only: false,
                 page_before: None,
             })
         };
-        if rows.len() <= PAGE
-            || rows
-                .windows(2)
-                .any(|pair| pair[1].1.as_ref() != Some(&pair[0].0))
-            || t::table
-                .find(session)
-                .select(t::active_leaf_id)
-                .first::<Option<String>>(conn)?
-                .as_ref()
-                != rows.last().map(|row| &row.0)
-        {
+        if rows.len() <= PAGE {
             return full(conn);
         }
-        let position = |id: &str| rows.iter().position(|row| row.0 == id);
+        let mut next = leaf.as_deref();
+        let mut path = Vec::with_capacity(rows.len());
+        for (i, (id, parent, _)) in rows.iter().enumerate().rev() {
+            if next == Some(id.as_str()) {
+                path.push(i);
+                next = parent.as_deref();
+            }
+        }
+        if path.is_empty() || next.is_some() {
+            return full(conn);
+        }
+        path.reverse();
+        let position = |id: &str| path.iter().position(|&i| rows[i].0 == id);
+        let boundary = |n: usize| n > 0 && rows[path[n]].2 == "user" && path[n - 1] + 1 == path[n];
         let end = match before {
             Some(id) => match position(id) {
-                Some(n) if n > 0 => n,
+                Some(n) if boundary(n) => n,
                 _ => return full(conn),
             },
-            None => rows.len(),
+            None => path.len(),
         };
         let mut start = match from {
             Some(id) => match position(id) {
@@ -63,10 +77,13 @@ pub fn message_window(
             },
             None => end.saturating_sub(PAGE),
         };
-        while start > 0 && rows[start].2 != "user" {
+        while start > 0 && !boundary(start) {
             start -= 1;
         }
-        if start > 0 {
+        let start = if start == 0 { 0 } else { path[start] };
+        let end = path.get(end).copied().unwrap_or(rows.len());
+        let compact = compact && from.is_none() && before.is_none() && path.len() <= PAGE;
+        if start > 0 || compact {
             let prompts = super::links::with_prompts(session)
                 .select((m::id, m::parts_json))
                 .load::<(String, serde_json::Value)>(conn)?;
@@ -75,10 +92,35 @@ pub fn message_window(
                     parts
                         .iter()
                         .any(|part| part["type"] == "prompt" && part["prompt"]["resolved"] != true)
-                }) && position(id).is_some_and(|n| n < start)
+                }) && (compact || rows[..start].iter().any(|row| row.0 == *id))
             }) {
                 return full(conn);
             }
+        }
+        if compact {
+            let active: std::collections::HashSet<_> =
+                path.iter().map(|&i| rows[i].0.as_str()).collect();
+            let selected: Vec<_> = rows
+                .iter()
+                .filter_map(|(id, parent, role)| {
+                    let sibling =
+                        role == "user" && parent.as_deref().is_none_or(|p| active.contains(p));
+                    (active.contains(id.as_str()) || sibling).then_some(id)
+                })
+                .collect();
+            if selected.len() >= rows.len() || selected.len() > PAGE * 2 {
+                return full(conn);
+            }
+            return Ok(MessageWindow {
+                messages: ordered
+                    .filter(m::id.eq_any(selected))
+                    .select(super::StoredChatMessage::as_select())
+                    .load(conn)?,
+                active_leaf_id: leaf,
+                has_earlier: false,
+                branch_only: true,
+                page_before: None,
+            });
         }
         let messages = ordered
             .offset(start as i64)
@@ -87,7 +129,9 @@ pub fn message_window(
             .load(conn)?;
         Ok(MessageWindow {
             messages,
+            active_leaf_id: leaf,
             has_earlier: start > 0,
+            branch_only: false,
             page_before: before.map(str::to_owned),
         })
     })

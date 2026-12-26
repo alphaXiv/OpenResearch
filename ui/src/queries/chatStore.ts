@@ -66,6 +66,8 @@ export function createChatStore(
     const next = reducer(state, action);
     const snapshot: Snapshot = {
       hasEarlier: previous?.hasEarlier ?? false,
+      branchOnly: previous?.branchOnly ?? false,
+      needsBranch: previous?.needsBranch ?? false,
       pageBefore: null,
       messages: next.messagesBySession[action.sessionId] ?? [],
       queued: next.queuedBySession[action.sessionId] ?? [],

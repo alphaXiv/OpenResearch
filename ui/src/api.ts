@@ -1935,7 +1935,7 @@ export function createApi(
   const openSideChat = (sessionId: string, agent?: AgentSelection) =>
     call("chats.openSide", { id: sessionId }, { agent }).then((r) => r.session);
 
-  const getChatMessages = async (sessionId: string, signal?: AbortSignal, page?: { before?: string; from?: string }) => {
+  const getChatMessages = async (sessionId: string, signal?: AbortSignal, page?: { before?: string; from?: string; compact?: boolean }) => {
     const response = page && await request("chats.history", { id: sessionId }, page, { signal });
     const r = response && response.status !== 404
       ? await json<Commands["chats.history"]["output"]>(response)
@@ -1945,6 +1945,8 @@ export function createApi(
       queued: r.queued,
       activeLeafId: r.activeLeafId ?? null,
       hasEarlier: r.hasEarlier ?? false,
+      branchOnly: r.branchOnly ?? false,
+      needsBranch: false,
       pageBefore: r.pageBefore ?? null,
     };
   };

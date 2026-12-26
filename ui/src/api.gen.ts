@@ -114,7 +114,7 @@ export type ChatCompute = { runs: number; costMicros: number; currency: string; 
 
 export type ChatLitSources = { disabledLitSources?: string[] | null };
 
-export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null; hasEarlier?: boolean; pageBefore?: string | null };
+export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null; hasEarlier?: boolean; branchOnly?: boolean; pageBefore?: string | null };
 
 export type ChatProjectMove = { project: ProjectView; pending: boolean } | { pending: boolean };
 
@@ -472,7 +472,7 @@ export type MessagePhase = "commentary" | "final_answer";
 
 export type MessageReply = { message: WireMessage };
 
-export type MessagesQuery = { before?: string | null; from?: string | null };
+export type MessagesQuery = { compact?: boolean; before?: string | null; from?: string | null };
 
 export type MethodKind = "oauth" | "key";
 

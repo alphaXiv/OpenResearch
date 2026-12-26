@@ -7666,6 +7666,9 @@
         "hasEarlier": {
           "type": "boolean"
         },
+        "branchOnly": {
+          "type": "boolean"
+        },
         "pageBefore": {
           "type": [
             "string",
@@ -12968,6 +12971,10 @@
     "MessagesQuery": {
       "type": "object",
       "properties": {
+        "compact": {
+          "type": "boolean",
+          "default": false
+        },
         "before": {
           "type": [
             "string",
