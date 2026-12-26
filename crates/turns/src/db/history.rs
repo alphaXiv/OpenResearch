@@ -4,6 +4,95 @@ use diesel::sql_types::{Bool, Text};
 use store::Store;
 use system::error::Result;
 
+pub struct MessageWindow {
+    pub messages: Vec<super::StoredChatMessage>,
+    pub has_earlier: bool,
+    pub page_before: Option<String>,
+}
+
+pub fn message_window(
+    store: &Store,
+    session: &str,
+    before: Option<&str>,
+    from: Option<&str>,
+) -> Result<MessageWindow> {
+    use super::schema::{chat_messages as m, turn_sessions as t};
+    const PAGE: usize = 64;
+    store.conn().transaction(|conn| {
+        let ordered = m::table
+            .filter(m::session_id.eq(session))
+            .order((m::created_at.asc(), store_sql::rowid(m::table).asc()));
+        let rows =
+            ordered
+                .select((m::id, m::parent_id, m::role))
+                .load::<(String, Option<String>, String)>(conn)?;
+        let full = |conn: &mut SqliteConnection| -> Result<MessageWindow> {
+            Ok(MessageWindow {
+                messages: ordered
+                    .select(super::StoredChatMessage::as_select())
+                    .load(conn)?,
+                has_earlier: false,
+                page_before: None,
+            })
+        };
+        if rows.len() <= PAGE
+            || rows
+                .windows(2)
+                .any(|pair| pair[1].1.as_ref() != Some(&pair[0].0))
+            || t::table
+                .find(session)
+                .select(t::active_leaf_id)
+                .first::<Option<String>>(conn)?
+                .as_ref()
+                != rows.last().map(|row| &row.0)
+        {
+            return full(conn);
+        }
+        let position = |id: &str| rows.iter().position(|row| row.0 == id);
+        let end = match before {
+            Some(id) => match position(id) {
+                Some(n) if n > 0 => n,
+                _ => return full(conn),
+            },
+            None => rows.len(),
+        };
+        let mut start = match from {
+            Some(id) => match position(id) {
+                Some(n) if n < end => n,
+                _ => return full(conn),
+            },
+            None => end.saturating_sub(PAGE),
+        };
+        while start > 0 && rows[start].2 != "user" {
+            start -= 1;
+        }
+        if start > 0 {
+            let prompts = super::links::with_prompts(session)
+                .select((m::id, m::parts_json))
+                .load::<(String, serde_json::Value)>(conn)?;
+            if prompts.iter().any(|(id, parts)| {
+                parts.as_array().is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .any(|part| part["type"] == "prompt" && part["prompt"]["resolved"] != true)
+                }) && position(id).is_some_and(|n| n < start)
+            }) {
+                return full(conn);
+            }
+        }
+        let messages = ordered
+            .offset(start as i64)
+            .limit((end - start) as i64)
+            .select(super::StoredChatMessage::as_select())
+            .load(conn)?;
+        Ok(MessageWindow {
+            messages,
+            has_earlier: start > 0,
+            page_before: before.map(str::to_owned),
+        })
+    })
+}
+
 pub fn get_chat_turn(
     store: &Store,
     session_id: &str,

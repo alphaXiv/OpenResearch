@@ -385,6 +385,9 @@ export const Transcript = memo(({
   }));
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
+  const previousFirst = useRef(rowIds[0]);
+  const prepending = previousFirst.current !== rowIds[0] && rowIndexes.has(previousFirst.current);
+  useLayoutEffect(() => { previousFirst.current = rowIds[0]; }, [rowIds]);
   const virtualizer = useVirtualizer({
     useFlushSync: false,
     count: visibleMessages.length,
@@ -407,7 +410,7 @@ export const Transcript = memo(({
       const estimated = rowIds.reduce((total, rowId, index) => total + (remembered.get(rowId) ?? estimateSize(index)), 0);
       return Math.max(0, estimated - (scrollRef.current?.clientHeight ?? 0));
     },
-    anchorTo: stickToBottom.current ? "end" : "start",
+    anchorTo: stickToBottom.current || prepending ? "end" : "start",
     followOnAppend: true,
     scrollEndThreshold: 60,
     rangeExtractor,

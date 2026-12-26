@@ -526,6 +526,7 @@ export function ChatPanel({
     getHarnessSetupCommandsQuery,
     getCodeTreeQuery,
     getChatMessagesQuery,
+    loadEarlierMessages,
     getProjectStarterPromptsQuery,
     citedMessageQuery,
     getUsageQuery,
@@ -1302,14 +1303,21 @@ export function ChatPanel({
       }
       case "export": {
         const title = openSession?.title?.trim() || m.chat_untitled();
-        const markdown = openSession
-          ? transcriptMarkdown(title, messages, {
-            user: m.chat_export_you(),
-            assistant: assistantLabel,
-          })
-          : null;
-        if (markdown) downloadFile(transcriptFileName(title), new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
-        else showAlert(m.chat_nothing_to_export(), "info");
+        const save = (rows: ChatMessage[]) => {
+          const markdown = openSession
+            ? transcriptMarkdown(title, rows, {
+              user: m.chat_export_you(),
+              assistant: assistantLabel,
+            })
+            : null;
+          if (markdown) downloadFile(transcriptFileName(title), new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
+          else showAlert(m.chat_nothing_to_export(), "info");
+        };
+        if (activeId && historyQuery.data?.hasEarlier) {
+          void loadEarlierMessages(activeId, true).then((data) => {
+            if (data) save(activePath(data.messages, data.activeLeafId));
+          }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+        } else save(messages);
         return false;
       }
     }
@@ -1766,6 +1774,20 @@ export function ChatPanel({
   const demoHintId = useId();
   const demoHintVisible =
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
+  const hasEarlier = historyQuery.data?.hasEarlier ?? false;
+  const loadEarlier = useCallback((all = false) => {
+    if (!activeId || !hasEarlier) return;
+    void loadEarlierMessages(activeId, all).catch((error: unknown) => {
+      if (!(error instanceof CancelledError)) showAlert(error instanceof Error ? error.message : String(error), "error");
+    });
+  }, [activeId, hasEarlier, loadEarlierMessages]);
+  const targetMessage = focusedMessage?.sessionId === activeId ? focusedMessage.messageId : null;
+  const missingTarget = targetMessage && !allMessages.some((message) => message.id === targetMessage);
+  const incompleteBranch = hasEarlier && (messages[0] !== allMessages[0]
+    || (activeLeafId && !messages.some((message) => message.id === activeLeafId)));
+  useEffect(() => {
+    if (missingTarget || incompleteBranch) loadEarlier(true);
+  }, [missingTarget, incompleteBranch, targetMessage, loadEarlier]);
   const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distance < bottomThreshold;
@@ -1780,7 +1802,8 @@ export function ChatPanel({
     lastTranscriptSize.current = size;
     if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (nearBottom && !movedUp);
     setTranscriptAtBottom(atBottom);
-  }, [bottomThreshold]);
+    if (movedUp && !programmatic && !resized && el.scrollTop < 240 && !historyQuery.isFetching) loadEarlier();
+  }, [bottomThreshold, historyQuery.isFetching, loadEarlier]);
   const pinTranscriptToBottom = useCallback(() => {
     stickToBottom.current = true;
     setTranscriptAtBottom(true);
@@ -2953,6 +2976,11 @@ export function ChatPanel({
             <div className={`chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 ${saveProject ? "pb-14" : "pb-8"} flex flex-col gap-4`} ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
                 <ChatLinksContext value={chatLinks}>
+                {hasEarlier && !launchMessages && (
+                  <div className="flex justify-center">
+                    <Button disabled={historyQuery.isFetching} onClick={() => loadEarlier()}>{m.chat_load_earlier()}</Button>
+                  </div>
+                )}
                 <Transcript
                   key={`${sessionsOptions.queryKey[1]}:${activeId}`}
                   scrollRef={threadRef}

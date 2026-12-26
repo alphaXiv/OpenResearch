@@ -14,7 +14,7 @@ export function createChatStore(
 ) {
   const { queryClient, workspaceScope, isCurrentScope, deletedSessionIds } =
     client;
-  const { getChatMessagesQuery, listChatSessionsQuery } = queries;
+  const { getChatMessagesQuery, getFullChatMessagesQuery, listChatSessionsQuery } = queries;
 
   let writeTail: Promise<unknown> = Promise.resolve();
   function reserve() {
@@ -46,7 +46,16 @@ export function createChatStore(
     const options = getChatMessagesQuery(action.sessionId);
     if (deletedSessionIds.has(action.sessionId)) return;
     markLiveUpdate(queryClient, options.queryKey, action.type === "upsertMessage" ? `message:${action.message.id}` : action.type === "setQueued" ? "queued" : action.type === "activeLeaf" ? "branch" : "local");
-    const previous = queryClient.getQueryData(options.queryKey);
+    applyChatAction(options.queryKey, action, existingOnly);
+    if (existingOnly) applyChatAction(getFullChatMessagesQuery(action.sessionId).queryKey, action, true);
+  }
+
+  function applyChatAction(
+    key: ReturnType<typeof getChatMessagesQuery>["queryKey"],
+    action: Exclude<Action, { type: "busy" }>,
+    existingOnly: boolean,
+  ) {
+    const previous = queryClient.getQueryData(key);
     if (existingOnly && !previous) return;
     const state: ChatState = {
       messagesBySession: previous ? { [action.sessionId]: previous.messages } : {},
@@ -56,11 +65,16 @@ export function createChatStore(
     };
     const next = reducer(state, action);
     const snapshot: Snapshot = {
+      hasEarlier: previous?.hasEarlier ?? false,
+      pageBefore: null,
       messages: next.messagesBySession[action.sessionId] ?? [],
       queued: next.queuedBySession[action.sessionId] ?? [],
       activeLeafId: next.activeLeafBySession[action.sessionId] ?? null,
     };
-    queryClient.setQueryData(options.queryKey, snapshot);
+    const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+    const invalidated = query?.state.isInvalidated;
+    queryClient.setQueryData(key, snapshot);
+    if (invalidated) query.invalidate();
   }
 
   function useChatState(projectId: string, activeId: string | null) {

@@ -1303,6 +1303,7 @@
   "chat_recheck_setup": "أعد فحص إعداده.",
   "chat_pasted_image": "صورة ملصقة",
   "chat_type_custom_answer": "اكتب إجابة مخصصة…",
+  "chat_load_earlier": "تحميل الرسائل السابقة",
   "chat_steering": "جارٍ التوجيه…",
   "chat_sends_after_compacting": "يُرسل بعد الضغط…",
   "chat_new_chat_placeholder": "صِف ما تريد تجربته تاليًا، أو أضف أوراقًا وملفات بـ @، أو اكتب / للأوامر والمهارات.",

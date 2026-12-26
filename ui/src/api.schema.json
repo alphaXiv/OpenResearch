@@ -678,6 +678,27 @@
       }
     },
     {
+      "name": "chats.history",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/history",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/MessagesQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ChatMessages"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.interrupt",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/interrupt",
@@ -7641,6 +7662,15 @@
             "string",
             "null"
           ]
+        },
+        "hasEarlier": {
+          "type": "boolean"
+        },
+        "pageBefore": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -12934,6 +12964,23 @@
       "required": [
         "message"
       ]
+    },
+    "MessagesQuery": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "MethodKind": {
       "type": "string",

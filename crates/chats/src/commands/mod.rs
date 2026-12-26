@@ -1586,6 +1586,17 @@ pub struct ChatMessages {
     #[schemars(with = "Vec<crate::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    has_earlier: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_before: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagesQuery {
+    before: Option<String>,
+    from: Option<String>,
 }
 
 pub struct ChatMessagesList;
@@ -1605,16 +1616,64 @@ impl Command for ChatMessagesList {
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<ChatMessages, ApiError> {
-        let state = cx;
+        blocking_api(move || ChatMessages::read(cx, id, None)).await
+    }
+}
+
+pub struct ChatHistory;
+
+impl Command for ChatHistory {
+    const NAME: &'static str = "chats.history";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/chat/sessions/{id}/history";
+    type Path = SessionPath;
+    type Input = MessagesQuery;
+    type Output = ChatMessages;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        query: MessagesQuery,
+    ) -> std::result::Result<ChatMessages, ApiError> {
+        if query.before.is_some() && query.from.is_some() {
+            return Err(bad_request("Choose either before or from"));
+        }
+        blocking_api(move || ChatMessages::read(cx, id, Some(query))).await
+    }
+}
+
+impl ChatMessages {
+    fn read(
+        state: Cx,
+        id: String,
+        query: Option<MessagesQuery>,
+    ) -> std::result::Result<Self, ApiError> {
         // Messages first: these are two connections, so a turn writing between them
         // can only leave the leaf *ahead* of the list, which the client falls back on
         // safely — the other order hides a reply that is already in the list.
         let mut queued = state.chat.queued_items(&id);
-        let messages = loop {
-            let messages = crate::list_messages(&id)?;
+        let (messages, has_earlier, page_before) = loop {
+            let result = if let Some(query) = &query {
+                let page = turns::db::message_window(
+                    &Store::open()?,
+                    &id,
+                    query.before.as_deref(),
+                    query.from.as_deref(),
+                )?;
+                let messages = page
+                    .messages
+                    .iter()
+                    .map(turns::transcript::stored_to_wire)
+                    .collect();
+                (messages, page.has_earlier, page.page_before)
+            } else {
+                (crate::list_messages(&id)?, false, None)
+            };
             let still_queued = state.chat.queued_items(&id);
             if still_queued == queued {
-                break messages;
+                break result;
             }
             queued = still_queued;
         };
@@ -1625,6 +1684,8 @@ impl Command for ChatMessagesList {
             messages,
             queued,
             active_leaf_id: session.active_leaf_id,
+            has_earlier,
+            page_before,
         })
     }
 }

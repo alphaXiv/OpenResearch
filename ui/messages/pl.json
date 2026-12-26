@@ -1304,6 +1304,7 @@
   "chat_recheck_setup": "Sprawdź ponownie jego konfigurację.",
   "chat_pasted_image": "Wklejony obraz",
   "chat_type_custom_answer": "Wpisz własną odpowiedź…",
+  "chat_load_earlier": "Wczytaj wcześniejsze wiadomości",
   "chat_steering": "Kierowanie…",
   "chat_sends_after_compacting": "Wyśle się po skróceniu kontekstu…",
   "chat_new_chat_placeholder": "Opisz, co wypróbować dalej, dodaj publikacje i pliki przez @ albo wpisz /, aby użyć poleceń i umiejętności.",
