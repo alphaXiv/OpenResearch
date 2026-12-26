@@ -197,24 +197,30 @@ impl Chats {
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let store = Store::open()?;
-        let messages = turns::Turns::messages(&store, session_id)?;
-        let selected = messages
-            .iter()
-            .find(|m| m.id == leaf_id)
-            .ok_or_else(|| anyhow!("message not found"))?;
-        let tip = branch_tip(&messages, selected);
+        let path = turns::db::branch_to_root(&store, session_id, leaf_id)?;
+        let tip = path.first().ok_or_else(|| anyhow!("message not found"))?;
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
         let (native, at) = if forks_at_message(&session.harness) {
-            fork_point(&messages, &session.harness, Some(&tip.id)).unzip()
+            path.iter()
+                .filter(|message| {
+                    message.role == "assistant"
+                        && message.native_harness.as_ref() == Some(&session.harness)
+                })
+                .find_map(|message| {
+                    Some((
+                        message.result_native_session_id.clone()?,
+                        message.result_native_message_id.clone()?,
+                    ))
+                })
+                .unzip()
         } else if fresh_branches(owners, &session) {
             (None, None)
         } else {
-            let resume = active_path(&messages, Some(tip.id.as_str()))
-                .into_iter()
-                .rev()
+            let resume = path
+                .iter()
                 .find(|message| {
                     message.native_harness.as_ref() == Some(&session.harness)
                         || (message.native_harness.is_none()
@@ -341,20 +347,6 @@ pub fn turn_anchor<'a>(
         let parent = current.parent_id.as_deref()?;
         current = messages.iter().find(|m| m.id == parent)?;
     }
-}
-
-pub fn branch_tip<'a>(
-    messages: &'a [StoredChatMessage],
-    from: &'a StoredChatMessage,
-) -> &'a StoredChatMessage {
-    let mut tip = from;
-    while let Some(child) = messages
-        .iter()
-        .rfind(|m| m.parent_id.as_deref() == Some(tip.id.as_str()))
-    {
-        tip = child;
-    }
-    tip
 }
 
 pub fn active_path<'a>(
