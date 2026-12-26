@@ -15,6 +15,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { denied: string }
   | { fail: string; wake: string }
   | { subagent: string }
+  | { collab: string[]; agentPath?: string; tool: 'spawnAgent' | 'wait'; report?: string; failed?: boolean }
 
 export type SteerFault = { hold?: string; unread?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
 export type Fault = { hold?: string; error?: { code: number; message: string } }
