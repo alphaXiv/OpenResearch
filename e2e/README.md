@@ -17,7 +17,7 @@ Playwright worker ─┬─ browser ──────────────�
 ```
 
 ```sh
-node e2e/run.ts                       # build orx and the dashboard, then run every spec
+node e2e/run.ts                       # build orx and the dashboard, fetch the pinned release, then run every spec
 node e2e/run.ts chat.spec.ts --headed # arguments pass through to Playwright
 pnpm --dir e2e exec playwright install chromium   # once, and after a Playwright upgrade
 pnpm --dir e2e report                 # the last run's traces and logs
@@ -66,6 +66,26 @@ payload strings), no `mkfifo`, no `route.fulfill`, no ad-hoc `.shots` / `ORX_E2E
 no `toPass` retries, no `networkidle`, no `force: true`, no serial mode, no unconditional skip.
 Wait for state; when the product itself waits on a timer, give that one assertion a timeout and
 say which timer.
+
+## Older builds
+
+`releases.json` maps each compatibility test to the last release that needs it, `current` while this
+build still writes the format. `upgrade.spec.ts` starts on each row's `release`, leaves work
+unfinished and restarts into this build. It also compares the files and keys both builds store for a
+finished run, and when they differ says which row to add. It can't see a change of meaning, or one to
+the files of a cancelled run, saved logs, signals or the SSH registry: add a row for those yourself.
+
+```sh
+node e2e/compat.ts                  # each test, what it protects, the last version that needs it
+node e2e/compat.ts --oldest 0.4.0   # where to delete once 0.4.0 is the oldest supported version
+```
+
+No test has an older build read runs this one stored, so three rules rest on review:
+
+- A new field is optional.
+- A file whose presence decides whether a run may start is never renamed: an older reader would take
+  its absence for a run that never started.
+- Local runs on Windows and process identity on macOS keep their formats too.
 
 ## Why not the desktop window
 

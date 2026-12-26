@@ -238,6 +238,10 @@ jobs:
             trap 'echo $? > "$RUNNER_TEMP/cargo.status"' EXIT
             cargo build --locked
           } > "$RUNNER_TEMP/cargo.log" 2>&1 &
+          {
+            trap 'echo $? > "$RUNNER_TEMP/host.status"' EXIT
+            cargo build --locked --release --config profile.release.strip=true -p orx-host
+          } > "$RUNNER_TEMP/host.log" 2>&1 &
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node
         with:
@@ -265,7 +269,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          for task in cargo vite apt; do
+          for task in cargo host vite apt; do
             until [ -s "$RUNNER_TEMP/$task.status" ]; do sleep 1; done
             status="$(cat "$RUNNER_TEMP/$task.status")"
             echo "=== $task (exit $status) ==="

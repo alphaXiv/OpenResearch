@@ -56,7 +56,7 @@ const env = {
   ORX_APPS_DIR: path.join(home, 'Applications'),
   USER: process.env.USER ?? 'e2e',
   LOGNAME: process.env.LOGNAME ?? 'e2e',
-  PATH: read('path') || '/usr/bin:/bin:/usr/sbin:/sbin',
+  PATH: `${path.join(process.env.ORX_E2E_REMOTES!, 'bin')}:${read('path') || '/usr/bin:/bin:/usr/sbin:/sbin'}`,
   ...(existsSync(file('ca.pem')) ? { CURL_CA_BUNDLE: file('ca.pem') } : {}),
   ...(nonce && faults.trace ? { SHELLOPTS: 'xtrace:errexit' } : {}),
   SHELL: shell,

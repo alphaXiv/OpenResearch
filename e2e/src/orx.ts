@@ -1,10 +1,11 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomInt } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, existsSync, readFileSync, copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
 import type { RemoteSessionInfo } from '../../ui/src/api.gen.ts'
@@ -235,15 +236,17 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
       const { project } = await api<{ project: { id: string } }>('/api/projects', body)
       return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
     },
+    cli: async (args: string[], executable = binary) => (await promisify(execFile)(executable, args, { env, cwd: home })).stdout,
     stop,
     async close() {
       await stop()
       spawnSync('pkill', ['-f', `${remotes}/`])
       await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
-    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
+    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => Promise<void> } = {}) {
       await stop(signal)
       if (next) binary = next
+      Object.assign(env, changed)
       await meanwhile?.()
       await start()
     },
