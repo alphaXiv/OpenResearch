@@ -134,6 +134,9 @@ muda = "0.20"
 # The completion handler of the window's NSAlert sheet (src/commands/app.rs).
 block2 = "0.6"
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "3.7.3", features = ["no_thp"] }
+
 [build-dependencies]
 # Embeds the Windows icon in orx.exe; a no-op for other targets.
 embed-resource = "3"
