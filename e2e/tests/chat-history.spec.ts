@@ -29,13 +29,25 @@ test('long chat opens at the latest turn, loads older messages on scroll and exp
 
   const feed = page.getByRole('feed')
   const newer = feed.getByText('sample-65', { exact: true })
+  const resume = Promise.withResolvers<void>()
+  const resync = page.waitForRequest('**/history?from=*')
+  await page.route('**/history?from=*', async (route) => {
+    await resume.promise
+    await route.continue()
+  }, { times: 1 })
   await page.reload()
+  await resync
   await expect(newer).toBeVisible()
   const button = page.getByRole('button', { name: 'Load earlier messages' })
   await expect(button).toBeAttached()
+  await expect(button).toBeDisabled()
   const earlierRead = page.waitForResponse((response) => new URL(response.url()).searchParams.get('before') === first)
   const thread = page.locator('.chat-thread')
-  await thread.evaluate((el) => { el.scrollTop = 0 })
+  await thread.evaluate((el) => new Promise<void>((resolve) => {
+    el.addEventListener('scroll', () => resolve(), { once: true })
+    el.scrollTop = 0
+  }))
+  resume.resolve()
   await earlierRead
   await expect(button).toHaveCount(0)
   await thread.evaluate((el) => { el.scrollTop = 0 })

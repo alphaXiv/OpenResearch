@@ -128,11 +128,12 @@ export function createChatQueries(
   async function loadEarlierMessages(sessionId: string, all = false) {
     const options = getChatMessagesQuery(sessionId);
     const { queryClient } = client;
+    const first = queryClient.getQueryData(options.queryKey)?.messages[0]?.id;
     if (queryClient.isFetching({ queryKey: options.queryKey, exact: true })) {
       await queryClient.fetchQuery({ ...options, staleTime: 0 });
     }
     const current = queryClient.getQueryData(options.queryKey);
-    if (!current?.hasEarlier || deletedSessionIds.has(sessionId)) return current;
+    if (!current?.hasEarlier || deletedSessionIds.has(sessionId) || (!all && current.messages[0]?.id !== first)) return current;
     return queryClient.fetchQuery({
       ...getChatMessagesQuery(sessionId, all ? "expand" : { before: current.messages[0].id }),
       staleTime: 0,
