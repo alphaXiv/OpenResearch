@@ -1922,30 +1922,29 @@ impl Repo {
                 let base = resolve_commitish(repo, base)?;
                 let head = resolve_commitish(repo, head)?;
                 let range = format!("{base}...{head}");
-                Ok(cap_diff(git_bytes(
-                    repo,
-                    &["--no-pager", "diff", &range],
-                    &[],
-                )?))
+                Ok(cap_diff(git_patch(repo, "diff", &[&range], &[])?))
             }
-            Diff::Commit(sha) => Ok(cap_diff(git_bytes(
+            Diff::Commit(sha) => Ok(cap_diff(git_patch(
                 repo,
-                &["--no-pager", "show", "--format=", "--patch", sha],
+                "show",
+                &["--format=", "--patch", sha],
                 &[],
             )?)),
             Diff::WorkingTree { base } => {
                 let base = base.unwrap_or("HEAD");
-                let mut bytes = git_bytes(repo, &["--no-pager", "diff", base], &[1])?;
-                let untracked = git(Some(repo), &["ls-files", "--others", "--exclude-standard"])?;
-                for f in untracked.lines().filter(|l| !l.is_empty()) {
+                let mut bytes = git_patch(repo, "diff", &[base], &[1])?;
+                let untracked = git_bytes(
+                    repo,
+                    &["ls-files", "--others", "--exclude-standard", "-z"],
+                    &[],
+                )?;
+                for f in split_nul(&untracked) {
                     if bytes.len() > MAX_DIFF_BYTES {
                         break;
                     }
-                    if let Ok(chunk) = git_bytes(
-                        repo,
-                        &["--no-pager", "diff", "--no-index", "--", NULL_DEVICE, f],
-                        &[1],
-                    ) {
+                    if let Ok(chunk) =
+                        git_patch(repo, "diff", &["--no-index", "--", NULL_DEVICE, &f], &[1])
+                    {
                         bytes.extend_from_slice(&chunk);
                     }
                 }
@@ -2008,6 +2007,21 @@ pub struct ChangedFile {
     pub status: ChangedStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_path: Option<String>,
+}
+
+fn git_patch(repo: &Path, command: &str, args: &[&str], ok_codes: &[i32]) -> Result<Vec<u8>> {
+    let mut all = vec![
+        "--no-pager",
+        "-c",
+        "core.quotePath=false",
+        command,
+        "--no-ext-diff",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
+    all.extend(args);
+    git_bytes(repo, &all, ok_codes)
 }
 
 fn split_nul(bytes: &[u8]) -> Vec<String> {
