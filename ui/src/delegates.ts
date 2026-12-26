@@ -4,12 +4,50 @@ export type DelegateStatus = "running" | "asking" | "approval" | "finished" | "f
 
 export type DelegateRow = { session: ChatSession; status: DelegateStatus };
 
-export function delegateStatus(session: ChatSession, sessions: ChatSession[]): DelegateStatus {
+type SessionIndex = {
+  byId: Map<string, ChatSession>;
+  delegates: Map<string, ChatSession[]>;
+  mainIds: Map<string, string>;
+  statuses: Map<ChatSession, DelegateStatus>;
+};
+
+const EMPTY: readonly ChatSession[] = [];
+const indexes = new WeakMap<readonly ChatSession[], SessionIndex>();
+
+function sessionIndex(sessions: readonly ChatSession[]): SessionIndex {
+  const known = indexes.get(sessions);
+  if (known) return known;
+  const index: SessionIndex = { byId: new Map(), delegates: new Map(), mainIds: new Map(), statuses: new Map() };
+  for (const session of sessions) {
+    if (!index.byId.has(session.id)) index.byId.set(session.id, session);
+    const parentId = session.delegate?.parentId;
+    if (!parentId) continue;
+    const siblings = index.delegates.get(parentId);
+    if (siblings) siblings.push(session);
+    else index.delegates.set(parentId, [session]);
+  }
+  for (const siblings of index.delegates.values()) siblings.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  indexes.set(sessions, index);
+  return index;
+}
+
+export function delegateStatus(session: ChatSession, sessions: readonly ChatSession[]): DelegateStatus {
+  const { statuses } = sessionIndex(sessions);
+  let status = statuses.get(session);
+  if (status) return status;
+  status = ownStatus(session);
+  statuses.set(session, status);
+  if (status !== "asking" && status !== "approval" && delegatesOf(sessions, session.id).some((child) => delegateStatus(child, sessions) === "running")) {
+    status = "running";
+    statuses.set(session, status);
+  }
+  return status;
+}
+
+function ownStatus(session: ChatSession): DelegateStatus {
   if (session.delegate?.asking === "question" || session.delegate?.asking === "env") return "asking";
   if (session.delegate?.asking) return "approval";
-  if (session.busy || delegatesOf(sessions, session.id).some((child) => delegateStatus(child, sessions) === "running")) {
-    return "running";
-  }
+  if (session.busy) return "running";
   switch (session.delegate?.state) {
     case "completed":
       return "finished";
@@ -22,22 +60,34 @@ export function delegateStatus(session: ChatSession, sessions: ChatSession[]): D
   }
 }
 
-export function delegatesOf(sessions: ChatSession[], parentId: string): ChatSession[] {
-  return sessions
-    .filter((session) => session.delegate?.parentId === parentId)
-    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+export function delegatesOf(sessions: readonly ChatSession[], parentId: string): readonly ChatSession[] {
+  return sessionIndex(sessions).delegates.get(parentId) ?? EMPTY;
 }
 
-export function parentChat(sessions: ChatSession[], session: ChatSession | undefined): ChatSession | undefined {
+export function parentChat(sessions: readonly ChatSession[], session: ChatSession | undefined): ChatSession | undefined {
   if (!session || session.swarmId) return undefined;
   const parentId = session.delegate?.parentId ?? session.sideParentSessionId;
-  return parentId ? sessions.find((row) => row.id === parentId) : undefined;
+  return parentId ? sessionIndex(sessions).byId.get(parentId) : undefined;
 }
 
-export function mainChatId(sessions: ChatSession[], sessionId: string): string | undefined {
-  const session = sessions.find((row) => row.id === sessionId);
-  const parent = parentChat(sessions, session);
-  return parent ? mainChatId(sessions, parent.id) : session?.id;
+export function mainChatId(sessions: readonly ChatSession[], sessionId: string): string | undefined {
+  const { byId, mainIds } = sessionIndex(sessions);
+  const path: string[] = [];
+  let session = byId.get(sessionId);
+  while (session && !mainIds.has(session.id)) {
+    const loop = path.indexOf(session.id);
+    if (loop >= 0) {
+      for (const id of path.slice(loop)) mainIds.set(id, id);
+      break;
+    }
+    path.push(session.id);
+    const parent = parentChat(sessions, session);
+    if (!parent) mainIds.set(session.id, session.id);
+    else session = parent;
+  }
+  const mainId = session && mainIds.get(session.id);
+  if (mainId) for (const id of path) if (!mainIds.has(id)) mainIds.set(id, mainId);
+  return mainIds.get(sessionId);
 }
 
 export function delegateModelLabel(session: ChatSession, modelName: (session: ChatSession) => string | null): string {
