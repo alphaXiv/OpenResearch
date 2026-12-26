@@ -13,6 +13,7 @@ import type { Project, AgentSelection } from "../api";
 import type { FastPaperHit, ResolvedPaper } from "../api.gen";
 import { Button, SEGMENTED_CLASS_NAME } from "./ui";
 import { PaperTitle } from "./PaperTitle";
+import { isLoopback } from "./providerIdentity";
 import { defaultSelection } from "./ModelPicker";
 
 export function useDebouncedValue(value: string, delay: number) {
@@ -112,6 +113,8 @@ export function NewProjectForm({
   const [path, setPath] = useState("");
   const [pathTouched, setPathTouched] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
+  const [pickerFailed, setPickerFailed] = useState(false);
+  const typesFolder = remote || pickerFailed || !isLoopback(window.location.hostname);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -255,6 +258,7 @@ export function NewProjectForm({
       }
     } catch (err) {
       if (request === folderPickSeq.current) {
+        setPickerFailed(true);
         setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
@@ -499,7 +503,7 @@ export function NewProjectForm({
                 </span>
               )}
             </label>
-          ) : mode === "folder" && !remote ? (
+          ) : mode === "folder" && !typesFolder ? (
             <button
               data-initial-focus
               type="button"
@@ -524,6 +528,7 @@ export function NewProjectForm({
                 value={path}
                 onChange={(event) => {
                   setPathTouched(true);
+                  setError(null);
                   setPath(event.target.value);
                 }}
                 placeholder="/home/user/project"

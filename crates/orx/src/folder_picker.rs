@@ -98,6 +98,14 @@ pub fn pick_folder() -> Result<Option<PathBuf>> {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn pick_folder() -> Result<Option<PathBuf>> {
+    if ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none_or(|value| value.is_empty()))
+    {
+        return Err(anyhow!(
+            "This machine has no display to show a folder picker on. Type the folder's path instead."
+        ));
+    }
     for (program, args) in [
         (
             "zenity",
@@ -142,6 +150,6 @@ pub fn pick_folder() -> Result<Option<PathBuf>> {
         ));
     }
     Err(anyhow!(
-        "No native folder picker is available. Install zenity or kdialog, then try again."
+        "No native folder picker is available. Type the folder's path, or install zenity or kdialog."
     ))
 }
