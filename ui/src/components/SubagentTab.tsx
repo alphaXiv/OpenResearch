@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { agentTranscript } from "../chatRendering";
 
+import { findPartById } from "./chat/ToolRows";
 import { SubagentTranscript } from "./chat/SubagentTranscript";
 import type { TabOpenIntent } from "../tabPreview";
 import { ChatImageScope } from "./Md";
@@ -61,15 +62,19 @@ export function SubagentTab({
 
   const query = useQuery(getChatMessagesQuery(sessionId));
   const messages = useMemo(() => query.data?.messages ?? (query.isError ? [] : null), [query.data?.messages, query.isError]);
-  const selectedSpawn = agentTranscript(messages ?? [], spawnPartId);
+  const selectedSpawn = useMemo(() => agentTranscript(messages ?? [], spawnPartId), [messages, spawnPartId]);
+  const messageId = useMemo(() => messages?.find((message) => findPartById(message.parts, spawnPartId))?.id, [messages, spawnPartId]);
+  const native = selectedSpawn?.state?.input?.nativeTranscript ?? null;
+  const opencode = selectedSpawn?.state?.output?.match(/\(sessionID: (ses_\w+)\)/)?.[1] ?? null;
   const nativeTranscript = useQuery({
-    queryKey: workspaceKey("getSubagentTranscript", sessionId, spawnPartId, selectedSpawn?.state?.input?.nativeTranscript ?? null, selectedSpawn?.state?.output?.match(/\(sessionID: (ses_\w+)\)/)?.[1] ?? null),
-    queryFn: ({ signal }) => getSubagentTranscript(sessionId, spawnPartId, signal),
+    queryKey: workspaceKey("getSubagentTranscript", sessionId, spawnPartId, native, opencode, messageId),
+    queryFn: ({ signal }) => getSubagentTranscript(sessionId, spawnPartId, messageId, signal),
+    enabled: messages !== null && (!selectedSpawn || Boolean(native || opencode)),
     refetchInterval: (query) => query.state.data?.state?.status === "running" ? 1500 : false,
     refetchIntervalInBackground: true,
     refetchOnMount: "always",
   });
-  const loading = messages === null || nativeTranscript.isPending;
+  const loading = messages === null || nativeTranscript.isLoading;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);

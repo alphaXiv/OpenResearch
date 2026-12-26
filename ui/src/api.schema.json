@@ -20136,6 +20136,12 @@
       "properties": {
         "partId": {
           "type": "string"
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
