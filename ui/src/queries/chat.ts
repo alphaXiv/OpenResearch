@@ -87,14 +87,15 @@ export function createChatQueries(
         });
         signal.throwIfAborted();
         const current = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
-        const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before.messages.some((old) => old.id === message.id));
-        const optimistic = current?.messages.filter((message) =>
-          message.id.startsWith(LOCAL_PREFIX) && (!newUser || outlastsNewMessage(message))) ?? [];
+        const local = current?.messages.filter((message) => message.id.startsWith(LOCAL_PREFIX)) ?? [];
+        const previous = before && local.length ? new Set(before.messages.map((message) => message.id)) : null;
+        const newUser = previous && data.messages.some((message) => message.role === "user" && !previous.has(message.id));
+        const optimistic = newUser ? local.filter(outlastsNewMessage) : local;
         const localLeaf = optimistic.some((message) => message.id === current?.activeLeafId);
         return {
           ...data,
-          messages: [...data.messages, ...optimistic.filter((message) => !data.messages.some((row) => row.id === message.id))],
-          activeLeafId: current && (localLeaf || (!current.activeLeafId?.startsWith("local-") && current.activeLeafId !== before?.activeLeafId)) ? current.activeLeafId : data.activeLeafId,
+          messages: optimistic.length ? [...data.messages, ...optimistic.filter((message) => !data.messages.some((row) => row.id === message.id))] : data.messages,
+          activeLeafId: current && (localLeaf || (!current.activeLeafId?.startsWith(LOCAL_PREFIX) && current.activeLeafId !== before?.activeLeafId)) ? current.activeLeafId : data.activeLeafId,
         };
       },
       staleTime: Infinity,
