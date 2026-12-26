@@ -5,7 +5,7 @@ import { markLiveUpdate } from "./live";
 
 import { inputSummaryChanged } from "./chatState";
 import { useEffect, useMemo } from "react";
-import type { QueryKey } from "@tanstack/react-query";
+import type { Query, QueryKey } from "@tanstack/react-query";
 
 import { artifactFamilies, streamsSidebarRows } from "./invalidation";
 import { applySidebarCards, editSidebarLists } from "./chat";
@@ -171,10 +171,18 @@ export function QueryEvents() {
     let sidebarTimer: ReturnType<typeof setTimeout> | undefined;
     const promptStates = new Map<string, string>();
     const chatLists = () => streamsSidebarRows(queryClient, scope) ? ["listChatSessions"] : ["listSidebarChatSessions", "listChatSessions"];
+    const touchedLists = new Set<string>();
+    const touchLists = (family: "listChatSessions" | "listProjectSwarms", id: string, projectId?: string) => {
+      for (const query of queryClient.getQueryCache().findAll({ queryKey: [...scope, family] })) {
+        const rows = query.state.data as { id: string }[] | undefined;
+        if (!rows || query.state.fetchStatus === "fetching" || query.queryKey[3] === projectId || rows.some((row) => row.id === id)) touchedLists.add(query.queryHash);
+      }
+    };
+    const takeTouched = (query: Query) => touchedLists.delete(query.queryHash);
     const refreshSidebar = () => {
       sidebarTimer ??= setTimeout(() => {
         sidebarTimer = undefined;
-        invalidateFamilies(chatLists(), scope);
+        invalidateFamilies(chatLists(), scope, (query) => query.queryKey[2] === "listSidebarChatSessions" || takeTouched(query));
       }, 100);
     };
     const refreshActivity = () => {
@@ -186,28 +194,23 @@ export function QueryEvents() {
     const offActivity = onProjectActivityEvent(refreshActivity);
     const offMove = onDataDirMove((event) => { if (event.type === "done") invalidateFamilies(["getDataDir"], scope); });
     let swarmTimer: ReturnType<typeof setTimeout> | undefined;
-    let swarmIncludeList = false;
-    const refreshSwarm = (includeList: boolean) => {
-      if (includeList) swarmIncludeList = true;
-      if (swarmTimer) return;
-      swarmTimer = setTimeout(() => {
-        const withList = swarmIncludeList;
+    const refreshSwarm = () => {
+      swarmTimer ??= setTimeout(() => {
         swarmTimer = undefined;
-        swarmIncludeList = false;
-        if (!isCurrentScope(scope)) return;
-        invalidateFamilies(
-          withList ? ["getSessionSwarm", "getSwarm", "listProjectSwarms"] : ["getSessionSwarm", "getSwarm"],
-          scope,
-        );
+        invalidateFamilies(["getSessionSwarm", "getSwarm", "listProjectSwarms"], scope,
+          (query) => query.queryKey[2] !== "listProjectSwarms" || takeTouched(query));
       }, 250);
     };
     const offChat = onChatEvent((event) => {
       if (!isCurrentScope(scope)) return;
       if (event.type === "sidebar") applySidebarCards(queryClient, scope, event);
       if (event.type === "busy" && !event.busy) unread.finished(event.sessionId);
-      if (inputSummaryChanged(event, promptStates)) refreshSidebar();
+      if (inputSummaryChanged(event, promptStates) || event.type === "background") {
+        if (event.type === "session") touchLists("listChatSessions", event.session.id, event.session.projectId);
+        else if ("sessionId" in event) touchLists("listChatSessions", event.sessionId);
+        refreshSidebar();
+      }
       else if (event.type === "busy" && !streamsSidebarRows(queryClient, scope)) invalidateFamilies(["listSidebarChatSessions"], scope);
-      if (event.type === "background") invalidateFamilies(chatLists(), scope);
       if (event.type === "runsChanged") invalidateFamilies(["listChatShownRuns"], scope);
       if (event.type === "branch" || event.type === "sessionDeleted" || event.type === "busy" && !event.busy) invalidateFamilies(["chatSearch"], scope);
       if (event.type === "session") markLiveUpdate(queryClient, listChatSessionsQuery(event.session.projectId).queryKey, event.session.id);
@@ -219,10 +222,11 @@ export function QueryEvents() {
             : { type: "activeLeaf", sessionId: event.sessionId, leafId: event.activeLeafId }, true);
       }
       if (event.type === "swarmUpdated") {
-        refreshSwarm(true);
+        touchLists("listProjectSwarms", event.swarmId, event.projectId);
+        refreshSwarm();
       }
       if (event.type === "busy" || event.type === "runsChanged") {
-        refreshSwarm(false);
+        refreshSwarm();
       }
       if (event.type === "session" && !deletedSessionIds.has(event.session.id)) {
         for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] })) {
