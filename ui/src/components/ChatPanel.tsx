@@ -3022,7 +3022,7 @@ export function ChatPanel({
                     />
                   ))}
                   {unreadSteers.length > 0 || !sentBehindCompaction ? (
-                    <span role="status" className="tool-running-shimmer -mt-3 ms-auto px-1 text-xs">{m.chat_steering()}</span>
+                    <span role="status" className="tool-running-shimmer -mt-3 ms-auto px-1 text-xs">{m.chat_sending()}</span>
                   ) : (
                     <div className="-mt-3 ms-auto flex items-center gap-2 px-1 text-xs">
                       <span role="status" className="tool-running-shimmer">{m.chat_sends_after_compacting()}</span>

@@ -1043,7 +1043,7 @@ async fn steer_turn(
             return Ok(());
         }
         Err(error) => {
-            ctx.sink.steer(SteerFate::Delivered(&steer));
+            ctx.sink.steer(SteerFate::Unconfirmed(&steer, None));
             ctx.sink.write(Write::Error(format!(
                 "codex did not confirm the steering message ({error})"
             )));

@@ -8,9 +8,9 @@ use crate::db::TurnsDb;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
-    Commit, CompactInput, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer, PromptAnswers,
-    Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering, TokenCounts, TurnHost,
-    TurnInput, TurnView, UsageEvent, UsageSample, Write,
+    Commit, CompactInput, DeliveryState, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer,
+    PromptAnswers, Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering,
+    TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent, UsageSample, Write,
 };
 use agents::transcript::{PromptAnswer, SteerMessage, WirePart, WirePrompt};
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
@@ -518,8 +518,13 @@ impl TurnHost for TurnCtx {
 
     fn steer(&mut self, fate: SteerFate<'_>) {
         match fate {
-            SteerFate::Delivered(steer) => TurnCtx::record_steer(self, steer),
-            SteerFate::DeliveredAt(steer, index) => TurnCtx::record_steer_at(self, steer, index),
+            SteerFate::Delivered(steer) => self.record_steer(steer, None, DeliveryState::Accepted),
+            SteerFate::DeliveredAt(steer, index) => {
+                self.record_steer(steer, Some(index), DeliveryState::Accepted)
+            }
+            SteerFate::Unconfirmed(steer, index) => {
+                self.record_steer(steer, index, DeliveryState::Unknown)
+            }
             SteerFate::Released(steer_id) => {
                 self.host
                     .observer()

@@ -201,6 +201,8 @@ test('a Codex steer the app-server never confirms is recorded once with a warnin
   await send(page, 'Skip rates above 1e-3.')
   await agent.reached('steering')
   await expect(page.getByText(/codex did not confirm the steering message/), 'orx waits STEER_TIMEOUT (5s, unpaced) for turn/steer').toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('status').filter({ hasText: 'Delivery unconfirmed' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Delivered' })).toBeHidden()
   agent.release('steering')
   agent.release('sweeping')
   await expect(page.getByText('The sweep finished.')).toBeVisible()
@@ -300,6 +302,8 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
   await expect(page.getByText('Compare against cosine decay.', { exact: true })).toBeVisible()
   await expect(page.locator('[data-work-toggle]')).toHaveCount(2)
+  await expect(page.getByRole('status').filter({ hasText: 'Delivered' })).toHaveCount(2)
+  await expect(page.locator('[data-work-toggle]').last()).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('an action the Codex auto-reviewer denied stays inside the work fold', async ({ page, agent, launchOrx }) => {

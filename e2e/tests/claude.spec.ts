@@ -95,6 +95,63 @@ test('a Claude steer reaches the running turn once', async ({ page, agent, launc
   expect(messages(orx, '→', 'result')).toHaveLength(1)
 })
 
+test('a mid-task question shows delivery even when Claude keeps working silently', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-quiet-steer')
+  agent.script('Run the trials.', [
+    { say: 'Starting the trials.' }, { hold: 'running' }, { think: 'Private scratch work.' },
+    { hold: 'checking' }, { say: 'Two trials finished.' }, { run: 'echo checking' }, { say: 'All trials finished.' },
+  ])
+  agent.onSteer({ hold: 'reading', quiet: true })
+  await send(page, 'Run the trials.')
+  await agent.reached('running')
+  const { argv } = residents(orx)[0]!
+  const playbook = argv[argv.indexOf('--append-system-prompt-file') + 1]!
+  expect(readFileSync(playbook, 'utf8')).toContain('in visible chat text before continuing')
+  await send(page, 'Any results?')
+  await agent.reached('reading')
+  const status = (text: string) => page.getByRole('status').filter({ hasText: text })
+  await expect(status('Sending…')).toBeVisible()
+  await expect(status('Delivered')).toBeHidden()
+  agent.release('reading')
+  await expect(status('Delivered')).toBeVisible()
+  await expect(status('Sending…')).toBeHidden()
+  agent.release('running')
+  await agent.reached('checking')
+  await page.reload()
+  await expect(status('Delivered')).toBeVisible()
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toHaveText('Any results?')
+  await expect(page.getByText('Private scratch work.')).toBeHidden()
+  await expect(page.getByText(/Steer received:/)).toBeHidden()
+  agent.release('checking')
+  await expect(page.getByText('All trials finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(page.getByText('Two trials finished.')).toBeVisible()
+  await expect(status('Delivered')).toHaveCount(1)
+  expect(told(await chatState(page), 'Any results?')).toEqual({ sent: 0, steered: 1 })
+  expect(agent.steers()).toHaveLength(1)
+})
+
+test('a lost mid-task question can be put back and delivered once', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-lost-steer')
+  agent.script('Run the trials.', [{ say: 'Starting the trials.' }, { hold: 'running' }, { say: 'All trials finished.' }])
+  await send(page, 'Run the trials.')
+  await agent.reached('running')
+  await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'), { times: 1 })
+  await send(page, 'Any results?')
+  await expect(page.getByRole('alert').filter({ hasText: 'Any results?' })).toContainText('Not confirmed')
+  const delivered = page.getByRole('status').filter({ hasText: 'Delivered' })
+  await expect(delivered).toBeHidden()
+  expect(agent.steers()).toEqual([])
+  await page.getByRole('button', { name: 'Put back Any results?' }).click()
+  await composer(page).press('Enter')
+  await expect(delivered).toBeVisible()
+  agent.release('running')
+  await expect(page.getByText('All trials finished.')).toBeVisible()
+  expect(agent.steers()).toHaveLength(1)
+})
+
 test('a Claude message steers after the model changes mid-turn, and the running turn switches to it', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-steer-model')

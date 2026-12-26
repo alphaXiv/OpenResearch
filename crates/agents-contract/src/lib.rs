@@ -541,6 +541,7 @@ pub enum Record<'a> {
 pub enum SteerFate<'a> {
     Delivered(&'a SteerMessage),
     DeliveredAt(&'a SteerMessage, usize),
+    Unconfirmed(&'a SteerMessage, Option<usize>),
     Released(&'a str),
     ReleasedAll,
     ReleasedExcept(&'a HashSet<String>),

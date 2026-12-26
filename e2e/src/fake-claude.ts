@@ -233,7 +233,7 @@ async function steer(uuid: string, text: string) {
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   if (!busy) return turn(uuid, text)
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  stream('text', `Steer received: ${text.split('\n').at(-1)}`)
+  if (!fault.quiet) stream('text', `Steer received: ${text.split('\n').at(-1)}`)
 }
 
 const models = {

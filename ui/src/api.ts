@@ -682,8 +682,8 @@ export function tidyModelName(name: string): string {
 }
 
 
-export interface ChatToolState {
-  status: "running" | "completed" | "error";
+export interface ChatPartState {
+  status: "running" | "completed" | "error" | "accepted" | "unknown";
   input?: {
     command?: string;
     commandArgv?: string[];
@@ -775,7 +775,7 @@ export interface ChatPart {
   name?: string;
   mediaType?: string;
   tool?: string;
-  state?: ChatToolState;
+  state?: ChatPartState;
   prompt?: ChatPrompt;
   children?: ChatPart[];
   orx?: OrxSource;

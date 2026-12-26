@@ -187,6 +187,8 @@ test('an Antigravity steer in flight when the agent exits is recorded once with 
   await agent.reached('reading')
   agent.release('sweeping')
   await expect(page.getByText(/turn ended before the agent confirmed whether this steering message was applied/).first()).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Delivery unconfirmed' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Delivered' })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const state = await chatState(page)
   expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
