@@ -228,7 +228,10 @@ fn resolve(root: &Path, reference: &str) -> Option<(String, PathBuf)> {
     if trimmed.is_empty() || Path::new(trimmed).is_absolute() {
         return None;
     }
-    if trimmed.split('/').any(|part| part.starts_with('.')) {
+    if trimmed
+        .split('/')
+        .any(|part| part != "." && part.starts_with('.'))
+    {
         return None;
     }
     let path = system::paths::canonicalize(root.join(trimmed)).ok()?;
