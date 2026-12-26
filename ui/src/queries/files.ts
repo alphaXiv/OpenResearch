@@ -1,9 +1,10 @@
 import type { Api } from "../api";
+import { m } from "../paraglide/messages.js";
 import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
 import { isCommit } from "./invalidation";
 import { mutations } from "./mutations";
-import { queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
+import { CancelledError, queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
 import type * as api from "../api";
 import type { ArtifactEntry } from "../api.gen";
 
@@ -121,10 +122,21 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
       refetchOnWindowFocus: gitRef ? true : "always",
       queryFn: async ({ signal, client }): Promise<LoadedFile> => {
         const read = async <T>(options: FetchQueryOptions<T, Error, T, ReturnType<typeof workspaceKey>>) => {
-          signal.throwIfAborted();
-          const data = await client.fetchQuery({ ...options, staleTime: gitRef ? options.staleTime : 0 });
-          signal.throwIfAborted();
-          return data;
+          for (let attempt = 1; ; attempt += 1) {
+            signal.throwIfAborted();
+            try {
+              const data = await client.fetchQuery({ ...options, staleTime: gitRef ? options.staleTime : 0 });
+              signal.throwIfAborted();
+              return data;
+            } catch (error) {
+              if (!(error instanceof CancelledError) || signal.aborted) throw error;
+              if (attempt === 3) throw new Error(m.file_viewer_read_interrupted(), { cause: error });
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 100 * attempt);
+                signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+              });
+            }
+          }
         };
         const isAbsolute = source === "abs";
         const isArtifacts = source === "artifacts";
