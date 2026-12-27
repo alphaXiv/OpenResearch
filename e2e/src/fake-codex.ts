@@ -191,6 +191,8 @@ function interrupt(request: Message) {
 }
 
 async function compact(request: Message) {
+  const fault = await faultFor('thread/compact/start')
+  if (fault.error) return send({ id: request.id, error: fault.error })
   const { threadId } = request.params
   const id = `turn-${nextId++}`
   const turn: Turn = { id, threadId, items: [], abort: new AbortController() }

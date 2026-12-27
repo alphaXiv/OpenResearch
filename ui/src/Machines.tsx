@@ -73,6 +73,10 @@ function historyMachine(state: unknown = window.history.state) {
   return new URL(location.href).searchParams.get("machine") ?? "local";
 }
 
+function historyIndex(state: unknown = window.history.state) {
+  return isRecord(state) && typeof state.index === "number" && Number.isInteger(state.index) ? state.index : null;
+}
+
 function MachinePane({ machine, open }: { machine: Machine; open: boolean }) {
   const { paneDom } = machine;
   const attachPortals = useCallback((element: HTMLDivElement | null) => {
@@ -480,14 +484,17 @@ function MachineWorkspaces({
     mounted.current = workspaces;
   }, [workspaces]);
 
+  const historyIndexRef = useRef(historyIndex() ?? 0);
+  const revertingPopRef = useRef(false);
+
   useEffect(() => {
     if (!restoring) return;
     const failed = ownerRuntime.isError || sessionsQuery.isError || (ownerRuntime.isSuccess && oneMachine);
     if (!failed && !sessionsQuery.data) return;
     if (sessionsQuery.data?.some((entry) => entry.id === requested)) {
-      window.history.replaceState({ machine: requested }, "", browserLocation());
+      window.history.replaceState({ machine: requested, index: historyIndexRef.current }, "", browserLocation());
       setOpenId(requested);
-    } else window.history.replaceState({ machine: "local" }, "", "/");
+    } else window.history.replaceState({ machine: "local", index: historyIndexRef.current }, "", "/");
     setRestoring(false);
   }, [requested, restoring, sessionsQuery.data, sessionsQuery.isError, ownerRuntime.isError, ownerRuntime.isSuccess, oneMachine]);
 
@@ -496,8 +503,14 @@ function MachineWorkspaces({
     const { router } = openMachine;
     const publish = (replace: boolean) => {
       const target = new URL(router.history.location.href, location.href);
-      if (target.href === location.href && historyMachine() === openId) return;
-      window.history[replace ? "replaceState" : "pushState"]({ machine: openId }, "", target);
+      if (target.href === location.href && historyMachine() === openId) {
+        if (historyIndex() === null) {
+          window.history.replaceState({ machine: openId, index: historyIndexRef.current }, "", target);
+        }
+        return;
+      }
+      if (!replace) historyIndexRef.current += 1;
+      window.history[replace ? "replaceState" : "pushState"]({ machine: openId, index: historyIndexRef.current }, "", target);
     };
     publish(false);
     return router.history.subscribe(({ action }) => publish(action.type !== "PUSH"));
@@ -505,21 +518,37 @@ function MachineWorkspaces({
 
   useEffect(() => {
     const pop = () => {
+      const poppedIndex = historyIndex();
+      if (revertingPopRef.current) {
+        revertingPopRef.current = false;
+        if (poppedIndex !== null) historyIndexRef.current = poppedIndex;
+        return;
+      }
+      const previousIndex = historyIndexRef.current;
       const { current } = openMachineRef;
       const currentHref = current.router.history.location.href;
       const currentUrl = new URL(currentHref, location.href);
       const machine = workspacesRef.current.get(historyMachine());
       const target = machine?.id ?? "local";
       const nextLocation = browserLocation();
-      if (target === current.id && nextLocation === currentHref) return;
+      if (target === current.id && nextLocation === currentHref) {
+        if (poppedIndex !== null) historyIndexRef.current = poppedIndex;
+        return;
+      }
       void (async () => {
         if (!await confirmCompactionDiscard(
           allCompactionGuards(),
           current.workspace.dialogs.showConfirmDialog,
         )) {
-          window.history.replaceState({ machine: current.id }, "", currentUrl);
+          if (poppedIndex !== null && poppedIndex !== previousIndex) {
+            revertingPopRef.current = true;
+            window.history.go(previousIndex - poppedIndex);
+            return;
+          }
+          window.history.replaceState({ machine: current.id, index: previousIndex }, "", currentUrl);
           return;
         }
+        if (poppedIndex !== null) historyIndexRef.current = poppedIndex;
         if (!machine) {
           void local.router.navigate({ href: "/", replace: true });
           setOpenId("local");

@@ -83,14 +83,14 @@ pub(crate) async fn run(
     // request returning is not the compaction being done.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let _route = client.register_turn(tx);
-    client
-        .request(
-            "thread/compact/start",
-            serde_json::json!({ "threadId": thread_id }),
-        )
-        .await?;
     let mut compaction_turn: Option<String> = None;
     let settle = async {
+        client
+            .request(
+                "thread/compact/start",
+                serde_json::json!({ "threadId": thread_id }),
+            )
+            .await?;
         loop {
             let Some(event) = rx.recv().await else {
                 return Err(anyhow!("codex stopped reporting during compaction"));

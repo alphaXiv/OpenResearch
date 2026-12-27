@@ -1340,7 +1340,19 @@ function CompactionSettingsSection() {
   }, [workspace]);
 
   useEffect(() => {
-    if (settings && dirtyFields.size === 0) setDraft(compactionDraft(settings));
+    if (!settings) return;
+    const fresh = compactionDraft(settings);
+    setDraft((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const field of COMPACTION_FIELDS) {
+        if (!dirtyFields.has(field) && next[field] !== fresh[field]) {
+          next[field] = fresh[field];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
   }, [settings, dirtyFields]);
 
   const labels: Record<CompactionField, string> = {

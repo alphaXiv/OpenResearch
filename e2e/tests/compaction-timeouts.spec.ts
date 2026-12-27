@@ -145,6 +145,18 @@ test('Codex compaction uses the configured timeout', async ({ page, agent, launc
   const compactionStart = log.lastIndexOf('thread/compact/start')
   expect(compactionStart).toBeGreaterThanOrEqual(0)
   expect(log.slice(compactionStart)).not.toContain('"status":"completed"')
+
+  agent.fault('thread/compact/start', { hold: 'compact-start-stall' })
+  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  await agent.reached('compact-start-stall')
+  try {
+    await expect.poll(async () => {
+      const state = await chatState(page)
+      return state.messages.flatMap(({ parts }) => parts).filter(({ state }) => state?.error?.includes('within 1s')).length
+    }).toBe(2)
+  } finally {
+    agent.release('compact-start-stall')
+  }
 })
 
 test('Claude Code compaction uses the configured timeout', async ({ page, agent, launchOrx }) => {
@@ -310,8 +322,16 @@ test('Settings edits and resets compaction timeouts', async ({ page, launchOrx }
   await opencode.fill('1')
   await expect(save).toBeDisabled()
 
-  await orx.api('/api/settings/compaction', { values: { codex: 7 } })
+  const codex = page.getByRole('textbox', { name: 'Codex', exact: true })
+  const resetCodex = card.getByRole('button', { name: /^Reset \W?Codex\W? to default$/ })
+  await expect(codex).toHaveValue('')
+  await expect(resetCodex).toBeDisabled()
   await opencode.fill('2')
+  await orx.api('/api/settings/compaction', { values: { codex: 7 } })
+  await orx.restart()
+  await expect(codex).toHaveValue('7')
+  await expect(resetCodex).toBeEnabled()
+  await expect(opencode).toHaveValue('2')
   await save.click()
   await expect.poll(async () => {
     const values = (await orx.api<CompactionSettingsView>('/api/settings/compaction')).values
@@ -358,8 +378,15 @@ test('unsaved compaction changes guard navigation', async ({ page, project }) =>
   await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/settings/agents`))
   await expect(opencode).toHaveValue('2')
 
-  await page.getByRole('tab', { name: 'General', exact: true }).click()
+  await page.goBack()
+  await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/settings/general`))
+
+  await page.goForward()
+  await expect(page.getByRole('tab', { name: 'Agents', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.goBack()
   await expect(page.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true')
 })
 
