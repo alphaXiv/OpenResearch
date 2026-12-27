@@ -257,10 +257,19 @@ impl SessionHost for ChatEvents {
         let Some(session) = Store::open()?.get_chat_session(&self.session_id)? else {
             return Ok(None);
         };
-        Ok(session
-            .permission_mode
-            .filter(|_| session.harness == self.harness)
-            .and_then(|id| agents::harness_options(&self.harness)?.permission_mode(&id)))
+        if session.harness != self.harness {
+            return Ok(None);
+        }
+        if session.plan_mode {
+            return Ok(Some(PermissionMode::Plan));
+        }
+        Ok(agents::harness_options(&self.harness).and_then(|options| {
+            let id = session
+                .permission_mode
+                .as_deref()
+                .or(options.default_permission_mode.as_deref())?;
+            options.permission_mode(id)
+        }))
     }
 
     async fn permission_mode_changed(

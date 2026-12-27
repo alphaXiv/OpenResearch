@@ -25,7 +25,7 @@ pub(crate) async fn answer(
 }
 
 pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
-    if ctx.spec.caps.native_permissions || !client.awaiting_permission() {
+    if ctx.plan_mode || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
     if ctx.events.permission_mode()? != Some(PermissionMode::Bypass) {

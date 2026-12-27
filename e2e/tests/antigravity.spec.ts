@@ -16,6 +16,7 @@ function agentLog(orx: Orx): Logged[] {
 }
 
 const prompts = (orx: Orx) => agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/prompt')
+const permissionAnswers = (orx: Orx) => agentLog(orx).flatMap(({ direction, message }) => direction === '←' && message.result?.outcome ? [message.result.outcome.optionId] : [])
 const promptText = ({ message }: Logged) => (message.params.prompt as { text?: string }[]).map((block) => block.text ?? '').join('\n')
 const steerPrompts = (orx: Orx) => {
   const log = agentLog(orx)
@@ -192,6 +193,61 @@ test('an Antigravity steer in flight when the agent exits is recorded once with 
   expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
   expect(state.queued.filter(({ dispatchState }) => dispatchState !== 'blocked')).toEqual([])
   expect(prompts(orx)).toHaveLength(2)
+})
+
+test('an Antigravity delegate in bypass answers repeated one-time requests without prompting', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-delegate-bypass')
+  await expect(page.getByRole('button', { name: /^Permissions: Bypass permissions/ })).toBeVisible()
+  agent.script('Check the outputs.', [{ delegate: { model: 'gemini-4-neon-medium', title: 'Check outputs', task: 'Inspect both outputs.' } }])
+  agent.script('Inspect both outputs.', [
+    { hold: 'before-output-checks' },
+    { permission: 'Inspect the first output' },
+    { permission: 'Inspect the second output' },
+    { say: 'Both outputs checked.' },
+  ])
+  agent.script('Both outputs checked.', [{ say: 'All checks complete.' }])
+  await send(page, 'Check the outputs.')
+  await agent.reached('before-output-checks')
+  await page.getByRole('button', { name: /^Check outputs/ }).click()
+  const child = page.getByRole('region', { name: /^Check outputs/ }).getByRole('feed')
+  await expect(child).toBeVisible()
+  agent.release('before-output-checks')
+  await expect(child.getByText('Both outputs checked.')).toBeVisible()
+  await expect(page.getByText('All checks complete.')).toBeVisible()
+  expect(permissionAnswers(orx)).toEqual(['opaque-allow', 'opaque-allow'])
+})
+
+test('changing Antigravity to bypass settles a pending request but leaves mode changes manual', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-live-approval')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Ask for approval/ }).click()
+  agent.script('Check the settings.', [
+    { hold: 'before-settings' },
+    { permission: 'Read the settings' },
+    { permission: 'Change the mode', kind: 'switch_mode' },
+    { say: 'Settings checked.' },
+  ])
+  await send(page, 'Check the settings.')
+  await agent.reached('before-settings')
+  agent.release('before-settings')
+  await expect(page.getByRole('button', { name: 'Allow this action', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Bypass permissions/ }).click()
+  await expect(page.getByText('Change the mode', { exact: true }).last()).toBeVisible()
+  await page.getByRole('button', { name: 'Reject this action', exact: true }).click()
+  await expect(page.getByText('Settings checked.')).toBeVisible()
+  expect(permissionAnswers(orx)).toEqual(['opaque-allow', 'opaque-reject'])
+})
+
+test('Antigravity still asks for tool approval while planning in a bypass chat', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-plan-approval')
+  agent.script('Plan the checks.', [{ permission: 'Inspect outputs' }, { say: 'Ready to plan.' }])
+  await send(page, '/plan Plan the checks.')
+  await page.getByRole('button', { name: 'Reject this action', exact: true }).click()
+  await expect.poll(() => permissionAnswers(orx)).toEqual(['opaque-reject'])
 })
 
 test('an Antigravity permission prompt is answered during the turn', async ({ page, agent, launchOrx }) => {
