@@ -331,6 +331,9 @@ impl PendingPrompt {
 }
 
 pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingPrompt>> {
+    if !turns::db::has_prompts(store, session_id)? {
+        return Ok(None);
+    }
     Ok(turns::Turns::latest_replies(store, session_id)?
         .iter()
         .find_map(|message| {

@@ -16,7 +16,7 @@ import { EscapeScope } from "./components/EscapeScope";
 import { navigateKeyboardList } from "./keyboardNavigation";
 import { chatSearchRanges } from "./chatSearch";
 
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "./queries/projects";
 import { mutUpdateUiState } from "./queries/settings";
 import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
@@ -266,6 +266,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     listRunsQuery,
     getArtifactsQuery,
     getChatMessagesQuery,
+    getFullChatMessagesQuery,
     getSessionSwarmQuery,
     listProjectSwarmsQuery,
     refreshChatMessages,
@@ -1346,14 +1347,14 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const focusSwarmPostInSession = useCallback(
     async (sessionId: string, target: SwarmPostJumpTarget) => {
       try {
-        const transcript = await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+        const transcript = await queryClient.fetchQuery(getFullChatMessagesQuery(sessionId));
         const match = findSwarmPostInTranscript(transcript.messages, target);
         if (!match) return;
         setRequestedFocus({ sessionId, messageId: match.messageId, partId: match.partId, nonce: nextSwarmFocusNonce() });
       } catch {
       }
     },
-    [getChatMessagesQuery, queryClient],
+    [getFullChatMessagesQuery, queryClient],
   );
 
   const openSwarmMember = useCallback((member: SwarmMember, target?: SwarmPostJumpTarget) => {
@@ -1534,7 +1535,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       return Object.fromEntries(Object.entries(prev).filter(([id]) => open.has(id)));
     });
     if (subagentTabs.length === 0) return;
-    let live = true;
     // Spawn ids a live event already updated: the initial fetch can resolve
     // AFTER newer stream frames and must not roll those tabs back (a stale
     // `running` snapshot would shimmer forever).
@@ -1560,23 +1560,28 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         return next;
       });
     };
-    let seedGen = 0;
-    const seed = (afterGap = false) => {
-      const gen = ++seedGen;
-      for (const sid of new Set(subagentTabs.map((t) => t.sessionId))) {
-        (afterGap ? refreshChatMessages(sid) : queryClient.fetchQuery({ ...getChatMessagesQuery(sid), staleTime: 0 }))
-          .then(({ messages }) => {
-            if (live && gen === seedGen)
-              apply(messages, subagentTabs.filter((t) => t.sessionId === sid), true);
-          })
-          .catch(() => {});
-      }
+    const histories = new Map(subagentTabs.map(({ sessionId }) => {
+      const options = getFullChatMessagesQuery(sessionId);
+      return [hashKey(options.queryKey), { sessionId, options }];
+    }));
+    const applyHistory = (hash: string) => {
+      const history = histories.get(hash);
+      if (!history) return;
+      const data = queryClient.getQueryData(history.options.queryKey);
+      if (data) apply(data.messages, subagentTabs.filter((t) => t.sessionId === history.sessionId), true);
+    };
+    for (const hash of histories.keys()) applyHistory(hash);
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success" && !event.action.manual) applyHistory(event.query.queryHash);
+    });
+    const seed = () => {
+      for (const { options } of histories.values()) void queryClient.prefetchQuery({ ...options, staleTime: 0 });
     };
     seed();
     const off = onChatEvent((ev) => {
       if (ev.type === "reconnected") {
         liveUpdated.clear();
-        seed(true);
+        seed();
         return;
       }
       if (ev.type !== "message") return;
@@ -1584,10 +1589,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       if (tabs.length) apply([ev.message], tabs, false);
     });
     return () => {
-      live = false;
+      unsubscribe();
       off();
     };
-  }, [subagentTabs, refreshChatMessages, queryClient, getChatMessagesQuery, onChatEvent]);
+  }, [subagentTabs, queryClient, getFullChatMessagesQuery, onChatEvent]);
 
   const openCodeTabForExperiment = useCallback(
     (
@@ -1809,7 +1814,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const planSessionId = planTab?.sessionId;
   const planPromptId = planTab?.promptId;
   const planEnabled = Boolean(planSessionId && planPromptId && sessions?.includes(planSessionId));
-  const planQuery = useQuery({ ...getChatMessagesQuery(planSessionId ?? ""), enabled: planEnabled, subscribed: planEnabled });
+  const planQuery = useQuery({ ...getFullChatMessagesQuery(planSessionId ?? ""), enabled: planEnabled, subscribed: planEnabled });
   const planContent = useMemo(() => {
     if (!planSessionId || !planPromptId || !planQuery.data) return null;
     const part = planQuery.data.messages.flatMap((message) => {
