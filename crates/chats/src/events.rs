@@ -353,7 +353,7 @@ impl SessionHost for ChatEvents {
         let session = store
             .get_chat_session(&self.session_id)?
             .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
-        Ok(crate::handoff::position_for(&store, &session)?.switched)
+        crate::handoff::switched(&store, &session)
     }
 
     async fn reserve(&self) -> Result<Box<dyn Send>> {

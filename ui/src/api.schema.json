@@ -1049,7 +1049,7 @@
         "$ref": "#/$defs/SelectBranchReq"
       },
       "output": {
-        "$ref": "#/$defs/OkReply"
+        "$ref": "#/$defs/SelectedBranch"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -8293,6 +8293,10 @@
             },
             "machine": {
               "type": "string"
+            },
+            "prefixes": {
+              "type": "boolean",
+              "default": false
             },
             "type": {
               "type": "string",
@@ -17379,6 +17383,21 @@
       },
       "required": [
         "leafId"
+      ]
+    },
+    "SelectedBranch": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "activeLeafId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "activeLeafId"
       ]
     },
     "SendChatReq": {

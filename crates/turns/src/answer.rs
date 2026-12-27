@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
-use crate::db::StoredChatMessage;
+use crate::db::{assistant_prompt_candidates, StoredChatMessage};
 use crate::permissions::{Permissions, Posted};
 use crate::{stored_parts, stored_to_wire, Turns};
 use agents::contract::PermissionDecision;
@@ -30,11 +30,8 @@ impl Permissions<'_> {
         kind: &str,
     ) -> Result<Option<WirePrompt>> {
         let store = Store::open()?;
-        let messages = Turns::messages(&store, session_id)?;
+        let messages = assistant_prompt_candidates(&store, session_id)?;
         for stored in messages.iter().rev() {
-            if stored.role != "assistant" {
-                continue;
-            }
             for part in stored_to_wire(stored).parts.into_iter().rev() {
                 if part.kind == "prompt" {
                     if let Some(prompt) = part.prompt {
@@ -68,10 +65,10 @@ impl Permissions<'_> {
         let store = Store::open()?;
         let replaced = self.0.write_messages(&store, |messages| {
             if replace_open {
-                for stored in Turns::messages(&store, session_id)?.iter().rev() {
-                    if stored.role != "assistant" {
-                        continue;
-                    }
+                for stored in assistant_prompt_candidates(&store, session_id)?
+                    .iter()
+                    .rev()
+                {
                     let mut msg = stored_to_wire(stored);
                     let existing = msg
                         .parts
@@ -201,10 +198,10 @@ fn find_prompt(
     session_id: &str,
     prompt_id: &str,
 ) -> Result<Option<(String, WirePrompt)>> {
-    for msg in Turns::messages(store, session_id)?.into_iter().rev() {
-        if msg.role != "assistant" {
-            continue;
-        }
+    for msg in assistant_prompt_candidates(store, session_id)?
+        .into_iter()
+        .rev()
+    {
         if let Some(prompt) = stored_parts(&msg)
             .into_iter()
             .find(|p| p.id == prompt_id)
@@ -239,10 +236,7 @@ pub fn first_unresolved_permission_in_parts(parts: &[WirePart]) -> Option<String
 
 pub fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
     let store = Store::open()?;
-    for msg in Turns::messages(&store, session_id)? {
-        if msg.role != "assistant" {
-            continue;
-        }
+    for msg in assistant_prompt_candidates(&store, session_id)? {
         let parts = stored_parts(&msg);
         if let Some(id) = first_unresolved_permission_in_parts(&parts) {
             return Ok(Some(id));
@@ -309,9 +303,8 @@ impl Permissions<'_> {
     pub fn resolve_stale_prompts(&self, session_id: &str) -> Result<()> {
         let store = Store::open()?;
         let held = |id: &str| self.0.pending_permissions.lock().unwrap().contains_key(id);
-        let stale: Vec<_> = Turns::messages(&store, session_id)?
+        let stale: Vec<_> = assistant_prompt_candidates(&store, session_id)?
             .into_iter()
-            .filter(|msg| msg.role == "assistant")
             .filter(|msg| resolve_stale_prompts_in_parts(&mut stored_parts(msg), &held))
             .map(|msg| msg.id)
             .collect();

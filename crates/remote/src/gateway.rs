@@ -61,7 +61,7 @@ pub trait Laptop: Send + Sync {
     fn published_sha256<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
     fn handing_off(&self) -> bool;
     fn alphaxiv_access(&self) -> BoxFuture<'static, Result<Option<serde_json::Value>>>;
-    fn spa(&self, uri: axum::http::Uri) -> BoxFuture<'static, Response>;
+    fn spa(&self, request: Request) -> BoxFuture<'static, Response>;
     fn workspace_routes(&self, session: Arc<RemoteSession>) -> Router;
     fn gateway_router(&self, workspace: Router, session: Arc<RemoteSession>) -> Router;
 }
@@ -2537,7 +2537,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
     let path = request.uri().path();
     if path != "/api" && !path.starts_with("/api/") {
         let Some(origin) = &session.dev_origin else {
-            return session.laptop.spa(request.uri().clone()).await;
+            return session.laptop.spa(request).await;
         };
         let build_id = session.laptop.build_id();
         return proxy_request(&session.client, build_id, request, origin, None)

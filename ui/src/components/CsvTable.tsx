@@ -1,11 +1,8 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  columnFilteringFeature,
   columnResizingFeature,
   columnSizingFeature,
-  createFilteredRowModel,
   createSortedRowModel,
-  globalFilteringFeature,
   rowSortingFeature,
   sortFn_alphanumeric,
   sortFn_basic,
@@ -14,7 +11,7 @@ import {
   type ColumnDef,
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
-import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FILE_PREVIEW_BYTES } from "../api";
 import { detectDelimiter, parseCsv } from "../csv";
 import { fmtBytes } from "../i18n";
@@ -35,29 +32,26 @@ const features = tableFeatures({
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
   sortFns: { alphanumeric: sortFn_alphanumeric, basic: sortFn_basic },
-  columnFilteringFeature,
-  globalFilteringFeature,
-  filteredRowModel: createFilteredRowModel(),
 });
 
 type Row = string[];
-
-const includesCell = (row: { original: Row }, columnId: string, query: string) =>
-  row.original[Number(columnId)]?.toLowerCase().includes(query) ?? false;
 
 function buildSchema(rows: Row[]) {
   const [head = [], ...body] = rows;
   const columnCount = rows.reduce((width, row) => Math.max(width, row.length), 0);
 
-  const numeric = Array.from({ length: columnCount }, (_, i) => {
-    const values = body.map((row) => row[i]?.trim()).filter(Boolean);
-    return values.length > 0 && values.every((value) => NUMBER.test(value));
-  });
   const labels = Array.from({ length: columnCount }, (_, i) => head[i] || `#${i + 1}`);
-  const widths = labels.map((label, i) => {
-    const longest = body.reduce((max, row) => Math.max(max, row[i]?.length ?? 0), label.length);
-    return Math.min(Math.max(Math.round(longest * CHAR_WIDTH) + 44, MIN_COLUMN_WIDTH), MAX_INITIAL_COLUMN_WIDTH);
-  });
+  const longest = labels.map((label) => label.length);
+  const numeric = labels.map<boolean | undefined>(() => undefined);
+  for (const row of body) {
+    for (let i = 0; i < row.length; i++) {
+      const cell = row[i];
+      longest[i] = Math.max(longest[i], cell.length);
+      if (numeric[i] === false) continue;
+      const value = cell.trim();
+      if (value) numeric[i] = NUMBER.test(value);
+    }
+  }
 
   const columns: ColumnDef<typeof features, Row>[] = labels.map((_, i) => ({
     id: String(i),
@@ -67,7 +61,7 @@ function buildSchema(rows: Row[]) {
           return value ? Number(value) : undefined;
         }
       : (row) => row[i] || undefined,
-    size: widths[i],
+    size: Math.min(Math.max(Math.round(longest[i] * CHAR_WIDTH) + 44, MIN_COLUMN_WIDTH), MAX_INITIAL_COLUMN_WIDTH),
     minSize: MIN_COLUMN_WIDTH,
     sortFn: numeric[i] ? "basic" : "alphanumeric",
     sortDescFirst: false,
@@ -98,20 +92,55 @@ export function CsvTable({
   const [query, setQuery] = useState("");
   const globalFilter = useDeferredValue(query.trim().toLowerCase());
 
-  const table = useTable({
+  const table = useTable(useMemo(() => ({
     features,
     columns,
     data: body,
-    columnResizeMode: "onChange",
-    globalFilterFn: includesCell,
-    getColumnCanGlobalFilter: () => true,
-    state: { globalFilter },
-  });
+    columnResizeMode: "onChange" as const,
+  }), [body, columns]));
 
-  const { rows } = table.getRowModel();
+  const sortedRows = table.getRowModel().rows;
+  const rows = useMemo(() => globalFilter
+    ? sortedRows.filter((row) => row.original.some((cell) => cell.toLowerCase().includes(globalFilter)))
+    : sortedRows, [sortedRows, globalFilter]);
   const leafColumns = table.getAllLeafColumns();
   const gutterWidth = Math.max(String(body.length).length * 8 + 20, 44);
-  const totalWidth = gutterWidth + table.getTotalSize();
+  const totalWidth = gutterWidth + useMemo(() => table.getTotalSize(), [table]);
+
+  const headerCells = useMemo(() => table.getHeaderGroups()[0]?.headers.map((header) => {
+    const { column } = header;
+    const index = Number(column.id);
+    const sorted = column.getIsSorted();
+    return (
+      <div
+        key={header.id}
+        role="columnheader"
+        aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
+        className="group relative shrink-0"
+        style={{ width: column.getSize() }}
+      >
+        <button
+          type="button"
+          className={`flex h-full w-full items-center gap-1 px-3 text-xs font-medium text-subtext hover:text-text hover:bg-hover-faint cursor-pointer ${numeric[index] ? "flex-row-reverse" : ""}`}
+          onClick={column.getToggleSortingHandler()}
+        >
+          <span className="min-w-0 truncate">{labels[index]}</span>
+          {sorted === "desc" ? (
+            <ArrowDown size={12} className="shrink-0" />
+          ) : (
+            <ArrowUp size={12} className={`shrink-0 ${sorted ? "" : "opacity-0 group-hover:opacity-40"}`} />
+          )}
+        </button>
+        <div
+          aria-hidden="true"
+          className={`absolute right-0 top-0 h-full w-1.5 cursor-col-resize touch-none select-none hover:bg-resizer-hover ${column.getIsResizing() ? "bg-resizer-hover" : ""}`}
+          onMouseDown={header.getResizeHandler()}
+          onTouchStart={header.getResizeHandler()}
+          onDoubleClick={() => column.resetSize()}
+        />
+      </div>
+    );
+  }), [table, numeric, labels]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const initialScroll = useRef(scrollPosition);
@@ -119,12 +148,23 @@ export function CsvTable({
     useFlushSync: false,
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    getItemKey: (index) => rows[index].id,
+    getItemKey: useCallback((index: number) => rows[index].id, [rows]),
     estimateSize: () => ROW_HEIGHT,
     scrollMargin: HEADER_HEIGHT,
     initialOffset: initialScroll.current?.top,
     overscan: 12,
   });
+  const horizontal = useVirtualizer({
+    horizontal: true,
+    count: leafColumns.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => leafColumns[index].getSize(),
+    paddingStart: gutterWidth,
+    initialOffset: initialScroll.current?.left,
+    overscan: 4,
+  });
+  useLayoutEffect(() => horizontal.measure(), [horizontal, columns, table.state.columnSizing]);
+  const visibleColumns = horizontal.getVirtualItems();
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -190,47 +230,14 @@ export function CsvTable({
           role="table"
           aria-label={fileName}
           aria-rowcount={rows.length + 1}
-          aria-colcount={columns.length}
+          aria-colcount={columns.length + 1}
           className="relative min-w-full text-sm text-text"
           style={{ width: totalWidth }}
         >
           <div role="rowgroup" className="sticky top-0 z-10">
             <div role="row" className="flex bg-background border-b border-border" style={{ height: HEADER_HEIGHT }}>
               <div role="columnheader" className="sticky left-0 z-10 shrink-0 bg-background border-e border-border-variant" style={{ width: gutterWidth }} />
-              {table.getHeaderGroups()[0]?.headers.map((header) => {
-                const { column } = header;
-                const index = Number(column.id);
-                const sorted = column.getIsSorted();
-                return (
-                  <div
-                    key={header.id}
-                    role="columnheader"
-                    aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
-                    className="group relative shrink-0"
-                    style={{ width: column.getSize() }}
-                  >
-                    <button
-                      type="button"
-                      className={`flex h-full w-full items-center gap-1 px-3 text-xs font-medium text-subtext hover:text-text hover:bg-hover-faint cursor-pointer ${numeric[index] ? "flex-row-reverse" : ""}`}
-                      onClick={column.getToggleSortingHandler()}
-                    >
-                      <span className="min-w-0 truncate">{labels[index]}</span>
-                      {sorted === "desc" ? (
-                        <ArrowDown size={12} className="shrink-0" />
-                      ) : (
-                        <ArrowUp size={12} className={`shrink-0 ${sorted ? "" : "opacity-0 group-hover:opacity-40"}`} />
-                      )}
-                    </button>
-                    <div
-                      aria-hidden="true"
-                      className={`absolute right-0 top-0 h-full w-1.5 cursor-col-resize touch-none select-none hover:bg-resizer-hover ${column.getIsResizing() ? "bg-resizer-hover" : ""}`}
-                      onMouseDown={header.getResizeHandler()}
-                      onTouchStart={header.getResizeHandler()}
-                      onDoubleClick={() => column.resetSize()}
-                    />
-                  </div>
-                );
-              })}
+              {headerCells}
             </div>
           </div>
           <div role="rowgroup" className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -244,18 +251,19 @@ export function CsvTable({
                   className={`absolute left-0 flex hover:bg-hover-muted ${item.index % 2 ? "bg-hover-faint" : ""}`}
                   style={{ top: item.start - HEADER_HEIGHT, height: ROW_HEIGHT, width: totalWidth }}
                 >
-                  <div role="rowheader" className="sticky left-0 z-[1] shrink-0 bg-background border-e border-border-variant pe-2 text-end text-xs leading-7 text-muted tabular-nums select-none" style={{ width: gutterWidth }}>
+                  <div role="rowheader" aria-colindex={1} className="sticky left-0 z-[1] shrink-0 bg-background border-e border-border-variant pe-2 text-end text-xs leading-7 text-muted tabular-nums select-none" style={{ width: gutterWidth }}>
                     {Number(row.id) + 1}
                   </div>
-                  {leafColumns.map((column) => {
-                    const value = row.original[Number(column.id)] ?? "";
+                  {visibleColumns.map(({ index, start, size }) => {
+                    const value = row.original[index] ?? "";
                     return (
                       <div
-                        key={column.id}
+                        key={index}
                         role="cell"
+                        aria-colindex={index + 2}
                         title={value}
-                        className={`shrink-0 truncate px-3 leading-7 ${numeric[Number(column.id)] ? "text-end tabular-nums" : ""}`}
-                        style={{ width: column.getSize() }}
+                        className={`absolute truncate px-3 leading-7 ${numeric[index] ? "text-end tabular-nums" : ""}`}
+                        style={{ left: start, width: size }}
                       >
                         {value}
                       </div>

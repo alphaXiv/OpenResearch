@@ -605,10 +605,7 @@ impl Turns {
             (marker, self.delegator(&store, &plan.session_id))
         };
         let mut turns = self.slots.lock().await;
-        if !matches!(
-            turns.get(&plan.session_id),
-            Some(TurnState::Reserved { .. })
-        ) {
+        if !guard.owns(turns.get(&plan.session_id)) {
             drop(turns);
             if let Ok(store) = Store::open() {
                 let _ = self.publish_compaction_marker(
@@ -670,8 +667,7 @@ impl Turns {
                 ) {
                     return;
                 }
-                turns.insert(session_id.clone(), TurnState::Reserved { turn_id: None });
-                Reservation::adopt(&host, &session_id)
+                Reservation::reserve(&host, &session_id, &mut turns)
             };
             resume(guard).await;
         });

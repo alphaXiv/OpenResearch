@@ -25,9 +25,7 @@ impl Turns {
         let sid = ctx.session_id.clone();
         let turn_id = ctx.turn_id.clone();
         let turns = self.slots.lock().await;
-        if self.deleting_sessions.lock().unwrap().contains(&sid)
-            || !matches!(turns.get(&sid), Some(TurnState::Reserved { .. }))
-        {
+        if self.deleting_sessions.lock().unwrap().contains(&sid) || !guard.owns(turns.get(&sid)) {
             drop(turns);
             let _ = Store::open().and_then(|store| TurnsDb(&store).interrupt_chat_turn(&turn_id));
             guard.release_in_place().await;
@@ -383,11 +381,7 @@ impl Turns {
                 SlotHolder::Queue
             }
             SlotHolder::HeldReply(()) => {
-                turns.insert(
-                    session_id.to_string(),
-                    TurnState::Reserved { turn_id: None },
-                );
-                SlotHolder::HeldReply(Reservation::adopt(self, session_id))
+                SlotHolder::HeldReply(Reservation::reserve(self, session_id, turns))
             }
             SlotHolder::None => {
                 self.release_durable_turn(session_id);

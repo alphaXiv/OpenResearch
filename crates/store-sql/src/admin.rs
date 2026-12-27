@@ -3,7 +3,14 @@ use std::time::Duration;
 use diesel::connection::{AnsiTransactionManager, SimpleConnection};
 use diesel::dsl::sql;
 use diesel::prelude::*;
-use diesel::sql_types::{Bool, Text};
+use diesel::sql_types::{BigInt, Bool, Text};
+
+pub fn change_counts(conn: &mut SqliteConnection) -> QueryResult<(i64, i64)> {
+    diesel::select(sql::<(BigInt, BigInt)>(
+        "data_version, total_changes() FROM pragma_data_version",
+    ))
+    .get_result(conn)
+}
 
 pub fn configure(conn: &mut SqliteConnection, busy_timeout: Duration) -> QueryResult<()> {
     conn.batch_execute(&format!(

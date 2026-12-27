@@ -19,8 +19,11 @@ pub(crate) struct ActiveTurn {
 }
 
 pub(crate) enum TurnState {
-    Reserved { turn_id: Option<String> },
-    Switching,
+    Reserved {
+        turn_id: Option<String>,
+        token: uuid::Uuid,
+    },
+    Switching(uuid::Uuid),
     Draining,
     Active(ActiveTurn),
     Cancelling,
@@ -37,13 +40,13 @@ pub enum Occupied {
 impl Occupied {
     fn of(state: &TurnState) -> Self {
         match state {
-            TurnState::Reserved { turn_id } => Occupied::Running {
+            TurnState::Reserved { turn_id, .. } => Occupied::Running {
                 turn_id: turn_id.clone(),
             },
             TurnState::Active(active) => Occupied::Running {
                 turn_id: Some(active.turn_id.clone()),
             },
-            TurnState::Switching => Occupied::Switching,
+            TurnState::Switching(_) => Occupied::Switching,
             TurnState::Draining => Occupied::Draining,
             TurnState::Cancelling => Occupied::Stopping,
         }
@@ -82,23 +85,17 @@ impl<'a> Admission<'a> {
     }
 
     pub fn reserve(&mut self) -> Reservation {
-        self.slots.insert(
-            self.session_id.to_string(),
-            TurnState::Reserved { turn_id: None },
-        );
-        Reservation::adopt(self.host, self.session_id)
+        Reservation::reserve(self.host, self.session_id, &mut self.slots)
     }
 
     pub fn launching(self, guard: Reservation, turn_id: &str) -> Option<Launching<'a>> {
         let Admission {
             host, mut slots, ..
         } = self;
-        let Some(TurnState::Reserved { turn_id: reserved }) = slots.get_mut(&guard.session_id)
-        else {
+        if !guard.bind_locked(&mut slots, turn_id) {
             guard.defuse();
             return None;
-        };
-        *reserved = Some(turn_id.to_string());
+        }
         Some(Launching { slots, host, guard })
     }
 }
@@ -149,14 +146,36 @@ impl TurnStart {
 pub struct Reservation {
     host: Arc<Turns>,
     session_id: String,
+    token: uuid::Uuid,
     armed: bool,
 }
 
 impl Reservation {
-    pub(crate) fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
+    pub(crate) fn reserve(
+        host: &Arc<Turns>,
+        session_id: &str,
+        slots: &mut HashMap<String, TurnState>,
+    ) -> Self {
+        let guard = Self::adopt(host, session_id);
+        slots.insert(
+            session_id.to_string(),
+            TurnState::Reserved {
+                turn_id: None,
+                token: guard.token,
+            },
+        );
+        guard
+    }
+
+    pub(crate) fn owns(&self, state: Option<&TurnState>) -> bool {
+        matches!(state, Some(TurnState::Reserved { token, .. }) if *token == self.token)
+    }
+
+    fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
         Self {
             host: host.clone(),
             session_id: session_id.to_string(),
+            token: uuid::Uuid::new_v4(),
             armed: true,
         }
     }
@@ -178,24 +197,17 @@ impl Reservation {
         if !host.claim_durable_turn(session_id) {
             return None;
         }
-        turns.insert(
-            session_id.to_string(),
-            TurnState::Reserved { turn_id: None },
-        );
+        let guard = Self::reserve(host, session_id, &mut turns);
         if let Some(overrides) = overrides {
             host.observer().reserved(session_id, overrides);
         }
-        Some(Self {
-            host: host.clone(),
-            session_id: session_id.to_string(),
-            armed: true,
-        })
+        Some(guard)
     }
 
     pub(crate) async fn claim_idle(
         host: &Arc<Turns>,
         session_id: &str,
-        reservation: TurnState,
+        switching: bool,
         allow_queued: bool,
     ) -> Option<Self> {
         if host.deleting_sessions.lock().unwrap().contains(session_id) {
@@ -210,7 +222,7 @@ impl Reservation {
                     .queued_sessions()
                     .iter()
                     .any(|queued| queued == session_id)
-            || (matches!(reservation, TurnState::Reserved { .. })
+            || (!switching
                 && (host.stopped.lock().unwrap().contains(session_id)
                     || host
                         .observer()
@@ -221,12 +233,13 @@ impl Reservation {
         if !host.claim_durable_turn(session_id) {
             return None;
         }
-        turns.insert(session_id.to_string(), reservation);
-        Some(Self {
-            host: host.clone(),
-            session_id: session_id.to_string(),
-            armed: true,
-        })
+        if switching {
+            let guard = Self::adopt(host, session_id);
+            turns.insert(session_id.to_string(), TurnState::Switching(guard.token));
+            Some(guard)
+        } else {
+            Some(Self::reserve(host, session_id, &mut turns))
+        }
     }
 
     pub(crate) fn defuse(mut self) {
@@ -248,10 +261,10 @@ impl Reservation {
             .and_then(|store| self.host.delegator(&store, &self.session_id));
         let next = {
             let mut turns = self.host.slots.lock().await;
-            if !matches!(
-                turns.get(&self.session_id),
-                Some(TurnState::Reserved { .. } | TurnState::Switching)
-            ) {
+            let slot = turns.get(&self.session_id);
+            if !self.owns(slot)
+                && !matches!(slot, Some(TurnState::Switching(token)) if *token == self.token)
+            {
                 return;
             }
             let drains = self
@@ -287,12 +300,22 @@ impl Reservation {
         self.host.emit_busy(&self.session_id, true, delegator);
     }
 
-    pub async fn bind(&self, turn_id: &str) {
-        if let Some(TurnState::Reserved { turn_id: reserved }) =
-            self.host.slots.lock().await.get_mut(&self.session_id)
+    fn bind_locked(&self, slots: &mut HashMap<String, TurnState>, turn_id: &str) -> bool {
+        if let Some(TurnState::Reserved {
+            turn_id: reserved,
+            token,
+        }) = slots.get_mut(&self.session_id)
         {
-            *reserved = Some(turn_id.to_string());
+            if *token == self.token {
+                *reserved = Some(turn_id.to_string());
+                return true;
+            }
         }
+        false
+    }
+
+    pub async fn bind(&self, turn_id: &str) {
+        self.bind_locked(&mut *self.host.slots.lock().await, turn_id);
     }
 
     pub fn prepare(
@@ -304,6 +327,18 @@ impl Reservation {
         assistant: WireMessage,
     ) -> Result<TurnStart> {
         turn_ctx_from_stored(self.host.clone(), store, session, project, turn, assistant)
+            .map(TurnStart)
+    }
+
+    pub fn prepare_with_text(
+        &self,
+        text: String,
+        session: &StoredChatSession,
+        project: LocalProject,
+        turn: &StoredChatTurn,
+        assistant: WireMessage,
+    ) -> Result<TurnStart> {
+        crate::ctx::turn_ctx_from_text(self.host.clone(), text, session, project, turn, assistant)
             .map(TurnStart)
     }
 
@@ -342,7 +377,17 @@ impl Drop for Reservation {
         }
         let host = self.host.clone();
         let session_id = self.session_id.clone();
-        tokio::spawn(async move { Reservation::adopt(&host, &session_id).release().await });
+        let token = self.token;
+        tokio::spawn(async move {
+            Self {
+                host,
+                session_id,
+                token,
+                armed: true,
+            }
+            .release()
+            .await;
+        });
     }
 }
 
@@ -391,17 +436,9 @@ impl Turns {
         match kind {
             Reserve::Turn(overrides) => Reservation::claim(self, session_id, overrides).await,
             Reserve::Idle { allow_queued } => {
-                Reservation::claim_idle(
-                    self,
-                    session_id,
-                    TurnState::Reserved { turn_id: None },
-                    allow_queued,
-                )
-                .await
+                Reservation::claim_idle(self, session_id, false, allow_queued).await
             }
-            Reserve::Switch => {
-                Reservation::claim_idle(self, session_id, TurnState::Switching, true).await
-            }
+            Reserve::Switch => Reservation::claim_idle(self, session_id, true, true).await,
             Reserve::Drain => {
                 let mut turns = self.slots.lock().await;
                 if self.deleting_sessions.lock().unwrap().contains(session_id)
@@ -420,17 +457,11 @@ impl Turns {
                 }
             }
             Reserve::TakeDrain => {
-                {
-                    let mut turns = self.slots.lock().await;
-                    if !matches!(turns.get(session_id), Some(TurnState::Draining)) {
-                        return None;
-                    }
-                    turns.insert(
-                        session_id.to_string(),
-                        TurnState::Reserved { turn_id: None },
-                    );
+                let mut turns = self.slots.lock().await;
+                if !matches!(turns.get(session_id), Some(TurnState::Draining)) {
+                    return None;
                 }
-                Some(Reservation::adopt(self, session_id))
+                Some(Reservation::reserve(self, session_id, &mut turns))
             }
         }
     }

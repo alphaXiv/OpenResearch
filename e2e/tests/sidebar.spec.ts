@@ -1,6 +1,71 @@
 import { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
+import type { ChatSessionList } from '../../ui/src/api.gen.ts'
 import { composer, expect, send, test } from '../src/test.ts'
+
+test('sidebar pages agree with individual chats across an archive boundary', async ({ launchOrx, agent }) => {
+  type Listing = Extract<ChatSessionList, { total: number }>
+  const orx = await launchOrx()
+  await orx.onboard()
+  const project = await orx.createProject('sidebar-pages')
+  const list = (query: string) => orx.api<Listing>(`/api/chat/sessions?scope=sidebar${query}`)
+  const initial = await list('')
+  expect(initial.next).toBeNull()
+  expect(initial.totals.archived).toBe(0)
+  const ids = new Set<string>()
+  for (let i = initial.sessions.length; i < 52; i++) {
+    const { session } = await orx.api<{ session: { id: string } }>('/api/chat/sessions', { projectId: project.id })
+    ids.add(session.id)
+  }
+  const [archived, active] = ids
+  for (const entry of initial.sessions) ids.add(entry.id)
+  await orx.api(`/api/chat/sessions/${archived}`, { archived: true }, 'PATCH')
+  const chat = `/api/chat/sessions/${active}`
+  agent.script('Inspect the measurements.', [{ say: 'Measurements checked.' }])
+  await orx.api(`${chat}/message`, { text: 'Inspect the measurements.' })
+  await expect.poll(async () => (await orx.api<{ session: { busy: boolean } }>(chat)).session.busy).toBe(false)
+  const first = await list('&archived=false')
+  expect(first).toMatchObject({ total: 51, totals: { active: 51, archived: 1 } })
+  expect(first.sessions).toHaveLength(50)
+  expect(first.next).toEqual({ id: first.sessions.at(-1)!.id, updatedAt: first.sessions.at(-1)!.updatedAt })
+  const second = await list(`&archived=false&beforeUpdatedAt=${first.next!.updatedAt}&beforeId=${first.next!.id}`)
+  expect(second.next).toBeNull()
+  expect(second.sessions).toHaveLength(1)
+  const done = await list('&archived=true')
+  expect(done.sessions.map((s) => s.id)).toEqual([archived])
+  expect((await list('')).total).toBe(52)
+  expect(new Set([...first.sessions, ...second.sessions, ...done.sessions].map((s) => s.id))).toEqual(ids)
+  const { session } = await orx.api<{ session: object }>(chat)
+  expect(first.sessions.find((s) => s.id === active)).toMatchObject({ ...session, lastTurn: { state: 'completed' } })
+})
+
+test('a sidebar click takes precedence over a project that is still opening', async ({ page, project, orx, agent }) => {
+  const other = await orx.createProject(`click-${test.info().testId.slice(-8)}-${test.info().repeatEachIndex}`)
+  const { session } = await orx.api<{ session: { id: string } }>('/api/chat/sessions', { projectId: other.id })
+  const path = `/api/chat/sessions/${session.id}`
+  agent.script('Check the result.', [{ say: 'The result is ready.' }])
+  await orx.api(`${path}/message`, { text: 'Check the result.' })
+  await expect.poll(async () => (await orx.api<{ session: { busy: boolean } }>(path)).session.busy).toBe(false)
+  await orx.api(path, { title: 'Latest result' }, 'PATCH')
+  await page.addInitScript((id) => {
+    localStorage.setItem('sidebar-grouping', 'inbox')
+    const clicked = Promise.withResolvers<void>()
+    document.addEventListener('click', () => clicked.resolve(), { once: true })
+    const fetch = window.fetch
+    window.fetch = async (input, init) => {
+      const response = await fetch(input, init)
+      const url = new URL(response.url)
+      if (url.pathname === '/api/chat/sessions' && url.searchParams.get('projectId') === id) await clicked.promise
+      return response
+    }
+  }, project.id)
+  const loading = page.waitForResponse((response) => new URL(response.url()).searchParams.get('projectId') === project.id && response.url().includes('/api/chat/sessions?'))
+  await project.open(page)
+  await loading
+  await page.getByRole('complementary').getByRole('button', { name: /^Latest result/ }).click()
+  await expect(page.getByText('The result is ready.', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/projects/${other.id}/tasks/${session.id}`))
+})
 
 test("Rename in a chat's menu edits its name in the sidebar", async ({ page, project, agent }) => {
   agent.script('Name this chat.', [{ say: 'Ready to be renamed.' }])

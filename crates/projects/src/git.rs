@@ -911,23 +911,57 @@ fn config_value(path: &Path, scope: &str, key: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-pub(crate) fn ensure_session_worktree(
+pub struct SessionWorktree {
+    pub root: PathBuf,
+    pub common_git_dir: PathBuf,
+}
+
+pub fn ensure_session_worktree(
     store: &store::Store,
     owners: store::Owners,
     project: &store::LocalProject,
     session_id: &str,
-) -> Result<PathBuf> {
+) -> Result<SessionWorktree> {
     let repo_path = Path::new(&project.repo_path);
-    if !Repo::open(repo_path).is_repository() {
-        return Err(anyhow!("{} is not a Git repository", repo_path.display()));
+    if session_id.is_empty() {
+        return Ok(SessionWorktree {
+            root: crate::clone_checkout(project)?.root,
+            common_git_dir: Repo::open(repo_path).common_git_dir()?,
+        });
     }
     let owner = owners.chats.chat_worktree_owner(store, session_id)?;
     let dir = owner_worktree_path(project, &owner);
     let start_ref =
         crate::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
             .unwrap_or(&project.baseline_branch);
-    git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
-    ensure_worktree_from(repo_path, dir, start_ref, true)
+    let info = git(
+        Some(repo_path),
+        &[
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--git-common-dir",
+            "--verify",
+            start_ref,
+        ],
+    );
+    let not_repo = || anyhow!("{} is not a Git repository", repo_path.display());
+    let info = info.map_err(|error| {
+        if Repo::open(repo_path).is_repository() {
+            error
+        } else {
+            not_repo()
+        }
+    })?;
+    let (common, _) = info
+        .strip_prefix("true\n")
+        .ok_or_else(not_repo)?
+        .rsplit_once('\n')
+        .filter(|(path, _)| !path.is_empty())
+        .ok_or_else(|| anyhow!("Missing Git directory for {}", repo_path.display()))?;
+    Ok(SessionWorktree {
+        root: ensure_worktree_from(repo_path, dir, start_ref, true)?,
+        common_git_dir: repo_path.join(common),
+    })
 }
 
 fn ensure_worktree_from(

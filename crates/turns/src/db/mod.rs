@@ -6,6 +6,7 @@ mod search;
 mod sessions;
 mod swarm;
 mod telemetry;
+mod transcript;
 mod turns;
 
 pub use history::*;
@@ -17,6 +18,7 @@ pub use sessions::{
     TurnState,
 };
 pub use telemetry::*;
+pub use transcript::transcript_page;
 pub use turns::*;
 
 #[derive(Clone, Copy)]

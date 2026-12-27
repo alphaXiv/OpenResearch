@@ -343,11 +343,7 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
 
     for (ctx, guard) in claimed {
         let (session_id, turn_id) = (ctx.session_id.clone(), ctx.turn_id.clone());
-        if let Some(TurnState::Reserved { turn_id: reserved }) =
-            chat.slots.lock().await.get_mut(&session_id)
-        {
-            *reserved = Some(turn_id.clone());
-        }
+        guard.bind(&turn_id).await;
         chat.emit(TurnEvent::ChatBusy {
             session_id: session_id.to_string(),
             busy: true,

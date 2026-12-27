@@ -436,7 +436,7 @@ export const Transcript = memo(({
       const element = instance.scrollElement;
       const target = options.adjustments === undefined ? offset : (element?.scrollTop ?? offset) + options.adjustments;
       const landing = element ? Math.max(0, Math.min(target, element.scrollHeight - element.clientHeight)) : target;
-      programmaticScroll.current = element && Math.abs(landing - element.scrollTop) < 0.5 ? null : landing;
+      if (!element || Math.abs(landing - element.scrollTop) >= 0.5) programmaticScroll.current = landing;
       elementScroll(target, { behavior: options.behavior }, instance);
     },
   });

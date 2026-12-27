@@ -2,12 +2,40 @@ import type { Page, WebSocketRoute } from '@playwright/test'
 import { chatState, expect, send, test } from '../src/test.ts'
 
 function countReads(page: Page, matches: (url: URL) => boolean) {
-  const reads = { answered: 0 }
+  const reads = { started: 0, answered: 0 }
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && matches(new URL(request.url()))) reads.started++
+  })
   page.on('response', (response) => {
     if (response.request().method() === 'GET' && matches(new URL(response.url()))) reads.answered++
   })
   return reads
 }
+
+test('live updates connected before startup need only one sidebar read and keep it current', async ({ page, project, orx }) => {
+  const { session } = await orx.api<{ session: { id: string } }>('/api/chat/sessions', { projectId: project.id })
+  const path = `/api/chat/sessions/${session.id}`
+  await orx.api(path, { title: 'Initial survey' }, 'PATCH')
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'inbox'))
+  const ready = Promise.withResolvers<void>()
+  page.on('websocket', (socket) => {
+    if (!socket.url().endsWith('/api/events/ws')) return
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string' && JSON.parse(payload).type === 'ready') ready.resolve()
+    })
+  })
+  await page.route('**/assets/AppRoot-*.js', async (route) => {
+    await ready.promise
+    await route.continue()
+  })
+  const sidebar = countReads(page, ({ pathname, searchParams }) => pathname === '/api/chat/sessions' && searchParams.get('scope') === 'sidebar')
+  await project.open(page)
+  const rows = page.getByRole('complementary')
+  await expect(rows.getByRole('button', { name: /^Initial survey/ })).toBeVisible()
+  expect(sidebar.started).toBe(1)
+  await orx.api(path, { title: 'Survey complete' }, 'PATCH')
+  await expect(rows.getByRole('button', { name: /^Survey complete/ })).toBeVisible()
+})
 
 test('live updates that connect late or drop bring in what the chat missed with one more read of it', async ({ page, project, agent }) => {
   agent.script('Report the loss.', [{ say: 'The loss is 0.4. ' }, { hold: 'before the stream' }, { say: 'It fell to 0.2. ' }, { hold: 'before the drop' }, { say: 'It ended at 0.1.' }])

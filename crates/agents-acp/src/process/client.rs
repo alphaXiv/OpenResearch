@@ -33,7 +33,8 @@ fn exited(method: &str) -> agent_client_protocol::Error {
 }
 
 pub enum Stop {
-    Shutdown(bool),
+    Shutdown,
+    Idle,
     Failure(String),
 }
 
@@ -283,8 +284,23 @@ impl Client {
     /// A tool call the agent reports running proves nothing once its turn ends
     /// (agy never closes an async one), so this asks the processes instead.
     pub fn running_a_command(&self) -> bool {
-        self.delegated.running_a_terminal()
-            || system::process::runs_a_detached_command(self.wire.keeper.pid())
+        self.running_in(&system::process::CommandScan::default())
+    }
+
+    pub(super) fn running_in(&self, scan: &system::process::CommandScan) -> bool {
+        self.delegated.running_a_terminal() || scan.runs_a_detached_command(self.wire.keeper.pid())
+    }
+
+    pub(crate) async fn inspect_command(self: &Arc<Self>) -> Result<bool> {
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let permit = SLOTS.acquire().await?;
+        let client = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            client.running_a_command()
+        })
+        .await
+        .map_err(|error| anyhow!("ACP command check failed: {error}"))
     }
 
     pub fn native_id(&self) -> Option<String> {
@@ -473,7 +489,7 @@ impl Client {
     }
 
     pub async fn shutdown(&self) {
-        self.end(Stop::Shutdown(false)).await;
+        self.end(Stop::Shutdown).await;
     }
 
     pub async fn end(&self, stop: Stop) -> String {
@@ -481,8 +497,14 @@ impl Client {
             self.wire.keeper.detach();
             return format!("orx restarted while {} was working.", self.launch.name);
         }
-        self.cancel();
-        if let Some(sender) = self.stop.lock().unwrap().take() {
+        let sender = self.stop.lock().unwrap().take();
+        if let Some(sender) = sender {
+            if matches!(stop, Stop::Idle) {
+                self.wire
+                    .close_after_cancel
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+            self.cancel();
             let _ = sender.send(stop);
         }
         self.connection_error().await.to_string()

@@ -44,11 +44,11 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
         ws,
         std::future::pending(),
         Some(workspaces),
-        move |id, machine, frames| {
+        move |id, machine, prefixes, frames| {
             let state = state.clone();
             tokio::spawn(async move {
                 if machine == LOCAL {
-                    return local(state, id, frames).await;
+                    return local(state, id, prefixes, frames).await;
                 }
                 match state.remote_sessions.session(&machine).await {
                     Ok(session) => tokio::select! {
@@ -78,7 +78,7 @@ pub(crate) fn gateway_events(
         ws,
         closed,
         None,
-        move |id, machine, frames| {
+        move |id, machine, _, frames| {
             let session = session.clone();
             tokio::spawn(async move {
                 if machine == LOCAL {
@@ -96,7 +96,7 @@ fn upgrade(
     ws: WebSocketUpgrade,
     closed: impl Future<Output = ()> + Send + 'static,
     workspaces: Option<Router>,
-    subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed> + Send + Sync + 'static,
+    subscribe: impl Fn(u64, String, bool, Frames) -> JoinHandle<Relayed> + Send + Sync + 'static,
 ) -> Response {
     let Ok(client) = client else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -116,7 +116,7 @@ fn upgrade(
 async fn serve(
     socket: WebSocket,
     workspaces: Option<Router>,
-    subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed>,
+    subscribe: impl Fn(u64, String, bool, Frames) -> JoinHandle<Relayed>,
 ) {
     let (mut sink, mut messages) = socket.split();
     let (frames, mut queue) = mpsc::channel::<ServerFrame>(64);
@@ -164,9 +164,13 @@ async fn serve(
                         return;
                     }
                 }
-                Ok(ClientFrame::Subscribe { id, machine }) => match tasks.entry(id) {
+                Ok(ClientFrame::Subscribe {
+                    id,
+                    machine,
+                    prefixes,
+                }) => match tasks.entry(id) {
                     Entry::Vacant(entry) => {
-                        entry.insert(Task(subscribe(id, machine, frames.clone())));
+                        entry.insert(Task(subscribe(id, machine, prefixes, frames.clone())));
                     }
                     Entry::Occupied(_) => {
                         eprintln!("orx up: ignored a second event subscription {id} on one socket")
@@ -276,11 +280,86 @@ async fn answer(
     frames.send(ServerFrame::Content { id, content }).await
 }
 
-async fn local(state: Server, id: u64, frames: Frames) -> Relayed {
+struct Prefix {
+    session: String,
+    message: String,
+    part: String,
+    text: String,
+}
+
+fn incremental(event: &UiEvent, recent: &mut Vec<Prefix>) -> Option<TaggedEvent> {
+    let UiEvent::ChatMessage {
+        session_id,
+        message,
+    } = event
+    else {
+        if matches!(event, UiEvent::ResyncRequired {}) {
+            recent.clear();
+        }
+        return event_stream::tagged(event);
+    };
+    let prior = recent
+        .iter()
+        .position(|p| p.session == *session_id)
+        .map(|index| recent.remove(index));
+    let [part] = message.parts.as_slice() else {
+        return event_stream::tagged(event);
+    };
+    let Some(text) = part
+        .text
+        .as_deref()
+        .filter(|_| message.role == "assistant" && part.kind == "text")
+    else {
+        return event_stream::tagged(event);
+    };
+    const BUDGET: usize = 1024 * 1024;
+    if text.len() > BUDGET {
+        return event_stream::tagged(event);
+    }
+    let (tagged, full) = match prior
+        .filter(|p| p.message == message.id && p.part == part.id && text.starts_with(&p.text))
+    {
+        Some(p) => {
+            let mut delta = message.clone();
+            let full = delta.parts[0]
+                .text
+                .replace(text[p.text.len()..].to_owned())?;
+            let mut tagged = event_stream::tagged(&UiEvent::ChatMessage {
+                session_id: session_id.clone(),
+                message: delta,
+            })?;
+            tagged.event = "chat.message.append".into();
+            (tagged, full)
+        }
+        None => (event_stream::tagged(event)?, text.to_owned()),
+    };
+    if message.completed_at.is_none() {
+        while recent.len() >= 8
+            || recent.iter().map(|p| p.text.len()).sum::<usize>() + full.len() > BUDGET
+        {
+            recent.remove(0);
+        }
+        recent.push(Prefix {
+            session: session_id.clone(),
+            message: message.id.clone(),
+            part: part.id.clone(),
+            text: full,
+        });
+    }
+    Some(tagged)
+}
+
+async fn local(state: Server, id: u64, prefixes: bool, frames: Frames) -> Relayed {
+    let mut recent = Vec::new();
     let mut events = event_stream::subscribe(&state);
     frames.send(ServerFrame::Ready { id }).await?;
     while let Some(event) = events.recv().await {
-        if let Some(TaggedEvent { event, data }) = event_stream::tagged(&event) {
+        let tagged = if prefixes {
+            incremental(&event, &mut recent)
+        } else {
+            event_stream::tagged(&event)
+        };
+        if let Some(TaggedEvent { event, data }) = tagged {
             frames.send(ServerFrame::Event { id, event, data }).await?;
         }
     }

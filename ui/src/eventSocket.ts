@@ -7,7 +7,7 @@ const PROBE_AFTER_MS = 30_000;
 export interface EventFeed {
   machine: string;
   url: (path: string) => string;
-  onOpen: () => void;
+  onOpen: (coveredFirstReads?: boolean) => void;
   onError: () => void;
   handlers: { [K in keyof UiEventMap]: (data: UiEventMap[K]) => void };
 }
@@ -28,6 +28,7 @@ interface Answer {
 
 const feeds = new Map<EventFeed, () => void>();
 const subscriptions = new Map<number, EventFeed>();
+const prefixes = new Map<number, { session: string; message: string; part: string; text: string; bytes: number }[]>();
 const answers = new Map<number, Answer>();
 let lastId = 0;
 let socket: WebSocket | null = null;
@@ -37,6 +38,16 @@ let usesSources = false;
 let retryTimer: number | undefined;
 let countedFailures = 0;
 let streamCheck: { source: EventSource; works?: boolean } | null = null;
+let startup: { id: number; state: "waiting" | "ready" | "covered" | "down" } | undefined;
+
+export function prepareLocalFeed() {
+  if (socket || location.pathname === "/remote-launch") return;
+  startup = { id: ++lastId, state: "waiting" };
+  connect();
+  return () => {
+    if (startup?.state === "ready") startup.state = "covered";
+  };
+}
 
 export function openEventFeed(feed: EventFeed): () => void {
   feeds.set(feed, usesSources ? openSource(feed) : () => {});
@@ -114,9 +125,11 @@ function connect() {
     if (socket !== attempt) return;
     window.clearTimeout(deadline);
     socket = null;
+    startup = undefined;
     if (opened) takesRequests = nextAttempt();
     else settleAttempt(false);
     subscriptions.clear();
+    prefixes.clear();
     for (const answer of answers.values()) answer.settle("closed");
     attempt.close();
     if (!usesSources) {
@@ -130,6 +143,7 @@ function connect() {
 
   attempt.onopen = () => {
     send({ type: "hello" });
+    if (startup) send({ type: "subscribe", id: startup.id, machine: "local", prefixes: true });
     if (!usesSources) for (const feed of feeds.keys()) subscribe(feed);
   };
 
@@ -152,6 +166,23 @@ function connect() {
       streamCheck?.source.close();
       streamCheck = null;
       if (usesSources) leaveSources();
+      return;
+    }
+
+    if (frame.type === "event" && (startup?.id === frame.id || subscriptions.get(frame.id)?.machine === "local")) {
+      if (frame.event === "resync.required") prefixes.delete(frame.id);
+      if (frame.event === "chat.message" || frame.event === "chat.message.append") {
+        if (!restoreMessage(frame)) {
+          console.error("Chat update lost its preceding text. Reconnecting.");
+          end();
+          return;
+        }
+      }
+    }
+
+    if (startup && frame.id === startup.id) {
+      if (frame.type === "ready" || frame.type === "down") startup.state = frame.type;
+      else if (startup.state === "covered") startup.state = "ready";
       return;
     }
 
@@ -184,13 +215,51 @@ function send(frame: ClientFrame) {
   socket?.send(JSON.stringify(frame));
 }
 
+function restoreMessage(frame: Extract<ServerFrame, { type: "event" }>) {
+  const { message, sessionId } = frame.data as UiEventMap["chat.message"];
+  const recent = prefixes.get(frame.id) ?? [];
+  const index = recent.findIndex((p) => p.session === sessionId);
+  const previous = index < 0 ? undefined : recent.splice(index, 1)[0];
+  const part = message.parts.at(0);
+  const append = frame.event === "chat.message.append";
+  if (message.role !== "assistant" || message.parts.length !== 1 || part?.type !== "text" || part.text == null) return !append;
+  const incoming = part.text;
+  let priorBytes = 0;
+  if (append) {
+    if (!previous || previous.message !== message.id || previous.part !== part.id) return false;
+    priorBytes = previous.bytes;
+    part.text = previous.text + incoming;
+    frame.event = "chat.message";
+  }
+  if (message.completedAt == null && incoming.length <= 1024 * 1024) {
+    const bytes = priorBytes + new TextEncoder().encode(incoming).byteLength;
+    if (bytes > 1024 * 1024) return true;
+    recent.push({ session: sessionId, message: message.id, part: part.id, text: part.text, bytes });
+    while (recent.length > 8 || recent.reduce((sum, p) => sum + p.bytes, 0) > 1024 * 1024) recent.shift();
+    prefixes.set(frame.id, recent);
+  }
+  return true;
+}
+
 function subscribe(feed: EventFeed) {
-  const id = ++lastId;
+  const pending = feed.machine === "local" ? startup : undefined;
+  const id = pending?.id ?? ++lastId;
   subscriptions.set(id, feed);
   feeds.set(feed, () => {
+    prefixes.delete(id);
     if (subscriptions.delete(id)) send({ type: "unsubscribe", id });
   });
-  send({ type: "subscribe", id, machine: feed.machine });
+  if (!pending) {
+    send({ type: "subscribe", id, machine: feed.machine, prefixes: feed.machine === "local" });
+    return;
+  }
+  startup = undefined;
+  if (pending.state === "waiting") return;
+  queueMicrotask(() => {
+    if (!subscriptions.has(id)) return;
+    if (pending.state === "down") feed.onError();
+    else feed.onOpen(pending.state === "covered");
+  });
 }
 
 function countFailure() {

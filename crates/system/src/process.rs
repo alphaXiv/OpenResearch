@@ -27,6 +27,7 @@ pub fn write_executable(
     let written = write(&mut input);
     // Half-close also sends EOF when a sibling fork inherited the socket.
     let closed = input.shutdown(Shutdown::Write);
+    drop(input);
     let output = writer.wait_with_output()?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
@@ -228,44 +229,60 @@ fn stop_process_tree(pid: u32) {
     }
 }
 
-#[cfg(unix)]
 pub fn runs_a_detached_command(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // SAFETY: getsid only reads the session of a process; one that has exited reads as -1.
-    let session = unsafe { libc::getsid(pid) };
-    if session < 0 {
-        return false;
-    }
-    let snapshot = match command("ps").args(["-axo", "pid=,ppid="]).output() {
-        Ok(output) if output.status.success() => output.stdout,
-        _ => {
-            eprintln!("orx up: could not inspect agent descendants of {pid}; keeping it as busy");
-            return true;
-        }
-    };
-    let snapshot = String::from_utf8_lossy(&snapshot);
-    let mut parents = vec![pid];
-    while let Some(parent) = parents.pop() {
-        for child in snapshot.lines().filter_map(|line| tree_child(line, parent)) {
-            let Ok(child) = libc::pid_t::try_from(child) else {
-                continue;
-            };
-            // SAFETY: as above.
-            match unsafe { libc::getsid(child) } {
-                -1 => {}
-                own if own != session => return true,
-                _ => parents.push(child),
-            }
-        }
-    }
-    false
+    CommandScan::default().runs_a_detached_command(pid)
 }
 
-#[cfg(not(unix))]
-pub fn runs_a_detached_command(_pid: u32) -> bool {
-    false
+#[derive(Default)]
+pub struct CommandScan {
+    #[cfg(unix)]
+    snapshot: std::cell::OnceCell<Option<Vec<u8>>>,
+}
+
+impl CommandScan {
+    #[cfg(unix)]
+    pub fn runs_a_detached_command(&self, pid: u32) -> bool {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: getsid only reads the session of a process; one that has exited reads as -1.
+        let session = unsafe { libc::getsid(pid) };
+        if session < 0 {
+            return false;
+        }
+        let Some(snapshot) = self.snapshot.get_or_init(|| {
+            match command("ps").args(["-axo", "pid=,ppid="]).output() {
+                Ok(output) if output.status.success() => Some(output.stdout),
+                _ => {
+                    eprintln!("orx up: could not inspect agent descendants, keeping agents busy");
+                    None
+                }
+            }
+        }) else {
+            return true;
+        };
+        let snapshot = String::from_utf8_lossy(snapshot);
+        let mut parents = vec![pid];
+        while let Some(parent) = parents.pop() {
+            for child in snapshot.lines().filter_map(|line| tree_child(line, parent)) {
+                let Ok(child) = libc::pid_t::try_from(child) else {
+                    continue;
+                };
+                // SAFETY: as above.
+                match unsafe { libc::getsid(child) } {
+                    -1 => {}
+                    own if own != session => return true,
+                    _ => parents.push(child),
+                }
+            }
+        }
+        false
+    }
+
+    #[cfg(not(unix))]
+    pub fn runs_a_detached_command(&self, _pid: u32) -> bool {
+        false
+    }
 }
 
 #[cfg(unix)]

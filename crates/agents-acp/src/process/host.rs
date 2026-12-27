@@ -226,35 +226,76 @@ impl Host {
         let slots: Vec<_> = self.clients.lock().unwrap().values().cloned().collect();
         let mut idle = Vec::new();
         for slot in slots {
-            if let Ok(saved) = slot.try_lock() {
-                if let Some(client) = saved.as_ref() {
-                    let since = *client.idle_since.lock().unwrap();
-                    if let Some(since) = since.filter(|_| !client.running_a_command()) {
-                        idle.push((slot.clone(), now.saturating_duration_since(since)));
-                    }
-                }
-            }
-        }
-        let picked = agents_shared::lifecycle::pick_idle(
-            policy,
-            &idle.iter().map(|(_, age)| *age).collect::<Vec<_>>(),
-        );
-        for (index, (slot, _)) in idle.into_iter().enumerate() {
-            if !picked.iter().any(|(picked, _)| *picked == index) {
+            let Ok(saved) = slot.try_lock() else { continue };
+            let Some(client) = saved.as_ref() else {
                 continue;
-            }
-            if let Ok(mut saved) = slot.try_lock() {
-                let idle = saved.as_ref().is_some_and(|client| {
-                    client.idle_since.lock().unwrap().is_some()
-                        && !client.awaiting_permission()
-                        && !client.running_a_command()
-                });
-                if idle {
-                    if let Some(client) = saved.take() {
-                        client.end(Stop::Shutdown(true)).await;
-                    }
-                }
+            };
+            let Some(since) = *client.idle_since.lock().unwrap() else {
+                continue;
+            };
+            if policy.max_idle.is_some()
+                || now.saturating_duration_since(since) >= policy.idle_timeout
+            {
+                idle.push((slot.clone(), client.clone(), since));
             }
         }
+        if idle.is_empty() {
+            return;
+        }
+        let idle = match tokio::task::spawn_blocking(move || {
+            let scan = system::process::CommandScan::default();
+            idle.retain(|(_, client, _)| !client.running_in(&scan));
+            idle
+        })
+        .await
+        {
+            Ok(idle) => idle,
+            Err(error) => {
+                eprintln!("orx up: ACP idle scan failed: {error}");
+                return;
+            }
+        };
+        let ages = idle
+            .iter()
+            .map(|(_, _, since)| now.saturating_duration_since(*since))
+            .collect::<Vec<_>>();
+        use futures::StreamExt;
+        futures::stream::iter(agents_shared::lifecycle::pick_idle(policy, &ages))
+            .filter_map(|(index, _)| {
+                let (slot, client, since) = idle[index].clone();
+                async move {
+                    if *client.idle_since.lock().unwrap() != Some(since)
+                        || client.awaiting_permission()
+                    {
+                        return None;
+                    }
+                    match client.inspect_command().await {
+                        Ok(false) => {}
+                        Ok(true) => return None,
+                        Err(error) => {
+                            eprintln!("orx up: {error}");
+                            return None;
+                        }
+                    }
+                    let mut saved = slot.try_lock_owned().ok()?;
+                    if saved
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &client))
+                        && *client.idle_since.lock().unwrap() == Some(since)
+                        && !client.awaiting_permission()
+                        && !client.delegated.running_a_terminal()
+                    {
+                        saved.take();
+                        Some((saved, client))
+                    } else {
+                        None
+                    }
+                }
+            })
+            .for_each_concurrent(4, |(saved, client)| async move {
+                client.end(Stop::Idle).await;
+                drop(saved);
+            })
+            .await;
     }
 }

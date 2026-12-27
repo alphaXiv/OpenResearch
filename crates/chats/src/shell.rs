@@ -89,10 +89,16 @@ pub fn shell_exchange(message: &WireMessage) -> Option<ShellExchange> {
     })
 }
 
-pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<ShellExchange>> {
+pub struct PendingInput {
+    pub shell: Option<String>,
+    pub switched: bool,
+}
+
+pub fn pending_input(store: &Store, leaf: Option<&str>) -> Result<PendingInput> {
     let mut exchanges = Vec::new();
     let mut cursor = leaf.map(str::to_string);
     let mut at_leaf = true;
+    let mut switched = false;
     while let Some(id) = cursor {
         let Some(stored) = turns::Turns::message(store, &id)? else {
             break;
@@ -101,16 +107,25 @@ pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<
         match shell_exchange(&message) {
             Some(exchange) => exchanges.push(exchange),
             None if at_leaf && message.role == "user" => {}
-            None => break,
+            None => {
+                switched = message
+                    .parts
+                    .iter()
+                    .any(|part| part.tool.as_deref() == Some(crate::handoff::SWITCH_TOOL));
+                break;
+            }
         }
         at_leaf = false;
         cursor = message.parent_id;
     }
     exchanges.reverse();
-    Ok(exchanges)
+    Ok(PendingInput {
+        shell: shell_context(&exchanges),
+        switched,
+    })
 }
 
-pub fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
+fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
     if exchanges.is_empty() {
         return None;
     }

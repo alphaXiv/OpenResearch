@@ -226,6 +226,57 @@ impl ChatsDb<'_> {
         )
     }
 
+    pub fn sidebar_details(
+        self,
+        ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, crate::SessionDetails>> {
+        use schema::chat_sessions as c;
+        let researching: std::collections::HashSet<String> = super::research::research_chats()
+            .filter(c::id.eq_any(ids))
+            .select(c::id)
+            .load(&mut *self.conn())?
+            .into_iter()
+            .collect();
+        #[derive(Queryable)]
+        struct Row {
+            id: String,
+            paused: bool,
+            stopped: bool,
+            suggested_project_name: Option<String>,
+            project_move: Option<serde_json::Value>,
+        }
+        let rows = c::table
+            .filter(c::id.eq_any(ids))
+            .select((
+                c::id,
+                c::paused_at.is_not_null(),
+                c::limit_timer_stopped_at.is_not_null(),
+                c::suggested_project_name,
+                c::project_move,
+            ))
+            .load::<Row>(&mut *self.conn())?;
+        let mut details = std::collections::HashMap::with_capacity(rows.len());
+        for row in rows {
+            let id = row.id;
+            let project_move = row.project_move.and_then(|data| {
+                serde_json::from_value(data)
+                    .map_err(|error| eprintln!("orx up: pending project of {id}: {error}"))
+                    .ok()
+            });
+            let fields = crate::SessionDetails {
+                delegate: None,
+                swarm_id: None,
+                limit_timer_stopped: Some(row.stopped),
+                researching: Some(researching.contains(&id)),
+                paused: row.paused,
+                project_move,
+                suggested_project_name: row.suggested_project_name,
+            };
+            details.insert(id, fields);
+        }
+        Ok(details)
+    }
+
     pub fn count_sidebar_chat_sessions(self, archived: Option<bool>) -> Result<i64> {
         use schema::chat_sessions as c;
         let mut query = c::table.filter(top_level_chat()).count().into_boxed();

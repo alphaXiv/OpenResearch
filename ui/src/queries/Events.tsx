@@ -158,9 +158,9 @@ export function QueryEvents() {
       if (!isCurrentScope(scope)) return;
       invalidateFamilies(["getUsage", "getSessionSwarm", "getSwarm"], scope);
     },
-    onReconnect() {
+    onReconnect(coveredFirstReads) {
       if (!isCurrentScope(scope)) return;
-      void repairLiveQueries();
+      if (!coveredFirstReads) void repairLiveQueries();
       void persistence.globalWorkspaceWriter.resume();
       projects.resumeSaves();
       emitEntity.onReconnect();

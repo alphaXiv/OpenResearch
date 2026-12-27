@@ -148,7 +148,7 @@ export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
-export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; prefixes?: boolean; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
 
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
@@ -818,6 +818,8 @@ export type SearchScope = "chat" | "project" | "all";
 
 export type SelectBranchReq = { leafId: string };
 
+export type SelectedBranch = { ok: boolean; activeLeafId: string };
+
 export type SendChatReq = { text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
 export type SendMessageResult = { turnId: string; queued: boolean; existing: boolean };
@@ -1432,7 +1434,7 @@ export interface Commands {
   "chats.selectBranch": {
     params: SessionPath;
     input: SelectBranchReq;
-    output: OkReply;
+    output: SelectedBranch;
     error: ApiError;
   };
   "chats.send": {

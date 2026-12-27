@@ -112,6 +112,7 @@ pub struct Wire {
     pub(super) gate: Semaphore,
     waiting: std::sync::atomic::AtomicBool,
     pub durable: std::sync::atomic::AtomicBool,
+    pub(super) close_after_cancel: std::sync::atomic::AtomicBool,
     pub response: Notify,
     checkpoint: Notify,
     pub eof: std::sync::atomic::AtomicBool,
@@ -218,6 +219,7 @@ pub(super) fn connect(
         gate: Semaphore::new(usize::from(resume_at.is_none())),
         waiting: std::sync::atomic::AtomicBool::new(resume_at.is_some()),
         durable: std::sync::atomic::AtomicBool::new(false),
+        close_after_cancel: std::sync::atomic::AtomicBool::new(false),
         response: Notify::new(),
         checkpoint: Notify::new(),
         eof: std::sync::atomic::AtomicBool::new(false),
@@ -326,6 +328,14 @@ pub(super) fn connect(
                     let mut stdin = stdin.lock().await;
                     stdin.write_all(&bytes).await?;
                     stdin.flush().await?;
+                    if value["method"] == "session/cancel"
+                        && outgoing
+                            .close_after_cancel
+                            .swap(false, std::sync::atomic::Ordering::AcqRel)
+                        && !keep::handing_off()
+                    {
+                        stdin.shutdown().await?;
+                    }
                 }
                 if let Some((id, offset)) = answered_id {
                     {

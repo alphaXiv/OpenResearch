@@ -48,7 +48,7 @@ fn researching() -> Box<dyn BoxableExpression<c::table, Sqlite, SqlType = Bool>>
     )
 }
 
-fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
+pub(super) fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
     main_chats().filter(researching())
 }
 

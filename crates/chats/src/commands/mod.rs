@@ -345,13 +345,24 @@ pub fn sidebar_session_json(
     background: Option<&Value>,
     catalog: &Value,
 ) -> Result<SidebarSession> {
-    let mut view = crate::session_json_with(Some(store), session, busy);
-    crate::project_model(&mut view, session, catalog);
+    let view = crate::session_json_with(Some(store), session, busy);
+    let last_turn = turns::db::latest_turn_summaries(store, &[&session.id])?.remove(&session.id);
+    sidebar_view(store, view, last_turn, background, catalog)
+}
+
+fn sidebar_view(
+    store: &Store,
+    mut view: crate::ChatSessionView,
+    last_turn: Option<turns::db::TurnSummary>,
+    background: Option<&Value>,
+    catalog: &Value,
+) -> Result<SidebarSession> {
+    crate::project_model(&mut view, catalog);
     Ok(SidebarSession {
+        awaiting_input: ChatsDb(store).chat_session_awaiting_input(&view.id, view.busy)?,
         session: view,
         background: background.cloned().unwrap_or(Value::Null),
-        awaiting_input: ChatsDb(store).chat_session_awaiting_input(&session.id, busy)?,
-        last_turn: turns::Turns::latest_turn(store, &session.id)?.map(|turn| LastTurn {
+        last_turn: last_turn.map(|turn| LastTurn {
             state: turn.state,
             started_at: turn.created_at,
             error_kind: turn.error_kind,
@@ -596,6 +607,9 @@ impl Command for ListChatSessions {
                 (None, None) => None,
                 _ => return Err(bad_request("both cursor fields are required")),
             };
+            let busy = state.chat.turns.busy().await;
+            let background = state.chat.waiting_on().await?;
+            let snapshot = store.begin_read()?;
             let mut sessions = ChatsDb(&store).list_sidebar_chat_sessions(q.archived, before)?;
             let has_more = sessions.len() > 50;
             sessions.truncate(50);
@@ -606,8 +620,6 @@ impl Command for ListChatSessions {
                     updated_at: session.updated_at,
                     id: session.id.clone(),
                 });
-            let busy = state.chat.turns.busy().await;
-            let background = state.chat.waiting_on().await?;
             if before.is_none() {
                 let live: Vec<&str> = busy
                     .iter()
@@ -620,23 +632,39 @@ impl Command for ListChatSessions {
                     }
                 }
             }
-            let sessions: Vec<SidebarSession> = sessions
+            let ids = sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>();
+            let mut details = ChatsDb(&store).sidebar_details(&ids)?;
+            let mut latest = turns::db::latest_turn_summaries(&store, &ids)?;
+            let sessions = sessions
                 .iter()
                 .map(|session| {
-                    sidebar_session_json(
+                    let id = &session.id;
+                    let fields = details
+                        .remove(id)
+                        .ok_or_else(|| anyhow!("Missing sidebar details for chat {id}"))?;
+                    let view =
+                        crate::session_view(Some(&store), session, busy.contains(id), fields);
+                    sidebar_view(
                         &store,
-                        session,
-                        busy.contains(&session.id),
-                        background.get(&session.id),
+                        view,
+                        latest.remove(id),
+                        background.get(id),
                         &catalog,
                     )
                 })
                 .collect::<Result<_>>()?;
+            let totals = sidebar_totals(&store)?;
+            snapshot.commit()?;
+            let total = match q.archived {
+                Some(true) => totals.archived,
+                Some(false) => totals.active,
+                None => totals.active + totals.archived,
+            };
             return Ok(ChatSessionList::Sidebar {
                 sessions,
                 next,
-                total: ChatsDb(&store).count_sidebar_chat_sessions(q.archived)?,
-                totals: sidebar_totals(&store)?,
+                total,
+                totals,
             });
         }
         let sessions = match (q.project_id.as_deref(), q.scope.as_deref()) {
@@ -2253,6 +2281,13 @@ pub struct SelectBranchReq {
     leaf_id: String,
 }
 
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedBranch {
+    ok: bool,
+    active_leaf_id: String,
+}
+
 pub struct SelectChatBranch;
 
 impl Command for SelectChatBranch {
@@ -2261,7 +2296,7 @@ impl Command for SelectChatBranch {
     const PATH: &'static str = "/api/chat/sessions/{id}/branch";
     type Path = SessionPath;
     type Input = SelectBranchReq;
-    type Output = OkReply;
+    type Output = SelectedBranch;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -2269,15 +2304,18 @@ impl Command for SelectChatBranch {
         cx: Cx,
         SessionPath { id }: SessionPath,
         req: SelectBranchReq,
-    ) -> std::result::Result<OkReply, ApiError> {
+    ) -> std::result::Result<SelectedBranch, ApiError> {
         let state = cx;
         state.host.admit(Admit::DataDir)?;
-        state
+        let active_leaf_id = state
             .chat
             .select_branch(&id, &req.leaf_id)
             .await
             .map_err(bad_request)?;
-        Ok(OK)
+        Ok(SelectedBranch {
+            ok: true,
+            active_leaf_id,
+        })
     }
 }
 

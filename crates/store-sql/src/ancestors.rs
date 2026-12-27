@@ -107,3 +107,67 @@ where
         Ok(())
     }
 }
+
+#[derive(diesel::QueryableByName)]
+pub struct ChatAncestor {
+    #[diesel(sql_type = Text)]
+    pub id: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<Text>)]
+    pub parent_id: Option<String>,
+    #[diesel(sql_type = Text)]
+    pub role: String,
+}
+
+pub fn chat_ancestor_page(
+    conn: &mut diesel::SqliteConnection,
+    session: &str,
+    leaf: &str,
+    limit: i64,
+) -> QueryResult<Vec<ChatAncestor>> {
+    diesel::sql_query(
+        "WITH RECURSIVE chain(id, parent_id, role, depth) AS (
+            SELECT id, parent_id, role, 0 FROM chat_messages
+            WHERE id = ? AND session_id = ?
+            UNION ALL
+            SELECT m.id, m.parent_id, m.role, chain.depth + 1
+            FROM chain JOIN chat_messages m ON m.id = chain.parent_id
+            WHERE m.session_id = ? LIMIT ?
+        )
+        SELECT id, parent_id, role FROM chain ORDER BY depth",
+    )
+    .bind::<Text, _>(leaf)
+    .bind::<Text, _>(session)
+    .bind::<Text, _>(session)
+    .bind::<BigInt, _>(limit)
+    .load(conn)
+}
+
+pub fn native_ancestor_page<T: diesel::QueryableByName<Sqlite> + 'static>(
+    conn: &mut diesel::SqliteConnection,
+    session: &str,
+    leaf: &str,
+    tool: Option<&str>,
+    limit: i64,
+) -> QueryResult<Vec<T>> {
+    use diesel::sql_types::Nullable;
+    diesel::sql_query(
+        "WITH RECURSIVE chain(id, parent_id, role, base_native_session_id,
+             result_native_session_id, result_native_message_id, native_harness, possible, depth) AS (
+            SELECT NULL, ?, NULL, NULL, NULL, NULL, NULL, 0, 0
+            UNION ALL
+            SELECT m.id, m.parent_id, m.role, m.base_native_session_id,
+                   m.result_native_session_id, m.result_native_message_id, m.native_harness,
+                   CASE WHEN ? IS NULL THEN 0 ELSE json_array_length(m.parts_json) <> 1
+                        OR json_extract(m.parts_json, '$[0].tool') IS ? END, chain.depth + 1
+            FROM chain JOIN chat_messages m ON m.id = chain.parent_id
+            WHERE m.session_id = ? AND chain.depth < ?
+        )
+        SELECT * FROM chain WHERE depth > 0 ORDER BY depth",
+    )
+    .bind::<Text, _>(leaf)
+    .bind::<Nullable<Text>, _>(tool)
+    .bind::<Nullable<Text>, _>(tool)
+    .bind::<Text, _>(session)
+    .bind::<BigInt, _>(limit)
+    .load(conn)
+}

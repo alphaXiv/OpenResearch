@@ -146,7 +146,7 @@ pub fn checkout(
     };
     if create == Create::Yes {
         return Ok(Checkout {
-            root: git::ensure_session_worktree(store, owners, project, chat)?,
+            root: git::ensure_session_worktree(store, owners, project, chat)?.root,
             kind: CheckoutKind::Worktree,
         });
     }

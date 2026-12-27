@@ -2,11 +2,12 @@ import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { execFile } from "node:child_process";
-import { cpSync, createReadStream, readFileSync, statSync } from "node:fs";
+import { cpSync, createReadStream, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { basename, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { createLogger, defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 
@@ -173,6 +174,17 @@ export default defineConfig({
   customLogger: logger,
   plugins: [
     pdfjsAssets(),
+    {
+      name: "dashboard-compression",
+      apply: "build",
+      writeBundle(options, bundle) {
+        for (const name of Object.keys(bundle)) {
+          if (!/^assets\/.*\.(js|css)$/.test(name)) continue;
+          const path = join(options.dir ?? outDir, name);
+          if (statSync(path).size >= 32 * 1024) writeFileSync(path + ".gz", gzipSync(readFileSync(path)));
+        }
+      },
+    },
     devCommit(),
     tanstackRouter({ target: "react", autoCodeSplitting: false }),
     paraglideVitePlugin({

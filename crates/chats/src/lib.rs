@@ -82,7 +82,6 @@ use crate::db::StoredQueuedChatMessage;
 use crate::handoff::rebase_prepared_attachment_paths;
 use crate::queue::{new_queued_id, send_live_steer, switches_to_limited_model, QueuedMessage};
 use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
-use crate::shell::{pending_shell_exchanges, shell_context};
 use agents::contract::{DeliveryState, EndReason};
 use agents::transcript::with_selected_chat_context;
 use agents::transcript::{
@@ -231,38 +230,6 @@ pub(crate) fn session_json_with(
             None
         })
     });
-    let native = store.and_then(|store| native_harness(store, s).ok().flatten());
-    let pending_handoff = native.is_some()
-        && store
-            .and_then(|store| handoff::position_for(store, s).ok())
-            .is_some_and(|position| position.switched);
-    let native = native.as_ref();
-    let native_configuration = native
-        .filter(|_| !pending_handoff)
-        .map(|(_, configuration)| configuration);
-    let native_options = native
-        .filter(|_| !pending_handoff)
-        .and_then(|(agent, configuration)| Some(agent.native_config()?.options(configuration)));
-    let context_usage = s.context_usage_json.clone();
-    let native_model = native_options
-        .as_ref()
-        .and_then(|options| options.model.as_deref());
-    let native_models = native_options
-        .as_ref()
-        .map(|options| {
-            let mut models = json!(options.models);
-            agents::models::routes::name_models(&s.harness, &mut models);
-            models
-        })
-        .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()));
-    let pending_project = store
-        .and_then(|store| store.chat_project_move(&s.id).ok().flatten())
-        .map(|waiting| PendingProject {
-            name: waiting.name,
-            path: waiting.path,
-            proposal: waiting.proposal,
-            requested_at: waiting.requested_at,
-        });
     let swarm_id = store.and_then(|store| {
         ChatsDb(store)
             .swarm_id_of_session(&s.id)
@@ -290,6 +257,72 @@ pub(crate) fn session_json_with(
             .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id));
         !matches!(paused_at, Ok(None))
     });
+    let details = SessionDetails {
+        delegate,
+        swarm_id,
+        limit_timer_stopped,
+        researching,
+        paused,
+        project_move: store.and_then(|store| store.chat_project_move(&s.id).ok().flatten()),
+        suggested_project_name: store
+            .and_then(|store| ChatsDb(store).suggested_project_name(&s.id).ok().flatten()),
+    };
+    session_view(store, s, busy, details)
+}
+
+struct SessionDetails {
+    delegate: Option<DelegateLink>,
+    swarm_id: Option<String>,
+    limit_timer_stopped: Option<bool>,
+    researching: Option<bool>,
+    paused: bool,
+    project_move: Option<store::ChatProjectMove>,
+    suggested_project_name: Option<String>,
+}
+
+fn session_view(
+    store: Option<&Store>,
+    s: &StoredChatSession,
+    busy: bool,
+    details: SessionDetails,
+) -> ChatSessionView {
+    let native = store.and_then(|store| {
+        native_harness(store, s)
+            .inspect_err(|error| eprintln!("orx up: native agent of {}: {error:#}", s.id))
+            .ok()
+            .flatten()
+    });
+    let native = native.as_ref();
+    let ready = native.filter(|_| {
+        store.is_some_and(|store| {
+            matches!(
+                handoff::switched(store, s)
+                    .inspect_err(|error| eprintln!("orx up: handoff of {}: {error:#}", s.id)),
+                Ok(false)
+            )
+        })
+    });
+    let native_configuration = ready.map(|(_, configuration)| configuration);
+    let native_options = ready
+        .and_then(|(agent, configuration)| Some(agent.native_config()?.options(configuration)));
+    let context_usage = s.context_usage_json.clone();
+    let native_model = native_options
+        .as_ref()
+        .and_then(|options| options.model.as_deref());
+    let native_models = native_options
+        .as_ref()
+        .map(|options| {
+            let mut models = json!(options.models);
+            agents::models::routes::name_models(&s.harness, &mut models);
+            models
+        })
+        .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()));
+    let pending_project = details.project_move.map(|waiting| PendingProject {
+        name: waiting.name,
+        path: waiting.path,
+        proposal: waiting.proposal,
+        requested_at: waiting.requested_at,
+    });
     ChatSessionView {
         id: s.id.clone(),
         project_id: s.project_id.clone(),
@@ -302,8 +335,7 @@ pub(crate) fn session_json_with(
         native_models,
         title: s.title.clone(),
         title_source: s.title_source.clone(),
-        suggested_project_name: store
-            .and_then(|store| ChatsDb(store).suggested_project_name(&s.id).ok().flatten()),
+        suggested_project_name: details.suggested_project_name,
         model: native_model
             .or(s.model.as_deref().filter(|m| agents::concrete_model(m)))
             .map(str::to_owned),
@@ -316,15 +348,15 @@ pub(crate) fn session_json_with(
         created_at: s.created_at,
         updated_at: s.updated_at,
         busy,
-        paused,
+        paused: details.paused,
         context_usage,
         active_leaf_id: s.active_leaf_id.clone(),
         side_parent_session_id: s.side_parent_session_id.clone(),
-        delegate,
-        swarm_id,
+        delegate: details.delegate,
+        swarm_id: details.swarm_id,
         goal: s.goal.clone(),
-        limit_timer_stopped,
-        researching,
+        limit_timer_stopped: details.limit_timer_stopped,
+        researching: details.researching,
     }
 }
 
@@ -349,15 +381,11 @@ fn native_harness(
         .map(|harness| (harness, state.configuration)))
 }
 
-pub(crate) fn project_model(
-    view: &mut ChatSessionView,
-    session: &StoredChatSession,
-    catalog: &Value,
-) {
+fn project_model(view: &mut ChatSessionView, catalog: &Value) {
     if view.model.as_deref().is_some_and(agents::concrete_model) {
         return;
     }
-    view.model = agents::catalog_default(catalog, &session.harness, session.profile_id.as_deref());
+    view.model = agents::catalog_default(catalog, &view.harness, view.profile.as_deref());
 }
 
 fn is_initial_chat_message(transcript_text: Option<&str>, has_messages: bool) -> bool {
@@ -2453,10 +2481,7 @@ impl Chats {
             })
         };
 
-        let shell_context = shell_context(&pending_shell_exchanges(
-            &store,
-            session.active_leaf_id.as_deref(),
-        )?);
+        let pending = shell::pending_input(&store, session.active_leaf_id.as_deref())?;
         let mut worktree = existing_worktree(owners, &store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
             for message in &messages {
@@ -2499,7 +2524,7 @@ impl Chats {
             with_turn_context(
                 session.goal.as_deref(),
                 (self.demo_turn_context)(&project.id),
-                shell_context.as_deref(),
+                pending.shell.as_deref(),
                 expanded,
             )
         });
@@ -2570,6 +2595,13 @@ impl Chats {
             .delegation(session_id)
             .ok()
             .and_then(|delegation| delegation.parent);
+        let workspace = match worktree {
+            Some(root) if pending.switched => {
+                handoff::collect_workspace(root, session.created_at).await?
+            }
+            _ => None,
+        };
+        let prepared = handoff::prepare_context(owners, &store, &session, &turn, workspace);
         let Some(launching) = self
             .turns
             .admit(session_id)
@@ -2580,7 +2612,7 @@ impl Chats {
         };
         let guard = launching.reservation();
         let start = {
-            let tx = store.begin_immediate()?;
+            let (tx, context) = prepared?.begin_turn(owners, &store, &session, &turn)?;
             let flags = runs::flags::admit(
                 owners,
                 &store,
@@ -2598,8 +2630,8 @@ impl Chats {
                 turn.flag_input = Some(text);
             }
             let start = guard
-                .prepare(
-                    &store,
+                .prepare_with_text(
+                    handoff::with_context(context, &turn),
                     &session,
                     project,
                     &turn,
@@ -2910,7 +2942,7 @@ impl Chats {
     ) -> ChatSessionView {
         let mut value = session_json(session, busy);
         if let Some(payload) = self.harnesses.lock().unwrap().clone() {
-            project_model(&mut value, session, &payload);
+            project_model(&mut value, &payload);
         }
         value
     }
