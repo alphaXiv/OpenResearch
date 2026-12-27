@@ -172,6 +172,50 @@ async function openRemoteChat(page: Page, orx: Orx, host: string, password?: str
   return { home, local, workspace, project, chat }
 }
 
+test('unsaved compaction changes guard machine navigation', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { local } = await openRemoteChat(page, orx, 'lab')
+  const remote = await remoteSession(page, orx)
+  await local.open(page)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'Agents', exact: true }).click()
+  const opencode = page.getByRole('textbox', { name: 'OpenCode', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await opencode.fill('2')
+
+  await page.getByRole('button', { name: /^Machine:/ }).click()
+  await page.getByRole('menuitem', { name: /^lab/ }).click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(opencode).toHaveValue('2')
+
+  const remoteChat = page.getByRole('button', { name: /^Check remote delivery/ })
+  await remoteChat.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(opencode).toHaveValue('2')
+
+  await remoteChat.click()
+  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.goBack()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'Agents', exact: true }).click()
+  await expect(opencode).toHaveValue('')
+
+  await opencode.fill('3')
+  await page.evaluate((machine) => {
+    window.history.pushState({ machine }, '', location.href)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, remote.id)
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(opencode).toHaveValue('3')
+  await expect(page).toHaveURL(new RegExp(`/projects/${local.id}/settings/agents`))
+  await remoteChat.click()
+  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+})
+
 test('a remote is kept on this computer’s build, a newer one connects, and one on a newer protocol asks to update this computer', async ({ page, launchOrx }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx()

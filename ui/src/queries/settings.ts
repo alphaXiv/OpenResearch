@@ -8,7 +8,7 @@ import type { Workspace } from "../workspace";
 import { queryOptions, useQuery, type DataTag, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type * as api from "../api";
-import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "../api.gen";
+import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetCompactionSettingsReq, SetEnvVarReq } from "../api.gen";
 
 export function createSettingsQueries(client: WorkspaceClient, api: Api, events: WorkspaceEvents) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
@@ -263,6 +263,12 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     staleTime: 30_000,
   });
 
+  const getCompactionSettingsQuery = () => queryOptions({
+    queryKey: workspaceKey("getCompactionSettings"),
+    queryFn: ({ signal }) => api.getCompactionSettings(signal),
+    staleTime: 30_000,
+  });
+
   const getTelemetryQuery = () => queryOptions({
     queryKey: workspaceKey("getTelemetry"),
     queryFn: ({ signal }) => api.getTelemetry(signal),
@@ -421,6 +427,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     getChatLitSourcesQuery,
     getProjectDefaultsQuery,
     getProjectGitStatusQuery,
+    getCompactionSettingsQuery,
     getTelemetryQuery,
     getBugReportsQuery,
     getHarnessSetupCommandsQuery,
@@ -772,6 +779,19 @@ export const mutInstallCli = mutations.define({
   optimistic: () => {},
   describe: "install the command-line tool",
   describeResult: null,
+});
+
+export const mutSetCompactionSettings = mutations.define({
+  id: "settings/compaction",
+  mutate: (ws: Workspace, body: SetCompactionSettingsReq) => ws.api.setCompactionSettings(body),
+  optimistic({ args: [ws], onSuccess }) {
+    const options = ws.queries.getCompactionSettingsQuery();
+    onSuccess((saved) => ws.setScopedQueryData(options.queryKey, saved));
+  },
+  key: ({ args: [ws] }) => [ws.identity, "compaction"],
+  describe: "change compaction timeouts",
+  describeResult: null,
+  refetchOnSuccess: false,
 });
 
 export const mutSetTelemetry = mutations.define({

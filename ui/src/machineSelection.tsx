@@ -22,8 +22,8 @@ export interface MachineSelection {
   setMachineVisible: (key: string, visible: boolean) => Promise<void>;
   showAllMachines: () => void;
   settingsMachine: string | null;
-  setSettingsMachine: (host: string | null) => void;
-  openMachineSettings: (host: string | null, section?: SettingsSection) => void;
+  setSettingsMachine: (host: string | null) => Promise<boolean>;
+  openMachineSettings: (host: string | null, section?: SettingsSection) => Promise<void>;
   connectBackground: (host: string, href?: string) => Promise<RemoteSessionInfo>;
   open: (id: string, href: string, replace?: boolean) => Promise<void>;
   updating: ReadonlySet<string>;

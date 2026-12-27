@@ -13,6 +13,7 @@ type Session = {
   permissions: Permission[]
   running?: AbortController
   outcome: string | null
+  compaction?: { id: string; status: string; error?: string }
 }
 
 const control = process.env.ORX_E2E_AGENT
@@ -42,7 +43,9 @@ function emit(type: string, data: object, durable?: boolean) {
 }
 
 async function post<T>(route: string, body: object): Promise<T> {
-  return (await (await fetch(`${control}${route}`, { method: 'POST', body: JSON.stringify(body) })).json()) as T
+  const response = await fetch(`${control}${route}`, { method: 'POST', body: JSON.stringify(body) })
+  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+  return (await response.json()) as T
 }
 
 async function hold(name: string, signal?: AbortSignal) {
@@ -210,6 +213,37 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   if (get && rest === 'export') {
     if (await failed(response, 'export')) return
     return reply(response, 200, { data: { info: { id: chat.id, outcome: chat.outcome, parentID: null }, messages: chat.messages } })
+  }
+  if (request.method === 'POST' && rest === 'compact') {
+    const compactionId = id('compact')
+    chat.compaction = { id: compactionId, status: 'running' }
+    reply(response, 200, { data: { id: compactionId } })
+    if (control) {
+      const found = await post<Fault>('/fault', { method: 'compact' })
+      if (found.hold) await hold(found.hold)
+      if (found.error) {
+        chat.compaction.status = 'failed'
+        chat.compaction.error = found.error.message
+      } else {
+        chat.compaction.status = 'completed'
+      }
+    } else {
+      chat.compaction.status = 'completed'
+    }
+    return
+  }
+  const compactionMessage = /^message\/(.+)$/.exec(rest)
+  if (get && compactionMessage) {
+    const compaction = chat.compaction
+    if (!compaction || compaction.id !== compactionMessage[1]) {
+      return reply(response, 404, { error: 'not found' })
+    }
+    return reply(response, 200, {
+      data: {
+        status: compaction.status,
+        ...(compaction.error ? { error: { message: compaction.error } } : {}),
+      },
+    })
   }
   if (rest === 'agent' || rest === 'model') return reply(response, 200, {})
   if (request.method === 'POST' && rest === 'prompt') {

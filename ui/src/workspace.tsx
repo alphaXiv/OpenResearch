@@ -14,6 +14,8 @@ import { createDialogs } from "./dialog";
 import { createComposerState } from "./composerStash";
 import { createUnreadChats } from "./unreadChats";
 
+export type CompactionSettingsGuard = { dirty: boolean; saving: boolean; discard?: () => void };
+
 export function createWorkspace(identity: string, basePath = "", queryClient = createQueryClient(), machine = "local") {
   const client = createWorkspaceClient(queryClient, identity, basePath);
   const invalidation = createInvalidation(client);
@@ -32,6 +34,8 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
   const composers = createComposerState(machine, api, events);
   client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
+  const compactionSettings: CompactionSettingsGuard = { dirty: false, saving: false };
+  const compactionSettingsGuards = new Set<CompactionSettingsGuard>();
   return {
     ...client,
     api,
@@ -47,6 +51,8 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
     transcriptRowSizes: new Map<string, { size: number; width: number }>(),
     transcriptDisclosures: new Map<string, Map<string, boolean>>(),
     instructionsDraft,
+    compactionSettings,
+    compactionSettingsGuards,
   };
 }
 

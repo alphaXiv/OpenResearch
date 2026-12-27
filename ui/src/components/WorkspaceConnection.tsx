@@ -217,7 +217,7 @@ export function MachineOverflowMenu({
                   render={<MenuItem className={ITEM} />}
                   onClick={() => {
                     closeAll();
-                    machines.openMachineSettings(host, "agents");
+                    void machines.openMachineSettings(host, "agents");
                   }}
                 >
                   <Settings size={14} className={ICON} aria-hidden="true" />

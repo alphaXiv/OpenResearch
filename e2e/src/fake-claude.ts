@@ -273,7 +273,9 @@ function answer(request: { request_id: string; request: { subtype: string; model
 
 async function oneShot() {
   const text = option('-p') ?? ''
-  const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  const response = control ? await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) }) : undefined
+  if (response && !response.ok) throw new Error(`one-shot: ${response.status} ${await response.text()}`)
+  const reply: { say?: string } = response ? await response.json() : {}
   const say = reply.say ?? ''
   if (option('--output-format') === 'json') process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: say, usage }))
   else process.stdout.write(say)

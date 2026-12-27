@@ -70,6 +70,8 @@ const prompt = await text(process.stdin)
 note(`← ${prompt}`)
 if (option('--output-format') === 'stream-json') await turn(prompt)
 else {
-  const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text: prompt }) })).json() : {}
+  const response = control ? await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text: prompt }) }) : undefined
+  if (response && !response.ok) throw new Error(`one-shot: ${response.status} ${await response.text()}`)
+  const reply: { say?: string } = response ? await response.json() : {}
   process.stdout.write(reply.say ?? '')
 }

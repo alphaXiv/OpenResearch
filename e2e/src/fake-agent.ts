@@ -75,7 +75,9 @@ async function prompt(request: Message) {
   const { sessionId, prompt: blocks } = request.params
   const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
   if (oneShots.has(sessionId)) {
-    const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+    const response = control ? await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) }) : undefined
+    if (response && !response.ok) throw new Error(`one-shot: ${response.status} ${await response.text()}`)
+    const reply: { say?: string } = response ? await response.json() : {}
     if (reply.say) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.say } })
     return send({ id: request.id, result: { stopReason: 'end_turn' } })
   }

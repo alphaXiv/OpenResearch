@@ -80,6 +80,7 @@ pub(crate) async fn compact(
         profile: ctx.profile.clone(),
         native_session_id: ctx.native_session_id.clone(),
         model: ctx.model.clone(),
+        timeout: ctx.native_timeout,
         reasoning_level: ctx.reasoning_level.clone(),
         permission_mode: ctx.permission_mode,
         plan_mode: ctx.plan_mode,

@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::runtime::{prepare_database, resolve_binary, start_server, ResolvedBinary};
-use super::server::verify_generation_models;
+use super::server::verify_generation_models_with_timeout;
 use agents_contract::{OneShot, OneShotReply};
 use agents_shared::agent_home::AgentHome;
 use system::error::{anyhow, Result};
@@ -47,7 +47,8 @@ async fn generate(
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(std::env::temp_dir());
         let (mut child, endpoint) = start_server(&binary, cmd).await?;
-        if let Err(error) = verify_generation_models(&endpoint, &model).await {
+        if let Err(error) = verify_generation_models_with_timeout(&endpoint, &model, timeout).await
+        {
             let _ = child.kill().await;
             return Err(error);
         }

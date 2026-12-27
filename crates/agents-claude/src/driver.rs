@@ -646,8 +646,6 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     Ok(())
 }
 
-const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
-
 pub(super) async fn compact(
     input: CompactInput,
     events: Arc<dyn SessionHost>,
@@ -688,7 +686,7 @@ pub(super) async fn compact(
         tools: input.tools,
         events,
     };
-    host().compact_session(spec, CLAUDE_COMPACT_TIMEOUT).await?;
+    host().compact_session(spec, input.timeout).await?;
     Ok(CompactOutcome::Native)
 }
 

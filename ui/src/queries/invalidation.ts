@@ -159,6 +159,7 @@ export function createInvalidation(client: WorkspaceClient) {
     ray: families("getRaySettings", "getComputeSettings"),
     env: families("getEnvVars", "getHfSettings", "getTinkerSettings", "getModalSettings", "getVercelSettings", "getSlurmSettings", "getRaySettings", "getK8sSettings", "getOpenResearchSettings", "getComputeSettings", "getTrackioRuns"),
     dataDir: families("getDataDir"),
+    compaction: families("getCompactionSettings"),
     ssh: families("getSshSettings", "getSshConfig", "getSshMasterStatus", "getComputeSettings"),
     openresearch: families("getOpenResearchSettings", "getOpenResearchAccount", "getComputeSettings", "getProjectLink"),
   };
@@ -319,6 +320,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "settings.slurmPreflight": none,
     "settings.sshDefault": settings.ssh,
     "settings.sshPreflight": none,
+    "settings.compaction.set": settings.compaction,
     "settings.telemetry.set": families("getTelemetry"),
     "settings.uiState.set": none,
     "settings.vercelScopes": none,

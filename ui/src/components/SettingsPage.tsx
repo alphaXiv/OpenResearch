@@ -60,6 +60,7 @@ import {
   mutSaveTinkerKey,
   mutSaveVercelSetup,
   mutSetAutoUpdate,
+  mutSetCompactionSettings,
   mutSetComputeDefault,
   mutUpdateProjectSettings,
   mutSetEnvVar,
@@ -106,6 +107,8 @@ import {
   fmtNumber,
   timeAgo,
   type ComputeSettings,
+  type CompactionSettingsPatch,
+  type CompactionSettingsView,
   type ComputeDefault,
   type ProjectSettingsEdit,
   type ProjectSettings,
@@ -416,6 +419,7 @@ function AgentsTab({ remote }: { remote: boolean }) {
       <NestedDelegationRow />
       <RunWatchingRow />
       <AutoReviewerRow />
+      <CompactionSettingsSection />
       <ModelSettings heading={<h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{m.settings_models()}</h3>} />
     </>
   );
@@ -1283,6 +1287,201 @@ function AutoReviewerRow() {
         />
       </div>
     </div>
+  );
+}
+
+const COMPACTION_FIELDS = ["opencode", "codex", "claudeCode", "antigravity", "fallback"] as const;
+type CompactionField = (typeof COMPACTION_FIELDS)[number];
+type CompactionDraft = Record<CompactionField, string>;
+
+function compactionDraft(settings: CompactionSettingsView): CompactionDraft {
+  return Object.fromEntries(
+    COMPACTION_FIELDS.map((field) => [
+      field,
+      settings.values[field] === settings.defaults[field] ? "" : String(settings.values[field]),
+    ]),
+  ) as CompactionDraft;
+}
+
+function CompactionSettingsSection() {
+  const workspace = useWorkspace();
+  const settingsQuery = useQuery(workspace.queries.getCompactionSettingsQuery());
+  const settings = settingsQuery.data ?? null;
+  const [draft, setDraft] = useState<CompactionDraft>({
+    opencode: "",
+    codex: "",
+    claudeCode: "",
+    antigravity: "",
+    fallback: "",
+  });
+  const [dirtyFields, setDirtyFields] = useState<Set<CompactionField>>(new Set());
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const formId = useId();
+  const errorId = `${formId}-compaction-error`;
+
+  useEffect(() => {
+    const guard = workspace.compactionSettings;
+    guard.dirty = dirtyFields.size > 0;
+    guard.saving = saving;
+    guard.discard = () => {
+      setDirtyFields(new Set());
+      setSaveError(null);
+      if (settings) setDraft(compactionDraft(settings));
+      guard.dirty = false;
+    };
+    return () => { guard.discard = undefined; };
+  }, [workspace, dirtyFields, saving, settings]);
+
+  useEffect(() => () => {
+    workspace.compactionSettings.dirty = false;
+    workspace.compactionSettings.saving = false;
+    workspace.compactionSettings.discard = undefined;
+  }, [workspace]);
+
+  useEffect(() => {
+    if (settings && dirtyFields.size === 0) setDraft(compactionDraft(settings));
+  }, [settings, dirtyFields]);
+
+  const labels: Record<CompactionField, string> = {
+    opencode: m.settings_compaction_opencode(),
+    codex: m.settings_compaction_codex(),
+    claudeCode: m.settings_compaction_claude_code(),
+    antigravity: m.settings_compaction_antigravity(),
+    fallback: m.settings_compaction_fallback(),
+  };
+  const isInvalid = (field: CompactionField) => {
+    const raw = draft[field].trim();
+    return raw !== "" && (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 86_400);
+  };
+  const invalid = COMPACTION_FIELDS.some(isInvalid);
+  const queryError = settingsQuery.error?.message ?? null;
+  const error = saveError ?? queryError;
+  const shownError = invalid ? m.settings_compaction_invalid() : error;
+
+  const update = (field: CompactionField, value: string) => {
+    setDraft((current) => ({ ...current, [field]: value }));
+    setDirtyFields((current) => {
+      const next = new Set(current);
+      const raw = value.trim();
+      const unchanged = settings && (raw === "" || /^\d+$/.test(raw)) && (raw === ""
+        ? settings.values[field] === settings.defaults[field]
+        : Number(raw) === settings.values[field]);
+      if (unchanged) next.delete(field);
+      else next.add(field);
+      return next;
+    });
+    setSaveError(null);
+  };
+
+  const save = async () => {
+    if (!settings || invalid || saving || dirtyFields.size === 0) return;
+    const values = Object.fromEntries(
+      COMPACTION_FIELDS.filter((field) => dirtyFields.has(field)).map((field) => {
+        const raw = draft[field].trim();
+        const parsed = raw === "" ? null : Number(raw);
+        return [field, parsed === settings.defaults[field] ? null : parsed];
+      }),
+    ) as CompactionSettingsPatch;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const saved = await mutSetCompactionSettings.runAsHeadlessPromise(workspace, { values }, {});
+      setDraft(compactionDraft(saved));
+      setDirtyFields(new Set());
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!settings) {
+    return (
+      <>
+        <h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{m.settings_compaction_heading()}</h3>
+        {queryError ? (
+          <div className={SETTINGS_CARD_CLASS_NAME}>
+            <p className="m-0 text-sm text-accent-red whitespace-pre-wrap" role="alert">{queryError}</p>
+          </div>
+        ) : (
+          <LoadingRow><Spinner /> {m.settings_page_loading()}</LoadingRow>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{m.settings_compaction_heading()}</h3>
+      <p className="mt-0 mb-3 text-sm text-subtext">{m.settings_compaction_description()}</p>
+      <form
+        className={SETTINGS_CARD_CLASS_NAME}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        {COMPACTION_FIELDS.map((field) => {
+          const label = labels[field];
+          const inputId = `${formId}-${field}`;
+          const fieldInvalid = isInvalid(field);
+          const resetLabel = m.settings_compaction_reset_field({ field: autoDir(label) });
+          const resetDisabled = saving || draft[field] === "";
+          return (
+            <div key={field} className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "flex-wrap gap-y-2")}>
+              <div className="min-w-40 flex-1">
+                <label htmlFor={inputId} className="project-default-title block text-base font-medium">{label}</label>
+                {field === "fallback" && (
+                  <div className="mt-0.5 text-xs text-subtext">{m.settings_compaction_fallback_description()}</div>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Input
+                  id={inputId}
+                  aria-invalid={fieldInvalid || undefined}
+                  aria-describedby={fieldInvalid && shownError ? errorId : undefined}
+                  type="text"
+                  inputMode="numeric"
+                  value={draft[field]}
+                  placeholder={String(settings.defaults[field])}
+                  onChange={(event) => update(field, event.target.value)}
+                  disabled={saving}
+                  className={cn("w-24 min-w-0", fieldInvalid && "border-accent-red focus:border-accent-red")}
+                  autoComplete="off"
+                />
+                <span className="text-sm text-subtext">{m.settings_compaction_seconds()}</span>
+                <Tooltip interactive content={resetLabel} disabled={resetDisabled}>
+                  <IconButton
+                    type="button"
+                    size="small"
+                    aria-label={resetLabel}
+                    disabled={resetDisabled}
+                    onClick={() => update(field, "")}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                  </IconButton>
+                </Tooltip>
+              </div>
+            </div>
+          );
+        })}
+        {(invalid || error) && (
+          <p id={errorId} className="mt-3 mb-0 text-sm text-accent-red whitespace-pre-wrap" role="alert">{shownError}</p>
+        )}
+        <div className="mt-3.5 flex justify-end border-t border-t-border-variant pt-3.5">
+          <Button
+            type="submit"
+            variant="primary"
+            aria-busy={saving}
+            disabled={dirtyFields.size === 0 || saving || invalid}
+          >
+            {saving && <Spinner />}
+            {m.common_save()}
+          </Button>
+        </div>
+      </form>
+    </>
   );
 }
 
@@ -5588,6 +5787,12 @@ function ScopedSettingsWorkspace({ workspace: target, children }: { workspace: W
   const targetRuntimeQuery = useQuery({ ...target.queries.getRuntimeQuery(), enabled: !same });
   const [dialogs] = useState(() => createDialogs());
   const scoped = useMemo(() => (same ? activeWorkspace : { ...target, dialogs }), [same, activeWorkspace, target, dialogs]);
+  useEffect(() => {
+    if (same) return;
+    const guard = target.compactionSettings;
+    activeWorkspace.compactionSettingsGuards.add(guard);
+    return () => { activeWorkspace.compactionSettingsGuards.delete(guard); };
+  }, [same, activeWorkspace, target]);
   if (same) return <>{children}</>;
   const targetRuntime = targetRuntimeQuery.data ?? activeRuntime;
   const { DialogManager } = dialogs;
@@ -5656,7 +5861,7 @@ function SettingsScopeBanner({ scope, projects }: {
         <Menu.Positioner className="z-50" side="bottom" align="start" sideOffset={6} collisionPadding={16}>
           <Menu.Popup className={menuPopup}>
             {options.map((option) => (
-              <Menu.Item key={option.key} nativeButton render={menuItem} onClick={() => machines.setSettingsMachine(option.host)}>
+              <Menu.Item key={option.key} nativeButton render={menuItem} onClick={() => { void machines.setSettingsMachine(option.host); }}>
                 {mark(option)}
                 <span dir="auto" className="min-w-0 flex-1 truncate">{machines.machineName(option.key)}</span>
                 {!option.connected && <span className="shrink-0 text-xs text-muted">{machineStatus(option.session).label}</span>}
@@ -5667,7 +5872,7 @@ function SettingsScopeBanner({ scope, projects }: {
             <Menu.Item
               nativeButton
               render={menuItem}
-              onClick={() => showRemoteHostDialog(dialogs, { onConnected: (session) => machines.setSettingsMachine(session.host) })}
+              onClick={() => showRemoteHostDialog(dialogs, { onConnected: (session) => { void machines.setSettingsMachine(session.host); } })}
             >
               <Plus size={14} className="shrink-0 text-subtext" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{m.settings_connect_more()}</span>

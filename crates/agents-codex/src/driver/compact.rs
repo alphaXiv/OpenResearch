@@ -1,11 +1,12 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use super::events::error_message;
 use super::{
     add_orx_servers, codex_native_session, codex_playbook, codex_thread_setup, codex_turn_config,
-    config_supports_auto_review, resume_for_compaction, COMPACT_TURN_TIMEOUT,
+    config_supports_auto_review, resume_for_compaction,
 };
 use crate::account::has_chatgpt_oauth;
 use crate::process::host::{app_server_supported, host, TurnEvent};
@@ -141,20 +142,17 @@ pub(crate) async fn run(
             }
         }
     };
-    match tokio::time::timeout(COMPACT_TURN_TIMEOUT, settle).await {
+    match tokio::time::timeout(input.timeout, settle).await {
         Ok(result) => result?,
         Err(_) => {
-            if let Some(turn_id) = compaction_turn {
-                let _ = client
-                    .request(
-                        "turn/interrupt",
-                        serde_json::json!({ "threadId": thread_id, "turnId": turn_id }),
-                    )
-                    .await;
-            }
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                host().interrupt_session(&input.session_id),
+            )
+            .await;
             return Err(anyhow!(
                 "codex did not finish compacting within {}s",
-                COMPACT_TURN_TIMEOUT.as_secs()
+                input.timeout.as_secs()
             ));
         }
     }

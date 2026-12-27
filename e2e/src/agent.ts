@@ -51,6 +51,22 @@ export async function startAgentScripts() {
     }
     if (request.url === '/one-shot') {
       const { text } = JSON.parse(body) as { text: string }
+      const faultIndex = text.includes('<orx-transcript>')
+        ? faults.findIndex(({ method }) => method === 'one-shot')
+        : -1
+      if (faultIndex >= 0) {
+        const { hold: name, error } = faults.splice(faultIndex, 1)[0]!.fault
+        if (error) {
+          response.writeHead(error.code, { 'content-type': 'application/json' }).end(JSON.stringify({ error: error.message }))
+          return
+        }
+        if (name) {
+          const entry = hold(name)
+          entry.response = response
+          entry.reached.resolve()
+          return
+        }
+      }
       const index = answers.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
       const say = answers[index]?.say
       if (typeof say === 'string') answers.splice(index, 1)

@@ -5,6 +5,7 @@ import {
   type ResetRequest,
   type ClearLimitRequest,
   type SetK8sSettingsReq,
+  type SetCompactionSettingsReq,
   type SetVercelReq,
   type SaveSshSettingsReq,
   type SetRaySettingsReq,
@@ -68,6 +69,8 @@ import type {
   ChangedStatus,
   ComputeDefault,
   ComputeSettings,
+  CompactionSettingsPatch,
+  CompactionSettingsView,
   ComputeTarget,
   ComputeTargetId,
   ComputeUsage,
@@ -139,6 +142,8 @@ export type {
   ChangedStatus,
   ComputeDefault,
   ComputeSettings,
+  CompactionSettingsPatch,
+  CompactionSettingsView,
   ComputeTargetId,
   ComputeUsage,
   GpuUsage,
@@ -1806,6 +1811,12 @@ export function createApi(
     return followOperation(await start(), invalidateProjects, onProgress);
   };
 
+  const getCompactionSettings = (signal?: AbortSignal) =>
+    call("settings.compaction.get", null, null, signal);
+
+  const setCompactionSettings = (body: SetCompactionSettingsReq) =>
+    call("settings.compaction.set", null, body);
+
   const getTelemetry = (signal?: AbortSignal) => call("settings.telemetry.get", null, null, signal);
 
   const getBugReports = (signal?: AbortSignal) => call("settings.bugReports.get", null, null, signal);
@@ -2346,6 +2357,8 @@ export function createApi(
     publishProject,
     getPublicProject,
     importSharedProject,
+    getCompactionSettings,
+    setCompactionSettings,
     getTelemetry,
     setTelemetry,
     getBugReports,

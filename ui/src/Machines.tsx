@@ -2,7 +2,7 @@ import { WorkspaceDomContext } from "./WorkspaceDom";
 import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import { QueryClientProvider, useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider, useRouterState } from "@tanstack/react-router";
-import { createWorkspace, WorkspaceContext } from "./workspace";
+import { createWorkspace, WorkspaceContext, type CompactionSettingsGuard } from "./workspace";
 import { createQueryClient } from "./queries/client";
 import { createWorkspaceRouter } from "./router";
 import { MachineSelectionContext } from "./machineSelection";
@@ -24,6 +24,7 @@ import { getThemePreference } from "./theme";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 import { isRecord, parseDestination, type SettingsSection } from "./workspaceState";
+import { compactionGuards, confirmCompactionDiscard } from "./compactionSettings";
 
 const HIDDEN_MACHINES_KEY = "orx:hidden-machines";
 
@@ -192,7 +193,7 @@ function MachineWorkspaces({
   const localName = oneMachine ? m.projects_local() : defaultLocalName(localHardware);
   const machineName = (key: string) => machineNames?.[key] ?? (key === "local" ? localName : key);
   const [hiddenMachines, setHiddenMachines] = useState<ReadonlySet<string>>(readHiddenMachines);
-  const [settingsMachine, setSettingsMachine] = useState<string | null>(null);
+  const [settingsMachine, updateSettingsMachine] = useState<string | null>(null);
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
   const sessionsRef = useRef(sessions);
@@ -200,11 +201,34 @@ function MachineWorkspaces({
   const openMachine = workspaces.get(openId) ?? local;
   const openMachineRef = useRef(openMachine);
   openMachineRef.current = openMachine;
+  const allCompactionGuards = useCallback(() => {
+    const guards = new Set<CompactionSettingsGuard>();
+    for (const workspace of [owner, ...[...workspacesRef.current.values()].map((machine) => machine.workspace)]) {
+      for (const guard of compactionGuards(workspace)) guards.add(guard);
+    }
+    return guards;
+  }, [owner]);
+  const confirmMachineChange = useCallback(async (id: string) => {
+    if (id === openMachineRef.current.id) return true;
+    return confirmCompactionDiscard(
+      allCompactionGuards(),
+      openMachineRef.current.workspace.dialogs.showConfirmDialog,
+    );
+  }, [allCompactionGuards]);
+  const setSettingsMachine = useCallback(async (host: string | null) => {
+    if (host === settingsMachine) return true;
+    if (!await confirmCompactionDiscard(
+      allCompactionGuards(),
+      openMachineRef.current.workspace.dialogs.showConfirmDialog,
+    )) return false;
+    updateSettingsMachine(host);
+    return true;
+  }, [allCompactionGuards, settingsMachine]);
   const openPathname = useRouterState({ router: openMachine.router, select: (state) => state.location.pathname });
 
   useEffect(() => {
     if (settingsMachine && savedHostsQuery.isSuccess && !hosts.includes(settingsMachine)) {
-      setSettingsMachine(null);
+      updateSettingsMachine(null);
     }
   }, [hosts, savedHostsQuery.isSuccess, settingsMachine]);
 
@@ -272,26 +296,33 @@ function MachineWorkspaces({
     });
   }, []);
 
-  const openMachineSettings = useCallback((host: string | null, section: SettingsSection = "agents") => {
-    setSettingsMachine(host);
-    local.workspace.events.requestSettingsView(section);
+  const openMachineSettings = useCallback(async (host: string | null, section: SettingsSection = "agents") => {
+    if (!await setSettingsMachine(host)) return;
     const paneProject = (machine: Machine) => parseDestination(machine.router.state.location.pathname)?.projectId;
-    const showSettings = (machine: Machine, projectId: string) => {
-      void machine.router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${section}` });
+    const showSettings = async (machine: Machine, projectId: string) => {
+      if (!await confirmMachineChange(machine.id)) return;
+      await machine.router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${section}` });
       setOpenId(machine.id);
+      if (machine === local) {
+        const landed = parseDestination(local.router.state.location.pathname);
+        if (landed?.kind === "settings" && landed.section === section) {
+          local.workspace.events.requestSettingsView(section);
+        }
+      }
     };
 
     const projectId = openMachineRef.current === local ? paneProject(local) : undefined;
     if (projectId) {
-      showSettings(local, projectId);
+      await showSettings(local, projectId);
       return;
     }
 
-    local.workspace.queryClient.fetchQuery({ ...local.workspace.queries.listProjectActivityQuery(), staleTime: 0 }).then((activity) => {
+    try {
+      const activity = await local.workspace.queryClient.fetchQuery({ ...local.workspace.queries.listProjectActivityQuery(), staleTime: 0 });
       const latest = activity.reduce<(typeof activity)[number] | undefined>((current, item) =>
         !current || item.lastActivityAt > current.lastActivityAt ? item : current, undefined);
       if (latest) {
-        showSettings(local, latest.projectId);
+        await showSettings(local, latest.projectId);
         return;
       }
 
@@ -299,17 +330,22 @@ function MachineWorkspaces({
       for (const machine of [openMachineRef.current, session && workspacesRef.current.get(session.id)]) {
         const paneProjectId = machine && machine !== local ? paneProject(machine) : undefined;
         if (machine && paneProjectId) {
-          showSettings(machine, paneProjectId);
+          await showSettings(machine, paneProjectId);
           return;
         }
       }
-    }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
-  }, [local]);
+      local.workspace.events.requestSettingsView(section);
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+    }
+  }, [local, setSettingsMachine, confirmMachineChange]);
 
   async function open(id: string, href: string, replace = false) {
+    if (!await confirmMachineChange(id)) return;
     const session = sessions.find((entry) => entry.id === id);
     if (session?.status === "disconnected" && !session.needsUser) {
       const reconnected = await connectBackground(session.host, href);
+      if (!await confirmMachineChange(reconnected.id)) return;
       setOpenId(reconnected.id);
       return;
     }
@@ -382,13 +418,18 @@ function MachineWorkspaces({
 
   useEffect(() => {
     const openPath = (event: Event) => {
-      if (!(event instanceof CustomEvent) || typeof event.detail !== "string") return;
-      void local.router.navigate({ href: event.detail });
-      setOpenId("local");
+      if (!(event instanceof CustomEvent)) return;
+      const href: unknown = event.detail;
+      if (typeof href !== "string") return;
+      void (async () => {
+        if (!await confirmMachineChange("local")) return;
+        void local.router.navigate({ href });
+        setOpenId("local");
+      })();
     };
     window.addEventListener("orx:open-path", openPath);
     return () => window.removeEventListener("orx:open-path", openPath);
-  }, [local]);
+  }, [local, confirmMachineChange]);
 
   useEffect(() => {
     const closeRequest = (event: Event) => {
@@ -396,14 +437,17 @@ function MachineWorkspaces({
       askBeforeClosing(local.workspace.dialogs, event.detail, {
         machine: local.workspace,
         open: (href) => {
-          void local.router.navigate({ href });
-          setOpenId("local");
+          void (async () => {
+            if (!await confirmMachineChange("local")) return;
+            void local.router.navigate({ href });
+            setOpenId("local");
+          })();
         },
       });
     };
     window.addEventListener("orx:close-request", closeRequest);
     return () => window.removeEventListener("orx:close-request", closeRequest);
-  }, [local]);
+  }, [local, confirmMachineChange]);
 
   useEffect(() => {
     setWorkspaces((current) =>
@@ -461,18 +505,33 @@ function MachineWorkspaces({
 
   useEffect(() => {
     const pop = () => {
+      const { current } = openMachineRef;
+      const currentHref = current.router.history.location.href;
+      const currentUrl = new URL(currentHref, location.href);
       const machine = workspacesRef.current.get(historyMachine());
-      if (!machine) {
-        void local.router.navigate({ href: "/", replace: true });
-        setOpenId("local");
-        return;
-      }
-      void machine.router.navigate({ href: browserLocation(), replace: true });
-      setOpenId(machine.id);
+      const target = machine?.id ?? "local";
+      const nextLocation = browserLocation();
+      if (target === current.id && nextLocation === currentHref) return;
+      void (async () => {
+        if (!await confirmCompactionDiscard(
+          allCompactionGuards(),
+          current.workspace.dialogs.showConfirmDialog,
+        )) {
+          window.history.replaceState({ machine: current.id }, "", currentUrl);
+          return;
+        }
+        if (!machine) {
+          void local.router.navigate({ href: "/", replace: true });
+          setOpenId("local");
+          return;
+        }
+        void machine.router.navigate({ href: nextLocation, replace: true });
+        setOpenId(machine.id);
+      })();
     };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
-  }, [local]);
+  }, [local, allCompactionGuards]);
 
   if (restoring)
     return (

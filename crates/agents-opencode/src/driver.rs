@@ -806,6 +806,7 @@ pub(super) async fn compact(
             &input.session_id,
             native_id,
             input.model.as_deref(),
+            input.timeout,
         )
         .await?;
     Ok(CompactOutcome::Native)

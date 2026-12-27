@@ -223,8 +223,8 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
     else showRail();
   };
   useHotkey(appHotkeys["sidebar.toggle"], toggleSidebar, { enabled: sidebarShown, requireReset: true, capture: true });
-  useHotkey(appHotkeys["settings.open"], () => machines.openMachineSettings(null, "general"), { enabled: sidebarShown, requireReset: true, capture: true });
-  useHotkey(appHotkeys["compute.open"], () => machines.openMachineSettings(null, "compute"), { enabled: sidebarShown, requireReset: true, capture: true });
+  useHotkey(appHotkeys["settings.open"], () => { void machines.openMachineSettings(null, "general"); }, { enabled: sidebarShown, requireReset: true, capture: true });
+  useHotkey(appHotkeys["compute.open"], () => { void machines.openMachineSettings(null, "compute"); }, { enabled: sidebarShown, requireReset: true, capture: true });
   useEffect(() => {
     window.ipc?.postMessage(`menu:state:${JSON.stringify({ "sidebar.toggle": { checked: railVisible } })}`);
   }, [railVisible]);
@@ -1430,7 +1430,7 @@ function Sidebar({
         </div>
       )}
       </div>
-      <StatusStrip runtime={runtime} onDetails={() => machineSelection.openMachineSettings(null, "openresearch")} settingsOpen={settingsOpen} onSettings={() => machineSelection.openMachineSettings(null, "general")} />
+      <StatusStrip runtime={runtime} onDetails={() => { void machineSelection.openMachineSettings(null, "openresearch"); }} settingsOpen={settingsOpen} onSettings={() => { void machineSelection.openMachineSettings(null, "general"); }} />
     </aside>
   );
 

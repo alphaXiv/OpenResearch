@@ -11,6 +11,7 @@ import {
 } from "react";
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { useWorkspace } from "./workspace";
+import { compactionGuards, confirmCompactionDiscard } from "./compactionSettings";
 
 import { EscapeScope } from "./components/EscapeScope";
 import { navigateKeyboardList } from "./keyboardNavigation";
@@ -716,7 +717,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (view === "chat") {
       const id = rememberedSessionRef.current;
       void router.navigate({ href: taskLocation(projectId, id, getTaskWorkspace(workspaceRef.current, id ?? "new")?.active) });
-    } else if (ownMachine && !oneMachine && view !== "project" && !inSettings) openMachineSettings(ownMachine, view);
+    } else if (ownMachine && !oneMachine && view !== "project" && !inSettings) void openMachineSettings(ownMachine, view);
     else void router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${view}` });
   }, [router, projectId, workspaceRef, ownMachine, oneMachine, openMachineSettings, inSettings]);
   const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => {
@@ -745,9 +746,17 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     }
   }, [workspaceReady, destination?.kind, workspaceRef, sessions]);
   useBlocker({
-    shouldBlockFn: async ({ next }) => parseDestination(next.pathname)?.projectId !== projectId
-      && [...fileBuffersRef.current.values()].some((buffer) => buffer.needsProtection) && !await confirmFileDiscard(m.file_viewer_discard_unsaved_changes(), showConfirmDialog),
-    enableBeforeUnload: () => [...fileBuffersRef.current.values()].some((buffer) => buffer.needsProtection),
+    shouldBlockFn: async ({ next }) => {
+      const fileDirty = parseDestination(next.pathname)?.projectId !== projectId
+        && [...fileBuffersRef.current.values()].some((buffer) => buffer.needsProtection);
+      return !await confirmCompactionDiscard(
+        compactionGuards(workspace),
+        showConfirmDialog,
+        fileDirty ? () => confirmFileDiscard(m.file_viewer_discard_unsaved_changes(), showConfirmDialog) : undefined,
+      );
+    },
+    enableBeforeUnload: () => [...fileBuffersRef.current.values()].some((buffer) => buffer.needsProtection)
+      || compactionGuards(workspace).some((guard) => guard.dirty || guard.saving),
   });
   const lastGlobalLocation = useRef<string | null>(null);
   useEffect(() => {
@@ -1683,7 +1692,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     pendingViewFocus.current = currentView ? null : view;
     selectMainView(view);
   };
-  useEffect(() => onHostConnectRequest(() => openMachineSettings(ownMachine, "compute")), [onHostConnectRequest, openMachineSettings, ownMachine]);
+  useEffect(() => onHostConnectRequest(() => { void openMachineSettings(ownMachine, "compute"); }), [onHostConnectRequest, openMachineSettings, ownMachine]);
   const focusOpenedViewRef = useRef(focusOpenedView);
   focusOpenedViewRef.current = focusOpenedView;
   useEffect(() => {

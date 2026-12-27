@@ -193,13 +193,22 @@ function interrupt(request: Message) {
 async function compact(request: Message) {
   const { threadId } = request.params
   const id = `turn-${nextId++}`
+  const turn: Turn = { id, threadId, items: [], abort: new AbortController() }
+  turns.set(id, turn)
+  active = turn
   send({ id: request.id, result: {} })
   notify('turn/started', { threadId, turn: { id, status: 'inProgress', items: [] } })
-  if (control) {
-    const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
-    if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
+  try {
+    if (control) {
+      const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
+      if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST', signal: turn.abort.signal })
+    }
+    if (!turn.abort.signal.aborted) notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
+  } catch (error) {
+    if (!turn.abort.signal.aborted) throw error
+  } finally {
+    if (active === turn) active = undefined
   }
-  notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
 }
 
 const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }

@@ -22,7 +22,6 @@ use agents_contract::{
 };
 use system::error::{anyhow, Context, Result};
 
-const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const STOP_HOOK_TIMEOUT_SECS: u64 = 3600;
 
 static FLAVOR: Flavor = Flavor {
@@ -386,7 +385,7 @@ pub(super) async fn compact(
         .ok_or_else(|| anyhow!("This Antigravity chat has no saved conversation to compact"))?;
     let result = compact_native(&input, events, &native_id).await;
     if result.is_err() {
-        host().stop(&input.session_id).await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), host().stop(&input.session_id)).await;
     }
     result.map(|()| CompactOutcome::Native)
 }
@@ -439,7 +438,7 @@ async fn compact_native(
     let mut events = client.begin_turn();
     let _idle = Idle(&client);
     let result = tokio::time::timeout(
-        COMPACT_TIMEOUT,
+        ctx.timeout,
         client.request(
             "session/prompt",
             json!({"sessionId": native_id, "prompt": [{"type": "text", "text": "/compact"}]}),
@@ -449,7 +448,7 @@ async fn compact_native(
     .map_err(|_| {
         anyhow!(
             "Antigravity did not finish compacting within {}s",
-            COMPACT_TIMEOUT.as_secs()
+            ctx.timeout.as_secs()
         )
     })??;
     let mut answer = String::new();
