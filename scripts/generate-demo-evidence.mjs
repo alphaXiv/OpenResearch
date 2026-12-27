@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const log = readFileSync(join(root, "demo/nanochat/run-output.txt"), "utf8");
-const output = join(root, "demo/nanochat/evidence");
+const log = readFileSync(join(root, "crates/orx/demo/nanochat/run-output.txt"), "utf8");
+const output = join(root, "crates/orx/demo/nanochat/evidence");
 mkdirSync(output, { recursive: true });
 
 const rows = new Map();

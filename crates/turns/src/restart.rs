@@ -55,18 +55,12 @@ impl Turns {
     }
 
     fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
-        let mut sessions: HashSet<String> = turns.keys().cloned().collect();
-        sessions.extend(self.observer().queued_sessions());
-        sessions.extend(
-            self.pending_permissions
-                .lock()
-                .unwrap()
-                .values()
-                .map(|pending| pending.session_id.clone()),
-        );
         let survivors = Survivors::now(self.owners.chats);
-        sessions.retain(|session_id| !survivors.resume(session_id, turns.get(session_id)));
-        sessions
+        turns
+            .iter()
+            .filter(|(session_id, turn)| !survivors.resume(session_id, turn))
+            .map(|(session_id, _)| session_id.clone())
+            .collect()
     }
 
     pub async fn hand_off(self: &Arc<Self>) {

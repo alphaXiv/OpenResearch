@@ -13,7 +13,8 @@ import { usable } from "../RemoteRuntime";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { MachineIconButton } from "./RemoteIcon";
-import { sessionNeedsSetup, showRemoteHostDialog, sshAddress } from "./RemoteHostDialog";
+import { machineStatus } from "./MachineStatus";
+import { showRemoteHostDialog, sshAddress } from "./RemoteHostDialog";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, showAlert } from "./ui";
 
 export function showEditMachineDialog(
@@ -100,10 +101,10 @@ function EditMachineDialog({
     if (!host || connecting) return;
     setConnecting(true);
     try {
-      const next = await machines.connectBackground(host.host);
-      if (sessionNeedsSetup(next)) {
+      const shown = await machines.connectBackground(host.host);
+      if (machineStatus(shown).action) {
         cancel();
-        showRemoteHostDialog(dialogs, { initialHost: host.host });
+        showRemoteHostDialog(dialogs, { shown });
       }
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");

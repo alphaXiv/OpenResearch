@@ -1128,7 +1128,7 @@ export const mutInstallRemote = mutations.define({
 
 export const mutUpdateRemote = mutations.define({
   id: "remote/update",
-  mutate: (ws: Workspace, id: string | null) => id === null ? ws.api.updateCurrentRemote() : ws.api.updateRemoteSession(id),
+  mutate: (ws: Workspace, stop: api.RestartReq) => ws.api.updateCurrentRemote(stop),
   optimistic: () => {},
   describe: "update OpenResearch on the machine",
   describeResult: null,
@@ -1137,7 +1137,11 @@ export const mutUpdateRemote = mutations.define({
 export const mutReconnectRemote = mutations.define({
   id: "remote/reconnect",
   mutate: (ws: Workspace) => ws.api.reconnectCurrentRemote(),
-  optimistic: () => {},
+  optimistic({ helpers, args: [ws] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.getRuntimeQuery(), (runtime): api.RuntimeInfo => runtime.kind === "ssh"
+      ? { ...runtime, session: { ...runtime.session, status: "connecting", error: null, repairCommand: null, needsUser: null } }
+      : runtime);
+  },
   describe: "reconnect",
   describeResult: null,
 });

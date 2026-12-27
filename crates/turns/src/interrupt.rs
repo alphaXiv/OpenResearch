@@ -320,7 +320,7 @@ impl Turns {
                     let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
             }
-            let _ = host.permissions().resolve_stale_prompts(&session_id, true);
+            let _ = host.permissions().resolve_stale_prompts(&session_id);
             if user {
                 host.record_interruption(&session_id);
                 host.observer()

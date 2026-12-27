@@ -29,7 +29,7 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
   const persistence = createGlobalPersistence(client, api, queries);
   const projects = createProjectPersistence(client, api, queries);
   const dialogs = createDialogs();
-  const composers = createComposerState();
+  const composers = createComposerState(machine, api, events);
   client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
   return {

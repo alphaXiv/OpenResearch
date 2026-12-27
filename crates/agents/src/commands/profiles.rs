@@ -69,7 +69,8 @@ impl Command for SetAgentProfileKey {
         use tokio::io::AsyncWriteExt;
 
         cx.host.admit(api::Admit::DataDir)?;
-        if crate::profiles::harness_of(&id) != Some(Harness::Codex) {
+        let profile = (id != Harness::Codex.to_string()).then_some(id.as_str());
+        if profile.is_some_and(|id| crate::profiles::harness_of(id) != Some(Harness::Codex)) {
             return Err(bad_request("Choose an existing OpenAI Codex account"));
         }
         let key = req.api_key.trim();
@@ -78,7 +79,13 @@ impl Command for SetAgentProfileKey {
         }
         let bin = agents_codex::find_codex()
             .ok_or_else(|| bad_request("Install OpenAI Codex before adding an OpenAI API key."))?;
-        let env = crate::profiles::login_env(&id).map_err(bad_request)?;
+        let agent = crate::registry::require(&Harness::Codex)?;
+        let env = agent.prepare_login_env(profile).map_err(bad_request)?;
+        if env.is_empty() {
+            return Err(bad_request(
+                "This Codex account uses your own Codex sign-in. To use an API key here, add another Codex account.",
+            ));
+        }
 
         let mut command = system::process::tokio_command(&bin);
         command.args(["login", "--with-api-key"]);
@@ -120,6 +127,7 @@ impl Command for SetAgentProfileKey {
             .into());
         }
 
+        agent.login_changed(profile).await;
         cx.catalog.refresh(&Harness::Codex, false).await;
         crate::usage::PLANS.accounts_changed();
         cx.host.usage_changed();
@@ -185,7 +193,7 @@ impl Command for DeleteAgentProfile {
         cx.host.admit(api::Admit::DataDir)?;
         let harness = crate::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
-        if let Ok(env) = crate::profiles::login_env(&id) {
+        if let Ok(env) = crate::registry::require(&harness)?.prepare_login_env(Some(&id)) {
             let bin = if harness == Harness::ClaudeCode {
                 agents_claude::find_claude()
             } else {

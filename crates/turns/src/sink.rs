@@ -496,7 +496,7 @@ impl TurnHost for TurnCtx {
             Record::StalePrompts => self
                 .host
                 .permissions()
-                .resolve_stale_prompts(&self.session_id, true),
+                .resolve_stale_prompts(&self.session_id),
         }
     }
 
@@ -570,10 +570,6 @@ impl TurnHost for TurnCtx {
 
     fn prompted(&self) -> bool {
         self.host.bridge_prompted(&self.session_id)
-    }
-
-    fn take_prompted(&mut self) -> bool {
-        self.host.take_bridge_prompted(&self.session_id)
     }
 
     fn answers(&self) -> PromptAnswers {

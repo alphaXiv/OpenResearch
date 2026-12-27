@@ -10,6 +10,19 @@ paid-service USD; `plan` is the stage list, as in `plan.json`.
 
 ## The Python helper
 
+```python
+import orx_run as orx
+
+orx.plan(["install", {"phase": "train", "of": iterations, "unit": "steps"}, "eval"])
+run = orx.progress(total=5000, unit="steps", phase="train")   # names its stage when no shell does
+run.step(step, loss=loss, val_loss=val)         # every step; one report a second goes out
+with run.phase("eval", total=22, unit="tasks") as p:          # starts the next stage
+    for done, task in enumerate(tasks, 1):
+        p.row("tasks", task=task, accuracy=score(task))   # one row per finished unit
+        p.step(done)                                      # a row alone moves no bar
+run.spend(cumulative_usd)                       # cumulative paid-service USD
+```
+
 Only rank zero reports. The helper takes the rank from `rank=`, else `RANK` or
 `SLURM_PROCID`; under a launcher that sets neither, pass `rank=`, or every
 process reports and each row counts once per process.

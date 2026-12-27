@@ -1,6 +1,6 @@
 use super::StoredChatTurn;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sql_types::{Bool, Text};
 use store::Store;
 use system::error::Result;
 
@@ -57,17 +57,6 @@ pub fn unconfirmed_chat_replies(
         .collect())
 }
 
-pub fn chat_turn_running_from(store: &Store, chat: &str, at: i64) -> Result<bool> {
-    use super::schema::chat_turns;
-    Ok(diesel::select(diesel::dsl::exists(
-        chat_turns::table
-            .filter(chat_turns::session_id.eq(chat))
-            .filter(chat_turns::created_at.le(at))
-            .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-    ))
-    .get_result(&mut *store.conn())?)
-}
-
 pub fn chat_turn_for_user_message(
     store: &Store,
     session_id: &str,
@@ -101,32 +90,6 @@ pub fn chat_message_ids_with_prefix(store: &Store, hex: &str) -> Result<Vec<Stri
         .select(chat_messages::id)
         .limit(2)
         .load(&mut *store.conn())?)
-}
-
-pub fn sessions_working_past(
-    store: &Store,
-    now: i64,
-    recent: i64,
-    after: i64,
-    since: impl FnOnce(store_sql::Fragment<Text>) -> store_sql::Fragment<Nullable<BigInt>>,
-    keep: impl FnOnce(store_sql::Fragment<Text>) -> store_sql::Fragment<Bool>,
-) -> Result<Vec<String>> {
-    use super::schema::chat_turns as t;
-    use diesel::dsl::case_when;
-    const ACTIVE: [&str; 3] = ["preparing", "retrying", "running"];
-    let since = since(store_sql::fragment(t::session_id));
-    Ok(t::table
-        .filter(keep(store_sql::fragment(t::session_id)))
-        .filter(since.clone().is_not_null())
-        .filter(t::state.eq_any(ACTIVE).or(t::updated_at.gt(now - recent)))
-        .filter(
-            case_when(t::state.eq_any(ACTIVE), now.into_sql::<BigInt>())
-                .otherwise(t::updated_at)
-                .ge(store_sql::greatest(since.assume_not_null(), t::created_at) + after),
-        )
-        .select(t::session_id)
-        .distinct()
-        .load::<String>(&mut *store.conn())?)
 }
 
 pub type CostSample = (agents::Harness, Option<String>, Option<i64>);

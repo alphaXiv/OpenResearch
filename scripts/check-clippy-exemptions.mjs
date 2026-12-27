@@ -37,7 +37,7 @@ const exemptions = {
   },
   'crates/orx-host': { lifts: ['std::process::Command::new'] },
   'crates/orx-keep': { lifts: ['std::process::Command::new'] },
-  'windows/launcher': { lifts: ['std::process::Command::new'] },
+  'packaging/windows/launcher': { lifts: ['std::process::Command::new'] },
 }
 
 const root = readFileSync('clippy.toml', 'utf8')

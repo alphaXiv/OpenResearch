@@ -24,6 +24,7 @@ futures.workspace = true
 once_cell = "1"
 orx-host-proto = { path = "../orx-host-proto" }
 orx-signals = { path = "../orx-signals" }
+orx-usage = { path = "../orx-usage" }
 projects = { path = "../projects" }
 # The watcher's count tokens and its sentence length (src/watch); both already in the tree,
 # regex through orx-signals and unicode-segmentation through the desktop window (tao).

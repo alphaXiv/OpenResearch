@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { expect, send, test } from '../src/test.ts'
 
 test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent, orx }) => {
@@ -38,6 +40,12 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
 
   await test.step('the woken agent reads its run and log back with orx runs and orx logs', async () => {
     expect(readFileSync(orx.agentLog, 'utf8')).toContain('read back through orx up')
+  })
+
+  await test.step('a local run installs the sibling orx-host beside orx', () => {
+    const sibling = readFileSync(path.join(path.dirname(process.env.ORX_E2E_BINARY!), 'orx-host'))
+    const sha = createHash('sha256').update(sibling).digest('hex')
+    expect(existsSync(path.join(orx.data, 'host-bin', `orx-host-${sha}`)), 'the host cache holds the digest of the sibling orx-host').toBe(true)
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {

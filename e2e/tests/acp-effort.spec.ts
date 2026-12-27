@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { agentLog, expect, send, test } from '../src/test.ts'
+import { agentLog, composer, expect, send, test } from '../src/test.ts'
 
 function requests(orx: Orx) {
   const lines = agentLog(orx).filter(({ direction }) => direction === '←')
@@ -79,7 +79,7 @@ for (const recovery of ['Retry', 'a fresh message']) {
   })
 }
 
-test('ACP retries with a replacement when the agent withdraws the chosen effort', async ({ page, agent, launchOrx }) => {
+test('ACP retries with a replacement after the agent withdraws the chosen effort and the page reloads', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ env: { ORX_E2E_AGENT_EFFORT: 'withdraw' } })
   await orx.onboard()
   await (await orx.createProject('acp-withdraw')).open(page)
@@ -91,6 +91,10 @@ test('ACP retries with a replacement when the agent withdraws the chosen effort'
   await page.getByRole('button', { name: /^Effort/ }).click()
   await expect(page.getByRole('menuitemradio', { name: /^Deep/ })).toBeHidden()
   await page.getByRole('menuitemradio', { name: /^Balanced/ }).click()
+  await expect(page.getByRole('button', { name: 'Effort: Balanced' })).toBeVisible()
+  await composer(page).fill('Check the next baseline.')
+  await page.reload()
+  await expect(composer(page)).toHaveText('Check the next baseline.')
   await expect(page.getByRole('button', { name: 'Effort: Balanced' })).toBeVisible()
   agent.script('Check the baseline.', [{ say: 'Baseline checked.' }])
   await page.getByRole('button', { name: 'Retry', exact: true }).click()

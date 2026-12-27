@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
@@ -18,6 +18,48 @@ async function openAntigravity(orx: Orx, page: Page, name: string) {
   await project.open(page)
   return project
 }
+
+test('renamed Antigravity models keep the configured effort without duplicating the picker row', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({
+    antigravity: true,
+    seed(root) {
+      const config = path.join(root, 'home', '.gemini', 'antigravity-cli')
+      mkdirSync(config, { recursive: true })
+      writeFileSync(path.join(config, 'settings.json'), JSON.stringify({ model: 'Gemini 4 Neon (High)' }))
+    },
+  })
+  await openAntigravity(orx, page, 'renamed-model')
+  await page.getByRole('button', { name: /Agent and model for this chat: Gemini Neon/ }).click()
+  await expect(page.getByRole('button', { name: /^Gemini Neon 2 on / })).toBeVisible()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('Neon')
+  await expect(page.getByRole('button', { name: /^Gemini .*Neon.* on / })).toHaveCount(2)
+  await page.keyboard.press('Escape')
+
+  agent.script('Check the model.', [{ say: 'Ready for research.' }])
+  await send(page, 'Check the model.')
+  await expect(page.getByText('Ready for research.')).toBeVisible()
+  const selection = agentLog(orx).find(({ message }) => message.method === 'session/set_model')
+  expect(selection?.message.params.modelId).toBe('gemini-4-neon-high')
+})
+
+test('Orchestrator shows the planner in the picker and the chat', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await expect(await page.request.post(orx.url + '/api/settings/ui-state', { headers: { origin: orx.url }, data: { favoriteModels: ['orchestrator'] } })).toBeOK()
+  await openAntigravity(orx, page, 'planner')
+  await page.getByRole('button', { name: /Agent and model for this chat:/ }).click()
+  const favorites = page.getByRole('group', { name: 'Favorites' })
+  await expect(favorites.getByRole('button', { name: /^Orchestrator / })).toHaveCount(2)
+  await page.getByRole('textbox', { name: /Search models/i }).fill('Orchestrator')
+  await expect(page.getByRole('button', { name: /^Orchestrator \(Carbon\) on / })).toBeVisible()
+  await page.getByRole('button', { name: /^Orchestrator \(Neon\) on / }).click()
+  await expect(page.getByRole('button', { name: /Agent and model for this chat: Orchestrator \(Neon\)/ })).toBeVisible()
+
+  agent.script('Plan the run.', [{ say: 'The run is planned.' }])
+  await send(page, 'Plan the run.')
+  await expect(page.getByText('The run is planned.')).toBeVisible()
+  const selection = agentLog(orx).find(({ message }) => message.method === 'session/set_model')
+  expect(selection?.message.params.modelId).toBe('gemini-pro-orchestrator-neon')
+})
 
 test('an Antigravity turn streams text and a command, and the next turn reuses its session', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
@@ -133,7 +175,7 @@ test('an Antigravity steer in flight when the agent exits is recorded once with 
   await send(page, 'Skip rates above 1e-3.')
   await agent.reached('reading')
   agent.release('sweeping')
-  await expect(page.getByText(/disconnected before confirming whether this steering message was applied/).first()).toBeVisible()
+  await expect(page.getByText(/turn ended before the agent confirmed whether this steering message was applied/).first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const state = await chatState(page)
   expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
@@ -183,7 +225,90 @@ test('an Antigravity steer the agent has not answered survives orx up crashing a
   expect(steerPrompts(orx)).toHaveLength(1)
 })
 
-test('Stop leaves a notice for an Antigravity steer the agent has not answered, and does not send it again', async ({ page, agent, launchOrx }) => {
+test('Stop keeps an Antigravity steer the agent already read, without a warning', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-stop-read-steer')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeVisible()
+  await expect.poll(async () => told(await chatState(page), 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByText(/Could not confirm whether the agent received/)).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+})
+
+test('Stop keeps an Antigravity steer read in the first reply after a command, without a warning', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-stop-steer-after-command')
+  agent.script('Tune the learning rate.', [{ hold: 'sweeping', tool: true }, { hold: 'evaluating' }])
+  agent.onSteer({ unread: 'accepted' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('accepted')
+  agent.release('accepted')
+  agent.release('sweeping')
+  await agent.reached('evaluating')
+  await expect.poll(async () => told(await chatState(page), 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByText(/Could not confirm whether the agent received/)).toBeHidden()
+  expect((await chatState(page)).queued).toEqual([])
+})
+
+test('Stop keeps an Antigravity steer read across an orx up crash, without a warning', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-restart-read-steer')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'Halfway through the sweep.' }, { hold: 'finishing' }])
+  agent.onSteer({ unread: 'accepted' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('accepted')
+  agent.release('sweeping')
+  await expect(page.getByText('Halfway through the sweep.')).toBeVisible()
+
+  await orx.restart('SIGKILL')
+  await page.reload()
+  agent.release('accepted')
+  await expect.poll(async () => told(await chatState(page), 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByText(/Could not confirm whether the agent received/)).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+  expect(steerPrompts(orx)).toHaveLength(1)
+})
+
+test('Stop warns about each Antigravity steer the agent accepted but has not read', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-stop-unread-steers')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.onSteer({ unread: 'first unread' })
+  agent.onSteer({ unread: 'second unread' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('first unread')
+  await send(page, 'Log every loss.')
+  await agent.reached('second unread')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByText(/Could not confirm whether the agent received.*Skip rates above 1e-3\./).first()).toBeVisible()
+  await expect(page.getByText(/Could not confirm whether the agent received.*Log every loss\./).first()).toBeVisible()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(told(state, 'Log every loss.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+})
+
+test('Stop keeps an Antigravity steer the agent has not answered next to a warning, and does not send it again', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
   await openAntigravity(orx, page, 'agy-stop-steer')
   agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
@@ -201,7 +326,7 @@ test('Stop leaves a notice for an Antigravity steer the agent has not answered, 
   await expect(page.getByText('Resumed the sweep.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const state = await chatState(page)
-  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 0 })
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
   expect(state.queued).toEqual([])
   expect(steerPrompts(orx).filter((prompt) => promptText(prompt).includes('Skip rates above 1e-3.'))).toHaveLength(1)
 })

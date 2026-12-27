@@ -46,7 +46,7 @@ missing graphic fails the build.
 ## Results come from runs, not from memory
 
 Every number in a results table must come from an actual run: read it from
-the file located by `orx logs` (see `orx-results`). Never write a
+the file located by `orx logs`. Never write a
 placeholder metric that reads as real. If a number is not measured yet, say so
 in the text.
 

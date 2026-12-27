@@ -12,7 +12,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::mpsc;
 
-use super::{remote_orx_cmd, SshTarget, REMOTE_ORX_PATH};
+use super::{remote_orx_cmd, NeedsUser, SshTarget, REMOTE_ORX_PATH};
+use crate::ssh::Forward;
 use system::process::sh_quote;
 
 fn fields(nonce: &str) -> String {
@@ -160,25 +161,49 @@ impl<'de> Visitor<'de> for PathsOnly {
     }
 }
 
+const LOGIN_REFUSED: &str = "Permission denied (";
+const HOST_KEY_REFUSED: &str = "Host key verification failed";
+const HOST_KEY_CHANGED: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
 const SSH_REFUSALS: &[&str] = &[
-    "Permission denied",
-    "Host key verification failed",
-    "REMOTE HOST IDENTIFICATION HAS CHANGED",
+    LOGIN_REFUSED,
+    HOST_KEY_REFUSED,
+    HOST_KEY_CHANGED,
     "No matching host key",
     "no matching host key",
     "Too many authentication failures",
 ];
 
-fn login_refusal(text: &str) -> Option<&'static str> {
-    text.split(['\n', '\r'])
-        .filter(|line| !line.starts_with("bind ["))
-        .find_map(|line| {
-            SSH_REFUSALS
-                .iter()
-                .copied()
-                .find(|refusal| line.contains(refusal))
-        })
+#[derive(Debug)]
+pub(super) struct Refused {
+    pub needs_user: Option<NeedsUser>,
+    message: String,
 }
+
+impl Refused {
+    pub fn new(message: String) -> Self {
+        let needs_user = if message.contains(HOST_KEY_CHANGED) {
+            Some(NeedsUser::HostKeyChanged)
+        } else if message.contains(HOST_KEY_REFUSED)
+            || message.contains(LOGIN_REFUSED) && crate::ssh::mux_supported()
+        {
+            Some(NeedsUser::SignIn)
+        } else {
+            None
+        };
+        Self {
+            needs_user,
+            message,
+        }
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 #[derive(Debug)]
 pub(super) struct LinkFailure(String);
@@ -191,17 +216,17 @@ impl std::fmt::Display for LinkFailure {
 
 impl std::error::Error for LinkFailure {}
 
+const TAIL_LIMIT: usize = 16384;
+
+#[derive(Default)]
 struct Diagnostics {
     tail: Vec<u8>,
-    refusal: Option<&'static str>,
+    refusal: Option<String>,
 }
 
 impl Diagnostics {
     async fn drain(mut pipe: ChildStderr, attached: Arc<AtomicBool>) -> io::Result<Self> {
-        let mut log = Self {
-            tail: Vec::new(),
-            refusal: None,
-        };
+        let mut log = Self::default();
         let mut chunk = [0; 8192];
         loop {
             let n = pipe.read(&mut chunk).await?;
@@ -212,17 +237,28 @@ impl Diagnostics {
                 eprint!("{}", String::from_utf8_lossy(&chunk[..n]));
                 continue;
             }
-            let line = log
-                .tail
-                .iter()
-                .rposition(|&b| b == b'\n')
-                .map_or(0, |at| at + 1);
-            log.tail.extend_from_slice(&chunk[..n]);
-            if log.refusal.is_none() {
-                log.refusal = login_refusal(&String::from_utf8_lossy(&log.tail[line..]));
-            }
-            log.tail.drain(..log.tail.len().saturating_sub(16384));
+            log.add(&chunk[..n]);
         }
+    }
+
+    fn add(&mut self, bytes: &[u8]) {
+        let line = self
+            .tail
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |at| at + 1);
+        self.tail.extend_from_slice(bytes);
+
+        let changed = |refusal: &String| refusal.contains(HOST_KEY_CHANGED);
+        for line in String::from_utf8_lossy(&self.tail[line..]).split(['\n', '\r']) {
+            let refused = SSH_REFUSALS.iter().any(|refusal| line.contains(refusal));
+            if refused && !self.refusal.as_ref().is_some_and(changed) {
+                self.refusal = Some(line.to_owned());
+            }
+        }
+
+        self.tail
+            .drain(..self.tail.len().saturating_sub(TAIL_LIMIT));
     }
 
     fn detail(&self, nonce: &str) -> String {
@@ -238,10 +274,14 @@ impl Diagnostics {
             }
         }
         let text = detail(raw, nonce);
-        if let Some(refusal) = self.refusal.filter(|_| login_refusal(&text).is_none()) {
-            return refusal.to_owned();
+        match &self.refusal {
+            Some(refusal) if text.contains(refusal.trim()) => text,
+            Some(refusal) if refusal.contains(HOST_KEY_CHANGED) => {
+                format!("{}\n{text}", refusal.trim())
+            }
+            Some(refusal) => refusal.clone(),
+            None => text,
         }
-        text
     }
 }
 
@@ -255,6 +295,38 @@ fn detail(raw: &[u8], nonce: &str) -> String {
         .to_owned()
 }
 
+#[cfg(unix)]
+struct ProxyLog(std::path::PathBuf);
+
+#[cfg(unix)]
+impl ProxyLog {
+    fn tail(&self) -> io::Result<Vec<u8>> {
+        use std::io::Seek as _;
+
+        let mut file = match std::fs::File::open(&self.0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            opened => opened?,
+        };
+        let limit = TAIL_LIMIT as u64;
+        let skipped = file.metadata()?.len().saturating_sub(limit);
+        file.seek(io::SeekFrom::Start(skipped))?;
+
+        let mut said = Vec::new();
+        file.take(limit).read_to_end(&mut said)?;
+        if !said.ends_with(b"\n") {
+            said.push(b'\n');
+        }
+        Ok(said)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProxyLog {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 pub(super) struct Session {
     child: Child,
     stdout: ChildStdout,
@@ -265,26 +337,37 @@ pub(super) struct Session {
     pending: Vec<u8>,
     number: u32,
     diagnostics: tokio::task::JoinHandle<io::Result<Diagnostics>>,
+    #[cfg(unix)]
+    proxy_log: ProxyLog,
     attached: Arc<AtomicBool>,
+    ready: bool,
 }
 
 impl Session {
     pub async fn open(
         target: &SshTarget,
         host: &str,
-        forward: Option<&str>,
+        forward: Option<Forward<'_>>,
         deadline: Duration,
     ) -> Result<Self> {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let cmd = remote_orx_cmd(&format!("{}; {LOOP}", fields(&nonce)));
-        let args = crate::ssh::session_args(target, forward, &cmd).await?;
-        let mut child = system::process::tokio_command("ssh")
+        let args = crate::ssh::session_args(target, forward, &cmd)
+            .await
+            .map_err(|error| Error::new(LinkFailure(error.to_string())))?;
+        let mut command = system::process::tokio_command("ssh");
+        command
             .env("ORX_SSH_PROBE", "1")
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        let proxy_log = ProxyLog(system::paths::ssh_control_dir().join(format!("{nonce}.log")));
+        #[cfg(unix)]
+        command.envs(crate::ssh::shell::environment(&proxy_log.0)?);
+        let mut child = command
             .spawn()
             .map_err(|error| super::ssh_spawn_error(error, "remote access"))?;
         let attached = Arc::new(AtomicBool::new(false));
@@ -302,7 +385,10 @@ impl Session {
             number: 0,
             login_path: None,
             diagnostics,
+            #[cfg(unix)]
+            proxy_log,
             attached,
+            ready: false,
         };
         let step = "opening the connection";
         let banner = async {
@@ -316,6 +402,7 @@ impl Session {
         if banner? != "R" {
             return Err(session.invalid(step));
         }
+        session.ready = true;
         Ok(session)
     }
 
@@ -358,16 +445,37 @@ impl Session {
 
     async fn exited(&mut self) -> Result<()> {
         let status = self.child.wait().await?;
-        let log = (&mut self.diagnostics).await??;
+        let mut log = (&mut self.diagnostics).await??;
         if status.success() {
             return Ok(());
         }
 
-        let message = self.failure(status.code(), &log.detail(&self.nonce));
-        if status.code() == Some(255) && log.refusal.is_none() {
-            return Err(Error::new(LinkFailure(message)));
+        if self.ready {
+            log.refusal = None;
         }
-        Err(anyhow!(message))
+        #[cfg(unix)]
+        if !self.ready {
+            use system::error::Context as _;
+
+            let own = std::mem::take(&mut log.tail);
+            let said = self.proxy_log.tail().with_context(|| {
+                format!(
+                    "Couldn't read what ssh said about '{}' in {}",
+                    self.host,
+                    self.proxy_log.0.display()
+                )
+            })?;
+            log.add(&said);
+            log.add(&own);
+        }
+        let message = self.failure(status.code(), &log.detail(&self.nonce));
+        if status.code() != Some(255) {
+            return Err(anyhow!(message));
+        }
+        Err(match log.refusal {
+            Some(_) => Error::new(Refused::new(message)),
+            None => Error::new(LinkFailure(message)),
+        })
     }
 
     async fn closed(&mut self, step: &str) -> Error {

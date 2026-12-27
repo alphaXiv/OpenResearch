@@ -28,7 +28,7 @@ function preferences(specimen: Specimen): UiState {
     favoriteModels: [], hiddenModels: [], hiddenAgents: [],
     modelSectionOrder: [], collapsedModelSections: [],
     runBanner: specimen.level ?? "strip", runWatching: true, seenNudges: [],
-    statusForNewChats: false, keepResearching: false, machineNames: {},
+    keepResearching: false, machineNames: {},
   };
 }
 

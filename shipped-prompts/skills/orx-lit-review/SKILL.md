@@ -47,7 +47,9 @@ orx discover pubmed "<biomedical query>"
 alphaXiv's tools are connectors too: `discover_papers` ranks candidates for a
 whole request in one call, and `answer_pdf_queries` returns the pages of one
 paper that answer specific questions, for claim-level evidence. Without
-alphaXiv tools, run them with `orx alphaxiv call <tool> '<json>'`.
+native tools, list them with `orx alphaxiv tools` and run one with
+`orx alphaxiv call <tool> '<json>'`. Reading the user's library requires
+alphaXiv sign-in on the computer running this chat.
 
 1. Keyword terms use only wording from the user or prior tool results; never
    guess an acronym expansion, and add no general-purpose padding. Semantic or

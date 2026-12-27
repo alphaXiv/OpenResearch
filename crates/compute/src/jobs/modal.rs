@@ -176,6 +176,14 @@ def billed(since):
         totals[row.description] = totals.get(row.description, 0) + row.cost
     print(json.dumps({app: str(cost) for app, cost in totals.items()}))
 
+def probe(sid):
+    modal = _modal()
+    script = sys.stdin.read()
+    proc = modal.Sandbox.from_id(sid).exec("sh", "-c", script, timeout=15)
+    out = proc.stdout.read()
+    proc.wait()
+    sys.stdout.write(out)
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
     submit()
@@ -191,6 +199,8 @@ elif cmd == "rates":
     rates()
 elif cmd == "billed":
     billed(sys.argv[2])
+elif cmd == "probe":
+    probe(sys.argv[2])
 else:
     sys.stderr.write("unknown launcher subcommand: %r" % cmd)
     sys.exit(2)
@@ -472,6 +482,17 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<Quote> {
         source: "modal.com".into(),
         quoted_at: system::now_ms(),
     })
+}
+
+pub async fn usage(sandbox_id: &str) -> Result<orx_usage::MachineUsage> {
+    let out = launcher_capture(
+        &["probe", sandbox_id],
+        Some(orx_usage::PROBE),
+        Some(Duration::from_secs(15)),
+        None,
+    )
+    .await?;
+    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
 }
 
 pub fn run_app(run_id: &str) -> String {

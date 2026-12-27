@@ -15,7 +15,7 @@ use agents_contract::playbook::PLAYBOOK_REL;
 use agents_contract::transcript::{PromptAnswer, WirePrompt};
 use agents_contract::{commit_due, DeliveryState, Record, Report, TurnHost, TurnInput};
 use agents_contract::{ResumeAction, TurnResult};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::prepare_env;
 use agents_shared::Turn;
 use agents_shared::TURN_WATCHDOG;
@@ -93,12 +93,12 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 .map_err(|error| anyhow!("Cursor session lookup failed: {error}"))??,
             None => None,
         };
-        let native_store = native_session
+        let agent_home = native_session
             .as_ref()
-            .map(|session| session.store)
-            .unwrap_or(NativeStore::Isolated);
+            .map(|session| session.agent_home)
+            .unwrap_or(AgentHome::Isolated);
         let cursor_home =
-            tokio::task::spawn_blocking(move || super::process::prepare_cursor(native_store))
+            tokio::task::spawn_blocking(move || super::process::prepare_cursor(agent_home))
                 .await
                 .map_err(|error| anyhow!("Cursor config preparation failed: {error}"))??;
 
@@ -152,7 +152,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         cmd.current_dir(&repo);
         prepare_env(&mut cmd);
         cmd.env("CURSOR_CONFIG_DIR", &cursor_home);
-        if native_store == NativeStore::Isolated {
+        if agent_home == AgentHome::Isolated {
             cmd.env("CURSOR_DATA_DIR", &cursor_home);
         }
         cmd.env("NO_COLOR", "1");

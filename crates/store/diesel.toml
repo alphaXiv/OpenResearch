@@ -32,7 +32,7 @@ filter = { only_tables = ["^chat_turns$", "^chat_messages$", "^chat_usage_execut
 file = "../chats/src/db/schema.rs"
 sqlite_integer_primary_key_is_bigint = true
 patch_file = "../chats/src/db/schema.patch"
-filter = { only_tables = ["^chat_sessions$", "^chat_queued_messages$", "^chat_report_notes$", "^chat_report_versions$", "^chat_reports$", "^chat_steer_receipts$", "^chat_subscriptions$", "^swarm_members$", "^swarm_mentions$", "^swarm_posts$", "^swarm_question_subscribers$", "^swarm_questions$", "^swarm_run_posts$", "^swarms$", "^usage_limits$"] }
+filter = { only_tables = ["^chat_sessions$", "^chat_queued_messages$", "^chat_steer_receipts$", "^chat_subscriptions$", "^swarm_members$", "^swarm_mentions$", "^swarm_posts$", "^swarm_question_subscribers$", "^swarm_questions$", "^swarm_run_posts$", "^swarms$", "^usage_limits$"] }
 
 [migrations_directory]
 dir = "migrations"

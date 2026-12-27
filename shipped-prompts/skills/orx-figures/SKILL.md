@@ -15,7 +15,7 @@ when a text summary communicates the result better.
    rasterized plot blurs under a reviewer's zoom; PNG is only for genuinely
    raster content: a photograph, a sample grid, a pixel-resolution attention map.
 3. **Every number comes from a run.** Read metrics from the file `orx logs`
-   locates (`orx-results`). Never plot a remembered, rounded or plausible number,
+   locates. Never plot a remembered, rounded or plausible number,
    or leave synthetic demo data in a script that ships.
 4. **The caption is the title.** No `ax.set_title` on a paper figure; panel
    letters (**a**, **b**) name the parts of a multi-panel figure.

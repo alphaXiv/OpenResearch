@@ -46,7 +46,7 @@ function titleOf(block: ViewBlock, monitor: RunMonitor): string | null {
   return null;
 }
 
-export function BlockBoundary({ title, rev, children }: { title: string; rev: number; children: ReactNode }) {
+function BlockBoundary({ title, rev, children }: { title: string; rev: number; children: ReactNode }) {
   const failed = <p className="m-0 text-xs text-ink-subtext">{m.run_block_failed({ title: autoDir(title) })}</p>;
   return <Boundary name="run view block" rev={rev} fallback={failed}>{children}</Boundary>;
 }

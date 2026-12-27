@@ -177,6 +177,9 @@ pub async fn run(
         Ok(harness) => {
             if let Some(agent) = crate::registry::agent(&request.harness) {
                 agent.sign_in_finished(request.profile.as_deref());
+                if matches!(request.action, Action::Login) {
+                    agent.login_changed(request.profile.as_deref()).await;
+                }
             }
             setup.catalog.publish(harness).await;
             if matches!(request.action, Action::Login) {
@@ -300,18 +303,13 @@ async fn attempt(
         if managed::version_of(std::path::Path::new(&program)).is_some() {
             env.extend(MANAGED_ENV.map(|(key, value)| (key, value.into())));
         }
-        if let Some(profile) = &request.profile {
-            if matches!(request.action, Action::Login) {
-                args.splice(
-                    ..0,
-                    agent
-                        .as_ref()
-                        .map(|agent| agent.profile_login_args())
-                        .unwrap_or_default(),
-                );
+        if let Some(agent) = &agent {
+            if request.profile.is_some() {
+                args.splice(..0, agent.profile_login_args());
             }
             env.extend(
-                crate::profiles::login_env(profile)
+                agent
+                    .prepare_login_env(request.profile.as_deref())
                     .map_err(|error| SetupBlock::Profile(error).record(log, "detect"))?,
             );
         }

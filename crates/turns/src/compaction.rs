@@ -31,9 +31,10 @@ pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
 
 const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
 
-pub const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat so it can continue in a fresh session. \
-Summarize the transcript below: what the user is trying to do, the decisions taken and why, the files and commands that matter, \
-what is done, and what is still open. Keep specifics — paths, ids, names, numbers. Write the summary only.";
+pub const COMPACT_SYSTEM_PROMPT: &str = "Summarize this research chat for a fresh session. \
+Preserve what the user cares about and why, including changes of direction. Distinguish their requests and limits from the agent's hypotheses. \
+Keep decisions and their evidence, including negative results, work in flight and open questions. \
+Retain the paths, commands, IDs and numbers needed to continue. Write the summary only.";
 
 pub const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
 Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \

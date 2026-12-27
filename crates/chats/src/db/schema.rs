@@ -12,36 +12,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    chat_report_notes (id) {
-        id -> BigInt,
-        chat_session_id -> Text,
-        note -> Text,
-    }
-}
-
-diesel::table! {
-    chat_report_versions (id) {
-        id -> BigInt,
-        chat_session_id -> Text,
-        written_at -> BigInt,
-        body -> Text,
-    }
-}
-
-diesel::table! {
-    chat_reports (chat_session_id) {
-        chat_session_id -> Text,
-        enabled -> Nullable<Bool>,
-        confirmed_at -> Nullable<BigInt>,
-        error -> Nullable<Text>,
-        error_at -> Nullable<BigInt>,
-        due_at -> Nullable<BigInt>,
-        turn_due_at -> Nullable<BigInt>,
-        read_version -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
     chat_sessions (id) {
         id -> Text,
         project_id -> Text,
@@ -218,9 +188,6 @@ diesel::table! {
 }
 
 diesel::joinable!(chat_queued_messages -> chat_sessions (session_id));
-diesel::joinable!(chat_report_notes -> chat_sessions (chat_session_id));
-diesel::joinable!(chat_report_versions -> chat_sessions (chat_session_id));
-diesel::joinable!(chat_reports -> chat_sessions (chat_session_id));
 diesel::joinable!(chat_steer_receipts -> chat_sessions (session_id));
 diesel::joinable!(swarm_members -> swarms (swarm_id));
 diesel::joinable!(swarm_mentions -> swarm_posts (post_id));
@@ -233,9 +200,6 @@ diesel::joinable!(swarms -> chat_sessions (session_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     chat_queued_messages,
-    chat_report_notes,
-    chat_report_versions,
-    chat_reports,
     chat_sessions,
     chat_steer_receipts,
     chat_subscriptions,
