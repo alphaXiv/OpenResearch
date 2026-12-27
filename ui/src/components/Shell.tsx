@@ -10,6 +10,7 @@ import { markDemoSessionRead } from "../demoSessionState";
 import { errorText } from "../errorText";
 import { appHotkeys } from "../hotkeys";
 import { autoDir, ltr } from "../i18n";
+import { useLocale } from "../locale";
 import { useMachines } from "../machineSelection";
 import { RAIL_DEFAULT_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel, sidebarFitsWithPanel } from "../panelLayout";
 import { m } from "../paraglide/messages.js";
@@ -124,6 +125,7 @@ const groupKey = (machine: SidebarMachine | null, project: Project) => `${machin
 const pinKey = (machine: SidebarMachine | null, project: Project) => `${machinePrefix(machine)}${project.id}`;
 
 export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; children: ReactNode }) {
+  useLocale();
   const machines = useMachines();
   const workspace = useWorkspace();
   const { globalWorkspaceWriter, getRememberedGlobalWorkspace } = workspace.persistence;
