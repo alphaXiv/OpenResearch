@@ -374,7 +374,17 @@ test('unsaved compaction changes guard navigation', async ({ page, project }) =>
 
   await page.goBack()
   await expect(dialog).toBeVisible()
+  await page.goBack()
+  await expect(dialog).toHaveCount(1)
   await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/settings/agents`))
+  await expect(opencode).toHaveValue('2')
+
+  await page.goBack()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(dialog).toBeHidden()
   await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/settings/agents`))
   await expect(opencode).toHaveValue('2')
 

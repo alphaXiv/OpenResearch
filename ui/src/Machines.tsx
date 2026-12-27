@@ -486,6 +486,7 @@ function MachineWorkspaces({
 
   const historyIndexRef = useRef(historyIndex() ?? 0);
   const revertingPopRef = useRef(false);
+  const pendingPopRef = useRef(false);
 
   useEffect(() => {
     if (!restoring) return;
@@ -524,6 +525,7 @@ function MachineWorkspaces({
         if (poppedIndex !== null) historyIndexRef.current = poppedIndex;
         return;
       }
+      if (pendingPopRef.current) return;
       const previousIndex = historyIndexRef.current;
       const { current } = openMachineRef;
       const currentHref = current.router.history.location.href;
@@ -535,27 +537,49 @@ function MachineWorkspaces({
         if (poppedIndex !== null) historyIndexRef.current = poppedIndex;
         return;
       }
+      const guards = allCompactionGuards();
+      const applyPop = () => {
+        const finalIndex = historyIndex();
+        const finalMachine = workspacesRef.current.get(historyMachine());
+        const finalLocation = browserLocation();
+        if (finalIndex !== null) historyIndexRef.current = finalIndex;
+        if (!finalMachine) {
+          void local.router.navigate({ href: "/", replace: true });
+          setOpenId("local");
+          return;
+        }
+        void finalMachine.router.navigate({ href: finalLocation, replace: true });
+        setOpenId(finalMachine.id);
+      };
+      if (![...guards].some((guard) => guard.dirty || guard.saving)) {
+        applyPop();
+        return;
+      }
+      pendingPopRef.current = true;
       void (async () => {
-        if (!await confirmCompactionDiscard(
-          allCompactionGuards(),
-          current.workspace.dialogs.showConfirmDialog,
-        )) {
-          if (poppedIndex !== null && poppedIndex !== previousIndex) {
-            revertingPopRef.current = true;
-            window.history.go(previousIndex - poppedIndex);
+        let confirmed = false;
+        try {
+          confirmed = await confirmCompactionDiscard(
+            guards,
+            current.workspace.dialogs.showConfirmDialog,
+          );
+        } finally {
+          pendingPopRef.current = false;
+        }
+        if (!confirmed) {
+          const liveIndex = historyIndex();
+          if (liveIndex !== null) {
+            const delta = previousIndex - liveIndex;
+            if (delta !== 0) {
+              revertingPopRef.current = true;
+              window.history.go(delta);
+            }
             return;
           }
           window.history.replaceState({ machine: current.id, index: previousIndex }, "", currentUrl);
           return;
         }
-        if (poppedIndex !== null) historyIndexRef.current = poppedIndex;
-        if (!machine) {
-          void local.router.navigate({ href: "/", replace: true });
-          setOpenId("local");
-          return;
-        }
-        void machine.router.navigate({ href: nextLocation, replace: true });
-        setOpenId(machine.id);
+        applyPop();
       })();
     };
     window.addEventListener("popstate", pop);
