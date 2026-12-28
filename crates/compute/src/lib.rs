@@ -78,12 +78,12 @@ fn launch_env(intent: &backend::RunIntent) -> Result<HashMap<String, String>> {
 }
 
 #[derive(Debug, Clone)]
-pub struct Source {
+pub struct CommitSource {
     pub repo: PathBuf,
     pub revision: String,
 }
 
-impl Source {
+impl CommitSource {
     fn head(project: &LocalProject, experiment: &LocalExperiment) -> Result<Self> {
         let repo = PathBuf::from(&project.repo_path);
         let revision = system::git::local_head_sha(&repo, &experiment.branch_name)?;
@@ -167,7 +167,7 @@ const ARCHIVE_CHUNK: usize = 256 * 1024;
 // Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
 const ARCHIVE: [&str; 5] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive"];
 
-pub fn checkout_script(source: &Source, command: &str) -> String {
+pub fn checkout_script(source: &CommitSource, command: &str) -> String {
     let git = source
         .command("tar")
         .iter()
@@ -239,7 +239,7 @@ macro_rules! backend_adapter {
             async fn prepare(
                 &self,
                 spec: &RunSpec,
-                source: &Source,
+                source: &CommitSource,
                 run_id: &str,
                 command: &str,
             ) -> Result<LaunchSpec> {
@@ -542,11 +542,11 @@ pub async fn plan(
     experiment: &LocalExperiment,
     run_id: &str,
     command: &str,
-) -> Result<(Source, LaunchSpec)> {
+) -> Result<(CommitSource, LaunchSpec)> {
     let backend = kind(spec.backend.as_deref().unwrap_or("local"))?;
     let source = {
         let (project, experiment) = (project.clone(), experiment.clone());
-        tokio::task::spawn_blocking(move || Source::head(&project, &experiment))
+        tokio::task::spawn_blocking(move || CommitSource::head(&project, &experiment))
             .await
             .map_err(|error| anyhow!("git task failed: {error}"))??
     };

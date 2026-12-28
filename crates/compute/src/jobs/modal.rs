@@ -427,7 +427,7 @@ pub struct ModalJobSpec {
 pub async fn run_job(
     spec: &ModalJobSpec,
     command: &str,
-    source: &crate::Source,
+    source: &crate::CommitSource,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<String> {
     let env = super::default_python_env(&spec.env);

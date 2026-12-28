@@ -47,7 +47,7 @@ impl Ledger for Engine {
             .and_then(|state| state.launch))
     }
 
-    fn source(&self, run_id: &str) -> Result<compute::Source> {
+    fn source(&self, run_id: &str) -> Result<compute::CommitSource> {
         crate::env::run_source(&Engine::load(self, run_id)?.0)
     }
 

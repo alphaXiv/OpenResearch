@@ -309,7 +309,7 @@ pub async fn run_job(address: &str, spec: &JobSubmission) -> Result<()> {
     .into())
 }
 
-pub async fn stage_working_dir(address: &str, source: &crate::Source) -> Result<String> {
+pub async fn stage_working_dir(address: &str, source: &crate::CommitSource) -> Result<String> {
     let name = format!("_ray_pkg_{}.zip", source.revision);
     let url = format!("{address}/api/packages/gcs/{name}");
     let existing = http()

@@ -418,7 +418,7 @@ pub async fn run_job_with_source(
     token: &str,
     namespace: &str,
     spec: &JobSubmission,
-    source: &crate::Source,
+    source: &crate::CommitSource,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
