@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
-import type { Request } from '@playwright/test'
+import type { Route } from '@playwright/test'
 import { expect, send, test } from '../src/test.ts'
 
 test('find in an open file follows matches and returns focus to the file', async ({ page, project, agent, orx }) => {
@@ -281,8 +281,8 @@ test('an open file still loads when its chat chip goes away mid-read', async ({ 
     { run: 'true' },
     { say: 'All finished.' },
   ])
-  const chipRead = Promise.withResolvers<Request>()
-  await page.route(/\/api\/projects\/[^/]+\/file\?path=notes\.md/, (route) => chipRead.resolve(route.request()), { times: 1 })
+  const chipRead = Promise.withResolvers<Route>()
+  await page.route(/\/api\/projects\/[^/]+\/file\?path=notes\.md/, (route) => chipRead.resolve(route), { times: 1 })
   await project.open(page)
   await send(page, 'Write the notes.')
   await agent.reached('before the turn ends')
@@ -290,8 +290,8 @@ test('an open file still loads when its chat chip goes away mid-read', async ({ 
   await page.getByRole('button', { name: /notes\.md/ }).click()
   const file = page.getByRole('region', { name: /^notes\.md/ })
   await expect(file).toBeVisible()
-  const cancelled = page.waitForEvent('requestfailed', (request) => request === held)
   agent.release('before the turn ends')
-  await cancelled
+  await expect(page.getByText('The notes are in')).toBeHidden()
+  await held.continue()
   await expect(file.getByText('Loss fell to 0.2.', { exact: true })).toBeVisible()
 })

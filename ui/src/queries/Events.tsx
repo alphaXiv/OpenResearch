@@ -140,7 +140,6 @@ export function QueryEvents() {
     onArtifacts(projectId) {
       if (!isCurrentScope(scope)) return;
       invalidateFamilies(artifactFamilies, scope, (query) => query.queryKey[3] === projectId);
-      invalidateFamilies(["resolvedFile"], scope, (query) => query.queryKey[3] === projectId && query.queryKey[5] === "artifacts");
       const projectRuns = queryClient.getQueryData(listRunsQuery(projectId).queryKey) ?? [];
       const shownRuns = queryClient.getQueryData(listChatShownRunsQuery().queryKey)?.runs ?? [];
       const runIds = new Set(projectRuns.map((run) => run.id));
