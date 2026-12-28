@@ -1632,6 +1632,7 @@
   "remote_stop_checking": "ఏవి రన్ అవుతున్నాయో తనిఖీ చేస్తోంది…",
   "ssh_remove_host": "హోస్ట్ తీసివేయండి",
   "ssh_no_hosts": "ఇంకా హోస్ట్‌లు ఏవీ లేవు. పైన లేదా ~/.ssh/configలో ఒకటి జోడించండి.",
+  "ssh_host_not_listed": "{host} మీ SSH హోస్ట్‌లలో లేదు. కనెక్ట్ చేయడానికి దాన్ని అదే పేరుతో ~/.ssh/configలో జోడించండి.",
   "remote_dialog_close": "రిమోట్ హోస్ట్ ఎంపికను మూసివేయండి",
   "remote_install_title": "OpenResearch ఇన్‌స్టాల్ చేయాలా?",
   "remote_update_title": "OpenResearch అప్‌డేట్ చేయాలా?",

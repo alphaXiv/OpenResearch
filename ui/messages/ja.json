@@ -1632,6 +1632,7 @@
   "remote_stop_checking": "実行中のものを確認しています…",
   "ssh_remove_host": "ホストを削除",
   "ssh_no_hosts": "ホストはまだありません。上で追加するか、~/.ssh/config に追加してください。",
+  "ssh_host_not_listed": "{host} は SSH ホストにありません。接続するには、同じ名前で ~/.ssh/config に追加してください。",
   "remote_dialog_close": "リモートホストの選択を閉じる",
   "remote_install_title": "OpenResearch をインストールしますか？",
   "remote_update_title": "OpenResearch を更新しますか？",

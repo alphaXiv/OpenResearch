@@ -1626,6 +1626,7 @@
   "remote_stop_checking": "正在检查运行中的内容…",
   "ssh_remove_host": "移除主机",
   "ssh_no_hosts": "还没有主机。在上方添加，或添加到 ~/.ssh/config。",
+  "ssh_host_not_listed": "{host} 不在您的 SSH 主机中。请以相同名称将其添加到 ~/.ssh/config 以进行连接。",
   "remote_dialog_close": "关闭远程主机选择器",
   "remote_install_title": "安装 OpenResearch？",
   "remote_update_title": "更新 OpenResearch？",

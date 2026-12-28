@@ -1632,6 +1632,7 @@
   "remote_stop_checking": "Checking what's running…",
   "ssh_remove_host": "Remove host",
   "ssh_no_hosts": "No hosts yet. Add one above, or in ~/.ssh/config.",
+  "ssh_host_not_listed": "{host} isn't in your SSH hosts. Add it under the same name in ~/.ssh/config to connect.",
   "remote_dialog_close": "Close remote host picker",
   "remote_install_title": "Install OpenResearch?",
   "remote_update_title": "Update OpenResearch?",

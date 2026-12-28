@@ -1663,6 +1663,7 @@
   "remote_stop_checking": "Çalışanlar kontrol ediliyor…",
   "ssh_remove_host": "Host'u kaldır",
   "ssh_no_hosts": "Henüz host yok. Yukarıdan veya ~/.ssh/config içinde bir tane ekleyin.",
+  "ssh_host_not_listed": "{host} SSH host'larınız arasında yok. Bağlanmak için ~/.ssh/config içine aynı adla ekleyin.",
   "remote_dialog_close": "Uzak host seçiciyi kapat",
   "remote_install_title": "OpenResearch yüklensin mi?",
   "remote_update_title": "OpenResearch güncellensin mi?",

@@ -1632,6 +1632,7 @@
   "remote_stop_checking": "Đang kiểm tra những gì đang chạy…",
   "ssh_remove_host": "Xóa máy chủ",
   "ssh_no_hosts": "Chưa có máy chủ nào. Thêm một máy ở trên hoặc trong ~/.ssh/config.",
+  "ssh_host_not_listed": "{host} không có trong danh sách máy chủ SSH của bạn. Thêm máy này với cùng tên trong ~/.ssh/config để kết nối.",
   "remote_dialog_close": "Đóng bộ chọn máy chủ từ xa",
   "remote_install_title": "Cài đặt OpenResearch?",
   "remote_update_title": "Cập nhật OpenResearch?",
