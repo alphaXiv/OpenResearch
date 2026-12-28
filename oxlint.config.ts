@@ -167,6 +167,7 @@ export default defineConfig({
       files: ["ui/src/**"],
       rules: {
         "orx/no-raw-api-paths": "error",
+        "orx/theme-tokens-only": "error",
       },
     },
     {
