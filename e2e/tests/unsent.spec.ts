@@ -15,8 +15,8 @@ async function pickModel(page: Page, model: string) {
   await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
 }
 
-async function openChat(page: Page, project: { open: (page: Page) => Promise<void> }, agent: { script: (match: string, steps: { say: string }[]) => void }) {
-  agent.script('Plan the run.', [{ say: 'Use the baseline.' }])
+async function openChat(page: Page, project: { open: (page: Page) => Promise<void> }, agent: { script: (match: string, steps: ({ say: string } | { run: string })[]) => void }) {
+  agent.script('Plan the run.', [{ run: 'true' }, { say: 'Use the baseline.' }])
   await project.open(page)
   await send(page, 'Plan the run.')
   await expect(page.getByText('Use the baseline.')).toBeVisible()
