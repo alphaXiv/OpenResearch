@@ -1,0 +1,146 @@
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { text } from 'node:stream/consumers'
+import { serveCommand } from './fake-command.ts'
+import { startJob, type Job } from './fake-job.ts'
+
+type Container = { name: string; command: string[]; env: { name: string; value: string }[] }
+type Manifest = {
+  kind: string
+  metadata: { name: string; namespace?: string; labels?: Record<string, string> }
+  spec: { activeDeadlineSeconds?: number; template: { metadata: { labels: object; annotations: object }; spec: { containers: Container[] } } }
+}
+type Running = { manifest: Manifest; pod: string; files: string; job: Job }
+
+const SOURCE = '/tmp/orx-source'
+const second = (time: Date) => `${time.toISOString().slice(0, 19)}Z`
+
+export async function startKubernetes() {
+  const root = mkdtempSync(path.join(tmpdir(), 'fake-kubernetes-'))
+  const jobs = new Map<string, Running>()
+  const inPod = (value: string, { files }: { files: string }) => value.replaceAll(SOURCE, files)
+
+  function create(manifest: Manifest) {
+    const { name } = manifest.metadata
+    const files = path.join(root, name)
+    mkdirSync(files)
+    const [container] = manifest.spec.template.spec.containers
+    const env = Object.fromEntries(container.env.map(({ name, value }) => [name, inPod(value, { files })]))
+    jobs.set(name, { manifest, pod: `${name}-x7k2p`, files, job: startJob(container.command, files, env) })
+  }
+
+  function jobObject({ manifest, job }: Running) {
+    const startTime = second(job.startedAt)
+    const status = !job.finishedAt
+      ? { startTime, active: 1, ready: 1 }
+      : job.exitCode === 0
+        ? { startTime, succeeded: 1, completionTime: second(job.finishedAt), conditions: [{ type: 'Complete', status: 'True' }] }
+        : { startTime, failed: 1, conditions: [{ type: 'Failed', status: 'True', reason: 'BackoffLimitExceeded', message: 'Job has reached the specified backoff limit' }] }
+    return { ...manifest, status }
+  }
+
+  function podObject({ manifest, pod, job }: Running) {
+    const { metadata, spec } = manifest.spec.template
+    const startedAt = second(job.startedAt)
+    const state = job.finishedAt
+      ? { terminated: { exitCode: job.exitCode, reason: job.exitCode ? 'Error' : 'Completed', startedAt, finishedAt: second(job.finishedAt) } }
+      : { running: { startedAt } }
+    return {
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { ...metadata, name: pod, namespace: manifest.metadata.namespace, labels: { ...metadata.labels, 'job-name': manifest.metadata.name } },
+      spec,
+      status: { phase: !job.finishedAt ? 'Running' : job.exitCode ? 'Failed' : 'Succeeded', startTime: startedAt, containerStatuses: [{ name: spec.containers[0].name, state }] },
+    }
+  }
+
+  const kubectl = await serveCommand(async (args, stdin, reply, hungUp) => {
+    const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
+    const print = (value: object) => {
+      reply.out(`${JSON.stringify(value)}\n`)
+      return 0
+    }
+    const missing = (kind: string, name: string) => {
+      reply.err(`Error from server (NotFound): ${kind} "${name}" not found\n`)
+      return 1
+    }
+    const ofPod = (name: string) => [...jobs.values()].find(({ pod }) => pod === name)
+    const [verb, subject, name] = args
+
+    if (verb === 'version') return 0
+    if (verb === 'auth') {
+      reply.out('yes\n')
+      return 0
+    }
+    if (verb === 'apply') {
+      await text(stdin)
+      reply.out('secret/orx-env configured\n')
+      return 0
+    }
+    if (verb === 'create') {
+      const manifest = JSON.parse(await text(stdin)) as Manifest
+      if (args.includes('--dry-run=client')) return print({ ...manifest, metadata: { ...manifest.metadata, namespace: option('-n') } })
+      if (jobs.has(manifest.metadata.name)) {
+        reply.err(`Error from server (AlreadyExists): error when creating "STDIN": jobs.batch "${manifest.metadata.name}" already exists\n`)
+        return 1
+      }
+      create(manifest)
+      reply.out(`job.batch/${manifest.metadata.name} created\n`)
+      return 0
+    }
+    if (verb === 'get' && subject === 'job') return jobs.has(name) ? print(jobObject(jobs.get(name)!)) : missing('jobs.batch', name)
+    if (verb === 'get' && subject === 'pod') return ofPod(name) ? print(podObject(ofPod(name)!)) : missing('pods', name)
+    if (verb === 'get' && subject === 'pods') {
+      const running = jobs.get(option('-l')!.replace('job-name=', ''))
+      return print({ apiVersion: 'v1', kind: 'List', items: running ? [podObject(running)] : [] })
+    }
+    if (verb === 'patch' && subject === 'job') {
+      Object.assign(jobs.get(name)!.manifest.spec, JSON.parse(option('-p')!).spec)
+      reply.out(`job.batch/${name} patched\n`)
+      return 0
+    }
+    if (verb === 'cp') {
+      const [, pod, file] = /^[^/]+\/([^:]+):(.+)$/.exec(name)!
+      copyFileSync(subject, inPod(file, ofPod(pod)!))
+      return 0
+    }
+    if (verb === 'exec') {
+      const separator = args.indexOf('--')
+      const running = ofPod(args[separator - 1])!
+      const [program, ...rest] = args.slice(separator + 1).map((arg) => inPod(arg, running))
+      const { status, stderr } = spawnSync(program, rest, { encoding: 'utf8' })
+      if (status) reply.err(`${stderr}command terminated with exit code ${status}\n`)
+      return status ?? 137
+    }
+    if (verb === 'logs') {
+      const pod = args.find((arg) => arg.startsWith('pod/'))!.slice('pod/'.length)
+      const running = ofPod(pod)
+      if (!running) return missing('pods', pod)
+      const since = args.find((arg) => arg.startsWith('--since-time='))?.slice('--since-time='.length)
+      const from = since ? running.job.lines.findIndex(({ at }) => at.slice(0, 19) >= since.slice(0, 19)) : 0
+      await running.job.follow(from < 0 ? running.job.lines.length : from, ({ at, text }) => reply.out(`${at} ${text}\n`), hungUp)
+      return 0
+    }
+    if (verb === 'delete') {
+      const job = subject.replace('job/', '')
+      if (!jobs.has(job)) return missing('jobs.batch', job)
+      jobs.get(job)!.job.stop()
+      jobs.delete(job)
+      reply.out(`job.batch "${job}" deleted\n`)
+      return 0
+    }
+    reply.err(`fake kubectl: ${args.join(' ')} is not faked\n`)
+    return 1
+  })
+
+  return {
+    install: kubectl.install,
+    async close() {
+      for (const { job } of jobs.values()) job.stop()
+      await kubectl.close()
+      rmSync(root, { recursive: true, force: true })
+    },
+  }
+}

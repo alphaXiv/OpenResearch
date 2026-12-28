@@ -243,7 +243,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
       spawnSync('pkill', ['-f', `${remotes}/`])
       await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
-    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => Promise<void> } = {}) {
+    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => Promise<unknown> } = {}) {
       await stop(signal)
       if (next) binary = next
       Object.assign(env, changed)
