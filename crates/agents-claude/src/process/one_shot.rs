@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
+use std::time::Duration;
 
 use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
 
 use crate::process::native::{find_claude, launch_settings, CLAUDE_ENTRYPOINT, SPEC};
 use agents_contract::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
@@ -71,7 +73,6 @@ async fn claude_one_shot_output(
     let mut cmd = system::process::tokio_command(bin);
     cmd.args([
         "-p",
-        request.prompt,
         "--model",
         model,
         "--max-turns",
@@ -88,7 +89,7 @@ async fn claude_one_shot_output(
         request.system,
     ])
     .args(extra)
-    .stdin(Stdio::null())
+    .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true)
@@ -117,10 +118,8 @@ async fn claude_one_shot_output(
         super::home::prepare_claude_one_shot(&home, name)?,
     );
     cmd.env("NO_COLOR", "1");
-    let deadline = tokio::time::Instant::now() + request.timeout;
-    let out = system::process::agent_output_by(cmd.spawn()?, deadline)
-        .await
-        .ok_or_else(|| anyhow!("timed out after {}s", request.timeout.as_secs()))??;
+    let (out, stdin_result) =
+        run_claude_one_shot_cmd(cmd, request.prompt.to_owned(), request.timeout).await?;
     if !out.status.success() {
         let said = serde_json::from_slice::<Value>(&out.stdout).ok();
         if said
@@ -142,5 +141,33 @@ async fn claude_one_shot_output(
         let error = agents_shared::one_shot_exit_error(out.status, &[&out.stdout, &out.stderr]);
         return Err(agents_shared::one_shot_request_error(&error.to_string()));
     }
+    stdin_result?;
     Ok(out.stdout)
+}
+
+async fn run_claude_one_shot_cmd(
+    mut cmd: tokio::process::Command,
+    prompt: String,
+    timeout: Duration,
+) -> Result<(Output, Result<()>)> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut child = cmd.spawn()?;
+    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
+    let stdin_writer = tokio::spawn(async move {
+        stdin.write_all(prompt.as_bytes()).await?;
+        stdin.shutdown().await
+    });
+    let Some(output) = system::process::agent_output_by(child, deadline).await else {
+        stdin_writer.abort();
+        return Err(anyhow!("timed out after {}s", timeout.as_secs()));
+    };
+    let output = output?;
+    let stdin_result = match tokio::time::timeout(Duration::from_secs(2), stdin_writer).await {
+        Ok(Ok(result)) => {
+            result.map_err(|err| anyhow!("failed to write prompt to claude stdin: {err}"))
+        }
+        Ok(Err(err)) => Err(anyhow!("claude stdin writer task failed: {err}")),
+        Err(_) => Err(anyhow!("timed out closing claude stdin")),
+    };
+    Ok((output, stdin_result))
 }
