@@ -43,15 +43,15 @@ pub async fn launch_spec(
     };
     let manifest = {
         let repo_path = spec.project.repo_path.clone();
-        let revision = source.revision.clone();
+        let commit_sha = source.commit_sha.clone();
         let path = manifest_path.clone();
         tokio::task::spawn_blocking(move || -> Result<String> {
             system::git::run(
                 Some(std::path::Path::new(&repo_path)),
-                &["show", &format!("{revision}:{path}")],
+                &["show", &format!("{commit_sha}:{path}")],
             ).map_err(|_| {
                     anyhow!(
-                        "No manifest at '{path}' in committed revision {revision} — write one \
+                        "No manifest at '{path}' in committed revision {commit_sha} — write one \
                          and commit it before running. Pass --manifest <path> if it lives elsewhere."
                     )
                 })

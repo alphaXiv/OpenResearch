@@ -1447,7 +1447,7 @@ impl super::Runs {
                 serde_json::to_vec(&json!([
                     submission.launch,
                     submission.command,
-                    submission.source.revision,
+                    submission.source.commit_sha,
                 ]))?
                 .as_slice(),
             ));
@@ -1458,7 +1458,7 @@ impl super::Runs {
                 backend_json: compute::handle::backend_json(&submission.run_id, None)?,
                 command: &submission.command,
                 created_at: system::now_ms(),
-                commit_sha: Some(&submission.source.revision),
+                commit_sha: Some(&submission.source.commit_sha),
                 chat_session_id: chat_session.as_deref(),
                 spec_digest: &digest,
                 monitor_config: submission.monitor_config.as_ref(),

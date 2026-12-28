@@ -409,7 +409,7 @@ pub(crate) async fn stage_source(
     inbox: &Inbox,
     source: &crate::CommitSource,
 ) -> Result<()> {
-    let mut archive = source.archive("tar")?;
+    let mut archive = source.start_git_archive("tar")?;
     let mut receiver = command(context)
         .args(["exec", "-i", "-n", namespace, pod, "--", "sh", "-c"])
         .arg(inbox.receive)
@@ -422,7 +422,7 @@ pub(crate) async fn stage_source(
     let send = async move {
         let mut sent = 0;
         loop {
-            let chunk = archive.chunk().await?;
+            let chunk = archive.next_chunk().await?;
             if chunk.is_empty() || pipe.write_all(&chunk).await.is_err() {
                 return Ok::<_, system::error::Error>(sent);
             }

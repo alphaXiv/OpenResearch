@@ -12,13 +12,13 @@ pub(crate) fn run_source(run: &compute::StoredRun) -> Result<compute::CommitSour
     let project = store::Store::open()
         .and_then(|store| ::projects::get_local_project(&store, &run.project_id))?
         .with_context(|| format!("Run {}'s project no longer exists.", run.id))?;
-    let revision = run
+    let commit_sha = run
         .commit_sha
         .clone()
         .with_context(|| format!("Run {} has no recorded commit.", run.id))?;
     Ok(compute::CommitSource {
         repo: project.repo_path.into(),
-        revision,
+        commit_sha,
     })
 }
 

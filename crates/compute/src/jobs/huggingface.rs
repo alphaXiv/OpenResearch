@@ -32,7 +32,7 @@ def stage():
     for chunk in _source(spec):
         archive.write(chunk)
     bucket = spec["namespace"] + "/" + spec["bucket"]
-    folder = "orx-" + spec["revision"]
+    folder = "orx-" + spec["commitSha"]
     api.create_bucket(bucket, private=True, exist_ok=True)
     api.batch_bucket_files(bucket, add=[(archive.getvalue(), folder + "/source.tar")])
     return Volume(type="bucket", source=bucket, path=folder, mount_path="/orx-source", read_only=True)
@@ -427,7 +427,7 @@ pub async fn run_job_with_source(
         "token": token,
         "namespace": namespace,
         "source": source.command("tar"),
-        "revision": source.revision,
+        "commitSha": source.commit_sha,
         "bucket": STAGING_BUCKET,
         "image": spec.docker_image,
         "command": spec.command,
