@@ -1550,6 +1550,11 @@ export function createApi(
 
   const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
 
+  const setUpSshKey = (id: string, account: string) => call("remote.setUpSshKey", { id }, { account });
+
+  const stopSshKey = (id: string, account: string, onlyIfNotInUse: boolean) =>
+    call("remote.stopSshKey", { id }, { account, onlyIfNotInUse });
+
   const installRemoteSession = (paths: RemoteInstallPathsInfo) =>
     writeJson<RemoteSessionInfo>("POST", "/_orx/install", paths, invalidateRemote);
 
@@ -2292,6 +2297,8 @@ export function createApi(
     createRemoteSession,
     reconnectRemoteSession,
     disconnectRemoteSession,
+    setUpSshKey,
+    stopSshKey,
     installRemoteSession,
     reconnectCurrentRemote,
     updateCurrentRemote,

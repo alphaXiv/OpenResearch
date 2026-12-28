@@ -212,6 +212,64 @@ command!(
     |cx, RemoteSessionPath { id }, ()| Ok(cx.remote_sessions.disconnect(&id).await?)
 );
 
+#[derive(Deserialize, JsonSchema)]
+pub struct SetUpSshKeyReq {
+    account: String,
+}
+
+command!(
+    SetUpRemoteSshKey,
+    "remote.setUpSshKey",
+    POST,
+    "/api/remote/sessions/{id}/ssh-key",
+    Agent::NO,
+    RemoteSessionPath,
+    SetUpSshKeyReq,
+    remote::gateway::SshKeySetUp,
+    |cx, RemoteSessionPath { id }, SetUpSshKeyReq { account }| {
+        let session = cx.remote_sessions.session(&id).await?;
+        let host = session.info.read().await.host.clone();
+        remote::gateway::set_up_ssh_key(session, host.clone(), account)
+            .await?
+            .ok_or_else(|| no_such_account(&host))
+    }
+);
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StopSshKeyQuery {
+    account: String,
+    only_if_not_in_use: bool,
+}
+
+command!(
+    StopRemoteSshKey,
+    "remote.stopSshKey",
+    DELETE,
+    "/api/remote/sessions/{id}/ssh-key",
+    Agent::NO,
+    RemoteSessionPath,
+    StopSshKeyQuery,
+    remote::gateway::SshKeyStopped,
+    |cx, RemoteSessionPath { id }, query| {
+        let session = cx.remote_sessions.session(&id).await?;
+        let host = session.info.read().await.host.clone();
+        remote::gateway::stop_ssh_key(&session, &host, &query.account, query.only_if_not_in_use)
+            .await?
+            .ok_or_else(|| no_such_account(&host))
+    }
+);
+
+fn no_such_account(host: &str) -> ApiError {
+    if cfg!(windows) {
+        return bad_request("OpenResearch can't set up an SSH key on Windows yet.");
+    }
+    ApiError(
+        StatusCode::CONFLICT,
+        format!("The address of '{host}' changed. Reconnect and try again."),
+    )
+}
+
 async fn update_remote_host(
     remote_sessions: &RemoteSessionManager,
     host: String,

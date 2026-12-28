@@ -290,6 +290,32 @@ test('a manual update racing reconnect performs only one install', async ({ laun
   }
 })
 
+test('“Stop using” answers while an update of the machine is still going on', async ({ launchOrx, agent }, info) => {
+  test.setTimeout(60_000)
+  const fixture = await installer(info.outputPath('https'), 'success')
+  try {
+    const orx = await launchOrx({ env: fixture.env })
+    const home = orx.addRemote('slow', { reports: '0.1.0', protocol: 10 })
+    copyFileSync(path.join(home, '.real/orx'), path.join(home, 'installer-source'))
+    copyFileSync(info.outputPath('https/cert.pem'), path.join(home, 'ca.pem'))
+    faults(home, { prompt: 'Password:', keys: true, agent: { accepted: true }, hold: 'curl --proto' })
+    const session = await orx.connect('slow')
+    const { account } = (await session.wait('connected')).sshKey!
+    const key = `/api/remote/sessions/${session.id}/ssh-key`
+    await orx.api(key, { account })
+    expect((await session.status()).sshKey).toMatchObject({ inUse: true })
+
+    const update = session.post('update')
+    await agent.reached('curl --proto')
+    await orx.api(`${key}?${new URLSearchParams({ account, onlyIfNotInUse: 'false' })}`, undefined, 'DELETE')
+    expect((await session.status()).sshKey).toMatchObject({ inUse: false })
+    agent.release('curl --proto')
+    await update
+  } finally {
+    fixture.close()
+  }
+})
+
 for (const change of ['build', 'protocol']) {
   test(`a ${change} change during handoff rechecks before publishing the route`, async ({ launchOrx }) => {
     test.setTimeout(60_000)
