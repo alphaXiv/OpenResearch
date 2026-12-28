@@ -280,16 +280,16 @@ fn add_orx_servers(
     tools: &OrxTools,
     chatgpt_auth: bool,
 ) -> Result<()> {
-    setup["config"] = json!({
-        "mcp_servers": super::process::host::alphaxiv_config(
-            &codex_config["config"]["mcp_servers"],
-            &tools.alphaxiv_write_tools,
-        )?,
-    });
+    setup["config"] = json!({"mcp_servers": super::process::host::alphaxiv_config(
+        &codex_config["config"]["mcp_servers"],
+        &tools.alphaxiv_write_tools,
+    )?});
     let config = &mut setup["config"];
-    if let Some(skills) = &tools.skills_turned_off {
-        config["skills"] = json!({"config": skills});
-    }
+    config["skills"]["config"] = SPEC
+        .unsupported_skills
+        .iter()
+        .map(|name| json!({"name": name, "enabled": false}))
+        .collect();
     let mut features = serde_json::Map::new();
     if let Some(server) = &tools.mcp {
         let env: serde_json::Map<String, Value> = server

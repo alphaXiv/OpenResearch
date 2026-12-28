@@ -15,11 +15,11 @@ pub mod usage;
 
 pub mod contract {
     pub use agents_contract::{
-        AgentSpec, Commit, CompactInput, DeliveryState, Driver, EndReason, HeldReply, NativeUsage,
-        OrxMcp, OrxTools, PendingSteer, PermissionDecision, PromptAnswers, Provisions,
-        ReadonlyCommand, Reconcile, Record, Report, Resume, SessionHost, SessionNote, SessionRef,
-        SkillsFingerprint, SteerFate, SteerSource, Steering, TokenCounts, TurnHost, TurnInput,
-        TurnView, UsageEvent, UsageResets, UsageSample, Write,
+        Commit, CompactInput, DeliveryState, Driver, EndReason, HeldReply, NativeUsage, OrxMcp,
+        OrxTools, PendingSteer, PermissionDecision, PromptAnswers, Provisions, ReadonlyCommand,
+        Reconcile, Record, Report, Resume, SessionHost, SessionNote, SessionRef, SkillsFingerprint,
+        SteerFate, SteerSource, Steering, TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent,
+        UsageResets, UsageSample, Write,
     };
 }
 pub use agents_contract::transcript;

@@ -19,7 +19,7 @@ pub(crate) static SPEC: AgentSpec = {
         "OpenCode",
         opencode_options,
         OPENCODE_SKILLS_DIR,
-        None,
+        &[],
     );
     spec.caps = AgentCaps {
         steering: true,

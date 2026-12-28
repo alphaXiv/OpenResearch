@@ -17,7 +17,7 @@ pub(crate) static SPEC: AgentSpec = {
         "Cursor",
         cursor_options,
         CURSOR_SKILLS_DIR,
-        None,
+        &[],
     );
     spec.caps = AgentCaps {
         resume: true,
