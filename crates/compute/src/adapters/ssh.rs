@@ -225,7 +225,7 @@ impl Ssh {
         source: &crate::CommitSource,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), LaunchError> {
-        let mut archive = source.archive("tar").map_err(rejected)?;
+        let mut archive = source.start_git_archive("tar").map_err(rejected)?;
         let mut hash = Sha256::new();
         let mut offset = 0;
         let put = |offset, bytes, end| {
@@ -239,7 +239,7 @@ impl Ssh {
         loop {
             let chunk = match cancelled() {
                 true => Err(interrupted(CANCELLED)),
-                false => archive.chunk().await.map_err(rejected),
+                false => archive.next_chunk().await.map_err(rejected),
             };
             let bytes = match chunk {
                 Ok(bytes) => bytes,

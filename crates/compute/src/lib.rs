@@ -80,14 +80,14 @@ fn launch_env(intent: &backend::RunIntent) -> Result<HashMap<String, String>> {
 #[derive(Debug, Clone)]
 pub struct CommitSource {
     pub repo: PathBuf,
-    pub revision: String,
+    pub commit_sha: String,
 }
 
 impl CommitSource {
     fn head(project: &LocalProject, experiment: &LocalExperiment) -> Result<Self> {
         let repo = PathBuf::from(&project.repo_path);
-        let revision = system::git::local_head_sha(&repo, &experiment.branch_name)?;
-        Ok(Self { repo, revision })
+        let commit_sha = system::git::local_head_sha(&repo, &experiment.branch_name)?;
+        Ok(Self { repo, commit_sha })
     }
 
     pub(crate) fn command(&self, format: &str) -> Vec<String> {
@@ -96,11 +96,11 @@ impl CommitSource {
             .map(|arg| arg.to_string_lossy().into_owned())
             .into();
         command.extend(ARCHIVE.map(String::from));
-        command.extend([format!("--format={format}"), self.revision.clone()]);
+        command.extend([format!("--format={format}"), self.commit_sha.clone()]);
         command
     }
 
-    pub(crate) fn archive(&self, format: &str) -> Result<Archive> {
+    pub(crate) fn start_git_archive(&self, format: &str) -> Result<Archive> {
         let command = self.command(format);
         let mut git = system::process::tokio_command(&command[0])
             .args(&command[1..])
@@ -119,7 +119,7 @@ impl CommitSource {
                 errors
             }),
             git,
-            revision: self.revision.clone(),
+            commit_sha: self.commit_sha.clone(),
         })
     }
 }
@@ -128,11 +128,11 @@ pub(crate) struct Archive {
     git: tokio::process::Child,
     bytes: tokio::process::ChildStdout,
     errors: tokio::task::JoinHandle<Vec<u8>>,
-    revision: String,
+    commit_sha: String,
 }
 
 impl Archive {
-    pub(crate) async fn chunk(&mut self) -> Result<Vec<u8>> {
+    pub(crate) async fn next_chunk(&mut self) -> Result<Vec<u8>> {
         let mut chunk = Vec::with_capacity(ARCHIVE_CHUNK);
         (&mut self.bytes)
             .take(ARCHIVE_CHUNK as u64)
@@ -151,7 +151,7 @@ impl Archive {
                     status: None,
                     message: format!(
                         "git archive failed for {}: {}",
-                        self.revision,
+                        self.commit_sha,
                         system::git::failure_detail(&output)
                     ),
                 }

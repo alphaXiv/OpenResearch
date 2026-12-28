@@ -310,7 +310,7 @@ pub async fn run_job(address: &str, spec: &JobSubmission) -> Result<()> {
 }
 
 pub async fn stage_working_dir(address: &str, source: &crate::CommitSource) -> Result<String> {
-    let name = format!("_ray_pkg_{}.zip", source.revision);
+    let name = format!("_ray_pkg_{}.zip", source.commit_sha);
     let url = format!("{address}/api/packages/gcs/{name}");
     let existing = http()
         .get(&url)
@@ -321,10 +321,11 @@ pub async fn stage_working_dir(address: &str, source: &crate::CommitSource) -> R
         if existing.status() != reqwest::StatusCode::NOT_FOUND {
             check(existing, "source package lookup").await?;
         }
-        let chunks = futures::stream::try_unfold(source.archive("zip")?, |mut archive| async {
-            let chunk = archive.chunk().await?;
-            Ok::<_, system::error::Error>((!chunk.is_empty()).then_some((chunk, archive)))
-        });
+        let chunks =
+            futures::stream::try_unfold(source.start_git_archive("zip")?, |mut archive| async {
+                let chunk = archive.next_chunk().await?;
+                Ok::<_, system::error::Error>((!chunk.is_empty()).then_some((chunk, archive)))
+            });
         let uploaded = http()
             .put(&url)
             .body(reqwest::Body::wrap_stream(chunks))
