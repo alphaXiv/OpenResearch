@@ -18,7 +18,7 @@ import { mutCreateScratchProject } from "../queries/projects";
 import { RuntimeContext, usable } from "../RemoteRuntime";
 import type { ShownRun } from "../runMonitor/types";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarMachine, type SidebarRow } from "../sidebarLayout";
-import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "../sidebarPrefs";
+import { hasStoredSidebarGrouping, useSidebarGrouping, useFixedOrder, useWorkingPlace, type SidebarGrouping } from "../sidebarPrefs";
 import { useTitleReveals } from "../titleReveals";
 import { useWorkspace, WorkspaceContext } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
@@ -109,6 +109,7 @@ const retryList = (query: { isFetchNextPageError: boolean; fetchNextPage: () => 
 const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
 
 const PINNED_KEY = "sidebar-pinned-projects";
+const PINNED_CHATS_KEY = "sidebar-pinned-chats";
 const COLLAPSED_KEY = "sidebar-collapsed-projects";
 const FILTER_KEY = "sidebar-project-filter";
 
@@ -122,6 +123,11 @@ function readStrings(key: string, fallback = "[]"): string[] {
 const machinePrefix = (machine: SidebarMachine | null | undefined) => (machine ? `${machine.id}\0` : "");
 const groupKey = (machine: SidebarMachine | null, project: Project) => `${machinePrefix(machine)}${sidebarGroup(project)}`;
 const pinKey = (machine: SidebarMachine | null, project: Project) => `${machinePrefix(machine)}${project.id}`;
+
+const pinnedChatEntry = (session: ChatSession) => `${session.projectId}\0${session.id}`;
+const isPinnedChatEntry = (entry: string, session: ChatSession) => entry.endsWith(`\0${session.id}`);
+const byActivity = (a: ChatSession, b: ChatSession) => b.updatedAt - a.updatedAt;
+const byCreation = (a: { createdAt: number; id: string }, b: { createdAt: number; id: string }) => b.createdAt - a.createdAt || a.id.localeCompare(b.id);
 
 export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; children: ReactNode }) {
   const machines = useMachines();
@@ -354,12 +360,14 @@ function Sidebar({
   const [storedSidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
   const sidebarGrouping: SidebarGrouping = groupingChosen || hasStoredSidebarGrouping() ? storedSidebarGrouping : "projects";
   const [workingPlace, setWorkingPlace] = useWorkingPlace();
+  const [fixedOrder, setFixedOrder] = useFixedOrder();
   const [collapsedInbox, setCollapsedInbox] = useState<string[]>(() => readStrings("sidebar-inbox-collapsed", '["done"]'));
   const [filteredProjectId, setFilteredProjectId] = useState<string | null>(() => {
     try { return localStorage.getItem(FILTER_KEY) || null; }
     catch { return null; }
   });
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => readStrings(PINNED_KEY));
+  const [pinnedChats, setPinnedChats] = useState<string[]>(() => readStrings(PINNED_CHATS_KEY));
   const [collapsedProjects, setCollapsedProjects] = useState<string[]>(() => readStrings(COLLAPSED_KEY));
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("active");
   const [sidebarExpandedAll, setSidebarExpandedAll] = useState(false);
@@ -380,12 +388,18 @@ function Sidebar({
   }, []);
   const recentActivity = new Map(projectActivity.map((activity) => [activity.projectId, activity.lastActivityAt]));
   const byRecency = (a: Project, b: Project) => Math.max(recentActivity.get(b.id) ?? 0, b.updatedAt) - Math.max(recentActivity.get(a.id) ?? 0, a.updatedAt);
+  const byProjectOrder = fixedOrder ? byCreation : byRecency;
+  const byChatOrder = fixedOrder ? byCreation : byActivity;
+  const chatPin = (session: ChatSession) => session.archived ? -1 : pinnedChats.findIndex((entry) => isPinnedChatEntry(entry, session));
+  const chatPinned = (session: ChatSession) => chatPin(session) >= 0;
+  const byPin = (a: ChatSession, b: ChatSession) => Number(chatPinned(b)) - Number(chatPinned(a)) || chatPin(a) - chatPin(b);
+  const hasPinnedChat = (project: Project) => pinnedChats.some((entry) => entry.startsWith(`${project.id}\0`));
   const currentProject = sidebarProjects.find((project) => project.id === openProjectId);
   const chatCounts = new Map(projectActivity.map((activity) => [activity.projectId, activity.totalAgents]));
-  const unnamedProjects = sidebarProjects.filter((project) => project.unnamed && (project.id === openProjectId || chatCounts.get(project.id))).sort(byRecency);
+  const unnamedProjects = sidebarProjects.filter((project) => project.unnamed && (project.id === openProjectId || chatCounts.get(project.id))).sort(byProjectOrder);
   const pinned = (machine: SidebarMachine | null, project: Project) => Number(pinnedProjects.includes(pinKey(machine, project)));
   const sortedProjects = sidebarProjects.filter((project) => !project.unnamed)
-    .sort((a, b) => pinned(null, b) - pinned(null, a) || byRecency(a, b));
+    .sort((a, b) => pinned(null, b) - pinned(null, a) || byProjectOrder(a, b));
   const ownMachineVisible = machineSelection.oneMachine || machineSelection.isMachineVisible("local");
   const filteredProject = ownMachineVisible ? sortedProjects.find((project) => project.id === filteredProjectId) ?? null : null;
   const selectProjectFilter = useCallback((next: string | null) => {
@@ -411,7 +425,7 @@ function Sidebar({
     shownProjects = [...shownProjects.slice(0, candidateLimit - 1), currentProject];
   }
   const unnamedLimit = chatLimits[UNNAMED_GROUP] ?? 6;
-  const shownUnnamed = unnamedProjects.slice(0, unnamedLimit);
+  const shownUnnamed = unnamedProjects.filter((project, index) => index < unnamedLimit || hasPinnedChat(project));
   if (currentProject?.unnamed && !shownUnnamed.includes(currentProject)) shownUnnamed.push(currentProject);
   const allMachineKeys = machineSelection.oneMachine ? ["local"] : ["local", ...machineSelection.hosts];
   const allMachinesHidden = !machineSelection.oneMachine && allMachineKeys.every((key) => !machineSelection.isMachineVisible(key));
@@ -524,13 +538,15 @@ function Sidebar({
           const map = new Map(activity.map((row) => [row.projectId, row.lastActivityAt]));
           return Math.max(map.get(b.id) ?? 0, b.updatedAt) - Math.max(map.get(a.id) ?? 0, a.updatedAt);
         };
+        const byOtherOrder = fixedOrder ? byCreation : byOtherRecency;
         const counts = new Map(activity.map((row) => [row.projectId, row.totalAgents]));
         const openHere = openRoute.machine === machine.id ? openDestination?.projectId : undefined;
-        const unnamed = machine.projects.filter((project) => project.unnamed && (project.id === openHere || counts.get(project.id))).sort(byOtherRecency);
-        const shownUnnamed = unnamed.slice(0, chatLimits[`${machinePrefix(machine)}${UNNAMED_GROUP}`] ?? 6);
+        const unnamed = machine.projects.filter((project) => project.unnamed && (project.id === openHere || counts.get(project.id))).sort(byOtherOrder);
+        const limit = chatLimits[`${machinePrefix(machine)}${UNNAMED_GROUP}`] ?? 6;
+        const shownUnnamed = unnamed.filter((project, index) => index < limit || hasPinnedChat(project));
         const open = unnamed.find((project) => project.id === openHere);
         if (open && !shownUnnamed.includes(open)) shownUnnamed.push(open);
-        const named = machine.projects.filter((project) => !project.unnamed).sort((a, b) => pinned(machine, b) - pinned(machine, a) || byOtherRecency(a, b));
+        const named = machine.projects.filter((project) => !project.unnamed).sort((a, b) => pinned(machine, b) - pinned(machine, a) || byOtherOrder(a, b));
         return [{ machine, unnamed, entries: [...shownUnnamed, ...named].map((project) => ({ machine, project })) }];
       })
     : [];
@@ -612,6 +628,13 @@ function Sidebar({
     mutPatchChatSession.run(machine?.workspace ?? workspace, session, { title });
   }
 
+  function setChatPinned(session: ChatSession, pinned: boolean) {
+    const others = readStrings(PINNED_CHATS_KEY).filter((entry) => !isPinnedChatEntry(entry, session));
+    const next = pinned ? [...others, pinnedChatEntry(session)] : others;
+    setPinnedChats(next);
+    try { localStorage.setItem(PINNED_CHATS_KEY, JSON.stringify(next)); } catch {}
+  }
+
   function removeSession(session: ChatSession, machine: SidebarMachine | null = null) {
     const target = machine?.workspace ?? workspace;
     const title = session.title?.trim() || m.chat_untitled();
@@ -633,6 +656,7 @@ function Sidebar({
         const machineId = machine?.id ?? "local";
         if (active && !lastOfUnnamed) showOn(machineId, taskLocation(session.projectId, null), true);
         mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
+          setChatPinned(session, false);
           if (!lastOfUnnamed) return;
           target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
           target.invalidation.removeProject(session.projectId);
@@ -663,7 +687,7 @@ function Sidebar({
     projectUnnamedEntries
       .flatMap(({ machine, project }) => projectSessions(project, machine).map((session) => ({ machine, project, session })))
       .filter(({ machine, session }) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || isOpen(machine, session.id)))
-      .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
+      .sort((a, b) => byPin(a.session, b.session) || byChatOrder(a.session, b.session))
       .forEach(({ machine, project, session }) => sidebarRows.push({ kind: "chat", machine, project, session }));
     if (unnamed.length > 6) sidebarRows.push({ kind: "more", machine, project: unnamed[0] });
     projectUnnamedEntries.forEach(({ machine, project }) => {
@@ -677,8 +701,9 @@ function Sidebar({
       const query = projectSessionsQueries[projectEntryIndex(project, machine)];
       const matching = projectSessions(project, machine)
         .filter((session) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || isOpen(machine, session.id)))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      const chatLimit = filteredProject ? Infinity : (chatLimits[group] ?? 6);
+        .sort((a, b) => byPin(a, b) || byChatOrder(a, b));
+      const preview = Math.max(6, matching.filter(chatPinned).length);
+      const chatLimit = filteredProject ? Infinity : (chatLimits[group] ?? preview);
       let shown = matching.slice(0, chatLimit);
       const selected = matching.find((session) => isOpen(machine, session.id));
       if (selected && !shown.includes(selected)) shown = [...shown.slice(0, chatLimit - 1), selected];
@@ -687,7 +712,7 @@ function Sidebar({
       sidebarRows.push({ kind: "project", machine, project, collapsed, busy: collapsed && projectIsBusy });
       if (collapsed) return;
       shown.forEach((session) => sidebarRows.push({ kind: "chat", machine, project, session }));
-      if (!filteredProject && matching.length > 6) sidebarRows.push({ kind: "more", machine, project });
+      if (!filteredProject && matching.length > preview) sidebarRows.push({ kind: "more", machine, project });
       if (!shown.length) sidebarRows.push({ kind: "status", machine, project, pending: query.isPending, error: Boolean(query.error), retry: () => void query.refetch() });
     });
   };
@@ -721,7 +746,7 @@ function Sidebar({
     const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
     const projects = machine?.projects ?? sidebarProjects;
     const shown = (session: ChatSession) => !deleted.has(session.id) && (!filteredProject || session.projectId === filteredProject.id);
-    return [...byId.values()].filter(shown).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
+    return [...byId.values()].filter(shown).sort(archived ? byActivity : byChatOrder).flatMap((session) => {
       const project = projects.find((project) => project.id === session.projectId);
       return project ? [{ machine, project, session }] : [];
     });
@@ -730,7 +755,7 @@ function Sidebar({
     if (filteredProject) {
       const read = (await queryClient.fetchQuery({ ...listChatSessionsQuery(filteredProject.id), staleTime: 0 })).filter(sidebarListed);
       const fetched = new Set(read.map((session) => session.id));
-      return listedChats(read.filter((session) => !session.archived), false).filter((chat) => fetched.has(chat.session.id) && !atWork(chat));
+      return listedChats(read.filter((session) => !session.archived), false).filter((chat) => fetched.has(chat.session.id) && !atWork(chat) && !chatPinned(chat.session));
     }
     const activeMachines: (SidebarMachine | null)[] = [
       ...(ownMachineVisible ? [null] : []),
@@ -745,9 +770,9 @@ function Sidebar({
         next = page.next;
       } while (next);
       const fetched = new Set(read.map((session) => session.id));
-      return listedChats(read, false, machine).filter((chat) => fetched.has(chat.session.id) && !atWork(chat));
+      return listedChats(read, false, machine).filter((chat) => fetched.has(chat.session.id) && !atWork(chat) && !chatPinned(chat.session));
     }));
-    return lists.flat().sort((a, b) => b.session.updatedAt - a.session.updatedAt);
+    return lists.flat().sort((a, b) => byChatOrder(a.session, b.session));
   };
   const markBelowDone = async (session: ChatSession, machine: SidebarMachine | null) => {
     const chats = await inboxChats().catch((error: unknown) => {
@@ -791,7 +816,8 @@ function Sidebar({
     const cursors = lists.flatMap((list, index) => listReachable(index) ? list.data?.pages.at(-1)?.next ?? [] : []);
     const frontier = cursors.length ? cursors.reduce((newest, cursor) => sortsAfter(newest, cursor) ? cursor : newest) : null;
     const shown = frontier ? chats.filter((chat) => isOpen(chat.machine, chat.session.id) || chat.session.busy || atWork(chat) || !sortsAfter(chat.session, frontier)) : chats;
-    return shown.sort((a, b) => b.session.updatedAt - a.session.updatedAt);
+    const order = archived ? byActivity : byChatOrder;
+    return shown.sort((a, b) => order(a.session, b.session));
   };
   const statusProject = filteredProject ?? currentProject ?? sidebarProjects.at(0);
   const pushListStatus = (list: typeof flatSessions, empty: boolean, emptyText?: string) => {
@@ -807,11 +833,12 @@ function Sidebar({
   if (sidebarGrouping === "inbox" && !allMachinesHidden) {
     const scoped = filteredProject ? projectSessions(filteredProject).filter(sidebarListed) : null;
     const open = scoped ? listedChats(scoped.filter((session) => !session.archived), false) : machinesChats(openLists, false);
-    const working = open.filter(atWork);
+    const pinnedOpen = open.filter((chat) => chatPinned(chat.session)).sort((a, b) => byPin(a.session, b.session));
+    const working = fixedOrder ? [] : open.filter((chat) => !chatPinned(chat.session) && atWork(chat));
     working.sort((a, b) => b.session.createdAt - a.session.createdAt);
-    const waiting = open.filter((chat) => !working.includes(chat));
+    const waiting = open.filter((chat) => !pinnedOpen.includes(chat) && !working.includes(chat));
 
-    const pushSection = (section: "inbox" | "working", chats: typeof open, count = chats.length) => {
+    const pushSection = (section: "pinned" | "inbox" | "working", chats: typeof open, count = chats.length) => {
       const collapsed = collapsedInbox.includes(section);
       sidebarRows.push({ kind: "section", section, collapsed, count });
       if (!collapsed) chats.forEach((chat) => sidebarRows.push({
@@ -827,7 +854,7 @@ function Sidebar({
       const visibleLists = openLists.filter((_, index) => listReachable(index));
       const totals = visibleLists.map((list) => list.data?.pages[0]?.total);
       const openTotal = !scoped && totals.length > 0 && totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
-      const count = openTotal === undefined ? waiting.length : Math.max(waiting.length, openTotal - working.length);
+      const count = openTotal === undefined ? waiting.length : Math.max(waiting.length, openTotal - pinnedOpen.length - working.length);
       if (!pushSection("inbox", waiting, count)) pushListStatus(visibleLists[0] ?? flatSessions, !open.length);
       openEnd = sidebarRows.length;
     };
@@ -841,6 +868,7 @@ function Sidebar({
     for (const machine of sidebarMachines) {
       if (machine.error && (machine.status === null || usable(machine.status))) sidebarRows.push({ kind: "machine", machine, error: machine.error });
     }
+    if (pinnedOpen.length) pushSection("pinned", pinnedOpen);
     if (workingPlace === "above") pushWorking();
     pushWaiting();
     if (workingPlace === "below") pushWorking();
@@ -1041,14 +1069,15 @@ function Sidebar({
   const lastVisibleIndex = sidebarVirtualizer.range?.endIndex ?? -1;
   const listReachableRef = useRef(listReachable);
   listReachableRef.current = listReachable;
+  const wholeInbox = fixedOrder || pinnedChats.length > 0;
   useEffect(() => {
     if (!visible || sidebarGrouping === "projects" || filteredProject) return;
     const page = (query: typeof flatSessions, end: number) => {
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
-    if (!collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, openEnd); });
+    if (wholeInbox || !collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, wholeInbox ? 0 : openEnd); });
     if (doneExpanded) doneLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, sidebarRows.length); });
-  }, [sidebarGrouping, filteredProject, visible, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
+  }, [sidebarGrouping, filteredProject, visible, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length, wholeInbox]);
   const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
   const toggleCollapsed = (group: string) => {
     const next = collapsedProjects.includes(group) ? collapsedProjects.filter((id) => id !== group) : [...collapsedProjects, group];
@@ -1103,6 +1132,7 @@ function Sidebar({
     rename: (s, title, machine) => rename(s, title, sidebarMachine(machine)),
     setArchived: (s, archived, working, machine) => setArchived(s, archived, working, sidebarMachine(machine)),
     markBelowDone: (session, machine) => void markBelowDone(session, sidebarMachine(machine)),
+    pin: (session) => setChatPinned(session, !chatPinned(session)),
     markIdleDone: async () => (await idleChats()).forEach((chat) => setArchived(chat.session, true, false, chat.machine)),
     moveToProject: (s, project, machine) => {
       const target = sidebarMachine(machine);
@@ -1203,7 +1233,7 @@ function Sidebar({
           <button data-sidebar-keyboard-row aria-expanded={!row.collapsed} onClick={toggle}
             onPointerEnter={row.section === "done" ? prefetchDone : undefined} onFocus={row.section === "done" ? prefetchDone : undefined}
             className="group/section flex h-full w-full items-end gap-1 rounded-md px-2.25 pb-1.5 text-start text-sm font-medium text-subtext hover:text-text">
-            <span>{row.section === "inbox" ? m.sidebar_inbox() : row.section === "working" ? m.chat_inbox_working() : m.chat_inbox_done()}</span>
+            <span>{row.section === "pinned" ? m.sidebar_pinned() : row.section === "inbox" ? m.sidebar_inbox() : row.section === "working" ? m.chat_inbox_working() : m.chat_inbox_done()}</span>
             {row.section === "done"
               ? row.count > 0 && <span className={`tabular-nums text-muted ${row.collapsed ? "hidden group-hover/section:inline group-focus-visible/section:inline" : ""}`}>{fmtNumber(row.count)}</span>
               : row.collapsed && <span className="tabular-nums text-muted">{fmtNumber(row.count)}</span>}
@@ -1232,6 +1262,7 @@ function Sidebar({
           runs={chatRuns(chat)}
           swarm={chatSwarm(chat)}
           markBelowDone={markBelowDone}
+          pinned={chatPinned(s)}
           variant={variant}
           revealTitle={machine ? undefined : titleReveals.get(s.id)}
         />
@@ -1284,7 +1315,7 @@ function Sidebar({
           return rowMachine ? <WorkspaceContext value={rowMachine.workspace}>{card}</WorkspaceContext> : card;
         })() : s ? (
           <div className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}>
-            {sessionRow({ machine: rowMachine, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
+            {sessionRow({ machine: rowMachine, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" && row.section === "inbox" && !atWork(row) && (!row.machine?.status || usable(row.machine.status)))}
           </div>
         ) : row.kind === "more" ? (() => {
           const moreGroup = groupKey(rowMachine, project);
@@ -1345,7 +1376,7 @@ function Sidebar({
             if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
           }} workingPlace={workingPlace} onWorkingPlaceChange={(place) => {
             setWorkingPlace(place);
-          }} />
+          }} fixedOrder={fixedOrder} onFixedOrderChange={setFixedOrder} />
         </div>
       </div>
       <div className="relative flex-1 min-h-0"

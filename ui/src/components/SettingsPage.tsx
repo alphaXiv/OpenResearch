@@ -139,7 +139,7 @@ import { bugReportsOffered } from "../bugReport";
 import { RuntimeContext, usable, useRuntime } from "../RemoteRuntime";
 import { useColoredMarkdown, useThemePreference, type ThemePreference } from "../theme";
 import { useChatWidth, type ChatWidth } from "../chatWidth";
-import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
+import { useFixedOrder, useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { MachineIcon } from "./RemoteIcon";
 import { machineStatus, MachineStatus } from "./MachineStatus";
 import { showRemoteHostDialog } from "./RemoteHostDialog";
@@ -4062,6 +4062,7 @@ function AppearanceTab() {
   const [chatWidth, setChatWidth] = useChatWidth();
   const [sidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
   const [workingPlace, setWorkingPlace] = useWorkingPlace();
+  const [fixedOrder, setFixedOrder] = useFixedOrder();
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const dir =
@@ -4199,7 +4200,14 @@ function AppearanceTab() {
               ))}
             </div>
           </div>
-          {sidebarGrouping === "inbox" && (
+          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+            <div>
+              <div className="project-default-title text-base font-medium">{m.sidebar_fixed_order()}</div>
+              <p>{m.settings_sidebar_fixed_order_description()}</p>
+            </div>
+            <Switch type="button" checked={fixedOrder} aria-label={m.sidebar_fixed_order()} onClick={() => setFixedOrder(!fixedOrder)} />
+          </div>
+          {sidebarGrouping === "inbox" && !fixedOrder && (
             <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
               <div>
                 <div className="project-default-title text-base font-medium">{m.sidebar_working_section()}</div>

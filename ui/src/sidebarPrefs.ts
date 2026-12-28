@@ -5,6 +5,7 @@ export type WorkingPlace = "above" | "below" | "bottom";
 
 const GROUPING_KEY = "sidebar-grouping";
 const WORKING_PLACE_KEY = "sidebar-working-place";
+const FIXED_ORDER_KEY = "sidebar-fixed-order";
 
 function readGrouping(): SidebarGrouping | null {
   try {
@@ -21,6 +22,14 @@ function readWorkingPlace(): WorkingPlace {
     return stored === "above" || stored === "below" || stored === "bottom" ? stored : "above";
   } catch {
     return "above";
+  }
+}
+
+function readFixedOrder(): boolean {
+  try {
+    return localStorage.getItem(FIXED_ORDER_KEY) === "true";
+  } catch {
+    return false;
   }
 }
 
@@ -68,4 +77,15 @@ export function useWorkingPlace(): [WorkingPlace, (next: WorkingPlace) => void] 
     () => "above",
   );
   return [value, setWorkingPlacePreference];
+}
+
+function setFixedOrderPreference(next: boolean): void {
+  try {
+    localStorage.setItem(FIXED_ORDER_KEY, String(next));
+  } catch {}
+  notify();
+}
+
+export function useFixedOrder(): [boolean, (next: boolean) => void] {
+  return [useSyncExternalStore(subscribe, readFixedOrder, () => false), setFixedOrderPreference];
 }

@@ -3,7 +3,7 @@ import type { RemoteSessionInfo, RemoteSessionStatus } from "./api.gen";
 import type { ShownRun } from "./runMonitor/types";
 import type { Workspace } from "./workspace";
 
-export type RailSection = "inbox" | "working" | "done";
+export type RailSection = "pinned" | "inbox" | "working" | "done";
 
 export interface SidebarMachine {
   id: string;
@@ -20,7 +20,7 @@ export type SidebarRow =
   | { kind: "project"; machine?: SidebarMachine | null; project: Project; collapsed: boolean; busy: boolean }
   | { kind: "chat"; machine?: SidebarMachine | null; project: Project; session: ChatSession }
   | { kind: "section"; section: RailSection; collapsed: boolean; count: number }
-  | { kind: "inbox"; section: "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; swarm?: boolean }
+  | { kind: "inbox"; section: "pinned" | "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; swarm?: boolean }
   | { kind: "done"; machine: SidebarMachine | null; project: Project; session: ChatSession }
   | { kind: "machine"; machine: SidebarMachine; error: string }
   | { kind: "host"; host: string | null; workspace: Workspace | null; session: RemoteSessionInfo | null; collapsed: boolean }

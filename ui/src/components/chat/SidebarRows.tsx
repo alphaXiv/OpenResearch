@@ -40,6 +40,7 @@ import {
   Undo2,
   HelpCircle,
   MoreHorizontal,
+  Pin,
   SlidersHorizontal,
   TriangleAlert,
   Server,
@@ -85,6 +86,8 @@ export function SidebarViewMenu({
   onGroupingChange,
   workingPlace,
   onWorkingPlaceChange,
+  fixedOrder,
+  onFixedOrderChange,
 }: {
   value: SessionFilter;
   onChange: (next: SessionFilter) => void;
@@ -92,6 +95,8 @@ export function SidebarViewMenu({
   onGroupingChange: (next: SidebarGrouping) => void;
   workingPlace: WorkingPlace;
   onWorkingPlaceChange: (next: WorkingPlace) => void;
+  fixedOrder: boolean;
+  onFixedOrderChange: (next: boolean) => void;
 }) {
   const { open, setOpen, ref } = usePopover();
   return (
@@ -116,7 +121,12 @@ export function SidebarViewMenu({
             </MenuItem>
           ))}
           <div className={MENU_SEPARATOR} />
-          {grouping === "inbox" ? <>
+          <MenuItem aria-pressed={fixedOrder} onClick={() => { onFixedOrderChange(!fixedOrder); setOpen(false); }}>
+            <span>{m.sidebar_fixed_order()}</span>
+            {fixedOrder && <Check size={14} />}
+          </MenuItem>
+          {grouping === "inbox" ? !fixedOrder && <>
+            <div className={MENU_SEPARATOR} />
             <div className={MENU_LABEL}>{m.sidebar_working_section()}</div>
             {WORKING_PLACES.map((place) => {
               const item = (
@@ -130,6 +140,7 @@ export function SidebarViewMenu({
                 : item;
             })}
           </> : <>
+            <div className={MENU_SEPARATOR} />
             <div className={MENU_LABEL}>{m.sidebar_filter()}</div>
             {SESSION_FILTERS.map((f) => (
               <MenuItem
@@ -251,6 +262,8 @@ function SessionRow({
   onRename,
   onSetArchived,
   onMarkBelowDone,
+  pinned,
+  onPin,
   onMoveToProject,
   onDelete,
   onProjectSettings,
@@ -276,6 +289,8 @@ function SessionRow({
   onRename: (title: string) => void;
   onSetArchived: (archived: boolean) => void;
   onMarkBelowDone?: () => void;
+  pinned: boolean;
+  onPin?: () => void;
   onMoveToProject?: { label: string; run: () => void };
   onDelete: () => void;
   onProjectSettings: () => void;
@@ -711,6 +726,11 @@ function SessionRow({
           </span>
         </span>
       </>}
+      {plain && pinned && !editing && (
+        <Tooltip content={m.sidebar_pinned()} className="shrink-0 text-muted">
+          <Pin size={12} aria-hidden="true" />
+        </Tooltip>
+      )}
       {plain && swarm && !editing && openSwarmQuestionsTip && (
         <Tooltip
           content={openSwarmQuestionsTip}
@@ -797,6 +817,8 @@ function SessionRow({
           onRename={startEditing}
           onSetArchived={() => onSetArchived(!session.archived)}
           onMarkBelowDone={onMarkBelowDone}
+          pinned={pinned}
+          onPin={onPin}
           onMoveToProject={onMoveToProject}
           onProjectSettings={project.unnamed ? undefined : onProjectSettings}
           onShareProject={project.unnamed ? undefined : () => openShareProject(workspace, project, ref)}
@@ -808,7 +830,7 @@ function SessionRow({
   );
 }
 
-function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onShareProject, onDelete }: {
+function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, pinned, onPin, onMoveToProject, onProjectSettings, onShareProject, onDelete }: {
   at: { x: number; y: number };
   label: string;
   archiveLabel: string;
@@ -816,6 +838,8 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onRename: () => void;
   onSetArchived: () => void;
   onMarkBelowDone?: () => void;
+  pinned: boolean;
+  onPin?: () => void;
   onMoveToProject?: { label: string; run: () => void };
   onProjectSettings?: () => void;
   onShareProject?: () => void;
@@ -844,6 +868,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               onContextMenu={(event) => event.preventDefault()}
             >
               <Menu.Item nativeButton render={item} onClick={() => { renaming.current = true; onRename(); }}>{m.chat_panel_rename()}</Menu.Item>
+              {onPin && <Menu.Item nativeButton render={item} onClick={onPin}>{pinned ? m.sidebar_unpin_project() : m.sidebar_pin_project()}</Menu.Item>}
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}
@@ -871,6 +896,7 @@ export interface SidebarActions {
   rename: (session: ChatSession, title: string, machine: string | null) => void;
   setArchived: (session: ChatSession, archived: boolean, working: boolean, machine: string | null) => void;
   markBelowDone: (session: ChatSession, machine: string | null) => void;
+  pin: (session: ChatSession) => void;
   markIdleDone: () => Promise<void>;
   moveToProject: (session: ChatSession, project: Project, machine: string | null) => void;
   remove: (session: ChatSession, machine: string | null) => void;
@@ -918,7 +944,7 @@ export const SidebarSessionRow = memo(({
   markBelowDone,
   machine,
   ...row
-}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
+}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onPin" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
   markBelowDone: boolean;
@@ -946,6 +972,7 @@ export const SidebarSessionRow = memo(({
       onRename={(title) => actions.current.rename(session, title, machine)}
       onSetArchived={(archived) => actions.current.setArchived(session, archived, working, machine)}
       onMarkBelowDone={markBelowDone ? () => actions.current.markBelowDone(session, machine) : undefined}
+      onPin={session.archived ? undefined : () => actions.current.pin(session)}
       onMoveToProject={session.pendingProject ? undefined : {
         label: project.scratch ? m.create_project_menu() : m.create_project_move_menu(),
         run: () => actions.current.moveToProject(session, project, machine),

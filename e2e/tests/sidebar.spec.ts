@@ -103,6 +103,69 @@ test('the Done list keeps the chats it lists in view once one is opened', async 
   await expect(done).toHaveAttribute('aria-expanded', 'true')
 })
 
+test('chats hold their place in a fixed order, and pinned ones stay on top', async ({ page, project, agent }) => {
+  agent.script('Sweep the older rates.', [{ say: 'Older sweep ready.' }])
+  agent.script('Sweep the newer rates.', [{ say: 'Newer sweep ready.' }])
+  agent.script('Extend the older sweep.', [{ hold: 'extending' }, { say: 'Extended the older sweep.' }])
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', localStorage.getItem('sidebar-grouping') ?? 'inbox'))
+
+  const sidebar = page.getByRole('complementary')
+  const chats = sidebar.getByRole('button', { name: /^Sweep the (older|newer) rates\./ })
+  const older = sidebar.getByRole('button', { name: /^Sweep the older rates\./ })
+  const section = (name: string) => sidebar.getByRole('button', { name, exact: true })
+  const olderFirst = [/Sweep the older rates\./, /Sweep the newer rates\./]
+  const newerFirst = [/Sweep the newer rates\./, /Sweep the older rates\./]
+  const customize = async (choice: string) => {
+    await sidebar.getByRole('button', { name: 'Customize view' }).click()
+    await sidebar.getByRole('button', { name: choice, exact: true }).click()
+  }
+
+  await project.open(page)
+  await send(page, 'Sweep the older rates.')
+  await expect(page.getByText('Older sweep ready.', { exact: true })).toBeVisible()
+  await sidebar.getByRole('button', { name: 'New Chat' }).click()
+  await expect(composer(page)).toBeFocused()
+  await send(page, 'Sweep the newer rates.')
+  await expect(page.getByText('Newer sweep ready.', { exact: true })).toBeVisible()
+  await expect(chats).toHaveText(newerFirst)
+
+  await test.step('a fixed order keeps a working chat where it was', async () => {
+    await older.click()
+    await expect(page.getByText('Older sweep ready.', { exact: true })).toBeVisible()
+    await send(page, 'Extend the older sweep.')
+    await agent.reached('extending')
+    await expect(section('Working')).toBeVisible()
+    await expect(chats).toHaveText(olderFirst)
+
+    await customize('Fixed order')
+    await expect(section('Working')).toBeHidden()
+    await expect(chats).toHaveText(newerFirst)
+
+    agent.release('extending')
+    await expect(page.getByText('Extended the older sweep.', { exact: true })).toBeVisible()
+    await expect(chats).toHaveText(newerFirst)
+  })
+
+  await test.step('a pinned chat goes on top, in both views and across a reload', async () => {
+    await older.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).click()
+    await expect(section('Pinned')).toBeVisible()
+    await expect(chats).toHaveText(olderFirst)
+    await page.reload()
+    await expect(section('Pinned')).toBeVisible()
+    await expect(chats).toHaveText(olderFirst)
+    await customize('Projects')
+    await expect(section('Pinned')).toBeHidden()
+    await expect(chats).toHaveText(olderFirst)
+  })
+
+  await test.step('unpinning puts it back in its place', async () => {
+    await older.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click()
+    await expect(chats).toHaveText(newerFirst)
+  })
+})
+
 test('a chat saved by a newer version stays listed and asks for an update when used', async ({ page, project, agent, orx }) => {
   agent.script('Sweep the warmup schedule.', [{ say: 'Sweeping the warmup schedule.' }])
   await project.open(page)
