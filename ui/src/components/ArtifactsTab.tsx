@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "../api";
 import type { ArtifactEntry, ArtifactsListing } from "../api.gen";
 import { mutDeleteArtifact, mutManageArtifactFile } from "../queries/files";
+import { FILE_TREE_ROW_CLASS_NAME } from "./codeTree";
 import { CodeView } from "./CodeView";
 import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
 import { MarkdownEditor } from "./MarkdownEditor";
@@ -37,6 +38,8 @@ import {
   type FileContextMenuTarget,
 } from "./FileTreeActions";
 import { IconButton, IconButtonLink, LoadingRow, showAlert, Spinner } from "./ui";
+
+const ARTIFACT_ROW = `${FILE_TREE_ROW_CLASS_NAME} artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100`;
 
 const TREE_WIDTH_KEY = "orx:files-tree-width";
 const COLLAPSED_DIRS_KEY_PREFIX = "orx:artifacts-collapsed:";
@@ -343,7 +346,7 @@ function TreeRows({
           const open = !collapsed.has(e.path);
           return (
             <div key={e.path} className="min-w-0 max-w-full">
-              <div className="file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 ps-2.5 pe-1.75 mac-titlebar:pe-2.25 border-0 bg-transparent text-text text-start cursor-pointer font-[inherit] [&:hover]:bg-panel [&_>_svg]:shrink-0 [&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100" style={indent} onClick={() => onToggle(e.path)}>
+              <div className={ARTIFACT_ROW} style={indent} onClick={() => onToggle(e.path)}>
                 <button
                   data-keyboard-item
                   data-keyboard-path={e.path}
@@ -420,7 +423,7 @@ function TreeRows({
             type="button"
             data-keyboard-item
             data-keyboard-path={e.path}
-            className={`file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 ps-2.5 pe-1.75 mac-titlebar:pe-2.25 border-0 bg-transparent text-text text-start cursor-pointer font-[inherit] [&:hover]:bg-panel [&_>_svg]:shrink-0 [&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100 ${selected === e.path ? "selected" : ""}`}
+            className={`${ARTIFACT_ROW} ${selected === e.path ? "selected" : ""}`}
             style={indent}
             title={m.a11y_artifact_preview({ path: ltr(e.path) })}
             aria-keyshortcuts="Space Enter"
@@ -608,7 +611,7 @@ export function ArtifactsTab({
     <div className="files-tab h-full min-h-0 flex bg-background @container">
       <div className="ftree-pane relative shrink-0 flex flex-col min-h-0 border-s border-s-border-variant border-e border-e-border-variant bg-background [@container((max-width:_720px))]:!w-full" ref={treeRef} style={{ width: treeWidth }}>
         <div className="ftree-resizer absolute -end-[3px] top-0 bottom-0 w-1.5 cursor-col-resize z-30 [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@container((max-width:_720px))]:hidden" onPointerDown={resizeTree} />
-        <div data-keyboard-list className="ftree-scroll flex-1 min-h-0 overflow-y-auto file-tree py-1.5 px-0 text-sm">
+        <div data-keyboard-list className="ftree-scroll flex-1 min-h-0 overflow-y-auto file-tree p-1.5 text-menu">
           {tree(artifacts.entries)}
           {artifacts.truncated && (
             <p className="files-truncated m-0 py-2 px-3.5 text-sm text-muted">{m.artifacts_tab_listing_truncated_the_folder_has_more_artifacts()}</p>

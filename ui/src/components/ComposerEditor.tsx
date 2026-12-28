@@ -364,7 +364,7 @@ const composerTheme = EditorView.theme({
   ".cm-scroller::-webkit-scrollbar": { height: "0" },
   ".cm-content": { padding: "0 var(--editor-pad-x)", caretColor: "var(--text)", minWidth: "0" },
   ".cm-line": { padding: "0" },
-  ".cm-placeholder": { color: "var(--muted)", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  ".cm-placeholder": { color: "var(--subtext)", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   "&.cm-plain .cm-content": { fontFamily: "var(--mono)", fontSize: "0.875em" },
 });
 
@@ -703,7 +703,7 @@ export function ComposerEditor({
   return (
     <div
       ref={hostRef}
-      className="composer-editor min-w-0 flex-1 [--editor-pad-x:var(--composer-pad-x,12px)] [--editor-pad-y:10px]"
+      className="composer-editor min-w-0 flex-1 [--editor-pad-x:var(--composer-pad-x,16px)] [--editor-pad-y:12px]"
       onKeyDown={(event) => {
         if (isComposing(event.nativeEvent) || viewRef.current?.composing) {
           event.stopPropagation();

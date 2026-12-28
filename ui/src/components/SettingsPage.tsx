@@ -193,8 +193,8 @@ import {
 
 const SETTINGS_CARD_CLASS_NAME = [
   "settings-card [&_>_.error]:text-accent-red [&_>_.error]:text-base",
-  "[&_>_.error]:whitespace-pre-wrap bg-background border border-border",
-  "rounded-lg py-4 px-4.5 mb-4 [&_h3]:mt-0 [&_h3]:mx-0 [&_h3]:mb-2.5",
+  "[&_>_.error]:whitespace-pre-wrap bg-background border border-border-variant shadow-control-subtle",
+  "rounded-xl py-4 px-5 mb-4 [&_h3]:mt-0 [&_h3]:mx-0 [&_h3]:mb-2.5",
   "[&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-text",
   "[&_.settings-sub]:mb-3 [&_.kv]:gap-y-1.5 [&_.kv]:gap-x-4.5",
   "[&_>_.project-default-row:first-child]:pt-0 [&_>_.project-default-row:first-child]:border-t-0",
@@ -307,12 +307,12 @@ const FORM_CLASS_NAME = [
 const PROJECT_DEFAULT_ROW_CLASS_NAME = [
   "project-default-row flex items-center justify-between gap-6 [.project-default-row+&]:mt-3.5",
   "pt-3.5 border-t border-t-border-variant [&_p]:mt-1 [&_p]:mx-0 [&_p]:mb-0",
-  "[&_.project-default-title]:text-base [&_p]:text-sm [&_p]:leading-relaxed [&_p]:text-text",
+  "[&_.project-default-title]:text-base [&_p]:text-sm [&_p]:leading-relaxed [&_p]:text-subtext",
 ].join(" ");
 
 const SETTINGS_STACK_SECTION_CLASS_NAME = [
   "settings-stack-section [&_+_.settings-stack-section]:mt-6 [&_>_:last-child]:mb-0",
-  "[&_>_h2]:mt-0 [&_>_h2]:mx-0 [&_>_h2]:mb-1.5 [&_>_h2]:text-xl",
+  "[&_>_h2]:mt-0 [&_>_h2]:mx-0 [&_>_h2]:mb-1.5 [&_>_h2]:text-lg [&_>_h2]:font-semibold [&_>_h2]:tracking-tight",
 ].join(" ");
 
 export type SettingsTab = import("../workspaceState").SettingsSection;
@@ -5321,12 +5321,12 @@ export function SettingsHeader({ active, onSelect, onPreload, leading }: { activ
     <header className="mx-auto flex w-full max-w-readable shrink-0 flex-col gap-2 px-8 pt-8">
       <div className="flex items-center gap-2">
         {leading}
-        <h1 tabIndex={-1} className="m-0 text-3xl font-semibold text-text">{m.settings_page_settings()}</h1>
+        <h1 tabIndex={-1} className="m-0 text-3xl font-semibold tracking-tight text-text">{m.settings_page_settings()}</h1>
       </div>
       <div
         role="tablist"
         aria-label={m.settings_page_settings()}
-        className="flex items-center gap-1 overflow-x-auto border-b border-border py-1 [scrollbar-width:none]"
+        className="flex items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none]"
         onKeyDown={navigateKeyboardRow}
       >
         {SETTINGS_TABS.map((item, index) => {
@@ -5341,7 +5341,7 @@ export function SettingsHeader({ active, onSelect, onPreload, leading }: { activ
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 data-keyboard-horizontal-item
-                className={cn("relative inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-sm hover:text-text focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2", selected ? "font-medium text-text after:absolute after:inset-x-3 after:-bottom-1.25 after:h-0.5 after:bg-text" : "text-subtext")}
+                className={cn("inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm hover:text-text focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2", selected ? "bg-panel font-medium text-text" : "text-subtext hover:bg-surface")}
                 onMouseEnter={() => onPreload?.(item.id)}
                 onFocus={() => onPreload?.(item.id)}
                 onClick={() => onSelect(item.id)}

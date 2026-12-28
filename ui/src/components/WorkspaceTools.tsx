@@ -62,7 +62,8 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   if (sideChat) tools.push({ id: "side_chat", label: m.side_chat_new(), Icon: MessagesSquare, menuKey: "S", onClick: sideChat });
   tools.push({ id: "compute", label: m.workspace_default_compute(), Icon: Cpu, menuKey: "C", onClick: opened("compute", onCompute), shortcut: appHotkeys["compute.open"].hotkey });
 
-  if (placement === "tabs") return <WorkspaceAddMenu compact tools={tools} />;
+  const addMenu = <WorkspaceAddMenu tools={tools} />;
+  if (placement === "tabs") return addMenu;
 
   if (placement === "mobile") {
     const search: WorkspaceTool = { id: "search", label: m.chat_search_title(), Icon: Search, onClick: opened("search", onFind), pressed: findOpen };
@@ -106,18 +107,18 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
         onSelect={selectSideChat} onRename={onRenameSideChat} onDelete={onDeleteSideChat} />
     );
   }
-  if (placement === "max") return <>{history}<WorkspaceAddMenu compact tools={tools} /></>;
+  if (placement === "max") return <>{history}{addMenu}</>;
   if (!showAddMenu && !history) return null;
 
   return (
     <div data-paired={history && showAddMenu ? true : undefined} className="workspace-tools absolute end-1.5 top-1.5 mac-titlebar:end-2 mac-titlebar:top-2 z-30 flex items-center gap-1">
       {history}
-      {showAddMenu && <WorkspaceAddMenu tools={tools} />}
+      {showAddMenu && addMenu}
     </div>
   );
 }
 
-function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; compact?: boolean }) {
+function WorkspaceAddMenu({ tools }: { tools: WorkspaceTool[] }) {
   const label = m.workspace_new_tab();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
@@ -151,8 +152,8 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open={open} onOpenChange={(next, { reason }) => { if (next) opener.current = null; returnFocus.current = !next && reason === "escape-key"; setOpen(next); }} modal={false} loopFocus>
         <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["tab.new"].hotkey ?? [])})`} disabled={open}>
-          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : undefined} />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
-            <Plus size={14} aria-hidden="true" />
+          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} className="border border-border-variant bg-surface-bright shadow-hairline max-md:size-11" />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
+            <Plus size={16} aria-hidden="true" />
           </Menu.Trigger>
         </Tooltip>
         <Menu.Portal container={portalContainer}>
@@ -164,7 +165,7 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
                 <Menu.Item key={id} nativeButton render={item} aria-keyshortcuts={menuKey?.toLowerCase()} onClick={onClick}
                   data-tip={shortcut ? formatForDisplay(shortcut) : undefined}>
                   <span className="flex min-w-0 items-center gap-3"><Icon size={16} className="shrink-0" aria-hidden="true" /><span className="truncate">{toolLabel}</span></span>
-                  <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-sans text-xs text-subtext" aria-hidden="true">{menuKey}</kbd>
+                  <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-mono text-xs text-subtext" aria-hidden="true">{menuKey}</kbd>
                 </Menu.Item>
               ))}
             </Menu.Popup>

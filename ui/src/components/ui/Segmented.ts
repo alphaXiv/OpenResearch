@@ -1,5 +1,5 @@
 export const SEGMENTED_CLASS_NAME = [
-  "seg inline-flex items-center gap-0.5 p-0.5 rounded-md bg-hover-subtle",
+  "seg inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-panel",
   "[&_button]:inline-flex [&_button]:items-center [&_button]:gap-1.5 [&_button]:h-6 [&_button]:px-2.5 [&_button]:rounded-sm",
   "[&_button]:text-sm [&_button]:font-medium [&_button]:text-subtext [&_button]:transition-[background,color] [&_button]:duration-120 [&_button]:ease-standard",
   "[&_button:not(:disabled):hover]:text-text [&_button.active]:bg-background [&_button.active]:text-text [&_button.active]:shadow-segment",

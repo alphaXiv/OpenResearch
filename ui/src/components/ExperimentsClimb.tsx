@@ -315,7 +315,7 @@ export function ExperimentsClimb({
     <div className="absolute inset-0 flex flex-col bg-background">
       <div className="flex flex-col gap-3 px-5 pt-4 pb-1">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-1">
-          <h2 dir="auto" className="m-0 truncate text-base font-semibold text-text">{label}</h2>
+          <h2 dir="auto" className="m-0 truncate text-lg font-semibold tracking-tight text-text">{label}</h2>
           <Choices
             label={m.experiments_climb_axis_choice()}
             value={axis}
@@ -323,7 +323,14 @@ export function ExperimentsClimb({
             choices={[{ id: "experiment", label: m.experiments_climb_axis() }, { id: "time", label: m.experiments_climb_axis_time() }]}
           />
         </div>
-        <p role="status" className="m-0 flex min-h-4 gap-4 text-xs text-ink-subtext">
+        <p role="status" className="m-0 flex min-h-4 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-subtext">
+          {best && (
+            <span className="inline-flex items-center gap-2">
+              <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-mark-green" />
+              {m.experiments_climb_legend_best()}
+              <span className="font-mono text-base font-semibold tabular-nums text-ink-green">{fmt(best.value)}</span>
+            </span>
+          )}
           {liveCount > 0 && <span>{m.experiments_climb_running()} <span className="tabular-nums text-text">{fmtNumber(liveCount)}</span></span>}
           {loadingCount > 0 && <span>{m.experiments_climb_loading()} <span className="tabular-nums text-text">{fmtNumber(loadingCount)}</span></span>}
         </p>
@@ -389,13 +396,6 @@ export function ExperimentsClimb({
         {hovered && <ClimbReadout point={hovered} at={{ x: x(hovered), y: y(hovered.value) }} box={{ width, height }} spec={spec} />}
       </div>
       <div className="flex shrink-0 flex-wrap justify-center gap-x-5 gap-y-1 px-5 pb-3 text-xs text-ink-subtext">
-        {best && (
-          <span className="inline-flex items-center gap-1.5">
-            <svg width="16" height="8" aria-hidden="true"><line x1="0" x2="16" y1="4" y2="4" stroke="var(--mark-green)" strokeWidth="1.75" /></svg>
-            {m.experiments_climb_legend_best()}
-            <span className="font-semibold tabular-nums text-ink-green">{fmt(best.value)}</span>
-          </span>
-        )}
         <span className="inline-flex items-center gap-1.5">
           <svg width="8" height="8" aria-hidden="true"><circle cx="4" cy="4" r="3.5" fill="var(--mark-green)" /></svg>
           {m.experiments_climb_legend_kept()}
@@ -427,7 +427,7 @@ export function ExperimentsClimb({
       {(showing === "missing" || kept.length > 0) && (
         <div className={`max-h-[38%] min-h-0 shrink scroll-pt-8 overflow-auto ${missing.length > 0 ? "" : "border-t border-divider-subtle"}`} data-keyboard-list>
           <table className="w-full border-collapse text-xs" aria-label={showing === "missing" ? m.experiments_climb_no_result({ count: fmtNumber(missing.length) }) : m.experiments_climb_improvements()}>
-            <thead className="sticky top-0 bg-background text-ink-subtext">
+            <thead className="sticky top-0 bg-canvas text-ink-subtext">
               <tr className={HEAD_ROW}>
                 <th className="w-10 text-end">#</th>
                 <th className="w-1/2 text-start">{m.experiments_climb_axis()}</th>
@@ -460,7 +460,7 @@ export function ExperimentsClimb({
                     const change = point === baseline ? null : sinceBaseline(point.value);
                     return (
                       <Row key={point.experiment.id} ordinal={point.ordinal} title={titleOf(point.experiment)} open={(intent) => onOpen(point.experiment, intent)} active={point === hovered} onHover={hover(point)} onFocus={focus(point)}>
-                        <td className="text-end tabular-nums text-text">{fmt(point.value)}</td>
+                        <td className="text-end font-mono font-medium tabular-nums text-text">{fmt(point.value)}</td>
                         <td className="text-end tabular-nums text-ink-green">{step === null ? <span className="text-ink-subtext">{m.experiments_climb_baseline()}</span> : ltr(signed(step))}</td>
                         <td className="text-end tabular-nums text-ink-subtext">{change === null ? "" : ltr(percent.format(change))}</td>
                       </Row>

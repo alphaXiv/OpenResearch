@@ -44,6 +44,29 @@ const fillStorage = (page: Page) => page.evaluate(() => {
   }
 })
 
+test('New tab stays left of Expand and Close when switching from a side chat to Files', async ({ page, project, agent }) => {
+  await openChat(page, project, agent)
+  const newTab = page.getByRole('button', { name: 'New tab', exact: true })
+  await newTab.click()
+  await page.getByRole('menuitem', { name: 'New side chat' }).click()
+  await sideChat(page).fill('Is the baseline fair?')
+
+  const add = (await newTab.boundingBox())!
+  const expand = (await page.getByRole('button', { name: 'Expand panel', exact: true }).boundingBox())!
+  const close = (await page.getByRole('button', { name: 'Close panel', exact: true }).boundingBox())!
+  expect(add.x + add.width).toBeLessThanOrEqual(expand.x)
+  expect(expand.x + expand.width).toBeLessThanOrEqual(close.x)
+  expect(page.viewportSize()!.width - close.x - close.width).toBeLessThan(close.width)
+
+  await newTab.click()
+  await expect(page.getByRole('menu', { name: 'New tab' })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Files', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute('aria-current', 'page')
+  expect((await newTab.boundingBox())!.x).toBe(add.x)
+  await page.getByRole('button', { name: 'Side chat', exact: true }).click()
+  await expect(sideChat(page)).toHaveText('Is the baseline fair?')
+})
+
 test('a message being typed is still there after a reload, with its note and file', async ({ page, project, agent }) => {
   await openChat(page, project, agent)
 

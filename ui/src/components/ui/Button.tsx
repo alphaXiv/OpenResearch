@@ -1,7 +1,7 @@
 import type { AnchorHTMLAttributes, ComponentProps } from "react";
 import { cn } from "./cn";
 
-type ButtonVariant = "default" | "primary" | "ghost" | "danger" | "warning" | "purple" | "amber";
+type ButtonVariant = "default" | "primary" | "inverse" | "ghost" | "danger" | "warning" | "purple" | "amber";
 type ButtonSize = "default" | "small" | "compact" | "large";
 
 const BASE = [
@@ -12,8 +12,9 @@ const BASE = [
 ].join(" ");
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  default: "border-border bg-background text-text [&:hover:not(:disabled)]:bg-button-hover [&:active:not(:disabled)]:bg-button-active",
+  default: "border-border bg-surface-bright text-text shadow-hairline [&:hover:not(:disabled)]:bg-button-hover [&:active:not(:disabled)]:bg-button-active",
   primary: "border-primary bg-primary text-background [&:hover:not(:disabled)]:border-primary-hover [&:hover:not(:disabled)]:bg-primary-hover [&:active:not(:disabled)]:border-primary-active [&:active:not(:disabled)]:bg-primary-active",
+  inverse: "border-transparent bg-text text-background [&:hover:not(:disabled)]:bg-text/90 [&:active:not(:disabled)]:bg-text/80",
   ghost: "border-transparent bg-transparent text-text [&:hover:not(:disabled)]:bg-button-hover [&:active:not(:disabled)]:bg-button-active [&.active]:bg-surface [&.active]:text-muted",
   danger: "border-border bg-background text-primary [&:hover:not(:disabled)]:bg-danger-hover [&:active:not(:disabled)]:bg-danger-active",
   warning: "border-accent-amber bg-background text-accent-amber [&:hover:not(:disabled)]:bg-accent-amber-subtle [&:active:not(:disabled)]:bg-highlight",

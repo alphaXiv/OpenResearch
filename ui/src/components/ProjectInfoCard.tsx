@@ -9,6 +9,7 @@ import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Folder, FolderOpen, MessageCircle, MoreHorizontal, Pin, Plus, Settings, Share2, Trash2 } from "lucide-react";
 import type { Project } from "../api";
+import { fmtNumber } from "../i18n";
 import { ProjectIconTile } from "./ProjectIcon";
 import { m } from "../paraglide/messages.js";
 import { openShareProject } from "./ShareProjectDialog";
@@ -49,20 +50,28 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
 
   return <>
     <button type="button" data-sidebar-keyboard-row aria-expanded={!collapsed} onClick={onToggleCollapsed}
-      className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm py-1 text-start text-sm font-normal text-text focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2">
-      <FolderMark size={16} aria-hidden="true" className="shrink-0" />
+      className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm py-1 text-start text-sm font-semibold text-text focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2">
+      <FolderMark size={16} aria-hidden="true" className="shrink-0 text-ink-subtext" />
       {project.icon && !("brand" in project.icon) && <ProjectIconTile project={project} size="sm" />}
-      <span className="truncate">{project.name}</span>
+      <span className="truncate" title={project.name}>{project.name}</span>
       {busy && <span aria-hidden className="size-[7px] shrink-0 rounded-full bg-accent-teal animate-[or-pulse_1.2s_infinite]" />}
     </button>
-    <Tooltip interactive content={m.chat_panel_new_chat()} className="rounded-sm">
-      <IconButton size="small" className="text-text opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-        aria-label={`${m.chat_panel_new_chat()} · ${project.name}`}
-        onClick={onNewChat}><Plus size={16} /></IconButton>
-    </Tooltip>
+    <div className="grid shrink-0 place-items-center">
+      {chatCount !== undefined && chatCount > 0 && (
+        <span className="col-start-1 row-start-1 font-mono text-xs tabular-nums text-ink-subtext group-hover:invisible group-focus-within:invisible">
+          <span aria-hidden="true">{fmtNumber(chatCount)}</span>
+          <span className="sr-only">{m.sidebar_project_chats({ count: chatCount })}</span>
+        </span>
+      )}
+      <Tooltip interactive content={m.chat_panel_new_chat()} className="col-start-1 row-start-1 rounded-sm">
+        <IconButton size="small" className="text-text opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          aria-label={`${m.chat_panel_new_chat()} · ${project.name}`}
+          onClick={onNewChat}><Plus size={16} /></IconButton>
+      </Tooltip>
+    </div>
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
-        <Menu.Trigger ref={triggerRef} render={<IconButton size="small" className={`group-hover:text-text group-focus-within:text-text ${menuOpen ? "bg-surface text-text" : "text-muted"}`} />}
+        <Menu.Trigger ref={triggerRef} render={<IconButton size="small" className={`group-hover:text-text group-focus-within:text-text ${menuOpen ? "bg-surface text-text" : "text-subtext"}`} />}
           aria-label={m.sidebar_project_details({ name: project.name })}><MoreHorizontal size={16} /></Menu.Trigger>
         <Menu.Portal container={portalContainer}>
           <Menu.Positioner sticky positionMethod="fixed" side="inline-end" align="start" sideOffset={12} collisionPadding={8} className="z-100">
