@@ -19,7 +19,6 @@ pub(crate) static SPEC: AgentSpec = {
         resume: true,
         compaction: true,
         one_shot_honours_model: true,
-        native_permissions: true,
         spells_variants: true,
         skill_name_from_dir: true,
         ..AgentCaps::NONE
