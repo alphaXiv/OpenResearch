@@ -69,7 +69,7 @@ const alive = (pid: number) => execFileSync('ps', ['-A', '-o', 'pid='], { encodi
 for (const { release, shape: old } of formats) {
   if (!release || !old) continue
   const RELEASED = releaseBinary(release.version)
-  const writes = async (run: Run, place: string, dir?: string) => expect(await run.shape(dir), `e2e/releases.json does not say what ${release.version} writes on ${place}`).toEqual(old[place])
+  const writes = async (run: Run, place: string, dir?: string) => expect(await run.shape(dir), `e2e/older_supported_formats.json does not say what ${release.version} writes on ${place}`).toEqual(old[place])
   const lastRelease = { binary: RELEASED, env: { ORX_TELEMETRY_ENV: 'e2e', ORX_NO_UPDATE_CHECK: '1' } }
 
   for (const { place, where, host } of [
