@@ -26,7 +26,7 @@ test('a chat turn removes the skill orx stopped shipping and keeps the ones the 
         `printf '\\norx-dropped\\nmy-notes\\n../outside\\n%s\\n' "$(cd ../outside && pwd)" >> ${MANIFEST}`,
       ].join('\n'),
     },
-    { say: 'Read the notes.' },
+    { say: 'The notes are in place.' },
   ])
   agent.script('Read them again.', [
     {
@@ -45,7 +45,7 @@ test('a chat turn removes the skill orx stopped shipping and keeps the ones the 
   ])
   await project.open(page)
   await send(page, 'Read the notes.')
-  await expect(page.getByText('Read the notes.', { exact: true })).toHaveCount(2)
+  await expect(page.getByText('The notes are in place.', { exact: true })).toBeVisible()
   await send(page, 'Read them again.')
   await expect(page.getByText('Only the dropped skill is gone.')).toBeVisible()
 })
