@@ -424,13 +424,13 @@ pub async fn store(
     let lock = lock().await?;
     let previous = load();
     save(tokens)?;
-    if let Some(credentials) = credentials {
-        if let Err(error) = crate::credentials::save_credentials(credentials).await {
-            let _ = previous
-                .as_ref()
-                .map_or_else(|| remove(tokens_path()), save);
-            return Err(error);
-        }
+    if let Some(credentials) = credentials
+        && let Err(error) = crate::credentials::save_credentials(credentials).await
+    {
+        let _ = previous
+            .as_ref()
+            .map_or_else(|| remove(tokens_path()), save);
+        return Err(error);
     }
     drop(lock);
 

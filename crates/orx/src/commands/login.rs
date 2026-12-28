@@ -114,10 +114,10 @@ async fn keep(
     .await;
     if kept.is_err() {
         account::alphaxiv::revoke(&tokens).await;
-    } else if is_team_email(&id_token) {
-        if let Err(error) = account::telemetry::set_persisted_disabled(crate::OWNERS, true) {
-            eprintln!("Could not turn off usage analytics for this alphaXiv account: {error}");
-        }
+    } else if is_team_email(&id_token)
+        && let Err(error) = account::telemetry::set_persisted_disabled(crate::OWNERS, true)
+    {
+        eprintln!("Could not turn off usage analytics for this alphaXiv account: {error}");
     }
     kept
 }

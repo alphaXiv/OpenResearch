@@ -454,10 +454,10 @@ async fn compact_native(
     })??;
     let mut answer = String::new();
     while let Ok(event) = events.try_recv() {
-        if let Event::Update(update) = event {
-            if update["sessionUpdate"] == "agent_message_chunk" {
-                answer.push_str(update["content"]["text"].as_str().unwrap_or_default());
-            }
+        if let Event::Update(update) = event
+            && update["sessionUpdate"] == "agent_message_chunk"
+        {
+            answer.push_str(update["content"]["text"].as_str().unwrap_or_default());
         }
     }
     compaction_outcome(&result, &answer, || {

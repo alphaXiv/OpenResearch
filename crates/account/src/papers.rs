@@ -665,10 +665,8 @@ impl OpenAlexWork {
 
     fn routing_id(&self, prefer_doi: bool) -> String {
         let doi = self.doi_bare();
-        if prefer_doi {
-            if let Some(d) = doi {
-                return d;
-            }
+        if prefer_doi && let Some(d) = doi {
+            return d;
         }
         doi.or_else(|| self.work_id()).unwrap_or_default()
     }

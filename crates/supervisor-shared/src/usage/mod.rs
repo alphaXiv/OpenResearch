@@ -343,10 +343,10 @@ impl Run {
             let sender = sender.clone();
             std::thread::spawn(move || {
                 let mut bytes = Vec::new();
-                if let Some(mut pipe) = pipe {
-                    if let Err(error) = pipe.read_to_end(&mut bytes) {
-                        bytes = error.to_string().into_bytes();
-                    }
+                if let Some(mut pipe) = pipe
+                    && let Err(error) = pipe.read_to_end(&mut bytes)
+                {
+                    bytes = error.to_string().into_bytes();
                 }
                 let _ = sender.send((stream, bytes));
             });

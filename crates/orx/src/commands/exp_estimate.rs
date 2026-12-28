@@ -58,11 +58,11 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
             let snapshot = monitor::checkpoint(store, &run.id).map_err(|error| {
                 anyhow!("Cannot read parent run {}'s stage timings: {error:#}. Inspect it with `orx exp view check {}` before sizing this experiment.", run.id, run.id)
             })?;
-            if let Some(snapshot) = snapshot {
-                if !snapshot.phases.is_empty() {
-                    parent = Some((experiment, run, snapshot));
-                    break;
-                }
+            if let Some(snapshot) = snapshot
+                && !snapshot.phases.is_empty()
+            {
+                parent = Some((experiment, run, snapshot));
+                break;
             }
         }
     }

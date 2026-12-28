@@ -319,12 +319,11 @@ fn watching_model(
             agent.spec().name
         )));
     }
-    if agents::models::routes::own_watcher(harness).is_some() {
-        if let Some(rejected) = RunsDb(store).watch_auth_refusal(harness, profile.as_deref())? {
-            if rejected == sign_in_revision(harness, profile.as_deref())? {
-                return Ok(Watching::NeedsSignIn(agent.spec().name.to_string()));
-            }
-        }
+    if agents::models::routes::own_watcher(harness).is_some()
+        && let Some(rejected) = RunsDb(store).watch_auth_refusal(harness, profile.as_deref())?
+        && rejected == sign_in_revision(harness, profile.as_deref())?
+    {
+        return Ok(Watching::NeedsSignIn(agent.spec().name.to_string()));
     }
     Ok(watching)
 }
@@ -858,12 +857,11 @@ fn spawn_looks(state: &mut State, chat: String) {
 fn published(host: &crate::Runs, id: i64) {
     let Ok(store) = Store::open() else { return };
     for run in RunsDb(&store).watch_look_runs(id).unwrap_or_default() {
-        if let Ok(Some(row)) = RunsDb(&store).get_run(&run.run_id) {
-            if let Err(error) =
+        if let Ok(Some(row)) = RunsDb(&store).get_run(&run.run_id)
+            && let Err(error) =
                 super::monitor::advance(&host.engine, &store, &row, system::now_ms())
-            {
-                eprintln!("orx up: watcher: publishing run {}: {error:#}", row.id);
-            }
+        {
+            eprintln!("orx up: watcher: publishing run {}: {error:#}", row.id);
         }
     }
 }
@@ -873,11 +871,11 @@ fn owner(
     store: &Store,
     run: &StoredRun,
 ) -> Result<std::result::Result<(StoredChatSession, Watching), Watching>> {
-    if let Some(chat) = RunsDb(store).run_watch_owner(&run.id)? {
-        if let Some(chat) = owners.chats.get_chat_session(store, &chat)? {
-            let watching = watching_model(owners, store, &chat)?;
-            return Ok(Ok((chat, watching)));
-        }
+    if let Some(chat) = RunsDb(store).run_watch_owner(&run.id)?
+        && let Some(chat) = owners.chats.get_chat_session(store, &chat)?
+    {
+        let watching = watching_model(owners, store, &chat)?;
+        return Ok(Ok((chat, watching)));
     }
     let mut first = None;
     for id in RunsDb(store).run_followers(&run.id)? {
@@ -1590,10 +1588,10 @@ fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
         for block in view["blocks"].as_array().into_iter().flatten() {
             if block["phase"].is_null() || block["phase"] == summary["stage"]["name"] {
                 for name in block["chart"].as_array().into_iter().flatten() {
-                    if let Some(name) = name.as_str() {
-                        if !names.iter().any(|kept| kept == name) {
-                            names.push(name.to_owned());
-                        }
+                    if let Some(name) = name.as_str()
+                        && !names.iter().any(|kept| kept == name)
+                    {
+                        names.push(name.to_owned());
                     }
                 }
             }
@@ -1611,10 +1609,10 @@ fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
             .and_then(|text| reply::tokens(text, false).ok())
             .unwrap_or_default()
         {
-            if let reply::Token::Signal(_, name) | reply::Token::Versus(_, name) = token {
-                if !retained.contains(&name) {
-                    retained.push(name);
-                }
+            if let reply::Token::Signal(_, name) | reply::Token::Versus(_, name) = token
+                && !retained.contains(&name)
+            {
+                retained.push(name);
             }
         }
     }
@@ -1804,11 +1802,11 @@ fn changes(seen: &mut Seen, run: &Now, now: i64) -> Vec<String> {
             name => format!("stage {name} started, or the one before it ended"),
         });
     }
-    if let Some(scan) = &seen.scan {
-        if !scan.novel.is_empty() {
-            let kinds: Vec<&str> = scan.novel.iter().map(String::as_str).take(3).collect();
-            why.push(format!("a new kind of log line: {}", kinds.join("; ")));
-        }
+    if let Some(scan) = &seen.scan
+        && !scan.novel.is_empty()
+    {
+        let kinds: Vec<&str> = scan.novel.iter().map(String::as_str).take(3).collect();
+        why.push(format!("a new kind of log line: {}", kinds.join("; ")));
     }
     if let Some(times) = run.body["pace"]["times"].as_f64() {
         let was = basis["pace"].as_f64();
@@ -2043,12 +2041,12 @@ pub fn look_now(
     };
     let tx = store.begin_immediate().map_err(LookNow::Failed)?;
     let current = RunsDb(store).get_run(&run.id).map_err(LookNow::Failed)?;
-    if let Some(current) = current {
-        if never_started(store, &current).map_err(LookNow::Failed)? {
-            return Err(LookNow::NotWatched(
-                "The run ended before it started.".into(),
-            ));
-        }
+    if let Some(current) = current
+        && never_started(store, &current).map_err(LookNow::Failed)?
+    {
+        return Err(LookNow::NotWatched(
+            "The run ended before it started.".into(),
+        ));
     }
     let siblings = active_owned(owners, store, &chat.id).map_err(LookNow::Failed)?;
     let min_gap = if siblings.is_empty() {
@@ -2261,10 +2259,10 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         let watching = watching_model(owners, &store, &chat)?;
         let mut runs = Vec::new();
         for row in &rows {
-            if let Some(run) = RunsDb(&store).get_run(&row.run_id)? {
-                if !never_started(&store, &run)? {
-                    runs.push(Now::read(&host.engine, &store, &run)?);
-                }
+            if let Some(run) = RunsDb(&store).get_run(&row.run_id)?
+                && !never_started(&store, &run)?
+            {
+                runs.push(Now::read(&host.engine, &store, &run)?);
             }
         }
         if runs.is_empty() {
@@ -2743,10 +2741,8 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         read.errors = checked.errors;
         read.limit_counts(&bindable);
     }
-    if !priced {
-        if let Some(total) = &mut usage {
-            total.cost_usd = None;
-        }
+    if !priced && let Some(total) = &mut usage {
+        total.cost_usd = None;
     }
     let remaining = RunsDb(&Store::open()?).watch_look_runs(id)?;
     if remaining.is_empty() {
@@ -2784,10 +2780,11 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             (_, Ok(read)) => {
                 let mut families: Vec<String> = read.families.iter().cloned().collect();
                 for line in &read.lines {
-                    if let Some(kind) = digest::family(&line.text) {
-                        if !families.contains(&kind) && families.len() < FAMILIES {
-                            families.push(kind);
-                        }
+                    if let Some(kind) = digest::family(&line.text)
+                        && !families.contains(&kind)
+                        && families.len() < FAMILIES
+                    {
+                        families.push(kind);
                     }
                 }
                 let head_shown =
@@ -2821,12 +2818,12 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
                 .collect();
             let mut fresh = Map::new();
             for (_, token) in reply::tokens(template, false).unwrap_or_default() {
-                if let reply::Token::Count(_, pattern) = token {
-                    if !known.contains(&pattern) && !fresh.contains_key(&pattern) {
-                        if let Some(count) = backfill(host, &run.run.id, &pattern).await? {
-                            fresh.insert(pattern, json!(count));
-                        }
-                    }
+                if let reply::Token::Count(_, pattern) = token
+                    && !known.contains(&pattern)
+                    && !fresh.contains_key(&pattern)
+                    && let Some(count) = backfill(host, &run.run.id, &pattern).await?
+                {
+                    fresh.insert(pattern, json!(count));
                 }
             }
             if !fresh.is_empty() {

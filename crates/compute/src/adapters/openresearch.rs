@@ -612,13 +612,13 @@ impl Backend for OpenResearch {
                     super::hosted::interrupted(error)
                 }
             })?;
-        if let Ok(quote) = box_quote(&created.sandbox) {
-            if let Err(error) = self.ledger.record_run_price(&intent.run.id, &quote) {
-                eprintln!(
-                    "orx up: run {}: could not record its price: {error:#}",
-                    intent.run.id
-                );
-            }
+        if let Ok(quote) = box_quote(&created.sandbox)
+            && let Err(error) = self.ledger.record_run_price(&intent.run.id, &quote)
+        {
+            eprintln!(
+                "orx up: run {}: could not record its price: {error:#}",
+                intent.run.id
+            );
         }
         descriptor.namespace = Some(org);
         descriptor.job_id = Some(created.sandbox.id.clone());
@@ -734,42 +734,42 @@ impl Backend for OpenResearch {
         let Ok(descriptor) = descriptor(&run.handle) else {
             return StopProof::Pending;
         };
-        if let Some(target) = descriptor.openresearch_ssh_target() {
-            if let Ok(transport) = (self.transport)(&target) {
-                if matches!(run.handle, Handle::OpenResearch { .. }) {
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(3),
-                        transport.ssh.request(Request::Cancel {
-                            run: run.id.clone(),
-                        }),
-                    )
-                    .await;
-                }
-                let data = transport.log_dir.parent().unwrap();
-                let signals =
-                    self.ledger
-                        .collect_signals(data, self, run, false, self.ledger.wall_ms());
-                match tokio::time::timeout(Duration::from_secs(3), signals).await {
-                    Ok(Ok(_)) => {}
-                    outcome => {
-                        let detail = format!(
-                            "Signal collection before rental release did not finish: {outcome:?}"
-                        );
-                        eprintln!("run {}: {detail}", run.id);
-                        if let Err(error) = self.ledger.signals_delayed(data, &run.id, &detail) {
-                            eprintln!("run {} signals: {error}", run.id);
-                        }
+        if let Some(target) = descriptor.openresearch_ssh_target()
+            && let Ok(transport) = (self.transport)(&target)
+        {
+            if matches!(run.handle, Handle::OpenResearch { .. }) {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    transport.ssh.request(Request::Cancel {
+                        run: run.id.clone(),
+                    }),
+                )
+                .await;
+            }
+            let data = transport.log_dir.parent().unwrap();
+            let signals =
+                self.ledger
+                    .collect_signals(data, self, run, false, self.ledger.wall_ms());
+            match tokio::time::timeout(Duration::from_secs(3), signals).await {
+                Ok(Ok(_)) => {}
+                outcome => {
+                    let detail = format!(
+                        "Signal collection before rental release did not finish: {outcome:?}"
+                    );
+                    eprintln!("run {}: {detail}", run.id);
+                    if let Err(error) = self.ledger.signals_delayed(data, &run.id, &detail) {
+                        eprintln!("run {} signals: {error}", run.id);
                     }
                 }
-                let mut progressed = false;
-                let collected = self.ledger.collect_log(
-                    transport.log_dir.parent().unwrap(),
-                    self,
-                    run,
-                    &mut progressed,
-                );
-                let _ = tokio::time::timeout(Duration::from_secs(3), collected).await;
             }
+            let mut progressed = false;
+            let collected = self.ledger.collect_log(
+                transport.log_dir.parent().unwrap(),
+                self,
+                run,
+                &mut progressed,
+            );
+            let _ = tokio::time::timeout(Duration::from_secs(3), collected).await;
         }
         let released = self.release_rental(descriptor).await;
         match released {

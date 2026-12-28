@@ -96,12 +96,11 @@ async fn run_outcome(args: crate::UpdateArgs) -> Result<Outcome> {
         _ if dry_run => {}
         Ok(Outcome::Deferred) => {}
         Ok(Outcome::Installed) => {
-            if let Some(channel) = channel_override {
-                if let Err(error) =
+            if let Some(channel) = channel_override
+                && let Err(error) =
                     system::settings::update(|settings| settings.set_update_channel(channel))
-                {
-                    eprintln!("orx update: could not save update channel: {error:#}");
-                }
+            {
+                eprintln!("orx update: could not save update channel: {error:#}");
             }
             updates::record_attempt(true);
         }
@@ -266,13 +265,13 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
         #[cfg(windows)]
         {
             updates::windows::install(&installed, &archive)?;
-            if let UpdateTarget::Installer(_) = target {
-                if let Err(e) = updates::record_receipt_version(&latest.version.to_string()) {
-                    eprintln!(
-                        "warning: orx was updated, but its install receipt at {} was not: {e}",
-                        updates::receipt_path().display()
-                    );
-                }
+            if let UpdateTarget::Installer(_) = target
+                && let Err(e) = updates::record_receipt_version(&latest.version.to_string())
+            {
+                eprintln!(
+                    "warning: orx was updated, but its install receipt at {} was not: {e}",
+                    updates::receipt_path().display()
+                );
             }
         }
         #[cfg(not(windows))]

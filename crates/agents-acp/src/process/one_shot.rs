@@ -96,13 +96,13 @@ impl Directory {
             tokio::time::sleep(delay).await;
             delay *= 2;
         }
-        if let Err(error) = std::fs::remove_dir_all(&self.0) {
-            if self.0.exists() {
-                eprintln!(
-                    "orx up: could not remove the agent's directory {}: {error}",
-                    self.0.display()
-                );
-            }
+        if let Err(error) = std::fs::remove_dir_all(&self.0)
+            && self.0.exists()
+        {
+            eprintln!(
+                "orx up: could not remove the agent's directory {}: {error}",
+                self.0.display()
+            );
         }
     }
 }
@@ -242,16 +242,14 @@ fn spawn_one_shot(
                 if let Some(session_id) = client.native_id().filter(|_| {
                     client.initialized["agentCapabilities"]["sessionCapabilities"]["delete"]
                         .is_object()
-                }) {
-                    if let Err(error) = client
-                        .request(
-                            "session/delete",
-                            serde_json::json!({"sessionId": session_id}),
-                        )
-                        .await
-                    {
-                        eprintln!("orx up: {name} kept one-shot session {session_id}; session/delete failed: {error}");
-                    }
+                }) && let Err(error) = client
+                    .request(
+                        "session/delete",
+                        serde_json::json!({"sessionId": session_id}),
+                    )
+                    .await
+                {
+                    eprintln!("orx up: {name} kept one-shot session {session_id}; session/delete failed: {error}");
                 }
                 client.shutdown().await;
             }
@@ -398,12 +396,10 @@ fn one_shot_event(client: &Client, event: Event, startup: &mut Option<&str>, ans
         Event::Update(update) => {
             if update["sessionUpdate"] == "agent_message_chunk"
                 && update["content"]["type"] == "text"
+                && let Some(text) = update["content"]["text"].as_str()
+                && startup.take() != Some(text)
             {
-                if let Some(text) = update["content"]["text"].as_str() {
-                    if startup.take() != Some(text) {
-                        answer.push_str(text);
-                    }
-                }
+                answer.push_str(text);
             }
         }
         Event::Permission { id, request } => {

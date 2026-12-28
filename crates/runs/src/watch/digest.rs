@@ -633,15 +633,15 @@ fn run_json(
     if !run.counts.is_empty() {
         entry["counts"] = json!(run.counts);
     }
-    if let Some(brief) = run.brief {
-        if let Some((_, id)) = briefs.iter().find(|(b, _)| *b == brief) {
-            entry["brief"] = json!(id);
-        }
+    if let Some(brief) = run.brief
+        && let Some((_, id)) = briefs.iter().find(|(b, _)| *b == brief)
+    {
+        entry["brief"] = json!(id);
     }
-    if let Some(parent) = run.parent {
-        if let Some((_, id)) = parents.iter().find(|(p, _)| *p == parent) {
-            entry["parent"] = json!(id);
-        }
+    if let Some(parent) = run.parent
+        && let Some((_, id)) = parents.iter().find(|(p, _)| *p == parent)
+    {
+        entry["parent"] = json!(id);
     }
     if !run.previous.is_empty() {
         entry["previous"] = run.previous[run.previous.len().saturating_sub(trim.previous)..]
@@ -841,10 +841,10 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Option<Digest
             "previous",
             "label",
         ] {
-            if let Some(value) = entry.get(field) {
-                if size(&reduced) + size(value) + field.len() + 4 <= limit {
-                    reduced["runs"][0][field] = value.clone();
-                }
+            if let Some(value) = entry.get(field)
+                && size(&reduced) + size(value) + field.len() + 4 <= limit
+            {
+                reduced["runs"][0][field] = value.clone();
             }
         }
         let base = size(&reduced);

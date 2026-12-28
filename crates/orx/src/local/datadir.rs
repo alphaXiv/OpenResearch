@@ -70,16 +70,15 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
 
     let tree_bytes = dir_size(&current, &current.join("keep"));
     let free_bytes = available_bytes(parent);
-    if intent == TargetIntent::Move {
-        if let Some(free) = free_bytes {
-            if free < tree_bytes {
-                return Err(anyhow!(
-                    "Not enough space: need {}, only {} free on the target volume.",
-                    human_bytes(tree_bytes),
-                    human_bytes(free)
-                ));
-            }
-        }
+    if intent == TargetIntent::Move
+        && let Some(free) = free_bytes
+        && free < tree_bytes
+    {
+        return Err(anyhow!(
+            "Not enough space: need {}, only {} free on the target volume.",
+            human_bytes(tree_bytes),
+            human_bytes(free)
+        ));
     }
 
     let same_filesystem = same_device(&current, parent);

@@ -226,12 +226,12 @@ impl Host {
         let slots: Vec<_> = self.clients.lock().unwrap().values().cloned().collect();
         let mut idle = Vec::new();
         for slot in slots {
-            if let Ok(saved) = slot.try_lock() {
-                if let Some(client) = saved.as_ref() {
-                    let since = *client.idle_since.lock().unwrap();
-                    if let Some(since) = since.filter(|_| !client.running_a_command()) {
-                        idle.push((slot.clone(), now.saturating_duration_since(since)));
-                    }
+            if let Ok(saved) = slot.try_lock()
+                && let Some(client) = saved.as_ref()
+            {
+                let since = *client.idle_since.lock().unwrap();
+                if let Some(since) = since.filter(|_| !client.running_a_command()) {
+                    idle.push((slot.clone(), now.saturating_duration_since(since)));
                 }
             }
         }
@@ -249,10 +249,8 @@ impl Host {
                         && !client.awaiting_permission()
                         && !client.running_a_command()
                 });
-                if idle {
-                    if let Some(client) = saved.take() {
-                        client.end(Stop::Shutdown(true)).await;
-                    }
+                if idle && let Some(client) = saved.take() {
+                    client.end(Stop::Shutdown(true)).await;
                 }
             }
         }

@@ -335,24 +335,24 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             if let Some(next) = run.next_step() {
                 println!("  {next}");
             }
-            if let Ok(backend) = backend(row) {
-                if backend.kind == "slurm_job" {
-                    println!(
-                        "  requested time limit: {}",
-                        backend
-                            .timeout_secs
-                            .map(|s| format!("{s}s"))
-                            .unwrap_or_else(|| "unknown (older run or cluster default)".into())
-                    );
-                    if backend.job_id.is_some() {
-                        println!("  {}", compute::prepare::slurm::status_resources(&backend));
-                    }
-                    let scheduler = status.scheduler.as_ref().unwrap_or(&Value::Null);
-                    if let Some(details) = scheduler.get("details") {
-                        println!("  scheduler: {details}");
-                    } else if let Some(unknown) = scheduler["unknown"].as_str() {
-                        println!("  scheduler: unknown ({unknown})");
-                    }
+            if let Ok(backend) = backend(row)
+                && backend.kind == "slurm_job"
+            {
+                println!(
+                    "  requested time limit: {}",
+                    backend
+                        .timeout_secs
+                        .map(|s| format!("{s}s"))
+                        .unwrap_or_else(|| "unknown (older run or cluster default)".into())
+                );
+                if backend.job_id.is_some() {
+                    println!("  {}", compute::prepare::slurm::status_resources(&backend));
+                }
+                let scheduler = status.scheduler.as_ref().unwrap_or(&Value::Null);
+                if let Some(details) = scheduler.get("details") {
+                    println!("  scheduler: {details}");
+                } else if let Some(unknown) = scheduler["unknown"].as_str() {
+                    println!("  scheduler: unknown ({unknown})");
                 }
             }
             if let Some(detail) = run.failure_detail() {
@@ -404,10 +404,10 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
             "Run {id} was not found. `orx runs` lists their ids."
         ));
     }
-    if let (Some(id), Some(exp_id)) = (&run, &exp_id) {
-        if listing.runs.iter().any(|run| run.experiment_id != *exp_id) {
-            return Err(anyhow!("Run {id} does not belong to experiment {exp_id}."));
-        }
+    if let (Some(id), Some(exp_id)) = (&run, &exp_id)
+        && listing.runs.iter().any(|run| run.experiment_id != *exp_id)
+    {
+        return Err(anyhow!("Run {id} does not belong to experiment {exp_id}."));
     }
     let in_flight: Vec<&str> = listing
         .runs

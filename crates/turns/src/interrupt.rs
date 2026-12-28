@@ -94,10 +94,10 @@ impl Turns {
             if matches!(mode, StopMode::User | StopMode::Hold) {
                 self.stopped.lock().unwrap().insert(session_id.to_string());
             }
-            if let StopMode::LeaseLost(token) = &mode {
-                if self.durable_turns.lock().unwrap().get(session_id) != Some(token) {
-                    return Ok(false);
-                }
+            if let StopMode::LeaseLost(token) = &mode
+                && self.durable_turns.lock().unwrap().get(session_id) != Some(token)
+            {
+                return Ok(false);
             }
             let Some(state) = turns.get_mut(session_id) else {
                 return Ok(false);
@@ -113,10 +113,10 @@ impl Turns {
             match std::mem::replace(state, TurnState::Cancelling) {
                 TurnState::Active(active) => Some(active),
                 TurnState::Reserved { turn_id } => {
-                    if let Some(turn_id) = turn_id.filter(|_| cancel) {
-                        if let Ok(store) = Store::open() {
-                            let _ = TurnsDb(&store).interrupt_chat_turn(&turn_id);
-                        }
+                    if let Some(turn_id) = turn_id.filter(|_| cancel)
+                        && let Ok(store) = Store::open()
+                    {
+                        let _ = TurnsDb(&store).interrupt_chat_turn(&turn_id);
                     }
                     None
                 }
@@ -129,10 +129,8 @@ impl Turns {
             }
         };
         if let Some(active) = active.as_mut() {
-            if cancel {
-                if let Ok(store) = Store::open() {
-                    let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
-                }
+            if cancel && let Ok(store) = Store::open() {
+                let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
             }
             let saving = !matches!(mode, StopMode::LeaseLost(_))
                 && active.stop.take().is_some_and(|stop| stop.send(()).is_ok());
@@ -166,47 +164,39 @@ impl Turns {
             host.cancel_pending_permissions(&session_id);
             let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
-                if let Ok(store) = Store::open() {
-                    if let Ok(Some(session)) =
+                if let Ok(store) = Store::open()
+                    && let Ok(Some(session)) =
                         host.owners.chats.get_chat_session(&store, &session_id)
-                    {
-                        if let Some(harness) =
-                            sink::session_harness(host.owners.chats, &session.harness, &session_id)
-                        {
-                            let steers: Vec<String> = host
-                                .observer()
-                                .pending_steers(&session_id)
-                                .into_iter()
-                                .map(|steer| steer.id)
-                                .collect();
-                            stopped.agent = harness.spec().name.to_string();
-                            let outcome = harness
-                                .interrupt(
-                                    &session_id,
-                                    session.native_session_id.as_deref(),
-                                    &steers,
-                                )
-                                .await;
-                            let pending: Vec<SteerMessage> =
-                                host.observer().pending_steers(&session_id);
-                            stopped.read = pending
-                                .iter()
-                                .filter(|steer| outcome.read.contains(&steer.id))
-                                .cloned()
-                                .collect();
-                            stopped.retained = pending
-                                .iter()
-                                .filter(|steer| outcome.retained.contains(&steer.id))
-                                .cloned()
-                                .collect();
-                            stopped.unknown = pending
-                                .into_iter()
-                                .filter(|steer| outcome.unknown.contains(&steer.id))
-                                .collect();
-                            stopped.unknown_reason = outcome.unknown_reason;
-                            return outcome.reconcile;
-                        }
-                    }
+                    && let Some(harness) =
+                        sink::session_harness(host.owners.chats, &session.harness, &session_id)
+                {
+                    let steers: Vec<String> = host
+                        .observer()
+                        .pending_steers(&session_id)
+                        .into_iter()
+                        .map(|steer| steer.id)
+                        .collect();
+                    stopped.agent = harness.spec().name.to_string();
+                    let outcome = harness
+                        .interrupt(&session_id, session.native_session_id.as_deref(), &steers)
+                        .await;
+                    let pending: Vec<SteerMessage> = host.observer().pending_steers(&session_id);
+                    stopped.read = pending
+                        .iter()
+                        .filter(|steer| outcome.read.contains(&steer.id))
+                        .cloned()
+                        .collect();
+                    stopped.retained = pending
+                        .iter()
+                        .filter(|steer| outcome.retained.contains(&steer.id))
+                        .cloned()
+                        .collect();
+                    stopped.unknown = pending
+                        .into_iter()
+                        .filter(|steer| outcome.unknown.contains(&steer.id))
+                        .collect();
+                    stopped.unknown_reason = outcome.unknown_reason;
+                    return outcome.reconcile;
                 }
                 None
             };
@@ -220,15 +210,14 @@ impl Turns {
                     .flatten()
             };
             if let Some(active) = active {
-                if mode == StopMode::Shutdown {
-                    if let Err(error) = Store::open()
+                if mode == StopMode::Shutdown
+                    && let Err(error) = Store::open()
                         .and_then(|store| TurnsDb(&store).fail_chat_turn_for_quit(&active.turn_id))
-                    {
-                        eprintln!(
-                            "orx up: the next start will not resume turn {}: {error:#}",
-                            active.turn_id
-                        );
-                    }
+                {
+                    eprintln!(
+                        "orx up: the next start will not resume turn {}: {error:#}",
+                        active.turn_id
+                    );
                 }
                 let _ = Store::open().and_then(|store| {
                     TurnsDb(&store).finalize_turn_usage(
@@ -242,15 +231,17 @@ impl Turns {
                         "orx up: could not settle tool targets in chat {session_id}: {error:#}"
                     );
                 }
-                if let Some(reconcile) = interrupted_items {
-                    if let Err(error) = sink::reconcile_interrupted(
+                if let Some(reconcile) = interrupted_items
+                    && let Err(error) = sink::reconcile_interrupted(
                         &host,
                         &session_id,
                         &active.message_id,
                         reconcile,
-                    ) {
-                        eprintln!("orx up: could not save interrupted output in chat {session_id}: {error:#}");
-                    }
+                    )
+                {
+                    eprintln!(
+                        "orx up: could not save interrupted output in chat {session_id}: {error:#}"
+                    );
                 }
                 let recorded_notices = if !stopped.read.is_empty()
                     || !stopped.retained.is_empty()

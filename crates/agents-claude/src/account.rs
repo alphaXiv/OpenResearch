@@ -356,12 +356,11 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             info.context_window = m.get("contextWindow").and_then(Value::as_u64);
-            if m.get("supportsAdaptiveThinking") == Some(&Value::Bool(true)) {
-                if let Some(choices) = info.reasoning_levels.as_mut() {
-                    if let Some(sentinel) = choices.first_mut() {
-                        sentinel.label = "Adaptive".to_string();
-                    }
-                }
+            if m.get("supportsAdaptiveThinking") == Some(&Value::Bool(true))
+                && let Some(choices) = info.reasoning_levels.as_mut()
+                && let Some(sentinel) = choices.first_mut()
+            {
+                sentinel.label = "Adaptive".to_string();
             }
             Some(info)
         })

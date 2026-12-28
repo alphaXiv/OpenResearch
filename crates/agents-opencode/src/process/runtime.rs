@@ -313,10 +313,10 @@ impl ServerChild {
     pub async fn kill(&mut self) -> std::io::Result<()> {
         if self.try_wait()?.is_none() {
             system::process::kill_agent_tree(self.id.take()).await;
-            if let Err(error) = self.child.start_kill() {
-                if self.child.try_wait()?.is_none() {
-                    return Err(error);
-                }
+            if let Err(error) = self.child.start_kill()
+                && self.child.try_wait()?.is_none()
+            {
+                return Err(error);
             }
             match tokio::time::timeout(TERMINATION_TIMEOUT, self.child.wait()).await {
                 Ok(result) => {

@@ -426,23 +426,21 @@ backend_adapter!(
         };
         if let account::openresearch::SandboxTarget::New { gpu, .. } =
             crate::jobs::openresearch::parse_flavor(flavor, 0, None)?
-        {
-            if let Ok(Ok(catalog)) = tokio::time::timeout(
+            && let Ok(Ok(catalog)) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
                 account::openresearch::OpenResearch::new(&creds).catalog(),
             )
             .await
-            {
-                let mut ids: Vec<_> = catalog.offers.into_iter().map(|o| o.gpu).collect();
-                ids.sort();
-                ids.dedup();
-                if !ids.is_empty() && !ids.contains(&gpu) {
-                    return Ok(not_ready(format!(
-                        "No OpenResearch offers for GPU '{gpu}'. Available now: {}. \
+        {
+            let mut ids: Vec<_> = catalog.offers.into_iter().map(|o| o.gpu).collect();
+            ids.sort();
+            ids.dedup();
+            if !ids.is_empty() && !ids.contains(&gpu) {
+                return Ok(not_ready(format!(
+                    "No OpenResearch offers for GPU '{gpu}'. Available now: {}. \
                          See `orx compute`.",
-                        ids.join(", ")
-                    )));
-                }
+                    ids.join(", ")
+                )));
             }
         }
         ready()
@@ -633,9 +631,10 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
             return Err(anyhow!("--timeout does not apply to --backend tinker."));
         }
     }
-    if let Some(backend) = spec.backend.as_deref() {
-        if !BACKENDS.contains(&backend) {
-            return Err(anyhow!(
+    if let Some(backend) = spec.backend.as_deref()
+        && !BACKENDS.contains(&backend)
+    {
+        return Err(anyhow!(
                 "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
                  modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
                  slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
@@ -643,7 +642,6 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
                  openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
                  local (this machine)."
             ));
-        }
     }
     Ok(())
 }

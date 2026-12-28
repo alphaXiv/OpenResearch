@@ -497,13 +497,12 @@ pub fn environment(command: &mut tokio::process::Command, bin: &Path, copies: Co
     } else {
         paths.extend(bin.parent().map(Path::to_path_buf));
     }
-    if let Some((pi, _)) = copy_of("pi", copies).and_then(installed) {
-        if let Some(modules) = pi
+    if let Some((pi, _)) = copy_of("pi", copies).and_then(installed)
+        && let Some(modules) = pi
             .ancestors()
             .find(|path| path.file_name().is_some_and(|name| name == "node_modules"))
-        {
-            paths.push(modules.join(".bin"));
-        }
+    {
+        paths.push(modules.join(".bin"));
     }
     let prepared = command
         .as_std()

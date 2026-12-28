@@ -271,17 +271,16 @@ pub async fn git_response(
         start: 0,
         length: size,
     });
-    if selection.start > 0 {
-        if let Err(error) = tokio::io::copy(
+    if selection.start > 0
+        && let Err(error) = tokio::io::copy(
             &mut (&mut stdout).take(selection.start),
             &mut tokio::io::sink(),
         )
         .await
-        {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(anyhow!("git stream failed: {error}"));
-        }
+    {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err(anyhow!("git stream failed: {error}"));
     }
     let reader = stdout.take(selection.length);
     tokio::spawn(async move {

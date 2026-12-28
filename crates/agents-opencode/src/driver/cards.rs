@@ -138,14 +138,12 @@ pub(super) async fn prompts(
         .filter_map(|form| form["id"].as_str())
         .collect();
     for part in ctx.sink.parts().iter_mut() {
-        if let Some(prompt) = &mut part.prompt {
-            if let Some(id) = &prompt.native_id {
-                if let Ok((form, _)) = serde_json::from_str::<(String, String)>(id) {
-                    if !pending.contains(form.as_str()) {
-                        prompt.resolved = true;
-                    }
-                }
-            }
+        if let Some(prompt) = &mut part.prompt
+            && let Some(id) = &prompt.native_id
+            && let Ok((form, _)) = serde_json::from_str::<(String, String)>(id)
+            && !pending.contains(form.as_str())
+        {
+            prompt.resolved = true;
         }
     }
     Ok(())

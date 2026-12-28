@@ -696,10 +696,10 @@ impl Host {
         if !dir.join("run.sh").try_exists()? {
             publish_bytes(&dir.join("run.sh"), intent.run_sh.as_bytes())?;
         }
-        if let Some(script) = &intent.cancel_sh {
-            if !dir.join("cancel.sh").try_exists()? {
-                publish_bytes(&dir.join("cancel.sh"), script.as_bytes())?;
-            }
+        if let Some(script) = &intent.cancel_sh
+            && !dir.join("cancel.sh").try_exists()?
+        {
+            publish_bytes(&dir.join("cancel.sh"), script.as_bytes())?;
         }
         if directives.is_some() {
             return Ok(true);
@@ -1305,16 +1305,11 @@ pub fn serve(root: &str) -> io::Result<()> {
                     active.running -= 1;
                     finished.notify_all();
                 }
-                if !host.stop.load(Ordering::Relaxed) {
-                    if let Ok(mut output) = output.lock() {
-                        if let Err(error) = write_response(&mut *output, &response) {
-                            let _ = writeln!(
-                                io::stderr(),
-                                "orx-host: response {}: {error}",
-                                response.id
-                            );
-                        }
-                    }
+                if !host.stop.load(Ordering::Relaxed)
+                    && let Ok(mut output) = output.lock()
+                    && let Err(error) = write_response(&mut *output, &response)
+                {
+                    let _ = writeln!(io::stderr(), "orx-host: response {}: {error}", response.id);
                 }
                 if let Ok(mut active) = inflight.lock() {
                     active.ids.remove(&message.id);

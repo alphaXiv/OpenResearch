@@ -21,10 +21,10 @@ pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
         if part.tool.as_deref() != Some(COMPACTED_TOOL) {
             continue;
         }
-        if let Some(state) = part.state.as_mut() {
-            if state.status == "running" {
-                state.status = "error".into();
-            }
+        if let Some(state) = part.state.as_mut()
+            && state.status == "running"
+        {
+            state.status = "error".into();
         }
     }
 }
@@ -350,19 +350,19 @@ impl Turns {
                         Some(error) => ("error", Some(error.to_string())),
                         None => ("completed", None),
                     };
-                    if self.owns_compaction(&session_id, &marker.id).await {
-                        if let Err(error) = self.publish_compaction_marker(
+                    if self.owns_compaction(&session_id, &marker.id).await
+                        && let Err(error) = self.publish_compaction_marker(
                             &store,
                             &session_id,
                             Some(&marker),
                             status,
                             detail,
                             reseeded,
-                        ) {
-                            eprintln!(
-                                "orx swarm: recording director compaction for {session_id}: {error:#}"
-                            );
-                        }
+                        )
+                    {
+                        eprintln!(
+                            "orx swarm: recording director compaction for {session_id}: {error:#}"
+                        );
                     }
                 }
                 Err(error) => {
@@ -434,33 +434,33 @@ impl Turns {
         let outcome = self
             .compaction_outcome(&session_id, &session, &snapshot)
             .await;
-        if self.owns_compaction(&session_id, &marker.id).await {
-            if let Ok(store) = Store::open() {
-                let (reseeded, settled) = match outcome {
-                    Ok(reseed) => {
-                        let was_reseeded = reseed.is_some();
-                        let err = self
-                            .apply_compaction(&store, &session_id, reseed)
-                            .and_then(|()| self.observer().compacted(&store, &session_id))
-                            .err();
-                        (was_reseeded && err.is_none(), err)
-                    }
-                    Err(error) => (false, Some(error)),
-                };
-                let (status, detail) = match &settled {
-                    Some(error) => ("error", Some(error.to_string())),
-                    None => ("completed", None),
-                };
-                if self.owns_compaction(&session_id, &marker.id).await {
-                    let _ = self.publish_compaction_marker(
-                        &store,
-                        &session_id,
-                        Some(&marker),
-                        status,
-                        detail,
-                        reseeded,
-                    );
+        if self.owns_compaction(&session_id, &marker.id).await
+            && let Ok(store) = Store::open()
+        {
+            let (reseeded, settled) = match outcome {
+                Ok(reseed) => {
+                    let was_reseeded = reseed.is_some();
+                    let err = self
+                        .apply_compaction(&store, &session_id, reseed)
+                        .and_then(|()| self.observer().compacted(&store, &session_id))
+                        .err();
+                    (was_reseeded && err.is_none(), err)
                 }
+                Err(error) => (false, Some(error)),
+            };
+            let (status, detail) = match &settled {
+                Some(error) => ("error", Some(error.to_string())),
+                None => ("completed", None),
+            };
+            if self.owns_compaction(&session_id, &marker.id).await {
+                let _ = self.publish_compaction_marker(
+                    &store,
+                    &session_id,
+                    Some(&marker),
+                    status,
+                    detail,
+                    reseeded,
+                );
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
@@ -649,17 +649,17 @@ impl Turns {
                     Some(error) => ("error", Some(error.to_string())),
                     None => ("completed", None),
                 };
-                if host.owns_compaction(&session_id, &owned_marker.id).await {
-                    if let Err(error) = host.publish_compaction_marker(
+                if host.owns_compaction(&session_id, &owned_marker.id).await
+                    && let Err(error) = host.publish_compaction_marker(
                         &store,
                         &session_id,
                         Some(&owned_marker),
                         status,
                         detail,
                         reseeded,
-                    ) {
-                        eprintln!("orx up: recording chat {session_id}'s compaction: {error:#}");
-                    }
+                    )
+                {
+                    eprintln!("orx up: recording chat {session_id}'s compaction: {error:#}");
                 }
             }
             let guard = {
@@ -762,10 +762,11 @@ impl Turns {
                 },
             };
             let mut part = WirePart::tool(COMPACTED_TOOL, COMPACTED_TOOL, status, error);
-            if reseeded && status == "completed" {
-                if let Some(state) = part.state.as_mut() {
-                    state.input = Some(json!({ "reseeded": true }));
-                }
+            if reseeded
+                && status == "completed"
+                && let Some(state) = part.state.as_mut()
+            {
+                state.input = Some(json!({ "reseeded": true }));
             }
             agents::transcript::upsert_preserving_children(&mut message.parts, part);
             message.completed_at = (status != "running").then(now_ms);

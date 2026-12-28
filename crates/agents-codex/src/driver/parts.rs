@@ -55,47 +55,47 @@ pub(super) fn part_text_is_empty(part: &WirePart) -> bool {
 
 pub(super) fn item_parts(item: &Value, completed: bool, prior: &[WirePart]) -> Vec<WirePart> {
     let questions = item.get("questions").and_then(Value::as_array);
-    if item.get("type").and_then(Value::as_str) == Some("agentMessage") {
-        if let (Some(id), Some(questions)) = (item.get("id").and_then(Value::as_str), questions) {
-            let parts: Vec<_> = questions
-                .iter()
-                .enumerate()
-                .filter_map(|(index, question)| {
-                    let title = question.get("title").and_then(Value::as_str)?;
-                    let part_id = if index == 0 {
-                        id.to_string()
-                    } else {
-                        format!("{id}-question-{index}")
-                    };
-                    let mut prompt = WirePrompt {
-                        kind: "question".into(),
-                        question: Some(title.to_string()),
-                        options: question
-                            .get("options")
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .map(|label| WireQuestionOption {
-                                label: label.to_string(),
-                                description: None,
-                            })
-                            .collect(),
-                        ..Default::default()
-                    };
-                    if let Some(previous) = prior
-                        .iter()
-                        .find(|part| part.id == part_id)
-                        .and_then(|part| part.prompt.as_ref())
-                    {
-                        prompt = previous.clone();
-                    }
-                    Some(WirePart::prompt(part_id, prompt))
-                })
-                .collect();
-            if !parts.is_empty() {
-                return parts;
-            }
+    if item.get("type").and_then(Value::as_str) == Some("agentMessage")
+        && let (Some(id), Some(questions)) = (item.get("id").and_then(Value::as_str), questions)
+    {
+        let parts: Vec<_> = questions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, question)| {
+                let title = question.get("title").and_then(Value::as_str)?;
+                let part_id = if index == 0 {
+                    id.to_string()
+                } else {
+                    format!("{id}-question-{index}")
+                };
+                let mut prompt = WirePrompt {
+                    kind: "question".into(),
+                    question: Some(title.to_string()),
+                    options: question
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(|label| WireQuestionOption {
+                            label: label.to_string(),
+                            description: None,
+                        })
+                        .collect(),
+                    ..Default::default()
+                };
+                if let Some(previous) = prior
+                    .iter()
+                    .find(|part| part.id == part_id)
+                    .and_then(|part| part.prompt.as_ref())
+                {
+                    prompt = previous.clone();
+                }
+                Some(WirePart::prompt(part_id, prompt))
+            })
+            .collect();
+        if !parts.is_empty() {
+            return parts;
         }
     }
     item_to_part(item, completed, prior).into_iter().collect()

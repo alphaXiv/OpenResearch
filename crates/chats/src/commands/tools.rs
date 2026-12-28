@@ -1816,16 +1816,15 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
         Err(error) => return Err(error),
     };
-    if notify {
-        if let Err(error) = ChatsDb(&store)
+    if notify
+        && let Err(error) = ChatsDb(&store)
             .record_chat_delegate(&child.id, &caller.id, may_delegate)
             .and_then(|()| ChatsDb(&store).subscribe_chat(&caller.id, &child.id, None))
-        {
-            if created {
-                ChatsDb(&store).delete_chat_session(state.chat.leases(), &child.id)?;
-            }
-            return Err(error);
+    {
+        if created {
+            ChatsDb(&store).delete_chat_session(state.chat.leases(), &child.id)?;
         }
+        return Err(error);
     }
     state.chat.emit_session(Some(child.clone())).await;
     let sent = state

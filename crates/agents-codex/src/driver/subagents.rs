@@ -93,10 +93,10 @@ fn apply_sub_notification(
                         None,
                     ));
                 }
-                if let Some(part) = bucket.iter_mut().find(|p| p.id == pid) {
-                    if let Some(state) = part.state.as_mut() {
-                        state.output.get_or_insert_with(String::new).push_str(delta);
-                    }
+                if let Some(part) = bucket.iter_mut().find(|p| p.id == pid)
+                    && let Some(state) = part.state.as_mut()
+                {
+                    state.output.get_or_insert_with(String::new).push_str(delta);
                 }
             }
         }
@@ -186,10 +186,10 @@ pub(super) fn route_sub_event(
     let Some(spawn_part_id) = sub_threads.get(tid).map(|s| s.spawn_part_id.clone()) else {
         return;
     };
-    if method == "turn/started" {
-        if let Some(sub) = sub_threads.get_mut(tid) {
-            sub.live = true;
-        }
+    if method == "turn/started"
+        && let Some(sub) = sub_threads.get_mut(tid)
+    {
+        sub.live = true;
     }
     if method == "turn/completed" {
         if let Some(sub) = sub_threads.get_mut(tid) {
@@ -201,10 +201,10 @@ pub(super) fn route_sub_event(
                 .and_then(|t| t.get("status"))
                 .and_then(Value::as_str)
                 == Some("failed");
-            if let Some(state) = part.state.as_mut() {
-                if state.status == "running" {
-                    state.status = if interrupted { "error" } else { "completed" }.into();
-                }
+            if let Some(state) = part.state.as_mut()
+                && state.status == "running"
+            {
+                state.status = if interrupted { "error" } else { "completed" }.into();
             }
         }
         return;
@@ -213,12 +213,11 @@ pub(super) fn route_sub_event(
     let Some(spawn_part) = find_part_mut(ctx.sink.parts(), &spawn_part_id) else {
         return;
     };
-    if live {
-        if let Some(state) = spawn_part.state.as_mut() {
-            if state.status == "completed" {
-                state.status = "running".into();
-            }
-        }
+    if live
+        && let Some(state) = spawn_part.state.as_mut()
+        && state.status == "completed"
+    {
+        state.status = "running".into();
     }
     let discovered = apply_sub_notification(&mut spawn_part.children, tid, method, params);
     for found in discovered {
@@ -236,12 +235,11 @@ pub(super) fn route_sub_event(
 
 pub(super) fn settle_running_subagents(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
-        if part.tool.as_deref() == Some("subagent") {
-            if let Some(state) = part.state.as_mut() {
-                if state.status == "running" {
-                    state.status = "completed".into();
-                }
-            }
+        if part.tool.as_deref() == Some("subagent")
+            && let Some(state) = part.state.as_mut()
+            && state.status == "running"
+        {
+            state.status = "completed".into();
         }
         settle_running_subagents(&mut part.children);
     }

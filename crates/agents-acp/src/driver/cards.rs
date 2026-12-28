@@ -33,15 +33,14 @@ pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result
     }
     let approved = client.approve_pending()?;
     for part in ctx.sink.parts().iter_mut() {
-        if let Some(prompt) = part.prompt.as_mut() {
-            if let Some((_, choice)) = approved
+        if let Some(prompt) = part.prompt.as_mut()
+            && let Some((_, choice)) = approved
                 .iter()
                 .find(|(id, _)| prompt.native_id.as_ref() == Some(id))
-            {
-                prompt.resolved = true;
-                prompt.approved = Some(true);
-                prompt.answers = vec![choice.clone()];
-            }
+        {
+            prompt.resolved = true;
+            prompt.approved = Some(true);
+            prompt.answers = vec![choice.clone()];
         }
     }
     Ok(approved.into_iter().map(|(id, _)| id).collect())

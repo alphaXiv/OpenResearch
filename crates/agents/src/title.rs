@@ -71,10 +71,10 @@ pub fn sanitize_title(raw: &str) -> Option<String> {
 
 fn strip_wrapping_quotes(s: &str) -> &str {
     for q in ['"', '\'', '`'] {
-        if let Some(inner) = s.strip_prefix(q).and_then(|i| i.strip_suffix(q)) {
-            if !inner.contains(q) {
-                return inner.trim();
-            }
+        if let Some(inner) = s.strip_prefix(q).and_then(|i| i.strip_suffix(q))
+            && !inner.contains(q)
+        {
+            return inner.trim();
         }
     }
     s

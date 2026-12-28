@@ -318,46 +318,45 @@ pub async fn process_run_notices(
         let flagged = notices[0].is_flag_wake();
         if turns::Turns::turn_by_client_id(&store, &session_id, &notices[0].client_turn_id)?
             .is_none()
+            && let Some(plan) = guard.plan_compaction(&store, flagged)
         {
-            if let Some(plan) = guard.plan_compaction(&store, flagged) {
-                let session = session_id.clone();
-                let moving = gate.clone();
-                let owner = chat.clone();
-                match guard
-                    .compact_then(plan, move |guard| async move {
-                        let chat = owner;
-                        if moving.moving() {
+            let session = session_id.clone();
+            let moving = gate.clone();
+            let owner = chat.clone();
+            match guard
+                .compact_then(plan, move |guard| async move {
+                    let chat = owner;
+                    if moving.moving() {
+                        guard.release().await;
+                        return;
+                    }
+                    let notices = match Store::open()
+                        .and_then(|store| runs::Runs::notice_batch(owners, &store, &session))
+                    {
+                        Ok(Some(notices)) => notices,
+                        Ok(None) => {
                             guard.release().await;
                             return;
                         }
-                        let notices = match Store::open()
-                            .and_then(|store| runs::Runs::notice_batch(owners, &store, &session))
-                        {
-                            Ok(Some(notices)) => notices,
-                            Ok(None) => {
-                                guard.release().await;
-                                return;
-                            }
-                            Err(err) => {
-                                eprintln!("orx up: run notices: {err}");
-                                guard.release().await;
-                                return;
-                            }
-                        };
-                        if let Err(err) =
-                            deliver_run_notice_batch(&chat, &session, &notices, guard).await
-                        {
+                        Err(err) => {
                             eprintln!("orx up: run notices: {err}");
+                            guard.release().await;
+                            return;
                         }
-                    })
-                    .await
-                {
-                    Ok(()) => {
-                        held.push(session_id);
-                        continue;
+                    };
+                    if let Err(err) =
+                        deliver_run_notice_batch(&chat, &session, &notices, guard).await
+                    {
+                        eprintln!("orx up: run notices: {err}");
                     }
-                    Err(returned_guard) => guard = returned_guard,
+                })
+                .await
+            {
+                Ok(()) => {
+                    held.push(session_id);
+                    continue;
                 }
+                Err(returned_guard) => guard = returned_guard,
             }
         }
         if deliver_run_notice_batch(chat, &session_id, &notices, guard).await? {

@@ -277,23 +277,23 @@ pub fn stamp_turn_revisions(
     plan_changes: &mut HashMap<String, (u64, bool)>,
     permission_changes: &mut HashMap<String, (u64, String)>,
 ) {
-    if overrides.plan_revision.is_none() {
-        if let Some(plan_mode) = overrides.plan_mode {
-            let revision = plan_changes
-                .get(session_id)
-                .map_or(1, |(revision, _)| revision + 1);
-            plan_changes.insert(session_id.to_string(), (revision, plan_mode));
-            overrides.plan_revision = Some(revision);
-        }
+    if overrides.plan_revision.is_none()
+        && let Some(plan_mode) = overrides.plan_mode
+    {
+        let revision = plan_changes
+            .get(session_id)
+            .map_or(1, |(revision, _)| revision + 1);
+        plan_changes.insert(session_id.to_string(), (revision, plan_mode));
+        overrides.plan_revision = Some(revision);
     }
-    if overrides.permission_revision.is_none() {
-        if let Some(permission_mode) = overrides.permission_mode.as_ref() {
-            let revision = permission_changes
-                .get(session_id)
-                .map_or(1, |(revision, _)| revision + 1);
-            permission_changes.insert(session_id.to_string(), (revision, permission_mode.clone()));
-            overrides.permission_revision = Some(revision);
-        }
+    if overrides.permission_revision.is_none()
+        && let Some(permission_mode) = overrides.permission_mode.as_ref()
+    {
+        let revision = permission_changes
+            .get(session_id)
+            .map_or(1, |(revision, _)| revision + 1);
+        permission_changes.insert(session_id.to_string(), (revision, permission_mode.clone()));
+        overrides.permission_revision = Some(revision);
     }
 }
 

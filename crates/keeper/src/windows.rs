@@ -208,15 +208,15 @@ struct Tree {
 
 impl Process for Tree {
     fn resize(&self, cols: u16, rows: u16) {
-        if let Some(master) = &self.pty {
-            if let Ok(master) = master.lock() {
-                let _ = master.resize(portable_pty::PtySize {
-                    rows,
-                    cols,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                });
-            }
+        if let Some(master) = &self.pty
+            && let Ok(master) = master.lock()
+        {
+            let _ = master.resize(portable_pty::PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
         }
     }
 

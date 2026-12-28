@@ -389,10 +389,10 @@ impl Permissions<'_> {
             });
         }
 
-        if plan_mode {
-            if let Some(decision) = plan_auto_policy(tool_name, &tool_input, self.0.readonly_orx) {
-                return Ok(decision);
-            }
+        if plan_mode
+            && let Some(decision) = plan_auto_policy(tool_name, &tool_input, self.0.readonly_orx)
+        {
+            return Ok(decision);
         }
 
         let review_lock = self
@@ -405,49 +405,48 @@ impl Permissions<'_> {
             .clone();
         let _review = review_lock.lock().await;
 
-        if tool_name == "AskUserQuestion" {
-            if let Some(questions) = tool_input
+        if tool_name == "AskUserQuestion"
+            && let Some(questions) = tool_input
                 .get("questions")
                 .and_then(Value::as_array)
                 .filter(|q| !q.is_empty())
-            {
-                let mut cards = Vec::with_capacity(questions.len());
-                for (index, question) in questions.iter().enumerate() {
-                    let input = json!({ "questions": [question] });
-                    let prompt_id = tool_use_id.map(|id| format!("perm_{id}_{index}"));
-                    match self
-                        .0
-                        .post_permission(session_id, token, tool_name, input, prompt_id)
-                        .await?
-                    {
-                        Posted::Held(card) => cards.push(card),
-                        Posted::Refused(decision) => return Ok(decision),
-                    }
+        {
+            let mut cards = Vec::with_capacity(questions.len());
+            for (index, question) in questions.iter().enumerate() {
+                let input = json!({ "questions": [question] });
+                let prompt_id = tool_use_id.map(|id| format!("perm_{id}_{index}"));
+                match self
+                    .0
+                    .post_permission(session_id, token, tool_name, input, prompt_id)
+                    .await?
+                {
+                    Posted::Held(card) => cards.push(card),
+                    Posted::Refused(decision) => return Ok(decision),
                 }
-                let mut answers = serde_json::Map::new();
-                for card in cards {
-                    match card.decision().await {
-                        PermissionDecision::Allow {
-                            updated_input: Some(input),
-                        } => {
-                            let returned =
-                                input.get("answers").and_then(Value::as_object).ok_or_else(
-                                    || anyhow!("question response did not contain answers"),
-                                )?;
-                            answers.extend(returned.clone());
-                        }
-                        decision => return Ok(decision),
-                    }
-                }
-                if answers.is_empty() {
-                    return Ok(PermissionDecision::deny(agents::SKIPPED_QUESTION_MESSAGE));
-                }
-                let mut input = tool_input.clone();
-                input["answers"] = Value::Object(answers);
-                return Ok(PermissionDecision::Allow {
-                    updated_input: Some(input),
-                });
             }
+            let mut answers = serde_json::Map::new();
+            for card in cards {
+                match card.decision().await {
+                    PermissionDecision::Allow {
+                        updated_input: Some(input),
+                    } => {
+                        let returned = input
+                            .get("answers")
+                            .and_then(Value::as_object)
+                            .ok_or_else(|| anyhow!("question response did not contain answers"))?;
+                        answers.extend(returned.clone());
+                    }
+                    decision => return Ok(decision),
+                }
+            }
+            if answers.is_empty() {
+                return Ok(PermissionDecision::deny(agents::SKIPPED_QUESTION_MESSAGE));
+            }
+            let mut input = tool_input.clone();
+            input["answers"] = Value::Object(answers);
+            return Ok(PermissionDecision::Allow {
+                updated_input: Some(input),
+            });
         }
         let prompt_id = tool_use_id.map(|id| format!("perm_{id}"));
         Ok(

@@ -297,12 +297,11 @@ impl Engine {
             if verifying && observation.ends_run() {
                 return Change::default();
             }
-            if let Observation::Lost { reason } = &observation {
-                if state.cancel_accepted_at.is_some()
-                    && matches!(phase, Phase::Starting | Phase::Running)
-                {
-                    return Change::terminal(Phase::Cancelled, Some(reason.clone()));
-                }
+            if let Observation::Lost { reason } = &observation
+                && state.cancel_accepted_at.is_some()
+                && matches!(phase, Phase::Starting | Phase::Running)
+            {
+                return Change::terminal(Phase::Cancelled, Some(reason.clone()));
             }
             let observation = match observation.clone() {
                 Observation::Exited {

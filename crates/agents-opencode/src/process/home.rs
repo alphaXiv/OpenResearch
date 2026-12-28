@@ -136,10 +136,10 @@ pub fn sweep_opencode(
         let retained = referenced.iter().cloned().collect();
         let purged =
             database::delete_sessions(std::slice::from_ref(&database), &orphans, &retained);
-        if let Err(error) = purged {
-            if error.downcast_ref::<database::DatabaseBusy>().is_none() {
-                return Err(error);
-            }
+        if let Err(error) = purged
+            && error.downcast_ref::<database::DatabaseBusy>().is_none()
+        {
+            return Err(error);
         }
     }
     database::compact(&database)

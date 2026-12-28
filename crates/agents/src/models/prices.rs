@@ -144,10 +144,10 @@ pub fn current() -> Option<Arc<PriceList>> {
     let mut loaded = LOADED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, list)) = &*loaded {
-        if *at == modified {
-            return Some(list.clone());
-        }
+    if let Some((at, list)) = &*loaded
+        && *at == modified
+    {
+        return Some(list.clone());
     }
     match std::fs::read(&path)
         .map_err(Into::into)
@@ -209,10 +209,10 @@ pub async fn keep_fresh() {
     };
     let path = path();
     loop {
-        if stale(&path) {
-            if let Err(error) = fetch(&http, URL, &path).await {
-                eprintln!("orx up: could not refresh model prices from {URL}: {error:#}");
-            }
+        if stale(&path)
+            && let Err(error) = fetch(&http, URL, &path).await
+        {
+            eprintln!("orx up: could not refresh model prices from {URL}: {error:#}");
         }
         tokio::time::sleep(Duration::from_secs(60 * 60)).await;
     }

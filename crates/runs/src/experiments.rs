@@ -330,13 +330,13 @@ fn create_experiment_locked(
     run_command: Option<String>,
     chat_session_id: Option<String>,
 ) -> Result<LocalExperiment> {
-    if let Some(p) = parent {
-        if p.project_id != project.id {
-            return Err(anyhow!(
-                "Parent experiment {} belongs to a different project.",
-                p.id
-            ));
-        }
+    if let Some(p) = parent
+        && p.project_id != project.id
+    {
+        return Err(anyhow!(
+            "Parent experiment {} belongs to a different project.",
+            p.id
+        ));
     }
     let base = slugify(title.as_deref().unwrap_or("experiment"));
     let slug = unique_slug(store, project, &base)?;

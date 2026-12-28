@@ -165,12 +165,11 @@ impl Client {
                     .into_iter()
                     .flatten()
                     .find(|option| option["id"].as_str() == Some(id));
-                if let Some(option) = available {
-                    if option["currentValue"].as_str() != Some(value)
-                        && select_has_value(option, value)
-                    {
-                        self.configure(events, id, value).await?;
-                    }
+                if let Some(option) = available
+                    && option["currentValue"].as_str() != Some(value)
+                    && select_has_value(option, value)
+                {
+                    self.configure(events, id, value).await?;
                 }
             }
         }
@@ -463,12 +462,11 @@ impl Client {
 
     pub fn cancel(&self) {
         self.io.cancel_permissions();
-        if let Some(native_id) = self.native_id() {
-            if let Ok(notification) =
+        if let Some(native_id) = self.native_id()
+            && let Ok(notification) =
                 UntypedMessage::new("session/cancel", json!({"sessionId": native_id}))
-            {
-                let _ = self.connection.send_notification(notification);
-            }
+        {
+            let _ = self.connection.send_notification(notification);
         }
     }
 

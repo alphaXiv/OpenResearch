@@ -1337,13 +1337,11 @@ impl Command for ReadLog {
         blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
             let run = crate::resolve::resolve_run(&store, &id)?;
-            if let Some(chat) = &chat {
-                if crate::db::is_terminal_status(&run.status)
-                    && !RunsDb(&store)
-                        .collection_pending(&run.id, crate::db::CollectionKind::Log)?
-                {
-                    RunsDb(&store).result_read_by_agent(&run.id, chat, system::now_ms())?;
-                }
+            if let Some(chat) = &chat
+                && crate::db::is_terminal_status(&run.status)
+                && !RunsDb(&store).collection_pending(&run.id, crate::db::CollectionKind::Log)?
+            {
+                RunsDb(&store).result_read_by_agent(&run.id, chat, system::now_ms())?;
             }
             Ok(OK)
         })

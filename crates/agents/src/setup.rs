@@ -247,10 +247,11 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
                 .push((harness, release.version.clone()));
         }
     }
-    if let Some((bin, version)) = &copy {
-        if current_copy(version, &release) && managed::verify(harness, bin, version).await.is_ok() {
-            return Ok(false);
-        }
+    if let Some((bin, version)) = &copy
+        && current_copy(version, &release)
+        && managed::verify(harness, bin, version).await.is_ok()
+    {
+        return Ok(false);
     }
     drop(swap);
     managed::install(harness, &release, &mut |_, _| {}).await?;

@@ -1045,21 +1045,20 @@ impl Chats {
     ) {
         let session_id = submission.session_id;
         let overrides = item.overrides.clone();
-        if let Some(plan_mode) = overrides.plan_mode {
-            if let Ok(store) = Store::open() {
-                if let Ok(Some(current)) = store.get_chat_session(session_id) {
-                    let reset_pending = !plan_mode
-                        && agents::agent(&current.harness)
-                            .is_some_and(|agent| agent.spec().caps.plan_reset)
-                        && (current.plan_mode || current.plan_reset_pending);
-                    if ChatsDb(&store)
-                        .set_chat_session_plan_state(session_id, plan_mode, reset_pending)
-                        .is_ok()
-                    {
-                        self.emit_session(store.get_chat_session(session_id).ok().flatten())
-                            .await;
-                    }
-                }
+        if let Some(plan_mode) = overrides.plan_mode
+            && let Ok(store) = Store::open()
+            && let Ok(Some(current)) = store.get_chat_session(session_id)
+        {
+            let reset_pending = !plan_mode
+                && agents::agent(&current.harness)
+                    .is_some_and(|agent| agent.spec().caps.plan_reset)
+                && (current.plan_mode || current.plan_reset_pending);
+            if ChatsDb(&store)
+                .set_chat_session_plan_state(session_id, plan_mode, reset_pending)
+                .is_ok()
+            {
+                self.emit_session(store.get_chat_session(session_id).ok().flatten())
+                    .await;
             }
         }
         self.emit_queued(session_id);
@@ -1177,10 +1176,10 @@ impl Chats {
                         },
                     ));
                 }
-                if let Ok(store) = Store::open() {
-                    if let Ok(payload) = serde_json::to_value(&item) {
-                        let _ = ChatsDb(&store).update_queued_chat_message(&item.id, &payload);
-                    }
+                if let Ok(store) = Store::open()
+                    && let Ok(payload) = serde_json::to_value(&item)
+                {
+                    let _ = ChatsDb(&store).update_queued_chat_message(&item.id, &payload);
                 }
                 let retry_identity = (item.id.clone(), item.next_retry_at);
                 let mut queued = self.queued.lock().unwrap();
@@ -1331,12 +1330,10 @@ impl Chats {
         if let Err(error) = self.refresh_persisted_queue_locked(session_id, store) {
             eprintln!("orx up: could not reload the queue of chat {session_id}: {error}");
         }
-        if let Some(id) = steer_client_turn_id.as_deref() {
-            if let Err(error) = ChatsDb(store).finish_steer(session_id, id) {
-                eprintln!(
-                    "orx up: could not confirm queued steer {id} in chat {session_id}: {error}"
-                );
-            }
+        if let Some(id) = steer_client_turn_id.as_deref()
+            && let Err(error) = ChatsDb(store).finish_steer(session_id, id)
+        {
+            eprintln!("orx up: could not confirm queued steer {id} in chat {session_id}: {error}");
         }
         Ok(())
     }
@@ -1504,19 +1501,19 @@ pub fn send_live_steer(
     sink: &mpsc::UnboundedSender<SteerMessage>,
     message: SteerMessage,
 ) -> Result<bool> {
-    if let Some(id) = client_turn_id {
-        if !ChatsDb(store).claim_steer(session_id, id, request_hash)? {
-            let Some((hash, delivered)) = ChatsDb(store).steer_receipt(session_id, id)? else {
-                return Ok(false);
-            };
-            if hash != request_hash {
-                return Err(client_turn_conflict());
-            }
-            if delivered {
-                return Ok(true);
-            }
-            return Err(anyhow!("Steering delivery could not be confirmed"));
+    if let Some(id) = client_turn_id
+        && !ChatsDb(store).claim_steer(session_id, id, request_hash)?
+    {
+        let Some((hash, delivered)) = ChatsDb(store).steer_receipt(session_id, id)? else {
+            return Ok(false);
+        };
+        if hash != request_hash {
+            return Err(client_turn_conflict());
         }
+        if delivered {
+            return Ok(true);
+        }
+        return Err(anyhow!("Steering delivery could not be confirmed"));
     }
     if let Err(error) = host.queue_steer(session_id, &message, store) {
         if let Some(id) = client_turn_id {

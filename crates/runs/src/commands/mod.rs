@@ -479,8 +479,8 @@ impl Command for CreateExperiment {
             )
             .map_err(refused)?;
             let mut warnings = Vec::new();
-            if project.github_enabled() {
-                if let Err(error) = Repo::open(&project.repo_path).publish(
+            if project.github_enabled()
+                && let Err(error) = Repo::open(&project.repo_path).publish(
                     &experiment.branch_name,
                     &project.github_owner,
                     &project.github_repo,
@@ -489,7 +489,6 @@ impl Command for CreateExperiment {
                         "warning: experiment created locally, but GitHub sync could not start: {error}"
                     ));
                 }
-            }
             warnings.extend(
                 parent
                     .as_ref()
@@ -775,10 +774,10 @@ impl Command for ListProjectRuns {
                 {
                     continue;
                 }
-                if query.stages {
-                    if let Some(snapshot) = crate::monitor::checkpoint(&store, &run.id)? {
-                        stages.insert(run.id.clone(), json!(snapshot.phases));
-                    }
+                if query.stages
+                    && let Some(snapshot) = crate::monitor::checkpoint(&store, &run.id)?
+                {
+                    stages.insert(run.id.clone(), json!(snapshot.phases));
                 }
                 runs.push(api.api_run(&store, &run)?);
             }

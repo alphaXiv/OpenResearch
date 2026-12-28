@@ -443,10 +443,10 @@ pub fn private_file(path: &Path) -> Result<()> {
 
 pub fn secure_home(root: &Path) -> Result<()> {
     for directory in [root.parent().unwrap(), root] {
-        if let Ok(m) = directory.symlink_metadata() {
-            if !m.is_dir() || m.file_type().is_symlink() {
-                bail!("Agent account home must be a directory");
-            }
+        if let Ok(m) = directory.symlink_metadata()
+            && (!m.is_dir() || m.file_type().is_symlink())
+        {
+            bail!("Agent account home must be a directory");
         }
         std::fs::create_dir_all(directory)?;
     }

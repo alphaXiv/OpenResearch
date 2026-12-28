@@ -571,13 +571,13 @@ fn record_promotion(
 }
 
 fn remove_copied_source(source: &Path) {
-    if source.exists() {
-        if let Err(error) = std::fs::remove_dir_all(source) {
-            eprintln!(
-                "orx: could not remove {} after copying it: {error}",
-                source.display()
-            );
-        }
+    if source.exists()
+        && let Err(error) = std::fs::remove_dir_all(source)
+    {
+        eprintln!(
+            "orx: could not remove {} after copying it: {error}",
+            source.display()
+        );
     }
 }
 

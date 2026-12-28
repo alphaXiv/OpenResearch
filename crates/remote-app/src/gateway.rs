@@ -394,10 +394,11 @@ impl RemoteSessionManager {
                 .as_deref()
                 .and_then(|origin| location.strip_prefix(origin))
                 .unwrap_or(location);
-            if path.starts_with('/') && !path.starts_with("//") {
-                if let Ok(value) = HeaderValue::from_str(&format!("{prefix}{path}")) {
-                    response.headers_mut().insert(header::LOCATION, value);
-                }
+            if path.starts_with('/')
+                && !path.starts_with("//")
+                && let Ok(value) = HeaderValue::from_str(&format!("{prefix}{path}"))
+            {
+                response.headers_mut().insert(header::LOCATION, value);
             }
         }
         response
@@ -421,21 +422,21 @@ impl RemoteSessionManager {
         saved: Option<SavedRemoteSession>,
     ) -> Result<(bool, RemoteSessionInfo)> {
         let mut registry = self.registry.lock().await;
-        if let Some(id) = registry.by_host.get(&host) {
-            if let Some(session) = registry.by_id.get(id).cloned() {
-                drop(registry);
-                let reconnect = {
-                    let mut info = session.info.write().await;
-                    info.ui_preferences = preferences;
-                    info.status == RemoteSessionStatus::Disconnected && info.needs_user.is_none()
-                };
-                let info = if reconnect {
-                    reconnect_session(session).await
-                } else {
-                    session.info.read().await.clone()
-                };
-                return Ok((false, info));
-            }
+        if let Some(id) = registry.by_host.get(&host)
+            && let Some(session) = registry.by_id.get(id).cloned()
+        {
+            drop(registry);
+            let reconnect = {
+                let mut info = session.info.write().await;
+                info.ui_preferences = preferences;
+                info.status == RemoteSessionStatus::Disconnected && info.needs_user.is_none()
+            };
+            let info = if reconnect {
+                reconnect_session(session).await
+            } else {
+                session.info.read().await.clone()
+            };
+            return Ok((false, info));
         }
 
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", gateway_port.unwrap_or(0)))
@@ -723,13 +724,13 @@ async fn fail_session_if_current(
         info.fail(error);
         update(info);
 
-        if error.is::<Refused>() {
-            if let Err(failed) = save_session(session, info, Some(error.to_string())) {
-                eprintln!(
-                    "orx: could not record that {} refused the login: {failed:#}",
-                    info.host
-                );
-            }
+        if error.is::<Refused>()
+            && let Err(failed) = save_session(session, info, Some(error.to_string()))
+        {
+            eprintln!(
+                "orx: could not record that {} refused the login: {failed:#}",
+                info.host
+            );
         }
     })
     .await;

@@ -72,10 +72,10 @@ pub(super) async fn keep(
         Err(error) => return not_kept(direct, &error),
     };
     let place = session.pictures.clone().acquire_owned().await;
-    if let Some(etag) = held.as_ref().and_then(|held| held.etag.as_deref()) {
-        if let Ok(etag) = etag.parse() {
-            request.headers_mut().insert(header::IF_NONE_MATCH, etag);
-        }
+    if let Some(etag) = held.as_ref().and_then(|held| held.etag.as_deref())
+        && let Ok(etag) = etag.parse()
+    {
+        request.headers_mut().insert(header::IF_NONE_MATCH, etag);
     }
 
     let (answer, body) = next.run(request).await.into_parts();

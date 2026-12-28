@@ -523,10 +523,10 @@ impl RunsDb<'_> {
             .load(&mut *self.conn())?;
         let mut uncovered = Vec::with_capacity(notices.len());
         for notice in notices {
-            if let Some(cause) = notice.incomplete_signal_cause() {
-                if self.acknowledge_covered_signal_notice(&notice, cause)? {
-                    continue;
-                }
+            if let Some(cause) = notice.incomplete_signal_cause()
+                && self.acknowledge_covered_signal_notice(&notice, cause)?
+            {
+                continue;
             }
             uncovered.push(notice);
         }

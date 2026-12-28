@@ -380,10 +380,10 @@ pub fn sidebar_cards(
 ) -> Result<(Vec<SidebarCard>, SidebarTotals)> {
     let mut climbing: Vec<String> = chats.iter().cloned().collect();
     while let Some(id) = climbing.pop() {
-        if let Some(parent) = store.delegation(&id)?.parent {
-            if chats.insert(parent.clone()) {
-                climbing.push(parent);
-            }
+        if let Some(parent) = store.delegation(&id)?.parent
+            && chats.insert(parent.clone())
+        {
+            climbing.push(parent);
         }
     }
     let totals = sidebar_totals(store)?;
@@ -892,13 +892,13 @@ impl Command for CreateChatSession {
             None
         };
         let catalog = state.catalog.payload(&Default::default()).await;
-        if req.harness.is_none() {
-            if let Some(profile) = req.profile.as_deref() {
-                req.harness = Some(
-                    agents::profiles::harness_of(profile)
-                        .ok_or_else(|| bad_request("Choose an existing agent account"))?,
-                );
-            }
+        if req.harness.is_none()
+            && let Some(profile) = req.profile.as_deref()
+        {
+            req.harness = Some(
+                agents::profiles::harness_of(profile)
+                    .ok_or_else(|| bad_request("Choose an existing agent account"))?,
+            );
         }
         if req.harness.is_none() {
             let mut preferences = account::ui_state(&store)?;
@@ -1406,20 +1406,19 @@ impl Command for UpdateChatSession {
                 .await?
                 .ok_or_else(|| not_found("chat session"))?
         } else if let Some(archived) = req.archived {
-            if archived {
-                if let Some(swarm) = ChatsDb(&Store::open()?).get_swarm_by_session(&id)? {
-                    if matches!(swarm.status.as_str(), "running" | "paused") {
-                        let _ = crate::swarm::control_swarm(
-                            &state.chat,
-                            &state.swarm_coordinator,
-                            &swarm.id,
-                            "stop",
-                            Some(crate::swarm::ARCHIVED_REASON),
-                            &crate::swarm::SwarmLimitChange::default(),
-                        )
-                        .await;
-                    }
-                }
+            if archived
+                && let Some(swarm) = ChatsDb(&Store::open()?).get_swarm_by_session(&id)?
+                && matches!(swarm.status.as_str(), "running" | "paused")
+            {
+                let _ = crate::swarm::control_swarm(
+                    &state.chat,
+                    &state.swarm_coordinator,
+                    &swarm.id,
+                    "stop",
+                    Some(crate::swarm::ARCHIVED_REASON),
+                    &crate::swarm::SwarmLimitChange::default(),
+                )
+                .await;
             }
             let store = Store::open()?;
             ChatsDb(&store).set_chat_session_archived(&id, archived)?;
@@ -2158,18 +2157,16 @@ impl Command for ForkChatTurn {
             .fork_turn(&id, &req.message_id, kind)
             .await
             .map_err(bad_request)?;
-        if started {
-            if let Some((harness, skills)) = invocation {
-                account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
-                    harness: agents::telemetry_harness(&harness),
+        if started && let Some((harness, skills)) = invocation {
+            account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
+                harness: agents::telemetry_harness(&harness),
+            });
+            for skill in skills {
+                account::telemetry::capture(account::telemetry::Event::SkillInvoked {
+                    skill,
+                    source: "slash",
+                    harness: Some(agents::telemetry_harness(&harness)),
                 });
-                for skill in skills {
-                    account::telemetry::capture(account::telemetry::Event::SkillInvoked {
-                        skill,
-                        source: "slash",
-                        harness: Some(agents::telemetry_harness(&harness)),
-                    });
-                }
             }
         }
         Ok(OK)

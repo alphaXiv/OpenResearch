@@ -165,10 +165,10 @@ fn parse_vm_stat(raw: &str, total_bytes: u64) -> Option<VmStatSummary> {
     let mut saw_any = false;
     for line in raw.lines() {
         if let Some(rest) = line.split("page size of ").nth(1) {
-            if let Some(num) = rest.split_whitespace().next() {
-                if let Ok(parsed) = num.parse::<u64>() {
-                    page_size = parsed;
-                }
+            if let Some(num) = rest.split_whitespace().next()
+                && let Ok(parsed) = num.parse::<u64>()
+            {
+                page_size = parsed;
             }
             continue;
         }

@@ -8,10 +8,10 @@ pub async fn run() -> Result<()> {
     if std::io::stdin().read_to_string(&mut input).is_err() {
         return Ok(());
     }
-    if let Ok(payload) = serde_json::from_str::<serde_json::Value>(&input) {
-        if let Some(decision) = plan_gate_decide(&payload, readonly_orx) {
-            println!("{decision}");
-        }
+    if let Ok(payload) = serde_json::from_str::<serde_json::Value>(&input)
+        && let Some(decision) = plan_gate_decide(&payload, readonly_orx)
+    {
+        println!("{decision}");
     }
     Ok(())
 }

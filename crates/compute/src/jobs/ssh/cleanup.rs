@@ -46,10 +46,10 @@ impl RemoteRun {
             let (host, root, slurm) = match handle {
                 Some(Handle::Ssh { host, root }) => (host, root, false),
                 Some(Handle::Slurm { host, root, job }) => {
-                    if let Some(job) = &job {
-                        if job.is_empty() || !job.bytes().all(|b| b.is_ascii_digit() || b == b'_') {
-                            return Err(anyhow!("Run {run_id} has an unexpected Slurm job {job}"));
-                        }
+                    if let Some(job) = &job
+                        && (job.is_empty() || !job.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
+                    {
+                        return Err(anyhow!("Run {run_id} has an unexpected Slurm job {job}"));
                     }
                     slurm_job = job;
                     (host, root, true)

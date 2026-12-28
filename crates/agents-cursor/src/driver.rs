@@ -107,10 +107,11 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             .clone()
             .filter(|_| native_session.is_some());
         let mut prompt = ctx.text.clone();
-        if ctx.native_session_id.is_some() && resume.is_none() {
-            if let Some(recovery) = ctx.sink.replay("Cursor")? {
-                prompt = format!("{recovery}\n\n{prompt}");
-            }
+        if ctx.native_session_id.is_some()
+            && resume.is_none()
+            && let Some(recovery) = ctx.sink.replay("Cursor")?
+        {
+            prompt = format!("{recovery}\n\n{prompt}");
         }
         if resume.is_none() {
             prompt = first_turn_prompt(&prompt);

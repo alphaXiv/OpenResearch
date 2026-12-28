@@ -391,10 +391,11 @@ async fn keeper_program() -> Result<PathBuf> {
         static RESOLVED: std::sync::Mutex<Option<(PathBuf, PathBuf)>> = std::sync::Mutex::new(None);
         let root = root();
         let cached = RESOLVED.lock().unwrap().clone();
-        if let Some((resolved_root, host)) = cached {
-            if resolved_root == root && host.is_file() {
-                return Ok(host);
-            }
+        if let Some((resolved_root, host)) = cached
+            && resolved_root == root
+            && host.is_file()
+        {
+            return Ok(host);
         }
         let resolving = root.clone();
         match tokio::task::spawn_blocking(move || supervisor_binary::local_binary(&resolving)).await
@@ -558,14 +559,13 @@ async fn hold(
         let mut offset = 0;
         let mut buffer = vec![0; 64 << 10];
         while let Ok(read @ 1..) = stdout.read(&mut buffer).await {
-            if let Some(sender) = &chunks {
-                if sender
+            if let Some(sender) = &chunks
+                && sender
                     .send((offset, buffer[..read].to_vec()))
                     .await
                     .is_err()
-                {
-                    chunks = None;
-                }
+            {
+                chunks = None;
             }
             offset += read as u64;
         }
@@ -576,11 +576,10 @@ async fn hold(
         tokio::select! {
             frame = outgoing.recv(), if handles => match frame {
                 Some((kind::INPUT, body, written)) => {
-                    if let Some(input) = &mut stdin {
-                        if input.write_all(&body).await.is_err() {
+                    if let Some(input) = &mut stdin
+                        && input.write_all(&body).await.is_err() {
                             stdin = None;
                         }
-                    }
                     if let Some(written) = written {
                         let _ = written.send(());
                     }
@@ -1047,12 +1046,12 @@ impl KeptLines {
                 }
                 self.searched = self.pending.len();
             }
-            if let Some(oversized) = &self.stdout.oversized {
-                if self.pending.len() as u64 >= UNACKED_LIMIT {
-                    let start = String::from_utf8_lossy(&self.pending[..256]).into_owned();
-                    let _ = oversized.set(start);
-                    return Err(io::Error::other(OversizedMessage));
-                }
+            if let Some(oversized) = &self.stdout.oversized
+                && self.pending.len() as u64 >= UNACKED_LIMIT
+            {
+                let start = String::from_utf8_lossy(&self.pending[..256]).into_owned();
+                let _ = oversized.set(start);
+                return Err(io::Error::other(OversizedMessage));
             }
             match self.stdout.chunk().await {
                 Some((offset, bytes)) => {

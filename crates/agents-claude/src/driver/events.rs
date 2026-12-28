@@ -28,10 +28,11 @@ fn result_text(content: &Value) -> String {
 
 pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool {
     let kind = event.get("type").and_then(Value::as_str);
-    if matches!(kind, Some("user" | "assistant")) && subagent_parent(event).is_none() {
-        if let Some(uuid) = event.get("uuid").and_then(Value::as_str) {
-            state.native_message_id = Some(uuid.to_string());
-        }
+    if matches!(kind, Some("user" | "assistant"))
+        && subagent_parent(event).is_none()
+        && let Some(uuid) = event.get("uuid").and_then(Value::as_str)
+    {
+        state.native_message_id = Some(uuid.to_string());
     }
     match kind {
         Some("stream_event") => {
@@ -122,17 +123,17 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                 }
             }
             Some("task_started") => {
-                if event.get("task_type").and_then(Value::as_str) == Some("local_agent") {
-                    if let Some(id) = event.get("task_id").and_then(Value::as_str) {
-                        let tool_use_id = event
-                            .get("tool_use_id")
-                            .and_then(Value::as_str)
-                            .map(str::to_string);
-                        state
-                            .pending_tasks
-                            .insert(id.to_string(), PendingTask { tool_use_id });
-                        state.saw_background_task = true;
-                    }
+                if event.get("task_type").and_then(Value::as_str) == Some("local_agent")
+                    && let Some(id) = event.get("task_id").and_then(Value::as_str)
+                {
+                    let tool_use_id = event
+                        .get("tool_use_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state
+                        .pending_tasks
+                        .insert(id.to_string(), PendingTask { tool_use_id });
+                    state.saw_background_task = true;
                 }
             }
             Some("task_notification") => {
@@ -141,22 +142,20 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                     if let Some(part) = task
                         .and_then(|task| task.tool_use_id)
                         .and_then(|tid| find_part_mut(ctx.sink.parts(), &tid))
+                        && let Some(part_state) = part.state.as_mut()
+                        && part_state.status == "running"
                     {
-                        if let Some(part_state) = part.state.as_mut() {
-                            if part_state.status == "running" {
-                                let status = event.get("status").and_then(Value::as_str);
-                                let ok = status == Some("completed");
-                                part_state.status = if ok { "completed" } else { "error" }.into();
-                                if !ok {
-                                    part_state.error = Some(
-                                        event
-                                            .get("summary")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("The background agent failed")
-                                            .to_string(),
-                                    );
-                                }
-                            }
+                        let status = event.get("status").and_then(Value::as_str);
+                        let ok = status == Some("completed");
+                        part_state.status = if ok { "completed" } else { "error" }.into();
+                        if !ok {
+                            part_state.error = Some(
+                                event
+                                    .get("summary")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("The background agent failed")
+                                    .to_string(),
+                            );
                         }
                     }
                 }
@@ -330,10 +329,10 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
             }
         }
         Some("command_lifecycle") => {
-            if let Some(command) = started_command(event) {
-                if let Some(steer) = pending_steer(ctx, |steer| steer_uuid(steer) == command) {
-                    ctx.sink.steer(SteerFate::Delivered(&steer));
-                }
+            if let Some(command) = started_command(event)
+                && let Some(steer) = pending_steer(ctx, |steer| steer_uuid(steer) == command)
+            {
+                ctx.sink.steer(SteerFate::Delivered(&steer));
             }
         }
         Some("user") => {
@@ -369,14 +368,14 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                 if launch_ack {
                     continue;
                 }
-                if let Some(part) = find_part_mut(ctx.sink.parts(), &part_id) {
-                    if let Some(state) = part.state.as_mut() {
-                        state.status = if is_error { "error" } else { "completed" }.into();
-                        if is_error {
-                            state.error = Some(text);
-                        } else {
-                            state.output = Some(text);
-                        }
+                if let Some(part) = find_part_mut(ctx.sink.parts(), &part_id)
+                    && let Some(state) = part.state.as_mut()
+                {
+                    state.status = if is_error { "error" } else { "completed" }.into();
+                    if is_error {
+                        state.error = Some(text);
+                    } else {
+                        state.output = Some(text);
                     }
                 }
             }

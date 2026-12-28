@@ -532,10 +532,10 @@ pub async fn build_swarm_detail(
     let project_runs = runs::Runs::find(&store, runs::Find::Project(&swarm.project_id))?;
     let mut active_runs_by_session: HashMap<&str, usize> = HashMap::new();
     for run in &project_runs {
-        if !is_terminal_status(&run.status) {
-            if let Some(sid) = run.chat_session_id.as_deref() {
-                *active_runs_by_session.entry(sid).or_default() += 1;
-            }
+        if !is_terminal_status(&run.status)
+            && let Some(sid) = run.chat_session_id.as_deref()
+        {
+            *active_runs_by_session.entry(sid).or_default() += 1;
         }
     }
 

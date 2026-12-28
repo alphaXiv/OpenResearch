@@ -171,18 +171,17 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
     }
 
     let fp = fingerprint(line).ok_or_else(|| anyhow!("{shown} isn't an SSH public key."))?;
-    if let Ok(existing) = OpenResearch::new(creds).ssh_keys().await {
-        if let Some(dup) = existing
+    if let Ok(existing) = OpenResearch::new(creds).ssh_keys().await
+        && let Some(dup) = existing
             .ssh_keys
             .iter()
             .find(|k| fingerprint(&k.public_key).as_deref() == Some(fp.as_str()))
-        {
-            println!(
-                "This key is already registered as \u{201c}{}\u{201d}.",
-                dup.name
-            );
-            return Ok(());
-        }
+    {
+        println!(
+            "This key is already registered as \u{201c}{}\u{201d}.",
+            dup.name
+        );
+        return Ok(());
     }
 
     let name = device_name(line);

@@ -677,11 +677,11 @@ pub(crate) async fn build_steer_message(
         };
         (project, worktree)
     };
-    if orx.is_none() {
-        if let Some(project) = &project {
-            worktree =
-                prepare_project_slash_worktree(owners, project, &text, &session.id, worktree).await;
-        }
+    if orx.is_none()
+        && let Some(project) = &project
+    {
+        worktree =
+            prepare_project_slash_worktree(owners, project, &text, &session.id, worktree).await;
     }
     let store = Store::open()?;
     let mut expanded = if orx.is_some() {
@@ -1457,24 +1457,23 @@ impl Chats {
             client_turn_id,
             orx,
         } = req;
-        if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
-            if let Some((hash, delivered)) =
+        if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty())
+            && let Some((hash, delivered)) =
                 ChatsDb(&Store::open()?).steer_receipt(session_id, id)?
-            {
-                if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
-                    return Err(client_turn_conflict());
-                }
-                if delivered {
-                    return Ok(SendMessageResult {
-                        turn_id: id.to_string(),
-                        queued: false,
-                        existing: true,
-                    });
-                }
-                return Err(anyhow!(
-                    "This message was submitted as steering; delivery could not be confirmed"
-                ));
+        {
+            if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
+                return Err(client_turn_conflict());
             }
+            if delivered {
+                return Ok(SendMessageResult {
+                    turn_id: id.to_string(),
+                    queued: false,
+                    existing: true,
+                });
+            }
+            return Err(anyhow!(
+                "This message was submitted as steering; delivery could not be confirmed"
+            ));
         }
         if orx.is_none() {
             ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
@@ -1752,21 +1751,19 @@ impl Chats {
             }
         }
         explicit_overrides.apply_to(&mut settings);
-        if let Some(mode) = settings.permission_mode.as_deref() {
-            if agents::harness_options(&session.harness)
+        if let Some(mode) = settings.permission_mode.as_deref()
+            && agents::harness_options(&session.harness)
                 .and_then(|options| options.permission_mode(mode))
                 .is_none()
-            {
-                return Err(anyhow!("invalid permission mode for the selected agent"));
-            }
+        {
+            return Err(anyhow!("invalid permission mode for the selected agent"));
         }
-        if let Some(tier) = settings.service_tier.as_deref() {
-            if agents::agent(&session.harness)
+        if let Some(tier) = settings.service_tier.as_deref()
+            && agents::agent(&session.harness)
                 .and_then(|agent| agent.spec().caps.service_tier(tier))
                 .is_none()
-            {
-                return Err(anyhow!("invalid speed for the selected agent"));
-            }
+        {
+            return Err(anyhow!("invalid speed for the selected agent"));
         }
         match action {
             "retry" if !agent_switched && !interrupted => {
@@ -2032,25 +2029,21 @@ impl Chats {
             .permission_mode
             .as_deref()
             .filter(|m| !m.is_empty())
-        {
-            if agents::harness_options(&session.harness)
+            && agents::harness_options(&session.harness)
                 .and_then(|options| options.permission_mode(mode))
                 .is_none()
-            {
-                return Err(anyhow!("invalid permission mode for the selected agent"));
-            }
+        {
+            return Err(anyhow!("invalid permission mode for the selected agent"));
         }
         if let Some(tier) = overrides
             .service_tier
             .as_deref()
             .filter(|tier| !tier.is_empty())
-        {
-            if agents::agent(&session.harness)
+            && agents::agent(&session.harness)
                 .and_then(|agent| agent.spec().caps.service_tier(tier))
                 .is_none()
-            {
-                return Err(anyhow!("invalid speed for the selected agent"));
-            }
+        {
+            return Err(anyhow!("invalid speed for the selected agent"));
         }
         if overrides.plan_mode.is_some()
             && !agents::agent(&session.harness).is_some_and(|agent| {
@@ -2290,11 +2283,11 @@ impl Chats {
             ChatsDb(&store).set_chat_session_model(&session.id, None)?;
             session.model = None;
         }
-        if let Some(model) = overrides.model.filter(|m| !m.is_empty()) {
-            if session.model.as_deref() != Some(model.as_str()) {
-                ChatsDb(&store).set_chat_session_model(&session.id, Some(&model))?;
-                session.model = Some(model);
-            }
+        if let Some(model) = overrides.model.filter(|m| !m.is_empty())
+            && session.model.as_deref() != Some(model.as_str())
+        {
+            ChatsDb(&store).set_chat_session_model(&session.id, Some(&model))?;
+            session.model = Some(model);
         }
         if session
             .model
@@ -2327,11 +2320,11 @@ impl Chats {
             ChatsDb(&store).set_chat_session_model(&session.id, model.as_deref())?;
             session.model = model;
         }
-        if let Some(tier) = overrides.service_tier.filter(|tier| !tier.is_empty()) {
-            if session.service_tier.as_deref() != Some(tier.as_str()) {
-                ChatsDb(&store).set_chat_session_service_tier(&session.id, Some(&tier))?;
-                session.service_tier = Some(tier);
-            }
+        if let Some(tier) = overrides.service_tier.filter(|tier| !tier.is_empty())
+            && session.service_tier.as_deref() != Some(tier.as_str())
+        {
+            ChatsDb(&store).set_chat_session_service_tier(&session.id, Some(&tier))?;
+            session.service_tier = Some(tier);
         }
         if let Some(requested_mode) = overrides.permission_mode.filter(|m| !m.is_empty()) {
             let mut changes = self.permission_changes.lock().unwrap();
@@ -2390,11 +2383,11 @@ impl Chats {
             || (has_annotations && !has_messages);
         let project = ::projects::get_local_project(&store, &session.project_id)?
             .ok_or_else(|| anyhow!("project not found"))?;
-        if let Some(level) = overrides.reasoning_level.filter(|l| !l.is_empty()) {
-            if session.reasoning_level.as_deref() != Some(level.as_str()) {
-                ChatsDb(&store).set_chat_session_reasoning_level(&session.id, &level)?;
-                session.reasoning_level = Some(level);
-            }
+        if let Some(level) = overrides.reasoning_level.filter(|l| !l.is_empty())
+            && session.reasoning_level.as_deref() != Some(level.as_str())
+        {
+            ChatsDb(&store).set_chat_session_reasoning_level(&session.id, &level)?;
+            session.reasoning_level = Some(level);
         }
         if session.archived && !flag_wake {
             ChatsDb(&store).set_chat_session_archived(&session.id, false)?;
@@ -2767,13 +2760,12 @@ impl Chats {
         {
             return Err(anyhow!("another approval must be answered before this one"));
         }
-        if let Some(mode) = req.resume_mode.as_deref() {
-            if agents::harness_options(&session.harness)
+        if let Some(mode) = req.resume_mode.as_deref()
+            && agents::harness_options(&session.harness)
                 .and_then(|options| options.permission_mode(mode))
                 .is_none()
-            {
-                return Err(anyhow!("invalid resume mode for the selected agent"));
-            }
+        {
+            return Err(anyhow!("invalid resume mode for the selected agent"));
         }
         let harness = session_harness(owners.chats, &session.harness, &session.id)
             .ok_or_else(|| agents::unknown_agent(&session.harness))?;
@@ -3004,19 +2996,18 @@ impl Chats {
         self.emit(ChatEvent::ChatSessionDeleted {
             session_id: session_id.to_string(),
         });
-        if let Some(companion_id) = preserved_companion_id {
-            if let Ok(Some(preserved)) = store.get_chat_session(&companion_id) {
-                self.emit_session(Some(preserved)).await;
-            }
+        if let Some(companion_id) = preserved_companion_id
+            && let Ok(Some(preserved)) = store.get_chat_session(&companion_id)
+        {
+            self.emit_session(Some(preserved)).await;
         }
         if let Some(session) = session {
             cleanup_session_transcript_artifacts(&session.id);
-            if worktree_owner == session_id {
-                if let Ok(Some(project)) =
+            if worktree_owner == session_id
+                && let Ok(Some(project)) =
                     ::projects::get_local_project(&store, &session.project_id)
-                {
-                    cleanup_session_worktree(&project, session_id);
-                }
+            {
+                cleanup_session_worktree(&project, session_id);
             }
         }
         Ok(())

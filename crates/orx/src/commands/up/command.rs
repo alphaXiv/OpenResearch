@@ -383,10 +383,11 @@ fn agent_schema(schema: &mut serde_json::Value) {
     match schema {
         Value::Array(items) => items.iter_mut().for_each(agent_schema),
         Value::Object(object) => {
-            if let Some(Value::String(format)) = object.remove("format") {
-                if format.starts_with("uint") && object.get("minimum") == Some(&Value::from(0)) {
-                    object.remove("minimum");
-                }
+            if let Some(Value::String(format)) = object.remove("format")
+                && format.starts_with("uint")
+                && object.get("minimum") == Some(&Value::from(0))
+            {
+                object.remove("minimum");
             }
             let required: Vec<Value> = object
                 .get("required")
@@ -418,10 +419,9 @@ fn agent_schema(schema: &mut serde_json::Value) {
             if object
                 .get("items")
                 .is_some_and(|items| items.get("type") == Some(&Value::from("object")))
+                && let Some(items) = object.shift_remove("items")
             {
-                if let Some(items) = object.shift_remove("items") {
-                    object.insert("items".to_owned(), items);
-                }
+                object.insert("items".to_owned(), items);
             }
             object.values_mut().for_each(agent_schema);
         }

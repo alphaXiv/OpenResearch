@@ -272,15 +272,15 @@ mod imp {
     }
 
     fn decode_plaintext(plain: &[u8]) -> String {
-        if let Ok(text) = std::str::from_utf8(plain) {
-            if text.chars().all(|c| !c.is_control()) {
-                return text.to_string();
-            }
+        if let Ok(text) = std::str::from_utf8(plain)
+            && text.chars().all(|c| !c.is_control())
+        {
+            return text.to_string();
         }
-        if plain.len() > 32 {
-            if let Ok(text) = std::str::from_utf8(&plain[32..]) {
-                return text.to_string();
-            }
+        if plain.len() > 32
+            && let Ok(text) = std::str::from_utf8(&plain[32..])
+        {
+            return text.to_string();
         }
         String::from_utf8_lossy(plain).into_owned()
     }

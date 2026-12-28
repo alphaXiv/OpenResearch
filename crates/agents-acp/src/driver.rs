@@ -313,12 +313,10 @@ pub async fn open_session(
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
             crate::state::configure(ctx.events.as_ref(), "", &configuration)?;
-            if created {
-                if let Some(saved) = saved_configuration {
-                    client
-                        .apply_saved_configuration(ctx.events.as_ref(), &saved)
-                        .await?;
-                }
+            if created && let Some(saved) = saved_configuration {
+                client
+                    .apply_saved_configuration(ctx.events.as_ref(), &saved)
+                    .await?;
             }
             ctx.events
                 .notify(SessionNote::SessionChanged { busy: true });
@@ -525,8 +523,8 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                                 let rejected = steers.iter().position(|(s, steer, _)| {
                                     *s == seq && (seq != 0 || outcome(&steer.id) == Some(false))
                                 });
-                                if let Some(pos) = rejected {
-                                    if !in_flight.is_empty() || !results.is_empty() {
+                                if let Some(pos) = rejected
+                                    && (!in_flight.is_empty() || !results.is_empty()) {
                                         let (_, steer, _) = steers.remove(pos);
                                         client.wire.take_steer_outcome(&steer.id);
                                         ctx.sink.steer(SteerFate::Released(&steer.id));
@@ -537,7 +535,6 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                                         }
                                         return Ok(results);
                                     }
-                                }
                             }
                             return Err(error);
                         }

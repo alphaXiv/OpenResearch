@@ -265,14 +265,12 @@ impl Chats {
                 if moved
                     .as_ref()
                     .is_err_and(|error| error.to_string() != CANCELLED)
-                {
-                    if let Err(error) = ChatsDb(&store)
+                    && let Err(error) = ChatsDb(&store)
                         .take_chat_project_move(&session_id, Some(request.requested_at))
-                    {
-                        eprintln!(
-                            "orx up: could not drop the failed move of chat {session_id}: {error}"
-                        );
-                    }
+                {
+                    eprintln!(
+                        "orx up: could not drop the failed move of chat {session_id}: {error}"
+                    );
                 }
                 moved
             })

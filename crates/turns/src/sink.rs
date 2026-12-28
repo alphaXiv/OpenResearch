@@ -19,10 +19,10 @@ use system::error::{anyhow, Result};
 use system::usage::TokenUsage;
 
 pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResult {
-    if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
-        if let Err(error) = (ctx.host.ensure_offered)(model) {
-            return Err(TurnFailure::adapter(error, ctx.delivery_state));
-        }
+    if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none())
+        && let Err(error) = (ctx.host.ensure_offered)(model)
+    {
+        return Err(TurnFailure::adapter(error, ctx.delivery_state));
     }
     let swarm_answer =
         match crate::permissions::is_swarm_member_session(ctx.host.owners, &ctx.session_id) {

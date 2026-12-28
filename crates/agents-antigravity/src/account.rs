@@ -233,28 +233,28 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     if snapshot && info.installed {
         return Some(info);
     }
-    if info.installed && !info.install_broken {
-        if let Some(bin) = info.bin_path.as_deref().map(Path::new) {
-            match agents_shared::detect::timed_probe("antigravity", "models", agy_model_list(bin))
-                .await
-            {
-                Ok(models) => {
-                    info.authenticated = true;
-                    info.auth_state = HarnessAuthState::Ready;
-                    info.auth_method = Some("oauth");
-                    info.configured_model = configured_model(&models);
-                    info = info.with_models(models);
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    info.auth_state = if is_signed_out_message(&message) {
-                        HarnessAuthState::NeedsLogin
-                    } else {
-                        HarnessAuthState::Unknown
-                    };
-                    info.models_failed = true;
-                    info.agent_note = Some(message);
-                }
+    if info.installed
+        && !info.install_broken
+        && let Some(bin) = info.bin_path.as_deref().map(Path::new)
+    {
+        match agents_shared::detect::timed_probe("antigravity", "models", agy_model_list(bin)).await
+        {
+            Ok(models) => {
+                info.authenticated = true;
+                info.auth_state = HarnessAuthState::Ready;
+                info.auth_method = Some("oauth");
+                info.configured_model = configured_model(&models);
+                info = info.with_models(models);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                info.auth_state = if is_signed_out_message(&message) {
+                    HarnessAuthState::NeedsLogin
+                } else {
+                    HarnessAuthState::Unknown
+                };
+                info.models_failed = true;
+                info.agent_note = Some(message);
             }
         }
     }

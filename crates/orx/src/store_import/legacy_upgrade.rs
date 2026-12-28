@@ -775,15 +775,14 @@ pub(super) fn upgrade(db: &Path) -> Result<()> {
         "ALTER TABLE ui_state ADD COLUMN machine_icon TEXT",
         "ALTER TABLE ui_state ADD COLUMN machine_names TEXT",
     ] {
-        if let Err(error) = schema.execute(ddl, []) {
-            if !matches!(
+        if let Err(error) = schema.execute(ddl, [])
+            && !matches!(
                 &error,
                 rusqlite::Error::SqliteFailure(_, Some(message))
                     if message.starts_with("duplicate column name:")
-            ) {
-                return Err(error)
-                    .with_context(|| format!("Could not apply database update {ddl}"));
-            }
+            )
+        {
+            return Err(error).with_context(|| format!("Could not apply database update {ddl}"));
         }
     }
     schema.execute_batch(

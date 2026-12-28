@@ -199,11 +199,11 @@ pub async fn refresh_alias_models(binary: &ResolvedBinary) -> Result<()> {
                 },
             ..
         }) = records.get_mut(&id)
+            && current_key == key
+            && canonical.as_deref() == Some(base.as_str())
         {
-            if current_key == key && canonical.as_deref() == Some(base.as_str()) {
-                *models = Some(refreshed);
-                local_models::save_providers(&records)?;
-            }
+            *models = Some(refreshed);
+            local_models::save_providers(&records)?;
         }
     }
     Ok(())

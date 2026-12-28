@@ -699,10 +699,10 @@ mod instance {
             (event, GetLastError() == ERROR_ALREADY_EXISTS)
         };
         if running {
-            if let (Some(link), Some(dir)) = (link, &link_dir) {
-                if let Err(error) = super::link_file::leave(dir, link) {
-                    eprintln!("openresearch app: could not pass the link on: {error}");
-                }
+            if let (Some(link), Some(dir)) = (link, &link_dir)
+                && let Err(error) = super::link_file::leave(dir, link)
+            {
+                eprintln!("openresearch app: could not pass the link on: {error}");
             }
             // SAFETY: plain syscalls on the event opened above.
             unsafe {
@@ -1475,11 +1475,10 @@ mod imp {
                         *control_flow = ControlFlow::Wait;
                         close_window(external_server, false, &mut quit, &mut ask, &window, &webview, control_flow);
                     }
-                    if stopped_asked.as_ref().is_some_and(|(deadline, _)| *deadline <= Instant::now()) {
-                        if let Some((_, stop)) = stopped_asked.take() {
+                    if stopped_asked.as_ref().is_some_and(|(deadline, _)| *deadline <= Instant::now())
+                        && let Some((_, stop)) = stopped_asked.take() {
                             let _ = proxy.send_event(UserEvent::AskAfterStop(stop));
                         }
-                    }
                 }
                 Quit::Flushing => {
                     if external_server || !server_running {
@@ -1944,10 +1943,10 @@ mod imp {
 
         fn read(mut lines: Vec<String>, exit: Option<(Option<i32>, String)>) -> Self {
             let mut reason = None;
-            if exit.as_ref().is_some_and(|(code, _)| *code == Some(1)) {
-                if let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty()) {
-                    reason = Some(lines.remove(last));
-                }
+            if exit.as_ref().is_some_and(|(code, _)| *code == Some(1))
+                && let Some(last) = lines.iter().rposition(|line| !line.trim().is_empty())
+            {
+                reason = Some(lines.remove(last));
             }
             lines.extend(exit.map(|(_, exit)| exit));
             Self::build(reason, lines.join("\n"))

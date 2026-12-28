@@ -527,51 +527,45 @@ impl TurnCtx {
     }
 
     pub fn apply_target_events(&mut self) {
-        if let Some(path) = self.target_event_path.as_ref() {
-            if let Ok(mut file) = std::fs::File::open(path) {
-                if let Ok(length) = file.metadata().map(|metadata| metadata.len()) {
-                    if length < self.target_event_offset {
-                        self.target_event_offset = 0;
-                    }
-                    if file.seek(SeekFrom::Start(self.target_event_offset)).is_ok() {
-                        let mut pending = String::new();
-                        if file
-                            .take(TOOL_TARGET_SCAN_BYTES as u64)
-                            .read_to_string(&mut pending)
-                            .is_ok()
-                        {
-                            if let Some(complete_end) = pending.rfind('\n').map(|index| index + 1) {
-                                for line in pending[..complete_end].lines() {
-                                    let Ok(event) = serde_json::from_str::<Value>(line) else {
-                                        continue;
-                                    };
-                                    let (Some(scope), Some(command), Some(resource), Some(target)) = (
-                                        event.get("scope").and_then(Value::as_str),
-                                        event.get("command").and_then(Value::as_str),
-                                        event.get("resource").and_then(Value::as_str),
-                                        event.get("target").and_then(Value::as_str),
-                                    ) else {
-                                        continue;
-                                    };
-                                    let cwd = event
-                                        .get("cwd")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default();
-                                    if self.pending_target_events.len() < TOOL_TARGET_INSPECTION_CAP
-                                    {
-                                        self.pending_target_events.push((
-                                            scope.to_string(),
-                                            command.to_string(),
-                                            cwd.to_string(),
-                                            resource.to_string(),
-                                            target.to_string(),
-                                        ));
-                                    }
-                                }
-                                self.target_event_offset += complete_end as u64;
-                            }
+        if let Some(path) = self.target_event_path.as_ref()
+            && let Ok(mut file) = std::fs::File::open(path)
+            && let Ok(length) = file.metadata().map(|metadata| metadata.len())
+        {
+            if length < self.target_event_offset {
+                self.target_event_offset = 0;
+            }
+            if file.seek(SeekFrom::Start(self.target_event_offset)).is_ok() {
+                let mut pending = String::new();
+                if file
+                    .take(TOOL_TARGET_SCAN_BYTES as u64)
+                    .read_to_string(&mut pending)
+                    .is_ok()
+                    && let Some(complete_end) = pending.rfind('\n').map(|index| index + 1)
+                {
+                    for line in pending[..complete_end].lines() {
+                        let Ok(event) = serde_json::from_str::<Value>(line) else {
+                            continue;
+                        };
+                        let (Some(scope), Some(command), Some(resource), Some(target)) = (
+                            event.get("scope").and_then(Value::as_str),
+                            event.get("command").and_then(Value::as_str),
+                            event.get("resource").and_then(Value::as_str),
+                            event.get("target").and_then(Value::as_str),
+                        ) else {
+                            continue;
+                        };
+                        let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or_default();
+                        if self.pending_target_events.len() < TOOL_TARGET_INSPECTION_CAP {
+                            self.pending_target_events.push((
+                                scope.to_string(),
+                                command.to_string(),
+                                cwd.to_string(),
+                                resource.to_string(),
+                                target.to_string(),
+                            ));
                         }
                     }
+                    self.target_event_offset += complete_end as u64;
                 }
             }
         }
@@ -956,10 +950,8 @@ impl TurnCtx {
             .any(|part| part.prompt.is_some());
         let host = self.host.clone();
         let bytes = host.write_messages(&store, |messages| {
-            if has_prompt {
-                if let Some(stored) = Turns::message(&store, &self.assistant.id)? {
-                    self.adopt_resolved_prompts(&stored);
-                }
+            if has_prompt && let Some(stored) = Turns::message(&store, &self.assistant.id)? {
+                self.adopt_resolved_prompts(&stored);
             }
 
             TurnsDb(&store).write_chat_turn_checkpoint(checkpoint)?;

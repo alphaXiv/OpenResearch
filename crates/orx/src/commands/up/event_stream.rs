@@ -328,10 +328,10 @@ fn run_events(
         cursor.runs.insert(run.id.clone(), run.status.clone());
         cursor.tailed.insert(run.id.clone());
         if compute::handle::is_engine_row(&run) && !is_terminal_status(&run.status) {
-            if !cursor.followed.contains_key(&run.id) {
-                if let Ok(follow) = engine.follow_log(&run.id) {
-                    cursor.followed.insert(run.id.clone(), follow);
-                }
+            if !cursor.followed.contains_key(&run.id)
+                && let Ok(follow) = engine.follow_log(&run.id)
+            {
+                cursor.followed.insert(run.id.clone(), follow);
             }
         } else {
             cursor.followed.remove(&run.id);

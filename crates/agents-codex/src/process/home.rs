@@ -43,10 +43,10 @@ fn link_to_terminal_login() -> Option<PathBuf> {
 }
 
 pub(crate) fn unlink_terminal_login() {
-    if let Some(path) = link_to_terminal_login() {
-        if let Err(error) = remove_managed_link(&path) {
-            eprintln!("orx up: could not remove {}: {error}", path.display());
-        }
+    if let Some(path) = link_to_terminal_login()
+        && let Err(error) = remove_managed_link(&path)
+    {
+        eprintln!("orx up: could not remove {}: {error}", path.display());
     }
 }
 

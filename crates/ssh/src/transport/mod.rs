@@ -415,18 +415,18 @@ impl Actor {
             self.classify(HostClass::Interactive);
         }
         self.state.cause = Some(cause);
-        if breaker {
-            if let Err(error) = self.auth.block(
+        if breaker
+            && let Err(error) = self.auth.block(
                 &self.store,
                 &self.config.alias,
                 now,
                 self.state.cause.clone().unwrap(),
-            ) {
-                eprintln!(
-                    "Host {}: could not persist SSH auth breaker: {error:#}",
-                    self.config.alias
-                );
-            }
+            )
+        {
+            eprintln!(
+                "Host {}: could not persist SSH auth breaker: {error:#}",
+                self.config.alias
+            );
         }
         let blocked = self.auth.state.borrow().blocked.clone();
         if let Some((since, cause)) = blocked {
@@ -470,11 +470,9 @@ impl Actor {
         let _guard = auth.gate.lock().await;
         self.unsupported = None;
         let blocked = auth.state.borrow().blocked.clone();
-        if !approve_route {
-            if let Some((_, cause)) = blocked {
-                self.failed(true, cause.clone());
-                bail!("{cause}");
-            }
+        if !approve_route && let Some((_, cause)) = blocked {
+            self.failed(true, cause.clone());
+            bail!("{cause}");
         }
         if approve_route {
             let now = self.clock.wall_ms();
@@ -612,10 +610,8 @@ impl Actor {
         if attach {
             publish_master(&self.config, &route).await;
         }
-        if !approve_route {
-            if let Some((_, cause)) = auth.state.borrow().blocked.clone() {
-                bail!("{cause}");
-            }
+        if !approve_route && let Some((_, cause)) = auth.state.borrow().blocked.clone() {
+            bail!("{cause}");
         }
         #[cfg(windows)]
         let resuming = resumed.is_some();
@@ -670,11 +666,9 @@ impl Actor {
         match result {
             Ok(()) => {
                 let blocked = self.auth.state.borrow().blocked.clone();
-                if !approve_route {
-                    if let Some((_, cause)) = blocked {
-                        self.failed(true, cause.clone());
-                        bail!("{cause}");
-                    }
+                if !approve_route && let Some((_, cause)) = blocked {
+                    self.failed(true, cause.clone());
+                    bail!("{cause}");
                 }
                 if approve_route {
                     self.auth.update(&self.store, &self.config.alias, |state| {
@@ -805,26 +799,23 @@ impl Actor {
                 && self.auth.state.borrow().blocked.is_none()
                 && ssh::route(&self.config).await.ok().as_ref()
                     == self.auth.state.borrow().route.as_ref()
+                && let Some(action) = action.take()
             {
-                if let Some(action) = action.take() {
-                    let _ = action.reply.send(Ok(()));
-                }
+                let _ = action.reply.send(Ok(()));
             }
             if action.as_ref().is_some_and(|action| {
                 action.key_only && matches!(self.state.status, Status::Live | Status::Connecting)
-            }) {
-                if let Some(action) = action.take() {
-                    let _ = action.reply.send(Ok(()));
-                }
+            }) && let Some(action) = action.take()
+            {
+                let _ = action.reply.send(Ok(()));
             }
             if action.as_ref().is_some_and(|action| {
                 action.key_only
                     && (self.state.status == Status::NeedsAuth
                         || self.auth.state.borrow().class != Some(HostClass::Key))
-            }) {
-                if let Some(action) = action.take() {
-                    let _ = action.reply.send(Err(anyhow!("Host requires Connect")));
-                }
+            }) && let Some(action) = action.take()
+            {
+                let _ = action.reply.send(Err(anyhow!("Host requires Connect")));
             }
             if let Some(current) = session
                 .as_mut()
@@ -912,15 +903,13 @@ impl Actor {
                         && self.auth.state.borrow().class == Some(HostClass::Interactive)
                 });
                 #[cfg(unix)]
-                if let Some(route) = route {
-                    if let Ok(path) = ssh::socket(&self.config, &route) {
-                        if !ssh::master_alive(&self.config, &path)
-                            .await
-                            .unwrap_or(false)
-                        {
-                            ssh::withdraw(&self.config, &route).await;
-                        }
-                    }
+                if let Some(route) = route
+                    && let Ok(path) = ssh::socket(&self.config, &route)
+                    && !ssh::master_alive(&self.config, &path)
+                        .await
+                        .unwrap_or(false)
+                {
+                    ssh::withdraw(&self.config, &route).await;
                 }
                 if let Some(mut old) = session.take() {
                     old.close().await;
@@ -994,10 +983,9 @@ impl Actor {
                         action.key_only
                             && (self.state.status == Status::NeedsAuth
                                 || self.auth.state.borrow().class != Some(HostClass::Key))
-                    }) {
-                        if let Some(action) = queued_action.take() {
-                            let _ = action.reply.send(Err(anyhow!("Host requires Connect")));
-                        }
+                    }) && let Some(action) = queued_action.take()
+                    {
+                        let _ = action.reply.send(Err(anyhow!("Host requires Connect")));
                     }
                     let unapproved = !approve_route
                         && result.is_ok()

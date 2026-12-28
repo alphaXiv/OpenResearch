@@ -539,11 +539,10 @@ pub(super) async fn relay_pty(
                         return Some(Ok(portable_pty::ExitStatus::with_exit_code(1)));
                     }
                     let completed = screen.as_deref().and_then(|screen| screen.completed);
-                    if let (Some(completed), Some(output)) = (completed, output.as_deref()) {
-                        if completed(output) {
+                    if let (Some(completed), Some(output)) = (completed, output.as_deref())
+                        && completed(output) {
                             return Some(Ok(portable_pty::ExitStatus::with_exit_code(0)));
                         }
-                    }
                 }
                 Some(PtyEvent::Eof) => {}
                 Some(PtyEvent::Exit(status)) => {

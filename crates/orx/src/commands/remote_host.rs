@@ -469,14 +469,13 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                         " (also could not restore the remote host descriptor: {error})"
                     ));
                 }
-                if let Some(nonce) = protocol_pin_nonce.as_deref() {
-                    if let Err(cleanup_error) =
+                if let Some(nonce) = protocol_pin_nonce.as_deref()
+                    && let Err(cleanup_error) =
                         crate::updates::clear_required_protocol_pin_for_nonce(nonce)
-                    {
-                        message.push_str(&format!(
-                            " (also could not clear the required update protocol pin: {cleanup_error})"
-                        ));
-                    }
+                {
+                    message.push_str(&format!(
+                        " (also could not clear the required update protocol pin: {cleanup_error})"
+                    ));
                 }
                 write_response(reader.get_mut(), &ControlResponse::Error { error: message })
                     .await?;
@@ -1364,10 +1363,10 @@ fn spawn_detached_host(
         use std::os::unix::process::CommandExt as _;
         let ready_fd = readiness.as_ref().map(|(_, writer)| writer.as_raw_fd());
         command.pre_exec(move || {
-            if let Some(fd) = ready_fd {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
+            if let Some(fd) = ready_fd
+                && libc::fcntl(fd, libc::F_SETFD, 0) == -1
+            {
+                return Err(std::io::Error::last_os_error());
             }
             if libc::setsid() == -1 {
                 Err(std::io::Error::last_os_error())

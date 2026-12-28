@@ -720,14 +720,14 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     EventScope::Parent => {}
                 }
                 capture_token_notification(ctx, client.turn_models(), &method, &params);
-                if method == "serverRequest/resolved" {
-                    if let Some(request_id) = params.get("requestId") {
-                        let part_id = request_part_id(turn_id.as_deref(), request_id);
-                        if state.open_requests.remove(&part_id).is_some() {
-                            resolve_card(ctx, &part_id);
-                            ctx.save(client.keeper(), offset, &state)?;
-                            client.saved_through(offset)?;
-                        }
+                if method == "serverRequest/resolved"
+                    && let Some(request_id) = params.get("requestId")
+                {
+                    let part_id = request_part_id(turn_id.as_deref(), request_id);
+                    if state.open_requests.remove(&part_id).is_some() {
+                        resolve_card(ctx, &part_id);
+                        ctx.save(client.keeper(), offset, &state)?;
+                        client.saved_through(offset)?;
                     }
                 }
                 register_sub_threads_from(&thread_id, &method, &params, &mut state.sub_threads);

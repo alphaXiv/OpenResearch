@@ -781,13 +781,12 @@ impl RunsDb<'_> {
                 }
                 continue;
             }
-            if let Some((reason, stop)) = stop.filter(|_| index == 0) {
-                if self
+            if let Some((reason, stop)) = stop.filter(|_| index == 0)
+                && self
                     .accept_run_stop(&choice.run_id, Some(reason), Some(stop))?
                     .is_none()
-                {
-                    return Ok(Chosen::Settled);
-                }
+            {
+                return Ok(Chosen::Settled);
             }
             self.append_monitor_event(&choice.run_id, "choice", now, &choice.body)?;
             if matches!(choice.body["c"].as_str(), Some("keep" | "stop")) {

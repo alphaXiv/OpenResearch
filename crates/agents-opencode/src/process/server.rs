@@ -983,10 +983,10 @@ impl AgentHost {
                     return Ok(status);
                 }
             }
-            if let Some(old) = guard.remove(session_id) {
-                if let Err(error) = old.stop().await {
-                    eprintln!("orx up: failed to stop stale OpenCode for {session_id}: {error}");
-                }
+            if let Some(old) = guard.remove(session_id)
+                && let Err(error) = old.stop().await
+            {
+                eprintln!("orx up: failed to stop stale OpenCode for {session_id}: {error}");
             }
         }
         {
@@ -1094,15 +1094,15 @@ impl AgentHost {
     }
 
     pub async fn kill_session(&self, session_id: &str) {
-        if let Ok(mut starting) = self.starting.lock() {
-            if let Some(cancel) = starting.remove(session_id) {
-                let _ = cancel.send(true);
-            }
+        if let Ok(mut starting) = self.starting.lock()
+            && let Some(cancel) = starting.remove(session_id)
+        {
+            let _ = cancel.send(true);
         }
-        if let Some(agent) = self.inner.lock().await.remove(session_id) {
-            if let Err(error) = agent.stop().await {
-                eprintln!("orx up: failed to stop OpenCode for {session_id}: {error}");
-            }
+        if let Some(agent) = self.inner.lock().await.remove(session_id)
+            && let Err(error) = agent.stop().await
+        {
+            eprintln!("orx up: failed to stop OpenCode for {session_id}: {error}");
         }
     }
 

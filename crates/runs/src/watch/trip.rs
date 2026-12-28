@@ -195,24 +195,22 @@ fn conditions(
         });
     } else if run.body["progress"].is_null()
         && Phase::parse(&run.run.status) == Some(Phase::Running)
+        && let (Some(silent), Some(scan)) = (silent_for, scan)
+        && silent >= paced_ms(SILENT_S)
     {
-        if let (Some(silent), Some(scan)) = (silent_for, scan) {
-            if silent >= paced_ms(SILENT_S) {
-                tripped.push(Tripped {
-                    kind: "silence",
-                    fingerprint: format!("silence:{}", scan.offset),
-                    template: format!(
-                        "Nothing printed for **{}** or more.",
-                        super::super::monitor::short(silent)
-                    ),
-                    text: format!(
-                        "its log has printed nothing for {} and it reports no progress.",
-                        super::super::monitor::short(silent)
-                    ),
-                    evidence: Evidence::Tail,
-                });
-            }
-        }
+        tripped.push(Tripped {
+            kind: "silence",
+            fingerprint: format!("silence:{}", scan.offset),
+            template: format!(
+                "Nothing printed for **{}** or more.",
+                super::super::monitor::short(silent)
+            ),
+            text: format!(
+                "its log has printed nothing for {} and it reports no progress.",
+                super::super::monitor::short(silent)
+            ),
+            evidence: Evidence::Tail,
+        });
     }
     static ERROR: OnceLock<regex::Regex> = OnceLock::new();
     static TALLY: OnceLock<regex::Regex> = OnceLock::new();
@@ -327,13 +325,13 @@ pub(super) async fn check(
         return;
     }
     compare(seen, run);
-    if run.summary["flag"]["state"] == "raised" {
-        if let Err(error) = route(host, &super::lock(store), &run.run) {
-            eprintln!(
-                "orx up: waking run {}'s chats with its flag: {error:#}",
-                run.run.id
-            );
-        }
+    if run.summary["flag"]["state"] == "raised"
+        && let Err(error) = route(host, &super::lock(store), &run.run)
+    {
+        eprintln!(
+            "orx up: waking run {}'s chats with its flag: {error:#}",
+            run.run.id
+        );
     }
     if !run.summary["flag"].is_null() {
         return;
