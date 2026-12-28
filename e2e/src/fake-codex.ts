@@ -242,12 +242,16 @@ async function handle(message: Message) {
       folders.set(id, message.params.cwd)
       return reply({ thread: { id }, model: model.model })
     }
-    case 'thread/resume':
+    case 'thread/resume': {
       folders.set(message.params.threadId, message.params.cwd)
-      return reply({ thread: { id: message.params.threadId }, model: model.model })
-    case 'thread/read': {
+      const { padding } = await faultFor('thread/resume')
+      const result = { thread: { id: message.params.threadId }, model: model.model }
+      if (padding) return void process.stdout.write(JSON.stringify({ id: message.id, result, padding: 'x'.repeat(padding) }) + '\n')
+      return reply(result)
+    }
+    case 'thread/turns/list': {
       const owned = [...turns.values()].filter((turn) => turn.threadId === message.params.threadId)
-      return reply({ thread: { id: message.params.threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
+      return reply({ data: owned.reverse().slice(0, message.params.limit).map((turn) => ({ id: turn.id, items: turn.items })) })
     }
     case 'thread/compact/start':
       return void compact(message)

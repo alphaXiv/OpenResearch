@@ -102,6 +102,13 @@ impl<H> Turn<'_, H> {
     }
 }
 
+pub fn oversized_message_error(agent_name: &str) -> system::error::Error {
+    anyhow!(
+        "{agent_name} {}. Try again, or start a new chat.",
+        keep::OversizedMessage
+    )
+}
+
 pub async fn within_budget<T>(
     remaining: Option<Duration>,
     what: &str,

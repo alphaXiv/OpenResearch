@@ -127,6 +127,26 @@ impl Wire {
         self.keeper.set_owner(&owner)
     }
 
+    pub(super) fn report_output_limit_hit(&self, harness: &str) {
+        let state = self.state.lock().unwrap();
+        let mut unanswered = state.outbound.values();
+        let request = match (unanswered.next(), unanswered.next()) {
+            (Some(only), None) => Some(only.as_str()),
+            _ => None,
+        };
+        let harness = harness
+            .parse()
+            .unwrap_or(agents_contract::Harness::Unknown(harness.into()));
+        account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
+            harness: crate::telemetry_id(&harness).map_or_else(
+                || account::telemetry::Harness::new(&harness),
+                account::telemetry::Harness::acp_preset,
+            ),
+            request,
+            agent_version: None,
+        });
+    }
+
     pub fn advance(&self) {
         if self
             .waiting

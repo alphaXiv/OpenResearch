@@ -222,6 +222,14 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 }
             }
             Ok(Ok(None)) => break,
+            Ok(Err(_)) if keeper.sent_oversized_message() => {
+                account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
+                    harness: account::telemetry::Harness::new(&SPEC.id),
+                    request: None,
+                    agent_version: None,
+                });
+                return Err(agents_shared::oversized_message_error("Cursor"));
+            }
             Ok(Err(error)) => {
                 return Err(anyhow!("cursor stdout: {error}"));
             }

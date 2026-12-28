@@ -17,7 +17,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { subagent: string }
 
 export type SteerFault = { hold?: string; unread?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
-export type Fault = { hold?: string; error?: { code: number; message: string } }
+export type Fault = { hold?: string; error?: { code: number; message: string }; padding?: number }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 

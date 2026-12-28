@@ -767,6 +767,11 @@ pub enum Event<'a> {
     OnboardingResearchProfile(&'a ResearchProfile),
     OnboardingStepViewed(&'a str),
     BrowserOpenFailed(UpLaunchMode),
+    AgentOutputLimitHit {
+        harness: Harness<'a>,
+        request: Option<&'a str>,
+        agent_version: Option<&'a str>,
+    },
     ProjectCreated {
         local: bool,
         mode: Option<ProjectCreationMode>,
@@ -891,6 +896,18 @@ impl Event<'_> {
                 ("onboarding_step_viewed", json!({ "step": step }))
             }
             Self::BrowserOpenFailed(mode) => ("browser_open_failed", json!({ "mode": mode })),
+            Self::AgentOutputLimitHit {
+                harness,
+                request,
+                agent_version,
+            } => (
+                "agent_output_limit_hit",
+                json!({
+                    "harness": harness.0,
+                    "request": request.and_then(bounded_label),
+                    "agentVersion": agent_version.and_then(bounded_label),
+                }),
+            ),
             Self::ProjectCreated { local, mode } => {
                 let mut properties = json!({ "local": local });
                 if let Some(mode) = mode {

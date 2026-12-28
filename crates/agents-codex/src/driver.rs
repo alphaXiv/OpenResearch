@@ -434,6 +434,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     let mut params = thread_setup.clone();
                     params["threadId"] = Value::String(id.clone());
                     params["path"] = Value::String(session.path.to_string_lossy().into_owned());
+                    params["excludeTurns"] = Value::Bool(true);
                     let (resume_client, resumed) =
                         codex_resume_thread(ctx, client.clone(), params).await?;
                     client = resume_client;
@@ -979,7 +980,12 @@ async fn codex_resume_thread(
                 return Ok((client, Err(error)));
             }
             Err(error) => {
-                let Some(delay) = ctx.sink.back_off("Reconnecting to Codex", None) else {
+                let retry = if client.sent_oversized_message() {
+                    None
+                } else {
+                    ctx.sink.back_off("Reconnecting to Codex", None)
+                };
+                let Some(delay) = retry else {
                     ctx.mark_delivery(DeliveryState::NotSent);
                     ctx.sink.report(Report::Failed {
                         kind: "codex_resume",
@@ -1161,6 +1167,7 @@ async fn resume_for_compaction(
     }
     setup["threadId"] = Value::String(thread_id.to_string());
     setup["path"] = Value::String(path.to_string_lossy().into_owned());
+    setup["excludeTurns"] = Value::Bool(true);
     let resumed = client.request("thread/resume", setup).await?;
     if resumed.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id) {
         return Err(anyhow!(

@@ -226,7 +226,7 @@ pub(super) async fn reconcile_turn_items(
     turn_id: Option<&str>,
 ) {
     let Some(turn_id) = turn_id else { return };
-    let Some(items) = client.read_turn_items(thread_id, turn_id).await else {
+    let Some(items) = client.read_latest_turn_items(thread_id, turn_id).await else {
         return;
     };
     reconcile_items(ctx.sink.parts(), &items);
@@ -246,7 +246,7 @@ pub(super) fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
             {
                 continue;
             }
-            // `thread/read` re-mints ids (`item-N`) for content the live stream
+            // `thread/turns/list` re-mints ids (`item-N`) for content the live stream
             // keyed by its Responses id (`msg_…`/`rs_…`), so an unknown id whose
             // text continues a non-empty same-kind part is that part's item
             // renamed, not new content (OR-181) — adopt the authoritative text in

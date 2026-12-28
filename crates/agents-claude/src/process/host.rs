@@ -443,6 +443,14 @@ impl ClaudeClient {
         }
     }
 
+    pub fn closed_error(&self, detail: impl std::fmt::Display) -> system::error::Error {
+        if self.keeper.sent_oversized_message() {
+            agents_shared::oversized_message_error("Claude Code")
+        } else {
+            anyhow!("{detail}")
+        }
+    }
+
     pub fn keeper(&self) -> &KeptHandle {
         &self.keeper
     }
@@ -555,7 +563,7 @@ impl ClaudeClient {
         }
         match tokio::time::timeout(CONTROL_TIMEOUT, rx).await {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(anyhow!("claude closed during control request")),
+            Ok(Err(_)) => Err(self.closed_error("claude closed during control request")),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&request_id);
                 Err(anyhow!(
@@ -633,7 +641,9 @@ impl ClaudeClient {
                                 .map_err(|error| anyhow!("claude /compact failed: {error}"))
                         };
                     }
-                    TurnEvent::Closed => return Err(anyhow!("claude closed during /compact")),
+                    TurnEvent::Closed => {
+                        return Err(self.closed_error("claude closed during /compact"))
+                    }
                 }
             }
             Err(anyhow!("claude stopped reporting during /compact"))
@@ -788,6 +798,13 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
                     "orx up: could not read Claude worker session={}: {error}",
                     client.session_id
                 );
+                if client.keeper.sent_oversized_message() {
+                    account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
+                        harness: account::telemetry::Harness::new(&crate::process::native::SPEC.id),
+                        request: None,
+                        agent_version: None,
+                    });
+                }
                 break;
             }
         };

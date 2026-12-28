@@ -125,6 +125,16 @@ mod tests {
                 "cli-release-contract-test",
                 json!({ "command": "up" }),
             ),
+            build_payload(
+                "agent_output_limit_hit",
+                "cli-release-contract-test",
+                json!({ "harness": "codex", "request": "thread/resume", "agentVersion": "0.180.0" }),
+            ),
+            build_payload(
+                "agent_output_limit_hit",
+                "cli-release-contract-test",
+                json!({ "harness": "claude-code", "request": null, "agentVersion": null }),
+            ),
             build_payload("app_started", "cli-release-contract-test", json!({})),
             build_payload(
                 "telemetry_consent",
