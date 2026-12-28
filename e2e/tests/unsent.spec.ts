@@ -44,18 +44,25 @@ const fillStorage = (page: Page) => page.evaluate(() => {
   }
 })
 
-test('the New tab menu stays in the corner when switching from a side chat to Files', async ({ page, project, agent }) => {
+test('New tab stays left of Expand and Close when switching from a side chat to Files', async ({ page, project, agent }) => {
   await openChat(page, project, agent)
   const newTab = page.getByRole('button', { name: 'New tab', exact: true })
-  const corner = (await newTab.boundingBox())!
   await newTab.click()
   await page.getByRole('menuitem', { name: 'New side chat' }).click()
   await sideChat(page).fill('Is the baseline fair?')
 
-  await page.mouse.click(corner.x + corner.width / 2, corner.y + corner.height / 2)
+  const add = (await newTab.boundingBox())!
+  const expand = (await page.getByRole('button', { name: 'Expand panel', exact: true }).boundingBox())!
+  const close = (await page.getByRole('button', { name: 'Close panel', exact: true }).boundingBox())!
+  expect(add.x + add.width).toBeLessThanOrEqual(expand.x)
+  expect(expand.x + expand.width).toBeLessThanOrEqual(close.x)
+  expect(page.viewportSize()!.width - close.x - close.width).toBeLessThan(close.width)
+
+  await newTab.click()
   await expect(page.getByRole('menu', { name: 'New tab' })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Files', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute('aria-current', 'page')
+  expect((await newTab.boundingBox())!.x).toBe(add.x)
   await page.getByRole('button', { name: 'Side chat', exact: true }).click()
   await expect(sideChat(page)).toHaveText('Is the baseline fair?')
 })

@@ -2220,7 +2220,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     onSelect={() => selectRightTab(tab)} onClose={() => closeHomeTab(tab)} />;
                 })}
               </TabStrip>
-              <div className="panel-controls ms-auto inline-flex items-center gap-0.5 self-center py-0 ps-1.5 pe-0.5 mac-titlebar:pe-1 shrink-0">
+              <div className="ms-auto flex shrink-0 items-center gap-1">
+                {showWorkspaceTools && <WorkspaceTools placement={panelCoversChat ? "max" : "tabs"} {...workspaceToolProps} />}
+              </div>
+              <div className="panel-controls inline-flex shrink-0 items-center gap-0.5">
                 <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
                   <IconButton
                     size="small"
@@ -2246,7 +2249,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   </IconButton>
                 </Tooltip>
               </div>
-              {showWorkspaceTools && <div className="flex shrink-0 items-center gap-1 md:mt-1.5 md:self-start mac-titlebar:md:mt-2"><WorkspaceTools placement={panelCoversChat ? "max" : "tabs"} {...workspaceToolProps} /></div>}
             </div>
             <div data-workspace-content role="region" aria-labelledby={elementId("active-workspace-tab")} tabIndex={-1} onKeyDown={navigateKeyboardList} className="relative flex min-h-0 flex-1 flex-col focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-50 focus-visible:after:border-2 focus-visible:after:border-focus focus-visible:after:content-['']">
             {/* The terminal body is the standalone TabBody after this chain. */}
