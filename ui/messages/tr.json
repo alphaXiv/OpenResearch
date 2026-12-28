@@ -1330,6 +1330,7 @@
   "chat_recheck_setup": "Kurulumunu yeniden denetleyin.",
   "chat_pasted_image": "Yapıştırılan görsel",
   "chat_type_custom_answer": "Özel bir yanıt yazın…",
+  "chat_load_earlier": "Önceki mesajları yükle",
   "chat_steering": "Yönlendiriliyor…",
   "chat_sends_after_compacting": "Sıkıştırmadan sonra gönderilecek…",
   "chat_new_chat_placeholder": "Sırada neyi denemek istediğini anlat, @ ile makale ve dosya ekle ya da komutlar ve skill'ler için / yaz.",

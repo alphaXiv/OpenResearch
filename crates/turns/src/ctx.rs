@@ -140,6 +140,17 @@ pub(crate) fn turn_ctx_from_stored(
         session,
         turn,
     })?;
+    turn_ctx_from_text(host, text, session, project, turn, assistant)
+}
+
+pub(crate) fn turn_ctx_from_text(
+    host: Arc<Turns>,
+    text: String,
+    session: &StoredChatSession,
+    project: LocalProject,
+    turn: &StoredChatTurn,
+    assistant: WireMessage,
+) -> Result<TurnCtx> {
     let last_saved_bytes = serde_json::to_vec(&assistant.parts)?.len();
 
     Ok(TurnCtx {

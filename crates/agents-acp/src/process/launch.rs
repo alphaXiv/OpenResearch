@@ -540,9 +540,15 @@ pub(super) async fn connect(
         tokio::pin!(run);
         let (spare_detached, failure) = tokio::select! {
             stopped = &mut stop_receiver => {
-                match stopped.unwrap_or(Stop::Shutdown(false)) {
-                    Stop::Shutdown(spare) => {
-                        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), &mut run).await;
+                match stopped.unwrap_or(Stop::Shutdown) {
+                    reason @ (Stop::Shutdown | Stop::Idle) => {
+                        let spare = matches!(reason, Stop::Idle);
+                        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), async {
+                            let _ = run.as_mut().await;
+                            if spare && !keep::handing_off() {
+                                task_wire.keeper.wait().await;
+                            }
+                        }).await;
                         (spare, None)
                     }
                     Stop::Failure(message) => (false, Some(anyhow!(message))),

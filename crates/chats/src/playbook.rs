@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::db::ChatsDb;
 use agents::PLAYBOOK_REL;
-use projects::git::Repo;
+use projects::git::{ensure_session_worktree, SessionWorktree};
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
@@ -181,10 +181,7 @@ fn append_director_playbook(playbook: String, swarm: &crate::db::StoredSwarm) ->
     )
 }
 
-fn exclude_agent_files(hub: &Path) {
-    let Ok(git_dir) = Repo::open(hub).common_git_dir() else {
-        return;
-    };
+fn exclude_agent_files(git_dir: &Path) {
     let path = git_dir.join("info").join("exclude");
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let missing: Vec<&str> = [
@@ -227,14 +224,10 @@ pub fn ensure_playbook(
     static AGENT_FILES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     let store = store::Store::open()?;
-    let workdir = projects::checkout(
-        &store,
-        owners,
-        project,
-        Some(session_id),
-        projects::Create::Yes,
-    )?
-    .root;
+    let SessionWorktree {
+        root: workdir,
+        common_git_dir,
+    } = ensure_session_worktree(&store, owners, project, session_id.trim())?;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)
@@ -255,7 +248,7 @@ pub fn ensure_playbook(
             .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
     }
     projects::skills::install_into(&workdir, session_skills_dir)?;
-    exclude_agent_files(Path::new(&project.repo_path));
+    exclude_agent_files(&common_git_dir);
     let _ = system::paths::create_dir_all(&projects::artifacts::dir(project));
     Ok((workdir, playbook))
 }

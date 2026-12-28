@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AppRoot } from "./AppRoot";
+import "./locale";
+import { loadDictionary } from "./dictionaries";
+import { prepareLocalFeed } from "./eventSocket";
 import { getLocale } from "./paraglide/runtime.js";
 import "./chatWidth";
 import "./tailwind.css";
@@ -36,8 +38,15 @@ window.addEventListener("drop", (event) => {
   if (!event.defaultPrevented && !acceptsNativeDrop(event)) event.preventDefault();
 });
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <AppRoot />
-  </StrictMode>,
-);
+const beforeRender = prepareLocalFeed();
+void loadDictionary(locale).then(() => import("./AppRoot")).then(({ AppRoot }) => {
+  beforeRender?.();
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <AppRoot />
+    </StrictMode>,
+  );
+}).catch((error: unknown) => {
+  document.getElementById("root")!.textContent = String(error);
+  throw error;
+});

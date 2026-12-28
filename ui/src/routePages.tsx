@@ -1,7 +1,7 @@
 import { useWorkspace } from "./workspace";
 import { isCancelledError, useQuery } from "@tanstack/react-query";
 
-import { useRouteContext, Link, useNavigate, type ErrorComponentProps } from "@tanstack/react-router";
+import { useRouteContext, Link, useNavigate, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { useRuntime } from "./RemoteRuntime";
@@ -43,20 +43,22 @@ function Resume({ projectId }: { projectId?: string }) {
   const runtime = useRuntime();
   const workspace = useWorkspace();
   const navigate = useNavigate();
+  const { history } = useRouter();
   const [error, setError] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    const origin = history.location.href;
     let current = true;
     setError(null);
     void (projectId ? projectResumeLocation(projectId, workspace) : globalResumeLocation(workspace, runtime.kind))
-      .then((href) => { if (current) void navigate({ href, replace: true }); })
+      .then((href) => { if (current && history.location.href === origin) void navigate({ href, replace: true }); })
       .catch((cause: unknown) => {
-        if (!current) return;
+        if (!current || history.location.href !== origin) return;
         if (isCancelledError(cause)) setAttempt((value) => value + 1);
         else setError(cause instanceof Error ? cause : new Error(String(cause)));
       });
     return () => { current = false; };
-  }, [projectId, attempt, navigate, runtime.kind, workspace]);
+  }, [projectId, attempt, navigate, history, runtime.kind, workspace]);
   return <>{error ? <RouteFailure error={error} reset={() => setAttempt((value) => value + 1)} /> : <RoutePending />}{error && machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>;
 }
 

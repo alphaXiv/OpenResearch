@@ -12,6 +12,8 @@ pub enum ClientFrame {
     Subscribe {
         id: u64,
         machine: String,
+        #[serde(default)]
+        prefixes: bool,
     },
     Request {
         id: u64,

@@ -7,6 +7,8 @@ import { markLiveUpdate } from "./live";
 import { reducer, type Action, type ChatState } from "./chatState";
 
 type Snapshot = Awaited<ReturnType<import("../api").Api["getChatMessages"]>>;
+type BranchWindow = Pick<Snapshot, "messages" | "activeLeafId" | "hasEarlier" | "branchOnly">;
+export type ChatHistory = Snapshot & { windowLeaf?: string; previousBranch?: BranchWindow };
 
 export function createChatStore(
   client: WorkspaceClient,
@@ -14,7 +16,7 @@ export function createChatStore(
 ) {
   const { queryClient, workspaceScope, isCurrentScope, deletedSessionIds } =
     client;
-  const { getChatMessagesQuery, listChatSessionsQuery } = queries;
+  const { getChatMessagesQuery, getFullChatMessagesQuery, listChatSessionsQuery } = queries;
 
   let writeTail: Promise<unknown> = Promise.resolve();
   function reserve() {
@@ -45,8 +47,24 @@ export function createChatStore(
     }
     const options = getChatMessagesQuery(action.sessionId);
     if (deletedSessionIds.has(action.sessionId)) return;
+    if (existingOnly && action.type === "activeLeaf") {
+      const state = queryClient.getQueryState(options.queryKey);
+      if (state?.status === "success" && state.data?.activeLeafId === action.leafId && !state.data.needsBranch) {
+        const full = queryClient.getQueryData(getFullChatMessagesQuery(action.sessionId).queryKey);
+        if (!full || full.activeLeafId === action.leafId) return;
+      }
+    }
     markLiveUpdate(queryClient, options.queryKey, action.type === "upsertMessage" ? `message:${action.message.id}` : action.type === "setQueued" ? "queued" : action.type === "activeLeaf" ? "branch" : "local");
-    const previous = queryClient.getQueryData(options.queryKey);
+    applyChatAction(options.queryKey, action, existingOnly);
+    if (existingOnly) applyChatAction(getFullChatMessagesQuery(action.sessionId).queryKey, action, true);
+  }
+
+  function applyChatAction(
+    key: ReturnType<typeof getChatMessagesQuery>["queryKey"],
+    action: Exclude<Action, { type: "busy" }>,
+    existingOnly: boolean,
+  ) {
+    const previous = queryClient.getQueryData(key);
     if (existingOnly && !previous) return;
     const state: ChatState = {
       messagesBySession: previous ? { [action.sessionId]: previous.messages } : {},
@@ -55,12 +73,32 @@ export function createChatStore(
       busySessions: new Set(),
     };
     const next = reducer(state, action);
-    const snapshot: Snapshot = {
+    const snapshot: ChatHistory = {
+      hasEarlier: previous?.hasEarlier ?? false,
+      branchOnly: previous?.branchOnly ?? false,
+      needsBranch: previous?.needsBranch ?? false,
+      pageBefore: null,
       messages: next.messagesBySession[action.sessionId] ?? [],
       queued: next.queuedBySession[action.sessionId] ?? [],
       activeLeafId: next.activeLeafBySession[action.sessionId] ?? null,
     };
-    queryClient.setQueryData(options.queryKey, snapshot);
+    const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+    const invalidated = query?.state.isInvalidated;
+    if (existingOnly && action.type === "activeLeaf" && action.leafId && previous?.windowLeaf &&
+        query?.state.fetchStatus === "idle" && query.state.status === "success" && !invalidated) {
+      const { messages, activeLeafId, hasEarlier, branchOnly, previousBranch, windowLeaf } = previous;
+      if (previousBranch?.activeLeafId === action.leafId) {
+        Object.assign(snapshot, previousBranch, { needsBranch: false, windowLeaf: action.leafId });
+      }
+      if (windowLeaf === action.leafId) {
+        snapshot.windowLeaf = windowLeaf;
+        snapshot.previousBranch = previousBranch;
+      } else if (activeLeafId === windowLeaf) {
+        snapshot.previousBranch = { messages, activeLeafId, hasEarlier, branchOnly };
+      }
+    }
+    queryClient.setQueryData(key, snapshot);
+    if (invalidated) query.invalidate();
   }
 
   function useChatState(projectId: string, activeId: string | null) {

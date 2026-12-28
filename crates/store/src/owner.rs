@@ -7,6 +7,9 @@ pub struct OwnerClaim(());
 impl Drop for OwnerClaim {
     fn drop(&mut self) {
         OWNERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if !is_owner() {
+            super::idle::close_idle();
+        }
     }
 }
 

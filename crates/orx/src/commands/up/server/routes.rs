@@ -392,19 +392,56 @@ pub(in crate::commands::up) fn asset_response(
             (header::CONTENT_TYPE, mime_for(path)),
             (header::CACHE_CONTROL, cache),
         ],
-        file.data.into_owned(),
+        axum::body::Body::from(file.data),
     )
         .into_response()
 }
 
-pub(crate) async fn spa(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|coding| {
+            let (name, weight) = coding.split_once(';').unwrap_or((coding, "q=1"));
+            name.trim().eq_ignore_ascii_case("gzip")
+                && weight.trim().split_once('=').is_some_and(|(key, value)| {
+                    key.eq_ignore_ascii_case("q")
+                        && value.parse::<f32>().is_ok_and(|q| q > 0.0 && q <= 1.0)
+                })
+        })
+}
+
+pub(crate) async fn spa(request: axum::extract::Request) -> Response {
+    let path = request.uri().path().trim_start_matches('/');
     if path.starts_with("api/") || path == "api" {
         return not_found("route").into_response();
     }
     let candidate = if path.is_empty() { "index.html" } else { path };
-    if let Some(file) = UiDist::get(candidate) {
-        return asset_response(candidate, file);
+    let varies = candidate.starts_with("assets/")
+        && (candidate.ends_with(".js") || candidate.ends_with(".css"));
+    let gzip = if varies && accepts_gzip(request.headers()) {
+        UiDist::get(&format!("{candidate}.gz"))
+    } else {
+        None
+    };
+    let encoded = gzip.is_some();
+    if let Some(file) = gzip.or_else(|| UiDist::get(candidate)) {
+        let mut response = asset_response(candidate, file);
+        if varies {
+            response.headers_mut().insert(
+                header::VARY,
+                header::HeaderValue::from_static("Accept-Encoding"),
+            );
+        }
+        if encoded {
+            response.headers_mut().insert(
+                header::CONTENT_ENCODING,
+                header::HeaderValue::from_static("gzip"),
+            );
+        }
+        return response;
     }
     match UiDist::get("index.html") {
         Some(file) => asset_response("index.html", file),

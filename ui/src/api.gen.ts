@@ -114,7 +114,7 @@ export type ChatCompute = { runs: number; costMicros: number; currency: string; 
 
 export type ChatLitSources = { disabledLitSources?: string[] | null };
 
-export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null };
+export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null; hasEarlier?: boolean; branchOnly?: boolean; pageBefore?: string | null };
 
 export type ChatProjectMove = { project: ProjectView; pending: boolean } | { pending: boolean };
 
@@ -148,7 +148,7 @@ export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
-export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; prefixes?: boolean; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
 
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
@@ -471,6 +471,8 @@ export type MemberFailing = { cause: FailureCause | null; resetsAt: number | nul
 export type MessagePhase = "commentary" | "final_answer";
 
 export type MessageReply = { message: WireMessage };
+
+export type MessagesQuery = { compact?: boolean; before?: string | null; from?: string | null };
 
 export type MethodKind = "oauth" | "key";
 
@@ -815,6 +817,8 @@ export type SearchRequest = { q: string; scope: SearchScope; sessionId?: string 
 export type SearchScope = "chat" | "project" | "all";
 
 export type SelectBranchReq = { leafId: string };
+
+export type SelectedBranch = { ok: boolean; activeLeafId: string };
 
 export type SendChatReq = { text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
@@ -1325,6 +1329,12 @@ export interface Commands {
     output: ChatSessionDetail;
     error: ApiError;
   };
+  "chats.history": {
+    params: SessionPath;
+    input: MessagesQuery;
+    output: ChatMessages;
+    error: ApiError;
+  };
   "chats.interrupt": {
     params: SessionPath;
     input: null;
@@ -1424,7 +1434,7 @@ export interface Commands {
   "chats.selectBranch": {
     params: SessionPath;
     input: SelectBranchReq;
-    output: OkReply;
+    output: SelectedBranch;
     error: ApiError;
   };
   "chats.send": {
@@ -2942,6 +2952,7 @@ export const commands = {
   "chats.experiments": { method: "GET", path: "/api/chat/sessions/{id}/experiments" },
   "chats.fork": { method: "POST", path: "/api/chat/sessions/{id}/fork" },
   "chats.get": { method: "GET", path: "/api/chat/sessions/{id}" },
+  "chats.history": { method: "GET", path: "/api/chat/sessions/{id}/history" },
   "chats.interrupt": { method: "POST", path: "/api/chat/sessions/{id}/interrupt" },
   "chats.list": { method: "GET", path: "/api/chat/sessions" },
   "chats.litSources.get": { method: "GET", path: "/api/chat/sessions/{id}/lit-sources" },

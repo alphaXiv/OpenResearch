@@ -49,9 +49,14 @@ export function createInvalidation(client: WorkspaceClient) {
     repairing ??= (async () => {
       const scope = workspaceScope();
       while (repairAgain && isCurrentScope(scope)) {
-        repairAgain = queryClient.getQueryCache().findAll({ queryKey: scope, type: "active" }).some((query) =>
-          liveFamilies.includes(String(query.queryKey[2])) && !isImmutableQuery(query) && query.state.data === undefined && query.state.fetchStatus === "fetching");
-        await queryClient.invalidateQueries(familyFilters(liveFamilies, scope));
+        repairAgain = false;
+        const filters = familyFilters(liveFamilies, scope);
+        const straddling = queryClient.getQueryCache().findAll(filters).filter((query) =>
+          query.state.fetchStatus === "fetching" && (query.state.data === undefined || !query.isActive()));
+        await Promise.all([
+          queryClient.invalidateQueries(filters),
+          ...straddling.map((query) => rereadAfter(query, scope, "all")),
+        ]);
       }
     })().finally(() => { repairing = undefined; });
     return repairing;
@@ -62,22 +67,24 @@ export function createInvalidation(client: WorkspaceClient) {
     predicate: (query: Query) => families.includes(String(query.queryKey[2])) && !isImmutableQuery(query) && (!predicate || predicate(query)),
   });
 
+  async function rereadAfter(query: Query, scope: QueryKey, refetchType: "active" | "all" = "active") {
+    await query.promise?.catch(() => {});
+    if (isCurrentScope(scope)) await queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType }, { cancelRefetch: false });
+  }
+
   function invalidateFamilies(families: readonly string[], scope = workspaceScope(), predicate?: QueryFilters["predicate"], cancelReads = false) {
     if (!isCurrentScope(scope)) return;
     const filters = familyFilters(families, scope, predicate);
     if (cancelReads) {
       void queryClient.cancelQueries(filters).then(() => {
-        if (isCurrentScope(scope)) void queryClient.invalidateQueries(filters);
+        if (isCurrentScope(scope)) void queryClient.invalidateQueries(filters, { cancelRefetch: false });
       });
       return;
     }
 
     for (const query of queryClient.getQueryCache().findAll(filters)) {
-      const exact = { queryKey: query.queryKey, exact: true };
-      const reading = query.state.fetchStatus === "fetching";
-      void queryClient.invalidateQueries(exact, { cancelRefetch: false }).then(() => {
-        if (reading && isCurrentScope(scope)) void queryClient.invalidateQueries(exact, { cancelRefetch: false });
-      });
+      if (query.state.fetchStatus === "fetching") void rereadAfter(query, scope);
+      else void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false });
     }
   }
 

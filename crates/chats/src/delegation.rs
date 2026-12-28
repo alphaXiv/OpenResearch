@@ -136,18 +136,23 @@ pub fn delegate_session(
 }
 
 pub fn message_text(message: &StoredChatMessage) -> String {
-    let parts = stored_to_wire(message).parts;
-    let text = |part: &WirePart| part.text.clone().filter(|_| part.kind == "text");
-    let chosen: Vec<String> = if message.role != "assistant" {
+    text_from_parts(message, &stored_to_wire(message).parts)
+}
+
+pub fn text_from_parts(message: &StoredChatMessage, parts: &[WirePart]) -> String {
+    fn text(part: &WirePart) -> Option<&str> {
+        part.text.as_deref().filter(|_| part.kind == "text")
+    }
+    let chosen: Vec<&str> = if message.role != "assistant" {
         parts.iter().filter_map(text).collect()
     } else {
-        let finals: Vec<String> = parts
+        let finals: Vec<&str> = parts
             .iter()
             .filter(|part| part.phase == Some(MessagePhase::FinalAnswer))
             .filter_map(text)
             .collect();
         if finals.is_empty() {
-            let mut tail: Vec<String> = parts
+            let mut tail: Vec<&str> = parts
                 .iter()
                 .rev()
                 .take_while(|part| matches!(part.kind.as_str(), "text" | "reasoning"))
@@ -169,17 +174,17 @@ pub fn answer(store: &Store, assistant_message_id: &str) -> Result<String> {
 }
 
 const REF_HEX: usize = 8;
+pub const REF_LEN: usize = "msg_".len() + REF_HEX;
 
 pub fn message_ref(message_id: &str) -> String {
-    let len = "msg_".len() + REF_HEX;
-    message_id.get(..len).unwrap_or(message_id).to_string()
+    message_id.get(..REF_LEN).unwrap_or(message_id).to_string()
 }
 
 pub fn expand_refs(store: &Store, text: &str) -> Result<String> {
     let mut expanded = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("msg_") {
-        let end = start + "msg_".len() + REF_HEX;
+        let end = start + REF_LEN;
         let cited = rest
             .get(start..end)
             .filter(|cited| is_ref(rest, start, cited))
@@ -213,17 +218,25 @@ fn is_ref(text: &str, start: usize, cited: &str) -> bool {
 }
 
 pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMessage>> {
+    resolve_ref(store, cited, turns::Turns::message)
+}
+
+fn resolve_ref<T>(
+    store: &Store,
+    cited: &str,
+    lookup: impl Fn(&Store, &str) -> Result<Option<T>>,
+) -> Result<Option<T>> {
     let Some(hex) = cited.strip_prefix("msg_") else {
         return Ok(None);
     };
-    if let Some(message) = turns::Turns::message(store, cited)? {
+    if let Some(message) = lookup(store, cited)? {
         return Ok(Some(message));
     }
     let ids = turns::db::chat_message_ids_with_prefix(store, hex)?;
     let [id] = ids.as_slice() else {
         return Ok(None);
     };
-    turns::Turns::message(store, id)
+    lookup(store, id)
 }
 
 fn quote(message: &StoredChatMessage) -> Result<String> {
@@ -269,12 +282,12 @@ fn quote(message: &StoredChatMessage) -> Result<String> {
 }
 
 pub fn author(message: &StoredChatMessage) -> String {
-    let source = stored_to_wire(message)
-        .parts
-        .into_iter()
-        .find_map(|part| part.orx);
-    match source {
-        Some(source) => orx_author(&source),
+    author_from_parts(message, &stored_to_wire(message).parts)
+}
+
+pub fn author_from_parts(message: &StoredChatMessage, parts: &[WirePart]) -> String {
+    match parts.iter().find_map(|part| part.orx.as_ref()) {
+        Some(source) => orx_author(source),
         None if message.role == "user" => "the user".into(),
         None => message
             .native_harness
@@ -331,6 +344,9 @@ impl PendingPrompt {
 }
 
 pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingPrompt>> {
+    if !turns::db::has_prompts(store, session_id)? {
+        return Ok(None);
+    }
     Ok(turns::Turns::latest_replies(store, session_id)?
         .iter()
         .find_map(|message| {
@@ -434,50 +450,67 @@ pub fn status(
     Ok(text)
 }
 
+fn transcript_cursor(store: &Store, id: &str) -> Result<String> {
+    let short = message_ref(id);
+    if let Some(hex) = short.strip_prefix("msg_") {
+        let ids = turns::db::chat_message_ids_with_prefix(store, hex)?;
+        if ids.as_slice() == [id] {
+            return Ok(short);
+        }
+    }
+    Ok(id.to_owned())
+}
+
 pub fn transcript(
     store: &Store,
-    session_id: &str,
+    caller: &str,
+    chat_id: Option<&str>,
     limit: usize,
     before: Option<&str>,
 ) -> Result<String> {
-    let messages = turns::Turns::messages(store, session_id)?;
-    let session = store.get_chat_session(session_id)?;
-    let path = crate::forks::active_path(
-        &messages,
-        session
-            .as_ref()
-            .and_then(|session| session.active_leaf_id.as_deref()),
-    );
-    let end = match before {
-        Some(id) => path
-            .iter()
-            .position(|message| message.id == id)
-            .ok_or_else(|| anyhow!("The message is not on this chat's active branch."))?,
-        None => path.len(),
+    let read = store.begin_read()?;
+    let location = before
+        .map(|cited| {
+            resolve_ref(store, cited, turns::db::chat_message_location)?
+                .ok_or_else(|| anyhow!("Message ref `{cited}` is missing or ambiguous."))
+        })
+        .transpose()?;
+    let (session_id, cursor) = match &location {
+        Some((id, session)) => {
+            if chat_id.is_some_and(|chat| chat != session) {
+                return Err(anyhow!("The message belongs to a different chat."));
+            }
+            (session.as_str(), Some(id.as_str()))
+        }
+        None => (chat_id.unwrap_or(caller), None),
     };
-    let selected: Vec<_> = path[..end]
-        .iter()
-        .copied()
-        .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
-        .rev()
-        .take(limit)
-        .collect();
+    let session = store
+        .get_chat_session(session_id)?
+        .ok_or_else(|| anyhow!("No chat `{session_id}` exists."))?;
+    let (selected, older) = turns::db::transcript_page(
+        store,
+        session_id,
+        session.active_leaf_id.as_deref(),
+        cursor,
+        limit,
+    )?;
+    let before = selected
+        .first()
+        .filter(|_| older)
+        .map(|oldest| transcript_cursor(store, &oldest.id))
+        .transpose()?;
+    read.commit()?;
     let recent: Vec<String> = selected
         .iter()
-        .rev()
-        .map(|message| crate::handoff::snapshot([*message], 8 * 1024))
+        .map(|message| crate::handoff::snapshot([message], 8 * 1024))
         .collect();
     Ok(if recent.is_empty() {
         format!("Chat `{session_id}` has no messages yet.")
     } else {
         let mut text = recent.join("\n\n");
-        if end > selected.len() {
-            if let Some(oldest) = selected.last() {
-                text.push_str(&format!(
-                    "\n\nOlder messages: `read {{\"before\":\"{}\",\"limit\":{limit}}}`.",
-                    message_ref(&oldest.id)
-                ));
-            }
+        if let Some(before) = before {
+            let args = serde_json::json!({ "before": before, "limit": limit });
+            text.push_str(&format!("\n\nOlder messages: `read {args}`."));
         }
         text
     })

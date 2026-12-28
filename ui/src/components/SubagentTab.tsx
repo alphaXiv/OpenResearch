@@ -55,11 +55,11 @@ export function SubagentTab({
     intent: TabOpenIntent,
   ) => void;
 }) {
-  const { getChatMessagesQuery } = useWorkspace().queries;
+  const { getFullChatMessagesQuery } = useWorkspace().queries;
   const { workspaceKey } = useWorkspace();
   const { getSubagentTranscript } = useWorkspace().api;
 
-  const query = useQuery(getChatMessagesQuery(sessionId));
+  const query = useQuery(getFullChatMessagesQuery(sessionId));
   const messages = useMemo(() => query.data?.messages ?? (query.isError ? [] : null), [query.data?.messages, query.isError]);
   const selectedSpawn = agentTranscript(messages ?? [], spawnPartId);
   const nativeTranscript = useQuery({

@@ -2,11 +2,12 @@ import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { execFile } from "node:child_process";
-import { cpSync, createReadStream, readFileSync, statSync } from "node:fs";
+import { cpSync, createReadStream, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { basename, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { createLogger, defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 
@@ -173,16 +174,45 @@ export default defineConfig({
   customLogger: logger,
   plugins: [
     pdfjsAssets(),
+    {
+      name: "dashboard-compression",
+      apply: "build",
+      writeBundle(options, bundle) {
+        for (const name of Object.keys(bundle)) {
+          if (!/^assets\/.*\.(js|css)$/.test(name)) continue;
+          const path = join(options.dir ?? outDir, name);
+          if (statSync(path).size >= 32 * 1024) writeFileSync(path + ".gz", gzipSync(readFileSync(path)));
+        }
+      },
+    },
     devCommit(),
     tanstackRouter({ target: "react", autoCodeSplitting: false }),
     paraglideVitePlugin({
       project: "./project.inlang",
       outdir: "./src/paraglide",
-      outputStructure: "message-modules",
+      outputStructure: "locale-modules",
       emitTsDeclarations: true,
       localStorageKey: "orx:locale",
       strategy: ["localStorage", "preferredLanguage", "baseLocale"],
     }),
+    {
+      name: "locale-entry",
+      apply: "build",
+      transformIndexHtml(_html, ctx) {
+        const app = Object.values(ctx.bundle ?? {}).find((chunk) => chunk.type === "chunk" && chunk.name === "AppRoot");
+        if (!app) throw new Error("AppRoot chunk missing");
+        return [{ tag: "link", attrs: { rel: "modulepreload", crossorigin: "", href: `/${app.fileName}` } }];
+      },
+      transform(code, id) {
+        if (!id.endsWith("/src/paraglide/messages/_index.js")) return;
+        const names = [...code.matchAll(/^export const (\w+) =/gm)].map((item) => item[1]);
+        if (!names.length) throw new Error("Paraglide exports missing");
+        return [
+          'import { dictionary } from "../../dictionaries";',
+          ...names.map((key) => `export const ${key} = (inputs, options) => dictionary(options?.locale).${key}(inputs);`),
+        ].join("\n");
+      },
+    },
     react(),
     tailwindcss(),
   ],

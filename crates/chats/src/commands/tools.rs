@@ -1253,34 +1253,16 @@ fn read(caller: &StoredChatSession, args: &ReadArgs) -> Result<String> {
     if reference.is_some() && before.is_some() {
         bail!("Use either `ref` or `before`.");
     }
-    let cited = reference
-        .or(before)
-        .map(|cited| {
-            delegation::cited_message(&store, cited)?
-                .ok_or_else(|| anyhow!("Message ref `{cited}` is missing or ambiguous."))
-        })
-        .transpose()?;
-    if let Some(message) = &cited {
+    if let Some(cited) = reference {
+        let message = delegation::cited_message(&store, cited)?
+            .ok_or_else(|| anyhow!("Message ref `{cited}` is missing or ambiguous."))?;
         if chat_id.is_some_and(|id| id != message.session_id) {
             bail!("The message belongs to a different chat.");
         }
-        if reference.is_some() {
-            return delegation::read_message(message);
-        }
+        return delegation::read_message(&message);
     }
-    let id = cited
-        .as_ref()
-        .map(|message| message.session_id.as_str())
-        .or(chat_id)
-        .unwrap_or(&caller.id);
-    let target = chat(&store, id)?;
     let limit = args.limit.unwrap_or(10).clamp(1, 50);
-    delegation::transcript(
-        &store,
-        &target.id,
-        limit as usize,
-        cited.as_ref().map(|message| message.id.as_str()),
-    )
+    delegation::transcript(&store, &caller.id, chat_id, limit as usize, before)
 }
 
 async fn send(state: &Cx, caller: &StoredChatSession, args: &SendArgs) -> Result<String> {

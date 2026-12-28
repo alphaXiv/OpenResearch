@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -73,8 +73,8 @@ impl remote::gateway::Laptop for Orx {
         })
     }
 
-    fn spa(&self, uri: Uri) -> BoxFuture<'static, Response> {
-        Box::pin(crate::commands::up::spa(uri))
+    fn spa(&self, request: Request) -> BoxFuture<'static, Response> {
+        Box::pin(crate::commands::up::spa(request))
     }
 
     fn workspace_routes(&self, session: Arc<RemoteSession>) -> Router {

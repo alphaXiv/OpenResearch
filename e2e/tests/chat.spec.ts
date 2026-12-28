@@ -31,6 +31,21 @@ test('a reply streams in as the agent writes it and is still there after a reloa
   })
 })
 
+test('a long unbroken reply keeps its text and subsequent email links', async ({ page, project, agent }) => {
+  const prompt = 'Show the sequence and the contact.'
+  const sequence = 'ACGT'.repeat(48 * 1024)
+  const address = 'lab+results@example.org'
+  agent.script(prompt, [{ say: sequence }, { hold: 'sequence' }, { say: ' Contact ' + address + '.' }])
+  await project.open(page)
+  await send(page, prompt)
+  await agent.reached('sequence')
+  const paragraph = page.locator('.chat-thread p')
+  await expect(paragraph).toHaveText(sequence)
+  agent.release('sequence')
+  await expect(paragraph).toHaveText(sequence + ' Contact ' + address + '.')
+  await expect(paragraph.getByRole('link', { name: address })).toHaveAttribute('href', 'mailto:' + address)
+})
+
 test('a send confirmed while another chat is open leaves an identical follow-up free to run', async ({ page, project, agent }) => {
   agent.script('Begin the run.', [{ say: 'Ready.' }])
   await project.open(page)
@@ -474,4 +489,41 @@ test('the chat header finds existing side chats once the first one is sent', asy
   await page.getByRole('button', { name: 'Close panel' }).click()
   await history.click()
   await expect(search).toBeFocused()
+})
+
+test('long replies follow the latest text until the reader scrolls up', async ({ page, project, agent }) => {
+  await project.open(page)
+  const thread = page.locator('.chat-thread')
+  const section = 'Measurement recorded. '.repeat(500)
+  for (let i = 1; i <= 4; i++) {
+    const prompt = `Summarize trial ${i}.`
+    const pause = `trial-${i}`
+    agent.script(prompt, [
+      { say: section + `**Checkpoint ${i}**` },
+      { hold: pause },
+      { say: ' ' + section + `**Finished ${i}**` },
+    ])
+    await send(page, prompt)
+    await agent.reached(pause)
+    let reading: number | undefined
+    try {
+      await expect(thread.getByText(`Checkpoint ${i}`, { exact: true })).toBeInViewport()
+      if (i === 4) {
+        await thread.hover()
+        await page.mouse.wheel(0, -520)
+        await expect.poll(() => thread.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(400)
+        reading = await thread.evaluate(el => el.scrollTop)
+      }
+    } finally {
+      agent.release(pause)
+    }
+    const end = thread.getByText(`Finished ${i}`, { exact: true })
+    await expect(end).toBeAttached()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    if (reading === undefined) await expect(end).toBeInViewport()
+    else {
+      await expect(end).not.toBeInViewport()
+      expect(Math.abs(await thread.evaluate(el => el.scrollTop) - reading)).toBeLessThanOrEqual(2)
+    }
+  }
 })

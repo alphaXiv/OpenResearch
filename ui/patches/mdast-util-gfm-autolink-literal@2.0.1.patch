@@ -1,13 +1,35 @@
 diff --git a/lib/index.js b/lib/index.js
-index c5ca771c24dd914e342f791716a822431ee32b3a..7fcfaf8441a81d42cceb059c7f48925373e794d3 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -132,7 +132,7 @@ function transformGfmAutolinkLiterals(tree) {
-     tree,
+@@ -127,4 +127,24 @@
+ }
+
++class EmailPattern extends RegExp {
++  exec(input) {
++    let at = input.indexOf('@', this.lastIndex)
++    while (at !== -1) {
++      let index = at
++      while (index > this.lastIndex && /[-.\w+]/.test(input[index - 1])) index--
++      while (index < at && !previous({input, index}, true)) index++
++      if (index < at) {
++        this.lastIndex = index
++        const match = super.exec(input)
++        if (match && !/[-\d_]$/.test(match[2])) return match
++      }
++      this.lastIndex = at + 1
++      at = input.indexOf('@', this.lastIndex)
++    }
++    this.lastIndex = 0
++    return null
++  }
++}
++
+ /** @type {FromMarkdownTransform} */
+ function transformGfmAutolinkLiterals(tree) {
+@@ -133,5 +153,5 @@
      [
        [/(https?:\/\/|www(?=\.))([-.\w]+)([^ \t\r\n]*)/gi, findUrl],
 -      [/(?<=^|\s|\p{P}|\p{S})([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/gu, findEmail]
-+      [/([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/gu, findEmail]
++      [new EmailPattern(/([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/gy), findEmail]
      ],
      {ignore: ['link', 'linkReference']}
-   )

@@ -189,32 +189,29 @@ impl Chats {
         self: &Arc<Self>,
         session_id: &str,
         leaf_id: &str,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let owners = self.owners;
-        let _guard = self
+        let guard = self
             .turns
             .reserve(session_id, Reserve::Turn(None))
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let store = Store::open()?;
-        let messages = turns::Turns::messages(&store, session_id)?;
-        let selected = messages
-            .iter()
-            .find(|m| m.id == leaf_id)
-            .ok_or_else(|| anyhow!("message not found"))?;
-        let tip = branch_tip(&messages, selected);
+        let path = turns::db::branch_to_root(&store, session_id, leaf_id)?;
+        let tip = path.first().ok_or_else(|| anyhow!("message not found"))?;
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
         let (native, at) = if forks_at_message(&session.harness) {
-            fork_point(&messages, &session.harness, Some(&tip.id)).unzip()
+            path.iter()
+                .find_map(|message| native_fork_point(message, &session.harness))
+                .unzip()
         } else if fresh_branches(owners, &session) {
             (None, None)
         } else {
-            let resume = active_path(&messages, Some(tip.id.as_str()))
-                .into_iter()
-                .rev()
+            let resume = path
+                .iter()
                 .find(|message| {
                     message.native_harness.as_ref() == Some(&session.harness)
                         || (message.native_harness.is_none()
@@ -241,8 +238,9 @@ impl Chats {
             session_id: session_id.to_string(),
             active_leaf_id: Some(tip.id.clone()),
         });
+        guard.release().await;
         self.emit_session(store.get_chat_session(session_id)?).await;
-        Ok(())
+        Ok(tip.id.clone())
     }
 
     pub(crate) async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
@@ -264,8 +262,7 @@ impl Chats {
         let parent = store
             .get_chat_session(&parent.id)?
             .ok_or_else(|| anyhow!("chat session is gone"))?;
-        let messages = turns::Turns::messages(&store, &parent.id)?;
-        let mut session = side_chat_session(&parent, &messages);
+        let mut session = side_chat_session(&store, &parent)?;
         if let Some(agent) = agent {
             session.harness = agent.harness;
             session.profile_id = agent.profile;
@@ -300,6 +297,19 @@ impl Chats {
 
 pub fn forks_at_message(harness: &agents::Harness) -> bool {
     agents::agent(harness).is_some_and(|agent| agent.spec().caps.forks_at_message)
+}
+
+pub fn native_fork_point(
+    message: &turns::db::BranchMessage,
+    harness: &agents::Harness,
+) -> Option<(String, String)> {
+    if message.role != "assistant" || message.native_harness.as_ref() != Some(harness) {
+        return None;
+    }
+    Some((
+        message.result_native_session_id.clone()?,
+        message.result_native_message_id.clone()?,
+    ))
 }
 
 pub fn fork_point(
@@ -343,30 +353,29 @@ pub fn turn_anchor<'a>(
     }
 }
 
-pub fn branch_tip<'a>(
-    messages: &'a [StoredChatMessage],
-    from: &'a StoredChatMessage,
-) -> &'a StoredChatMessage {
-    let mut tip = from;
-    while let Some(child) = messages
-        .iter()
-        .rfind(|m| m.parent_id.as_deref() == Some(tip.id.as_str()))
-    {
-        tip = child;
-    }
-    tip
-}
-
 pub fn active_path<'a>(
     messages: &'a [StoredChatMessage],
     leaf: Option<&str>,
 ) -> Vec<&'a StoredChatMessage> {
-    let Some(mut current) = leaf.and_then(|id| messages.iter().find(|m| m.id == id)) else {
+    let mut earlier = messages.iter().rev();
+    let Some(mut current) = leaf.and_then(|id| earlier.find(|m| m.id == id)) else {
         return messages.iter().collect();
     };
     let mut path = vec![current];
+    let mut index = None;
     while let Some(parent) = current.parent_id.as_deref() {
-        let Some(found) = messages.iter().find(|m| m.id == parent) else {
+        let found = earlier.find(|m| m.id == parent).or_else(|| {
+            let by_id = index.get_or_insert_with(|| {
+                let mut rows: std::collections::HashMap<_, _> =
+                    messages.iter().map(|m| (m.id.as_str(), m)).collect();
+                for row in &path {
+                    rows.remove(row.id.as_str());
+                }
+                rows
+            });
+            by_id.remove(parent)
+        });
+        let Some(found) = found else {
             break;
         };
         current = found;
@@ -381,6 +390,10 @@ pub fn side_chat_context<'a>(
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
 ) -> Option<String> {
     let snapshot = handoff::snapshot(messages, handoff::budget(None));
+    side_chat_prompt(parent, snapshot)
+}
+
+fn side_chat_prompt(parent: &str, snapshot: String) -> Option<String> {
     (!snapshot.is_empty()).then(|| format!(
         "<orx-side-chat-context>\nThis is a side chat branched from chat `{parent}`, which may still be running in this same worktree and may have moved on since. Below is that chat as of when this side chat opened; before answering about where that chat is now, call `read {{\"chatId\":\"{parent}\"}}`. Do not modify files unless the user asks.\n{snapshot}\n</orx-side-chat-context>"
     ))
@@ -424,31 +437,22 @@ pub fn effective_bootstrap_context(
     ) else {
         return Ok(None);
     };
-    let messages = turns::Turns::messages(store, parent)?;
-    if !messages.iter().any(|message| &message.id == leaf) {
-        return Err(anyhow!("side chat parent context is unavailable"));
-    }
-    Ok(side_chat_context(
-        parent,
-        active_path(&messages, Some(leaf)),
-    ))
+    let snapshot = handoff::branch_snapshot(store, parent, leaf)?;
+    Ok(side_chat_prompt(parent, snapshot))
 }
 
-pub fn side_chat_session(
-    parent: &StoredChatSession,
-    messages: &[StoredChatMessage],
-) -> StoredChatSession {
-    let leaf = parent
-        .active_leaf_id
-        .as_ref()
-        .filter(|id| messages.iter().any(|m| &m.id == *id));
-    let bootstrap_context = if leaf.is_none() && !messages.is_empty() {
-        side_chat_context(&parent.id, messages.iter())
-    } else {
-        None
+fn side_chat_session(store: &Store, parent: &StoredChatSession) -> Result<StoredChatSession> {
+    let (leaf, bootstrap_context) = match &parent.active_leaf_id {
+        Some(id) if turns::db::chat_message_in_session(store, &parent.id, id)? => {
+            (Some(id.clone()), None)
+        }
+        _ => {
+            let messages = turns::Turns::messages(store, &parent.id)?;
+            (None, side_chat_context(&parent.id, &messages))
+        }
     };
     let now = now_ms();
-    StoredChatSession {
+    Ok(StoredChatSession {
         profile_id: parent.profile_id.clone(),
         id: format!("chat_{}", uuid::Uuid::new_v4()),
         project_id: parent.project_id.clone(),
@@ -473,10 +477,10 @@ pub fn side_chat_session(
         goal: None,
         active_leaf_id: None,
         side_parent_session_id: Some(parent.id.clone()),
-        side_parent_leaf_id: leaf.cloned(),
+        side_parent_leaf_id: leaf,
         created_at: now,
         updated_at: now,
-    }
+    })
 }
 
 pub fn replayed_attachments<'a>(

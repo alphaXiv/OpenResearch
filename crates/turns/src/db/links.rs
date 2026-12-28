@@ -177,16 +177,54 @@ pub fn message_native_ids(
         .load(&mut *store.conn())?)
 }
 
-pub fn prompt_messages(
-    store: &Store,
-    session_id: &str,
-) -> Result<Vec<(String, serde_json::Value)>> {
-    Ok(chat_messages::table
+const PROMPT_PART_JSONB: &str = "\x47type\x67prompt";
+
+fn prompt_candidates(session_id: &str) -> chat_messages::BoxedQuery<'_, diesel::sqlite::Sqlite> {
+    chat_messages::table
         .filter(chat_messages::session_id.eq(session_id))
         .filter(store_sql::contains_text(
             chat_messages::parts_json,
             "prompt",
         ))
+        .into_boxed()
+}
+
+pub(super) fn with_prompts(
+    session_id: &str,
+) -> chat_messages::BoxedQuery<'_, diesel::sqlite::Sqlite> {
+    prompt_candidates(session_id).filter(store_sql::contains_text(
+        chat_messages::parts_json,
+        PROMPT_PART_JSONB,
+    ))
+}
+
+pub(crate) fn assistant_prompt_candidates(
+    store: &Store,
+    session_id: &str,
+) -> Result<Vec<super::StoredChatMessage>> {
+    let mut candidates = prompt_candidates(session_id)
+        .filter(chat_messages::role.eq("assistant"))
+        .select((
+            super::StoredChatMessage::as_select(),
+            store_sql::rowid(chat_messages::table),
+        ))
+        .load::<(super::StoredChatMessage, i64)>(&mut *store.conn())?;
+    candidates.sort_unstable_by_key(|(message, rowid)| (message.created_at, *rowid));
+    Ok(candidates.into_iter().map(|(message, _)| message).collect())
+}
+
+pub fn has_prompts(store: &Store, session_id: &str) -> Result<bool> {
+    Ok(
+        diesel::select(diesel::dsl::exists(with_prompts(session_id)))
+            .get_result(&mut *store.conn())?,
+    )
+}
+
+pub fn prompt_messages(
+    store: &Store,
+    session_id: &str,
+) -> Result<Vec<(String, serde_json::Value)>> {
+    Ok(with_prompts(session_id)
         .select((chat_messages::id, chat_messages::parts_json))
         .load(&mut *store.conn())?)
 }
@@ -203,6 +241,75 @@ pub fn branch_message_ids(store: &Store, leaf: &str, session_id: &str) -> Result
     .into_iter()
     .map(|(id, _)| id)
     .collect())
+}
+
+pub(super) const BRANCH_PAGE: usize = 256;
+
+pub(super) fn walk_branch_until(
+    conn: &mut SqliteConnection,
+    session: &str,
+    leaf: &str,
+    page_size: usize,
+    mut visit: impl FnMut(store_sql::ChatAncestor) -> bool,
+) -> Result<()> {
+    let mut next = Some(leaf.to_owned());
+    while let Some(id) = next {
+        let page = store_sql::chat_ancestor_page(conn, session, &id, page_size as i64)?;
+        next = page.last().and_then(|row| row.parent_id.clone());
+        for row in page {
+            if visit(row) {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn branch_metadata_until(
+    store: &Store,
+    session: &str,
+    leaf: &str,
+    mut stop: impl FnMut(&store_sql::ChatAncestor) -> bool,
+) -> Result<Vec<store_sql::ChatAncestor>> {
+    let mut path = Vec::new();
+    let mut seen = HashSet::new();
+    walk_branch_until(&mut store.conn(), session, leaf, BRANCH_PAGE, |row| {
+        if !seen.insert(row.id.clone()) {
+            return true;
+        }
+        let done = stop(&row);
+        path.push(row);
+        done
+    })?;
+    path.reverse();
+    Ok(path)
+}
+
+pub fn load_branch_messages(
+    store: &Store,
+    session: &str,
+    path: &[store_sql::ChatAncestor],
+) -> Result<Vec<super::StoredChatMessage>> {
+    use super::schema::chat_messages as m;
+    let mut conn = store.conn();
+    let mut messages = Vec::with_capacity(path.len());
+    for chunk in path.chunks(BRANCH_PAGE) {
+        let mut rows: HashMap<_, _> = m::table
+            .filter(m::id.eq_any(chunk.iter().map(|row| &row.id)))
+            .select(super::StoredChatMessage::as_select())
+            .load(&mut *conn)?
+            .into_iter()
+            .map(|row| (row.id.clone(), row))
+            .collect();
+        for row in chunk {
+            let message = rows
+                .remove(&row.id)
+                .filter(|message| message.session_id == session)
+                .ok_or_else(|| system::error::anyhow!("chat branch message unavailable"))?;
+            messages.push(message);
+        }
+    }
+    Ok(messages)
 }
 
 pub fn foreign_message_harnesses(

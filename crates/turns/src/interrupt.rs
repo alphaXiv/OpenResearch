@@ -84,7 +84,7 @@ impl Turns {
             if let StopMode::TakeOver(turn_id) = &mode {
                 let running = match turns.get(session_id) {
                     Some(TurnState::Active(active)) => Some(&active.turn_id),
-                    Some(TurnState::Reserved { turn_id }) => turn_id.as_ref(),
+                    Some(TurnState::Reserved { turn_id, .. }) => turn_id.as_ref(),
                     _ => None,
                 };
                 if running != Some(turn_id) {
@@ -112,7 +112,7 @@ impl Turns {
             }
             match std::mem::replace(state, TurnState::Cancelling) {
                 TurnState::Active(active) => Some(active),
-                TurnState::Reserved { turn_id } => {
+                TurnState::Reserved { turn_id, .. } => {
                     if let Some(turn_id) = turn_id.filter(|_| cancel) {
                         if let Ok(store) = Store::open() {
                             let _ = TurnsDb(&store).interrupt_chat_turn(&turn_id);
@@ -121,8 +121,8 @@ impl Turns {
                     None
                 }
                 TurnState::Draining => None,
-                TurnState::Switching => {
-                    *state = TurnState::Switching;
+                switching @ TurnState::Switching(_) => {
+                    *state = switching;
                     return Ok(false);
                 }
                 TurnState::Cancelling => return Ok(false),

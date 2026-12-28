@@ -164,6 +164,10 @@ async function steer(request: Message, sessionId: string, text: string) {
   modelReplied(sessionId)
 }
 
+function sessionModels() {
+  return { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
+}
+
 async function start(request: Message) {
   const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
   if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
@@ -173,7 +177,7 @@ async function start(request: Message) {
     const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
-  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
+  const models = sessionModels()
   const modes = process.env.ORX_E2E_AGENT_MODES && { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] }
   send({ id: request.id, result: { sessionId, models, ...(modes && { modes }) } })
 }
@@ -193,6 +197,7 @@ function handle(message: Message) {
     case 'session/new':
       return void start(message)
     case 'session/load':
+      return send({ id: message.id, result: process.env.ORX_E2E_AGENT_LOAD_MODELS ? { models: sessionModels() } : {} })
     case 'session/set_model':
     case 'session/set_mode':
       return send({ id: message.id, result: {} })
