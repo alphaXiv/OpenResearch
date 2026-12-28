@@ -982,7 +982,7 @@ export type StoredSwarmPost = { id: number; swarmId: string; authorKind: string;
 
 export type StoredSwarmQuestion = { id: string; swarmId: string; askerKind: string; askerMemberId?: string | null; audience: string; status: SwarmQuestionStatus; title: string; body: string; options?: SwarmQuestionOption[]; multiSelect?: boolean; fallbackAction?: string | null; directorNote?: string | null; boardPostId?: number | null; mergedIntoId?: string | null; subscriberMemberIds?: string[]; answerOptions?: string[]; answerText?: string | null; answeredBy?: string | null; answeredAt?: number | null; answerDeliveredAt?: number | null; createdAt: number; updatedAt: number };
 
-export type SubagentQuery = { partId: string };
+export type SubagentQuery = { partId: string; messageId?: string | null };
 
 export type Submission = { accepted: boolean };
 
