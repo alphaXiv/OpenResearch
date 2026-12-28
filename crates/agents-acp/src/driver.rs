@@ -524,17 +524,18 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                                     *s == seq && (seq != 0 || outcome(&steer.id) == Some(false))
                                 });
                                 if let Some(pos) = rejected
-                                    && (!in_flight.is_empty() || !results.is_empty()) {
-                                        let (_, steer, _) = steers.remove(pos);
-                                        client.wire.take_steer_outcome(&steer.id);
-                                        ctx.sink.steer(SteerFate::Released(&steer.id));
-                                        checkpoint(ctx, session, &tools, &mut steers)?;
-                                        client.wire.advance();
-                                        if !in_flight.is_empty() {
-                                            continue;
-                                        }
-                                        return Ok(results);
+                                    && (!in_flight.is_empty() || !results.is_empty())
+                                {
+                                    let (_, steer, _) = steers.remove(pos);
+                                    client.wire.take_steer_outcome(&steer.id);
+                                    ctx.sink.steer(SteerFate::Released(&steer.id));
+                                    checkpoint(ctx, session, &tools, &mut steers)?;
+                                    client.wire.advance();
+                                    if !in_flight.is_empty() {
+                                        continue;
                                     }
+                                    return Ok(results);
+                                }
                             }
                             return Err(error);
                         }

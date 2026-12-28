@@ -577,9 +577,10 @@ async fn hold(
             frame = outgoing.recv(), if handles => match frame {
                 Some((kind::INPUT, body, written)) => {
                     if let Some(input) = &mut stdin
-                        && input.write_all(&body).await.is_err() {
-                            stdin = None;
-                        }
+                        && input.write_all(&body).await.is_err()
+                    {
+                        stdin = None;
+                    }
                     if let Some(written) = written {
                         let _ = written.send(());
                     }

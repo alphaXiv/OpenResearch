@@ -871,9 +871,10 @@ impl Runtime {
             }
             if signals_pending
                 && let Err(error) = self.settle_signals(backend.as_ref(), &run, data_as_of).await
-                    && let Err(error) = self.defer_signals(&run, &format!("{error:#}")) {
-                        eprintln!("orx up: run {run_id} signals: {error:#}");
-                    }
+                && let Err(error) = self.defer_signals(&run, &format!("{error:#}"))
+            {
+                eprintln!("orx up: run {run_id} signals: {error:#}");
+            }
             Ok(())
         }
         .await;

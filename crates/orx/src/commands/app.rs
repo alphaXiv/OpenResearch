@@ -1476,9 +1476,10 @@ mod imp {
                         close_window(external_server, false, &mut quit, &mut ask, &window, &webview, control_flow);
                     }
                     if stopped_asked.as_ref().is_some_and(|(deadline, _)| *deadline <= Instant::now())
-                        && let Some((_, stop)) = stopped_asked.take() {
-                            let _ = proxy.send_event(UserEvent::AskAfterStop(stop));
-                        }
+                        && let Some((_, stop)) = stopped_asked.take()
+                    {
+                        let _ = proxy.send_event(UserEvent::AskAfterStop(stop));
+                    }
                 }
                 Quit::Flushing => {
                     if external_server || !server_running {
