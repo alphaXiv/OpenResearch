@@ -285,6 +285,11 @@ fn add_orx_servers(
         &tools.alphaxiv_write_tools,
     )?});
     let config = &mut setup["config"];
+    config["skills"]["config"] = SPEC
+        .unsupported_skills
+        .iter()
+        .map(|name| json!({"name": name, "enabled": false}))
+        .collect();
     let mut features = serde_json::Map::new();
     if let Some(server) = &tools.mcp {
         let env: serde_json::Map<String, Value> = server
