@@ -298,6 +298,7 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
       }, { timeout: 30_000 })
       .toBe(true)
   })
+  await api(`/api/swarms/${detail.swarm.id}/control`, { action: 'stop' })
 })
 
 test('a dismissed question wakes its asker, and pausing check-ins sends member questions to the operator', async ({ page, project, orx, agent }) => {
@@ -432,6 +433,7 @@ test('a dismissed question wakes its asker, and pausing check-ins sends member q
       .poll(async () => (await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)).questions.find((q) => q.id === id)?.answerDeliveredAt)
       .toEqual(expect.any(Number))
   })
+  await api(`/api/swarms/${detail.swarm.id}/control`, { action: 'stop' })
 })
 
 test('merging a member question into an answered one still delivers the answer to that member', async ({ project, orx, agent }) => {
@@ -506,4 +508,5 @@ test('merging a member question into an answered one still delivers the answer t
       return merged?.status === 'dismissed' && current.posts.some((p) => p.body.includes('Got the merged answer.'))
     }, { timeout: 30_000 })
     .toBe(true)
+  await api(`/api/swarms/${detail.swarm.id}/control`, { action: 'stop' })
 })
