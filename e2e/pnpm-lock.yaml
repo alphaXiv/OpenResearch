@@ -191,9 +191,6 @@ importers:
 
   .:
     devDependencies:
-      '@ast-grep/cli':
-        specifier: 0.51.4
-        version: 0.51.4
       '@playwright/test':
         specifier: 1.64.1
         version: 1.64.1
@@ -206,69 +203,6 @@ importers:
 
 packages:
 
-  '@ast-grep/cli-darwin-arm64@0.51.4':
-    resolution: {integrity: sha512-/klHzn3HzYzMj0bNNbSeeWpb9smLIrUnFY2BP6nZ3hxqIqYE49MxYmoGy4u7uB0DLQuT0Yx0pcf0spbVTGQMfg==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@ast-grep/cli-darwin-x64@0.51.4':
-    resolution: {integrity: sha512-Yczr579jltRSIKEs0oyFdgYQH5bFARc+GXuYCmGcWEy9Se5Oze1PoLC7ala7YQSEdZryTXuN9NyA0YgNL6LG4w==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@ast-grep/cli-linux-arm64-gnu@0.51.4':
-    resolution: {integrity: sha512-uH7zbywaP/r9/LtDLvvEJHz1oxZcBroUbfVxF3+SNvBekDreaph8huPzabUCbwumzkc5DALOa9dEY7ojVDp61Q==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@ast-grep/cli-linux-arm64-musl@0.51.4':
-    resolution: {integrity: sha512-pqBQoFpwTx86l03pdX1Jv1QoiXrgNeDk7t260IpQc+oxipcCriBI61wmNdo0dXa/yZQEEbVeEFM2gtM5n1uZMQ==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@ast-grep/cli-linux-x64-gnu@0.51.4':
-    resolution: {integrity: sha512-dWRpL4D0prxUsI8EeIl6UhycdooMkOybGPkOU2FjzSkWBWAJzUwM8zMM4j0HxaJSjsnjDQZpB5yhC2/s++eZZw==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@ast-grep/cli-linux-x64-musl@0.51.4':
-    resolution: {integrity: sha512-OuXd7XRgRJO0D4UEjQehDvcINVDTufpzzcl31V8xuyFJIMSWDOom8wChSjKMhiJ1QhKVSGYSKdhIfbLmVC66sg==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@ast-grep/cli-win32-arm64-msvc@0.51.4':
-    resolution: {integrity: sha512-kLgkUItG7dnF224qaMfdQgYhv7Vb8EZbmVNNY/NzYm683ZlznQyrI9vPZRPiYNrzP4gt8rGYTxuOC+DZW2QNSA==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [arm64]
-    os: [win32]
-
-  '@ast-grep/cli-win32-ia32-msvc@0.51.4':
-    resolution: {integrity: sha512-mrAgQBsvxDY2hv+OT9aSgqVs62QbFnrfX9WU6riBaLydVLaoOEpOtiINL1UVwmQYUJdCK+XhSl8Th38g59lfkw==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [ia32]
-    os: [win32]
-
-  '@ast-grep/cli-win32-x64-msvc@0.51.4':
-    resolution: {integrity: sha512-knC9sUiwNvWTRNCGuJUMN0Is4Yr2c8r5nysV7T+2epex6GQFI0Bmpm/7p8N05LbzIYmkfby/DP05QdzyqCkaYA==}
-    engines: {node: '>= 20.0.0'}
-    cpu: [x64]
-    os: [win32]
-
-  '@ast-grep/cli@0.51.4':
-    resolution: {integrity: sha512-Jnqs7W9VJ/XjlVD5lyYdRY8hM/MwSVh4Fyq42IljTnnKdFOaadrWn4LrqnfUhwMEzgX+eOV29Yf1qHZFCSsJWg==}
-    engines: {node: '>= 20.0.0'}
-    hasBin: true
-
   '@playwright/test@1.64.1':
     resolution: {integrity: sha512-IaYGml/nSOiZWROfPtuIL7neuu9qDOZ3TNvNljUIrhDMxiGTgPjzj/g9p9RxpS2tSepPDRY+UwAaEeiKtUvIAg==}
     engines: {node: '>=20'}
@@ -276,10 +210,6 @@ packages:
 
   '@types/node@26.6.6':
     resolution: {integrity: sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==}
-
-  detect-libc@2.1.2:
-    resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
-    engines: {node: '>=8'}
 
   playwright-core@1.64.1:
     resolution: {integrity: sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==}
@@ -301,47 +231,6 @@ packages:
 
 snapshots:
 
-  '@ast-grep/cli-darwin-arm64@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-darwin-x64@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-linux-arm64-gnu@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-linux-arm64-musl@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-linux-x64-gnu@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-linux-x64-musl@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-win32-arm64-msvc@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-win32-ia32-msvc@0.51.4':
-    optional: true
-
-  '@ast-grep/cli-win32-x64-msvc@0.51.4':
-    optional: true
-
-  '@ast-grep/cli@0.51.4':
-    dependencies:
-      detect-libc: 2.1.2
-    optionalDependencies:
-      '@ast-grep/cli-darwin-arm64': 0.51.4
-      '@ast-grep/cli-darwin-x64': 0.51.4
-      '@ast-grep/cli-linux-arm64-gnu': 0.51.4
-      '@ast-grep/cli-linux-arm64-musl': 0.51.4
-      '@ast-grep/cli-linux-x64-gnu': 0.51.4
-      '@ast-grep/cli-linux-x64-musl': 0.51.4
-      '@ast-grep/cli-win32-arm64-msvc': 0.51.4
-      '@ast-grep/cli-win32-ia32-msvc': 0.51.4
-      '@ast-grep/cli-win32-x64-msvc': 0.51.4
-
   '@playwright/test@1.64.1':
     dependencies:
       playwright: 1.64.1
@@ -349,8 +238,6 @@ snapshots:
   '@types/node@26.6.6':
     dependencies:
       undici-types: 8.9.0
-
-  detect-libc@2.1.2: {}
 
   playwright-core@1.64.1: {}
 

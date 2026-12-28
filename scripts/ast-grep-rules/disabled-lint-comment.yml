@@ -1,0 +1,12 @@
+id: disabled-lint-comment
+language: tsx
+severity: error
+message: Do not switch off a lint. Change the code.
+files:
+  - ui/**
+  - e2e/**
+ignores:
+  - ui/src/routeTree.gen.ts
+rule:
+  kind: comment
+  regex: (eslint|oxlint)-disable|ast-grep-ignore

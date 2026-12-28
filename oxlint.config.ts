@@ -4,7 +4,7 @@ import { defineConfig } from "oxlint";
 export default defineConfig({
   $schema: "./node_modules/oxlint/configuration_schema.json",
   options: { typeAware: true },
-  ignorePatterns: ["**/node_modules/**", "**/dist/**", "src/paraglide/**", "**/*.gen.ts"],
+  ignorePatterns: ["**/node_modules/**", "**/dist/**", "ui/src/paraglide/**", "**/*.gen.ts"],
   env: {
     browser: true,
     es6: true,
@@ -12,6 +12,7 @@ export default defineConfig({
     vitest: true,
   },
   plugins: ["typescript", "oxc", "import", "vitest", "react"],
+  jsPlugins: ["./scripts/oxlint-rules.ts"],
   categories: {
     correctness: "error",
   },
@@ -161,4 +162,65 @@ export default defineConfig({
     "react/no-unescaped-entities": "off",
     "react/rules-of-hooks": "error",
   },
+  overrides: [
+    {
+      files: ["ui/src/**"],
+      rules: {
+        "orx/no-raw-api-paths": "error",
+        "orx/theme-tokens-only": "error",
+      },
+    },
+    {
+      files: [
+        "ui/src/api.ts",
+        "ui/src/eventSocket.ts",
+        "ui/src/queries/client.ts",
+        "ui/src/components/AccountChip.tsx",
+        "ui/src/components/AcpAuthDialog.tsx",
+        "ui/src/components/HarnessSetupDialog.tsx",
+        "ui/src/components/Onboarding.tsx",
+        "ui/src/components/ProjectTerminal.tsx",
+        "ui/src/components/SettingsPage.tsx",
+        "ui/src/components/SshConnectTerminal.tsx",
+      ],
+      rules: {
+        "orx/no-raw-api-paths": "off",
+      },
+    },
+    {
+      files: ["e2e/**"],
+      rules: {
+        "orx/no-ad-hoc-screenshots": "error",
+        "orx/no-forced-actions": "error",
+        "orx/no-mkfifo": "error",
+        "orx/no-mocked-responses": "error",
+        "orx/no-networkidle": "error",
+        "orx/no-serial-mode": "error",
+        "orx/no-sleep": "error",
+        "orx/no-to-pass": "error",
+        "orx/no-unconditional-skip": "error",
+
+        "no-console": "off",
+        "no-empty-pattern": "off",
+        "no-unused-vars": "off",
+        "prefer-destructuring": "off",
+        "prefer-template": "off",
+        "react/rules-of-hooks": "off",
+        "typescript/no-confusing-void-expression": "off",
+        "typescript/no-explicit-any": "off",
+        "typescript/no-misused-promises": "off",
+        "typescript/no-misused-spread": "off",
+        "typescript/no-unnecessary-condition": "off",
+        "typescript/no-unnecessary-type-assertion": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/prefer-promise-reject-errors": "off",
+        "typescript/require-await": "off",
+        "typescript/restrict-plus-operands": "off",
+      },
+    },
+  ],
 });
