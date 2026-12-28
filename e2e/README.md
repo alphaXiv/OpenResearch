@@ -60,10 +60,11 @@ beside it and made in its own checkout with its own `ui/dist`, so all builds car
 read one store. Its journeys about browser connections also run in WebKit, with
 `node e2e/run.ts event-socket.spec.ts --browser=webkit -g "seven machines|first three upgrades|pictures of a machine|files on their way"`.
 
-`lint.ts` rejects the ways a spec hides a race or mocks the app, as alphaXiv's
+`pnpm lint` in the repo root rejects the ways a spec hides a race or mocks the app, as alphaXiv's
 `no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline
 payload strings), no `mkfifo`, no `route.fulfill`, no ad-hoc `.shots` / `ORX_E2E_SHOTS` captures,
 no `toPass` retries, no `networkidle`, no `force: true`, no serial mode, no unconditional skip.
+`run.ts` checks e2e for these before it runs the tests.
 Wait for state; when the product itself waits on a timer, give that one assertion a timeout and
 say which timer.
 

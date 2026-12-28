@@ -39,6 +39,8 @@ jobs:
       linux: ${{ steps.changes.outputs.linux }}
       harness: ${{ steps.changes.outputs.harness }}
       e2e: ${{ steps.changes.outputs.e2e }}
+      typescript-lint: ${{ steps.changes.outputs.typescript-lint }}
+      rust-lint: ${{ steps.changes.outputs.rust-lint }}
     steps:
       - &ci-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,8 +114,6 @@ jobs:
           shellcheck_bin="$(command -v shellcheck)"
           "$actionlint_bin" -color -shellcheck "$shellcheck_bin"
           "$zizmor_bin" --offline --format github .github
-      - name: Clippy exemptions
-        run: node scripts/check-clippy-exemptions.mjs
 
   frontend:
     name: Frontend
@@ -142,8 +142,6 @@ jobs:
           rm -rf .github/actions/setup-node .github/actions/setup-rust
           mkdir -p .github/actions
           cp -R .ci-actions/.github/actions/setup-node .ci-actions/.github/actions/setup-rust .github/actions/
-      - name: Style tokens
-        run: node ui/scripts/check-styles.mjs
       - name: Setup Node and UI dependencies
         uses: ./.github/actions/setup-node
         with:
@@ -152,9 +150,6 @@ jobs:
       - name: Build and typecheck UI
         working-directory: ui
         run: pnpm build
-      - name: UI lint
-        working-directory: ui
-        run: pnpm lint
 
   harness:
     name: E2E harness
@@ -171,12 +166,30 @@ jobs:
           dirs: e2e
           commit: 'false'
       - run: pnpm --dir e2e typecheck
-      - run: node e2e/lint.ts
+
+  typescript-lint:
+    name: TypeScript lint
+    needs: changes
+    if: needs.changes.outputs.typescript-lint == 'true'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    steps:
+      - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Setup Node and dependencies
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: . ui e2e
+          commit: 'false'
+      - name: Lint
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        run: pnpm lint
 
   rust-lint:
     name: Rust lint
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust-lint == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - *source-checkout
@@ -191,7 +204,17 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo fmt --manifest-path packaging/windows/launcher/Cargo.toml --check
-      - name: Clippy
+      - name: Setup Node and lint tools
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: .
+          commit: 'false'
+      - name: Lint
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        run: pnpm lint:rust
+      - name: Clippy for a release older than the root package.json
+        if: inputs.source-sha != '' && hashFiles('package.json') == ''
         run: cargo clippy --all-targets --locked -- -D warnings
 
   e2e:
@@ -245,7 +268,7 @@ jobs:
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node
         with:
-          dirs: ui e2e
+          dirs: ${{ hashFiles('package.json') != '' && '. ui e2e' || 'ui e2e' }}
           commit: ${{ env.STICKYDISK_COMMIT }}
       - name: Start building UI and system dependencies
         run: |
@@ -388,7 +411,7 @@ jobs:
   check:
     name: CI passed
     if: ${{ always() && !(github.event_name == 'push' && cancelled()) }}
-    needs: [changes, workflow-lint, frontend, harness, rust-lint, e2e, linux-app, windows]
+    needs: [changes, workflow-lint, frontend, harness, typescript-lint, rust-lint, e2e, linux-app, windows]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - *ci-checkout

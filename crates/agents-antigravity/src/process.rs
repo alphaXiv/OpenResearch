@@ -13,6 +13,7 @@ pub(crate) static SPEC: AgentSpec = {
         "Google Antigravity",
         antigravity_options,
         ".agents/skills",
+        &[],
     );
     spec.caps = AgentCaps {
         steering: true,

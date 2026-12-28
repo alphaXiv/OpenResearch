@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { formats, mayHaveShipped, releaseBinary, version } from './compat.ts'
+import { formats, mayHaveShipped, problems, releaseBinary, version } from './compat.ts'
 
 const E2E = import.meta.dirname
 const ROOT = path.dirname(E2E)
@@ -60,7 +60,9 @@ async function download({ version, sha256 }: { version: string; sha256: Record<s
 }
 
 if (!statSync(path.join(E2E, 'node_modules'), { throwIfNoEntry: false })) await run('pnpm', ['install', '--frozen-lockfile'], E2E)
-await import('./lint.ts')
+if (!statSync(path.join(ROOT, 'node_modules'), { throwIfNoEntry: false })) await run('pnpm', ['install', '--frozen-lockfile'])
+await run(path.join(ROOT, 'node_modules', '.bin', 'oxlint'), ['--deny-warnings', 'e2e'])
+if (problems.length) throw new Error(problems.join('\n'))
 
 const rebuildUi = newest(UI) > newest(path.join(UI, 'dist'))
 if (rebuildUi && !statSync(path.join(UI, 'node_modules'), { throwIfNoEntry: false })) {

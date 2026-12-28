@@ -1,0 +1,26 @@
+id: silenced-lint
+language: rust
+severity: error
+message: Do not silence a lint. Change the code.
+rule:
+  any:
+    - kind: attribute
+      has:
+        kind: identifier
+        regex: ^(r#)?(allow|expect)$
+    - kind: identifier
+      regex: ^(r#)?(allow|expect)$
+      inside:
+        kind: token_tree
+        follows:
+          any:
+            - kind: identifier
+              regex: ^(r#)?cfg_attr$
+            - pattern: '#'
+            - pattern: '!'
+              follows:
+                pattern: '#'
+    - kind: line_comment
+      regex: ast-grep-ignore
+    - kind: block_comment
+      regex: ast-grep-ignore
