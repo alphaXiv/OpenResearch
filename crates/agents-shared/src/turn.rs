@@ -102,6 +102,23 @@ impl<H> Turn<'_, H> {
     }
 }
 
+pub fn report_output_limit_hit(
+    keeper: &KeptHandle,
+    harness: account::telemetry::Harness<'_>,
+    method_of_request: impl FnOnce(&str) -> Option<String>,
+) {
+    let Some(start) = keeper.oversized_message_start() else {
+        return;
+    };
+    let answered_id = start
+        .split_once("\"id\":")
+        .and_then(|(_, rest)| rest.split(['"', ',', ' ']).find(|part| !part.is_empty()));
+    account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
+        harness,
+        request: answered_id.and_then(method_of_request).as_deref(),
+    });
+}
+
 pub fn oversized_message_error(agent_name: &str) -> system::error::Error {
     anyhow!(
         "{agent_name} {}. Try again, or start a new chat.",

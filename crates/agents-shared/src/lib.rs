@@ -20,4 +20,4 @@ pub use one_shot::{one_line, one_shot_exit_error};
 pub use turn::{
     orx_retry_delay, SignedOut, Turn, Waited, ORX_MAX_ATTEMPTS, ORX_RETRY_BUDGET, TURN_WATCHDOG,
 };
-pub use turn::{oversized_message_error, within_budget};
+pub use turn::{oversized_message_error, report_output_limit_hit, within_budget};

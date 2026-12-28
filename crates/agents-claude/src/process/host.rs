@@ -798,13 +798,11 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
                     "orx up: could not read Claude worker session={}: {error}",
                     client.session_id
                 );
-                if client.keeper.sent_oversized_message() {
-                    account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
-                        harness: account::telemetry::Harness::new(&crate::process::native::SPEC.id),
-                        request: None,
-                        agent_version: None,
-                    });
-                }
+                agents_shared::report_output_limit_hit(
+                    &client.keeper,
+                    account::telemetry::Harness::new(&crate::process::native::SPEC.id),
+                    |_| None,
+                );
                 break;
             }
         };

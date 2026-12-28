@@ -352,26 +352,6 @@ impl CodexClient {
         self.child.sent_oversized_message()
     }
 
-    fn report_output_limit_hit(&self) {
-        let state = self.durable.lock().unwrap();
-        let oldest_unanswered = state
-            .outbound
-            .iter()
-            .filter(|(_, request)| request.response_at.is_none())
-            .min_by_key(|(id, _)| **id);
-        let version = state
-            .initialize
-            .as_ref()
-            .and_then(|initialize| initialize.get("userAgent")?.as_str())
-            .and_then(|agent| agent.split_once('/')?.1.split_whitespace().next())
-            .filter(|version| semver::Version::parse(version).is_ok());
-        account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
-            harness: account::telemetry::Harness::new(&crate::process::native::SPEC.id),
-            request: oldest_unanswered.map(|(_, request)| request.method.as_str()),
-            agent_version: version,
-        });
-    }
-
     async fn terminate(self: &Arc<Self>) {
         self.end(false).await;
     }
@@ -677,9 +657,14 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
             Ok(None) => break,
             Err(error) => {
                 eprintln!("codex app-server stdout: {error}");
-                if client.child.sent_oversized_message() {
-                    client.report_output_limit_hit();
-                }
+                agents_shared::report_output_limit_hit(
+                    &client.child,
+                    account::telemetry::Harness::new(&crate::process::native::SPEC.id),
+                    |id| {
+                        let state = client.durable.lock().unwrap();
+                        Some(state.outbound.get(&id.parse().ok()?)?.method.clone())
+                    },
+                );
                 break;
             }
         };

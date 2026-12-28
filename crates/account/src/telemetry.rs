@@ -770,7 +770,6 @@ pub enum Event<'a> {
     AgentOutputLimitHit {
         harness: Harness<'a>,
         request: Option<&'a str>,
-        agent_version: Option<&'a str>,
     },
     ProjectCreated {
         local: bool,
@@ -896,17 +895,9 @@ impl Event<'_> {
                 ("onboarding_step_viewed", json!({ "step": step }))
             }
             Self::BrowserOpenFailed(mode) => ("browser_open_failed", json!({ "mode": mode })),
-            Self::AgentOutputLimitHit {
-                harness,
-                request,
-                agent_version,
-            } => (
+            Self::AgentOutputLimitHit { harness, request } => (
                 "agent_output_limit_hit",
-                json!({
-                    "harness": harness.0,
-                    "request": request.and_then(bounded_label),
-                    "agentVersion": agent_version.and_then(bounded_label),
-                }),
+                json!({ "harness": harness.0, "request": request }),
             ),
             Self::ProjectCreated { local, mode } => {
                 let mut properties = json!({ "local": local });

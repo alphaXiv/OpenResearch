@@ -128,12 +128,12 @@ mod tests {
             build_payload(
                 "agent_output_limit_hit",
                 "cli-release-contract-test",
-                json!({ "harness": "codex", "request": "thread/resume", "agentVersion": "0.180.0" }),
+                json!({ "harness": "codex", "request": "thread/resume" }),
             ),
             build_payload(
                 "agent_output_limit_hit",
                 "cli-release-contract-test",
-                json!({ "harness": "claude-code", "request": null, "agentVersion": null }),
+                json!({ "harness": "claude-code", "request": null }),
             ),
             build_payload("app_started", "cli-release-contract-test", json!({})),
             build_payload(

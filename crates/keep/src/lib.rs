@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -713,7 +713,7 @@ struct Inner {
     detached: AtomicBool,
     acked: AtomicU64,
     stopping: Arc<AtomicBool>,
-    oversized: Arc<AtomicBool>,
+    oversized: Arc<OnceLock<String>>,
 }
 
 impl Inner {
@@ -809,7 +809,11 @@ impl KeptHandle {
     }
 
     pub fn sent_oversized_message(&self) -> bool {
-        self.0.oversized.load(Ordering::SeqCst)
+        self.oversized_message_start().is_some()
+    }
+
+    pub fn oversized_message_start(&self) -> Option<&str> {
+        self.0.oversized.get().map(String::as_str)
     }
 
     pub fn try_wait(&self) -> Option<Exit> {
@@ -922,7 +926,7 @@ pub struct KeptStdout {
     current: Vec<u8>,
     read: usize,
     position: u64,
-    oversized: Option<Arc<AtomicBool>>,
+    oversized: Option<Arc<OnceLock<String>>>,
 }
 
 impl KeptStdout {
@@ -1041,7 +1045,8 @@ impl KeptLines {
             }
             if let Some(oversized) = &self.stdout.oversized {
                 if self.pending.len() as u64 >= UNACKED_LIMIT {
-                    oversized.store(true, Ordering::SeqCst);
+                    let start = String::from_utf8_lossy(&self.pending[..256]).into_owned();
+                    let _ = oversized.set(start);
                     return Err(io::Error::other(OversizedMessage));
                 }
             }
