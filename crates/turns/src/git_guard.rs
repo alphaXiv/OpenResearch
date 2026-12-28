@@ -85,7 +85,7 @@ pub(crate) fn install(command: &mut std::process::Command, repo: &Path) -> Resul
 fn write_hooks() -> Result<PathBuf> {
     let dir = system::paths::data_dir().join(HOOKS_DIR);
     let files = HOOKS.map(|name| (name, HOOK.as_bytes()));
-    system::paths::make_folder_contain_only(&dir, &files, Some(0o555))?;
+    system::paths::write_files_and_delete_others(&dir, &files, Some(0o555))?;
     Ok(if cfg!(windows) {
         dir.to_string_lossy().replace('\\', "/").into()
     } else {
