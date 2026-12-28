@@ -31,7 +31,7 @@ impl AgentSkill {
 
 pub static BUNDLED: &[AgentSkill] = include!(concat!(env!("OUT_DIR"), "/agent_skills.rs"));
 
-const SKILLS_RETIRED_BEFORE_MANIFEST: &[&str] = &[
+const SKILLS_WRITTEN_BEFORE_MANIFEST: &[&str] = &[
     "orx-lit",
     "orx-compute-k8s",
     "orx-evidence",
@@ -41,6 +41,19 @@ const SKILLS_RETIRED_BEFORE_MANIFEST: &[&str] = &[
     "orx-create",
     "orx-experiment-tree",
     "orx-results",
+    "orx-compute",
+    "orx-customize",
+    "orx-experiment-runs",
+    "orx-feedback",
+    "orx-figures",
+    "orx-git",
+    "orx-lit-review",
+    "orx-paper",
+    "orx-project-admin",
+    "orx-python-env",
+    "orx-reports",
+    "orx-swarm",
+    "orx-swarm-director",
 ];
 
 pub fn find(name: &str) -> Option<&'static AgentSkill> {
@@ -94,13 +107,14 @@ pub fn install(base: &Path) -> Result<()> {
 }
 
 fn remove_skills_no_longer_shipped(base: &Path) -> Result<()> {
-    let Some(recorded) = super::uploaded::recorded_skills(&base.join(SHIPPED_MANIFEST))? else {
-        for name in SKILLS_RETIRED_BEFORE_MANIFEST {
-            remove_skill_dir(&base.join(name))?;
-        }
-        return Ok(());
+    let written = match super::uploaded::recorded_skills(&base.join(SHIPPED_MANIFEST))? {
+        Some(recorded) => recorded,
+        None => SKILLS_WRITTEN_BEFORE_MANIFEST
+            .iter()
+            .map(|name| String::from(*name))
+            .collect(),
     };
-    for name in recorded {
+    for name in written {
         let still_shipped = BUNDLED.iter().any(|skill| skill.name == name);
         if name.starts_with("orx-") && !still_shipped {
             remove_skill_dir(&base.join(name))?;

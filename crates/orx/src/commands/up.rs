@@ -1005,13 +1005,16 @@ pub async fn run(args: UpArgs) -> Result<()> {
 #[cfg(unix)]
 fn remove_unused_host_binaries(data_dir: &std::path::Path) -> Result<()> {
     let old = host_binary::old_local_binaries(data_dir)?;
-    if old.is_empty() || crate::commands::remote_host::active_run_count()? > 0 {
+    if old.is_empty() {
         return Ok(());
     }
     for keeper in keep::entries()? {
         if keeper.liveness != keep::Liveness::Dead {
             return Ok(());
         }
+    }
+    if crate::commands::remote_host::active_run_count()? > 0 {
+        return Ok(());
     }
     for binary in old {
         std::fs::remove_file(&binary)
