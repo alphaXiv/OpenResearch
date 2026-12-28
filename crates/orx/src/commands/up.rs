@@ -450,6 +450,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
             },
         )
     };
+    #[cfg(unix)]
+    if let Err(error) = remove_unused_host_binaries(&data_dir) {
+        eprintln!("orx up: could not remove old copies of orx-host: {error:#}");
+    }
     agents::start(args.model.clone(), harnesses.clone(), crate::OWNERS.chats);
     tokio::spawn(agents::models::prices::keep_fresh());
 
@@ -994,6 +998,24 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }
         }
         return Err(anyhow!("orx up: could not restart: {err}"));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn remove_unused_host_binaries(data_dir: &std::path::Path) -> Result<()> {
+    let old = host_binary::old_local_binaries(data_dir)?;
+    if old.is_empty() || crate::commands::remote_host::active_run_count()? > 0 {
+        return Ok(());
+    }
+    for keeper in keep::entries()? {
+        if keeper.liveness != keep::Liveness::Dead {
+            return Ok(());
+        }
+    }
+    for binary in old {
+        std::fs::remove_file(&binary)
+            .map_err(|error| anyhow!("Could not remove {}: {error}", binary.display()))?;
     }
     Ok(())
 }

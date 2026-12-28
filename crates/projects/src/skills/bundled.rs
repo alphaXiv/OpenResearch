@@ -31,7 +31,7 @@ impl AgentSkill {
 
 pub static BUNDLED: &[AgentSkill] = include!(concat!(env!("OUT_DIR"), "/agent_skills.rs"));
 
-const RETIRED_SKILL_NAMES: &[&str] = &[
+const SKILLS_RETIRED_BEFORE_MANIFEST: &[&str] = &[
     "orx-lit",
     "orx-compute-k8s",
     "orx-evidence",
@@ -62,15 +62,11 @@ pub fn find_resource(path: &str) -> Option<(&'static AgentSkill, &'static AgentS
         .map(|resource| (skill, resource))
 }
 
+const SHIPPED_MANIFEST: &str = ".orx-shipped-skills";
+
 pub fn install(base: &Path) -> Result<()> {
-    let remove = |dir: &Path| match std::fs::remove_dir_all(dir) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(anyhow!("Could not remove {}: {}", dir.display(), error)),
-    };
-    for name in RETIRED_SKILL_NAMES {
-        remove(&base.join(name))?;
-    }
+    remove_skills_no_longer_shipped(base)?;
+    record_shipped_skills(base)?;
     for skill in BUNDLED {
         let dir = base.join(skill.name);
         let current = skill.files().all(|(path, content)| {
@@ -82,7 +78,7 @@ pub fn install(base: &Path) -> Result<()> {
             continue;
         }
 
-        remove(&dir)?;
+        remove_skill_dir(&dir)?;
         for (path, content) in skill.files() {
             let file = dir.join(path);
             let parent = file
@@ -95,4 +91,37 @@ pub fn install(base: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn remove_skills_no_longer_shipped(base: &Path) -> Result<()> {
+    let Some(recorded) = super::uploaded::recorded_skills(&base.join(SHIPPED_MANIFEST))? else {
+        for name in SKILLS_RETIRED_BEFORE_MANIFEST {
+            remove_skill_dir(&base.join(name))?;
+        }
+        return Ok(());
+    };
+    for name in recorded {
+        let still_shipped = BUNDLED.iter().any(|skill| skill.name == name);
+        if name.starts_with("orx-") && !still_shipped {
+            remove_skill_dir(&base.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+fn record_shipped_skills(base: &Path) -> Result<()> {
+    let names: Vec<&str> = BUNDLED.iter().map(|skill| skill.name).collect();
+    let manifest = base.join(SHIPPED_MANIFEST);
+    std::fs::create_dir_all(base)
+        .map_err(|e| anyhow!("Could not create {}: {}", base.display(), e))?;
+    std::fs::write(&manifest, names.join("\n"))
+        .map_err(|e| anyhow!("Could not write {}: {}", manifest.display(), e))
+}
+
+fn remove_skill_dir(dir: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(anyhow!("Could not remove {}: {}", dir.display(), error)),
+    }
 }

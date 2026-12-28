@@ -13,6 +13,9 @@ impl std::fmt::Display for Unsupported {
 
 pub const MAX_BOOTSTRAP_BINARY_LEN: u64 = 8 * 1024 * 1024;
 
+#[cfg(unix)]
+const CACHE_DIR: &str = "host-bin";
+
 const EMBEDDED_HOSTS: &[(&str, &str, &str, &[u8])] =
     include!(concat!(env!("OUT_DIR"), "/host_binaries.rs"));
 
@@ -22,9 +25,7 @@ pub struct Binary {
 }
 
 #[cfg(unix)]
-pub fn local_binary(root: &Path) -> Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-
+fn this_machines_binary() -> Result<Binary> {
     let os = if cfg!(target_os = "macos") {
         "Darwin"
     } else {
@@ -54,14 +55,21 @@ pub fn local_binary(root: &Path) -> Result<PathBuf> {
             }
         }
     }
-    let binary = match native {
-        Some(binary) => binary,
-        None => binary(None, os, std::env::consts::ARCH)?,
-    };
+    match native {
+        Some(binary) => Ok(binary),
+        None => binary(None, os, std::env::consts::ARCH),
+    }
+}
+
+#[cfg(unix)]
+pub fn local_binary(root: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let binary = this_machines_binary()?;
     let cache = root
         .parent()
         .ok_or_else(|| anyhow!("Local run root has no parent"))?
-        .join("host-bin");
+        .join(CACHE_DIR);
     std::fs::create_dir_all(&cache)?;
     std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o700))?;
     let path = cache.join(format!("orx-host-{}", binary.sha));
@@ -82,6 +90,32 @@ pub fn local_binary(root: &Path) -> Result<PathBuf> {
     }
     installed.with_context(|| format!("Could not install {}", path.display()))?;
     Ok(path)
+}
+
+#[cfg(unix)]
+pub fn old_local_binaries(data_dir: &Path) -> Result<Vec<PathBuf>> {
+    let cache = data_dir.join(CACHE_DIR);
+    let entries = match std::fs::read_dir(&cache) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not list {}", cache.display()))
+        }
+    };
+    let current = this_machines_binary()?.sha;
+    let mut old = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(sha) = name.strip_prefix("orx-host-") else {
+            continue;
+        };
+        let is_sha = sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if is_sha && sha != current {
+            old.push(entry.path());
+        }
+    }
+    Ok(old)
 }
 
 pub fn binary(directory: Option<&Path>, os: &str, arch: &str) -> Result<Binary> {

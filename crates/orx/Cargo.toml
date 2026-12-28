@@ -82,6 +82,7 @@ hmac = "0.12"
 
 
 [target.'cfg(unix)'.dependencies]
+host-binary = { path = "../host-binary" }
 orx-host = { path = "../orx-host" }
 # Free-space pre-check for the data-dir move (statvfs). Already in the tree
 # transitively; taken as a direct dep only on unix, where we call it.
