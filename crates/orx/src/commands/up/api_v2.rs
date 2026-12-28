@@ -272,7 +272,7 @@ async fn run_image(
         [
             ("content-type", mime),
             ("x-content-type-options", "nosniff"),
-            ("cache-control", "private, no-store"),
+            ("cache-control", "private, max-age=31536000, immutable"),
         ],
         bytes,
     )

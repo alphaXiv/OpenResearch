@@ -58,7 +58,7 @@ impl Account for ClaudeCode {
         &self,
         profile: Option<&str>,
     ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
-        profile.map_or(Ok(Vec::new()), process::home::profile_login_env)
+        profile.map_or(Ok(Vec::new()), process::home::added_account_env)
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {

@@ -23,7 +23,7 @@ pub mod contract {
     };
 }
 pub use agents_contract::transcript;
-pub use agents_shared::native_store;
+pub use agents_shared::agent_home;
 
 pub use agents_acp::{
     definition as acp_definition, presets as custom_agent_presets, start as start_native_state,

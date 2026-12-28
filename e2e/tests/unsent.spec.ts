@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import type { Page, Route } from '@playwright/test'
+import type { Page, Route, WebSocketRoute } from '@playwright/test'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 const MESSAGE = '**/api/chat/sessions/*/message'
@@ -431,4 +431,100 @@ test('a second message sent while the first is still uploading keeps the model p
   await page.reload()
   await page.getByRole('button', { name: 'Put back Check seed 4.' }).click()
   await expect(modelPicker(page)).toHaveAccessibleName(/Sonnet 4.6/)
+})
+
+async function listenThrough(page: Page) {
+  const events = { deaf: false, sockets: [] as WebSocketRoute[] }
+  await page.routeWebSocket('**/api/events/ws', (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (!events.deaf) socket.send(message)
+    })
+    events.sockets.push(socket)
+  })
+  return events
+}
+
+test('a message stays in its chat while its file uploads and another window sends', async ({ page, context, project, agent }) => {
+  const events = await listenThrough(page)
+  await openChat(page, project, agent)
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await expect(other.getByText('Use the baseline.')).toBeVisible()
+
+  const uploading = Promise.withResolvers<Route>()
+  await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+  await composer(page).click()
+  await pasteFile(page, 'seeds.csv')
+  const upload = await uploading.promise
+  await page.keyboard.type('Read the seeds.')
+  await page.keyboard.press('Enter')
+  const sent = page.getByRole('feed').getByText('Read the seeds.')
+  const progress = page.getByRole('progressbar', { name: /upload/i })
+  await expect(sent).toHaveCount(1)
+  await expect(progress).toBeVisible()
+
+  await test.step('this window sees the other message arrive', async () => {
+    agent.script('Pick a budget.', [{ say: 'Forty hours.' }])
+    await send(other, 'Pick a budget.')
+    await expect(page.getByText('Forty hours.')).toBeVisible()
+    await expect(sent).toHaveCount(1)
+    await expect(progress).toBeVisible()
+  })
+
+  await test.step('this window was disconnected when the other message arrived', async () => {
+    agent.script('Name the sweep.', [{ say: 'Call it warmup.' }])
+    events.deaf = true
+    await send(other, 'Name the sweep.')
+    await expect(other.getByText('Call it warmup.')).toBeVisible()
+    await expect(page.getByText('Name the sweep.')).toHaveCount(0)
+    events.deaf = false
+    await events.sockets.at(-1)!.close()
+    await expect(page.getByText('Call it warmup.')).toBeVisible()
+    await expect(sent).toHaveCount(1)
+    await expect(progress).toBeVisible()
+  })
+
+  agent.script('Read the seeds.', [{ say: 'Three seeds.' }])
+  await upload.continue()
+  await expect(page.getByText('Three seeds.')).toBeVisible()
+  await expect(progress).toBeHidden()
+  await expect(sent).toHaveCount(1)
+  expect(told(await chatState(page), 'Read the seeds.')).toEqual({ sent: 1, steered: 0 })
+})
+
+test('a file sent while the agent works shows once when the page reconnects before the answer', async ({ page, project, agent }) => {
+  const events = await listenThrough(page)
+  await openChat(page, project, agent)
+  agent.script('Train the probe.', [{ hold: 'training' }, { say: 'The probe is trained.' }])
+  await send(page, 'Train the probe.')
+  await agent.reached('training')
+
+  const uploading = Promise.withResolvers<Route>()
+  await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+  await composer(page).click()
+  await pasteFile(page, 'seeds.csv')
+  const upload = await uploading.promise
+  await page.keyboard.type('Read the seeds.')
+  await page.keyboard.press('Enter')
+  const sent = page.getByRole('feed').getByText('Read the seeds.')
+  await expect(sent).toHaveCount(1)
+  agent.release('training')
+  await expect(page.getByText('The probe is trained.')).toBeVisible()
+
+  const answering = Promise.withResolvers<Route>()
+  await page.route(MESSAGE, async (route) => {
+    await expect(await route.fetch()).toBeOK()
+    answering.resolve(route)
+  }, { times: 1 })
+  agent.script('Read the seeds.', [{ say: 'Three seeds.' }])
+  events.deaf = true
+  await upload.continue()
+  const answer = await answering.promise
+  events.deaf = false
+  await events.sockets.at(-1)!.close()
+  await expect(page.getByText('Three seeds.')).toBeVisible()
+  await expect(sent).toHaveCount(1)
+  await answer.abort('connectionfailed')
+  await expect(page.getByRole('progressbar', { name: /upload/i })).toBeHidden()
+  await expect(sent).toHaveCount(1)
 })

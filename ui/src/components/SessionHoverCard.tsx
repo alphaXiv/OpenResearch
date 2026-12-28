@@ -246,7 +246,7 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   const experiments = isPending || error || data.length > 0;
   const usage = (runId: string) => {
     const entry = active.find((item) => item.run.id === runId);
-    return entry && <RunUsagePeek entry={entry} onOpen={() => showFleetDialog(workspace.dialogs, { kind: "run", machine: agent, runId })} />;
+    return entry && <RunUsagePeek entry={entry} onOpen={() => showFleetDialog(workspace.dialogs, { kind: "run", machine: agent.id, runId })} />;
   };
   const tabbableId = data?.some(({ experiment }) => experiment.id === focusedId) ? focusedId : data?.at(0)?.experiment.id;
 

@@ -8,9 +8,9 @@ use tokio::process::Command;
 use crate::process::native::{bundled_launch, cursor_home, cursor_skills_dir, find_cursor, SPEC};
 
 use agents_contract::{Adoption, OneShot, OneShotQuality, OneShotReply};
-use agents_shared::native_store::{
-    add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home,
-    NativeSessionLocation, NativeStore, SessionFiles,
+use agents_shared::agent_home::{
+    add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home, AgentHome,
+    NativeSessionLocation, SessionFiles,
 };
 use agents_shared::prepare_env;
 use agents_shared::TURN_WATCHDOG;
@@ -69,8 +69,7 @@ async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
         .kill_on_drop(true)
         .current_dir(std::env::temp_dir());
     prepare_env(&mut cmd);
-    let cursor_home =
-        tokio::task::spawn_blocking(|| prepare_cursor(NativeStore::Isolated)).await??;
+    let cursor_home = tokio::task::spawn_blocking(|| prepare_cursor(AgentHome::Isolated)).await??;
     cmd.env("CURSOR_CONFIG_DIR", &cursor_home);
     cmd.env("CURSOR_DATA_DIR", &cursor_home);
     cmd.env("NO_COLOR", "1");
@@ -123,21 +122,21 @@ pub(super) fn cursor_cli_error(stderr: &str) -> Option<String> {
 }
 
 pub fn cursor_session(native_id: &str) -> Result<Option<NativeSessionLocation>> {
-    let isolated = cursor_home(NativeStore::Isolated);
-    for (store, root) in [
-        (NativeStore::Isolated, isolated.clone()),
-        (NativeStore::Legacy, cursor_home(NativeStore::Legacy)),
+    let isolated = cursor_home(AgentHome::Isolated);
+    for (agent_home, root) in [
+        (AgentHome::Isolated, isolated.clone()),
+        (AgentHome::Personal, cursor_home(AgentHome::Personal)),
     ] {
-        if store == NativeStore::Legacy && root == isolated {
+        if agent_home == AgentHome::Personal && root == isolated {
             continue;
         }
         let path = match cursor_session_path(&root, native_id) {
             Ok(path) => path,
-            Err(_) if store == NativeStore::Legacy => continue,
+            Err(_) if agent_home == AgentHome::Personal => continue,
             Err(error) => return Err(error),
         };
         if let Some(path) = path {
-            return Ok(Some(NativeSessionLocation { store, path }));
+            return Ok(Some(NativeSessionLocation { agent_home, path }));
         }
     }
     Ok(None)
@@ -177,21 +176,21 @@ fn named_dir_session(root: &Path, native_id: &str, depth: usize) -> Result<Optio
     Ok(None)
 }
 
-pub fn prepare_cursor(store: NativeStore) -> Result<PathBuf> {
-    let root = cursor_home(store);
-    let legacy = cursor_home(NativeStore::Legacy);
-    if store == NativeStore::Legacy || root == legacy {
+pub fn prepare_cursor(agent_home: AgentHome) -> Result<PathBuf> {
+    let root = cursor_home(agent_home);
+    let personal = cursor_home(AgentHome::Personal);
+    if agent_home == AgentHome::Personal || root == personal {
         std::fs::create_dir_all(&root)?;
         return Ok(root);
     }
     prepare_links(
         &root,
-        &legacy,
+        &personal,
         &[
-            legacy.join("cli-config.json"),
+            personal.join("cli-config.json"),
             cursor_skills_dir(),
-            legacy.join("skills-cursor"),
-            legacy.join("plugins"),
+            personal.join("skills-cursor"),
+            personal.join("plugins"),
         ],
     )?;
     Ok(root)
@@ -200,7 +199,7 @@ pub fn prepare_cursor(store: NativeStore) -> Result<PathBuf> {
 pub fn isolated_session_files(agents: &Path) -> Result<SessionFiles> {
     let mut sessions = SessionFiles::new();
     let cursor = agents.join("cursor");
-    if same_home(&cursor, &cursor_home(NativeStore::Legacy)) {
+    if same_home(&cursor, &cursor_home(AgentHome::Personal)) {
         return Ok(sessions);
     }
     for workspace in child_dirs(&cursor.join("chats"))? {

@@ -99,9 +99,9 @@ export interface ActiveRun {
 }
 
 export type FleetTarget =
-  | { kind: "machine"; machine: AgentMachine; key?: string }
-  | { kind: "group"; machine: AgentMachine; group: string }
-  | { kind: "run"; machine: AgentMachine; runId: string };
+  | { kind: "machine"; machine: string; key?: string }
+  | { kind: "group"; machine: string; group: string }
+  | { kind: "run"; machine: string; runId: string };
 
 export interface AgentMachine {
   id: string;
@@ -350,17 +350,17 @@ export function usageBlocked(machine: AgentMachine): string | null {
 
 export function useAgentMachines() {
   const machines = useMachines();
-  const all = machines.machines.map((entry): AgentMachine => ({
-    id: entry.id,
-    name: machines.machineName(entry.session?.host ?? "local"),
-    workspace: entry.workspace,
-    session: entry.session,
-  }));
+  const { data: runtime } = useQuery({ ...machines.owner.queries.getRuntimeQuery(), enabled: false });
+  const ownSession = runtime?.kind === "ssh" ? runtime.session : null;
+  const all = machines.machines.map((entry): AgentMachine => {
+    const session = entry.id === "local" ? ownSession : entry.session;
+    return { id: entry.id, name: machines.machineName(session?.host ?? "local"), workspace: entry.workspace, session };
+  });
   const local: AgentMachine = all.find((entry) => entry.id === "local")
     ?? { id: "local", name: machines.machineName("local"), workspace: machines.owner, session: null };
   return {
     all: [local, ...all.filter((entry) => entry.id !== "local")],
-    of: (workspace: Workspace) => all.find((entry) => entry.workspace === workspace) ?? local,
+    of: (workspace: Workspace) => all.find((entry) => entry.workspace.identity === workspace.identity) ?? local,
   };
 }
 
@@ -392,7 +392,7 @@ export function useComputeGroups(machine: AgentMachine, enabled: boolean) {
   const runs = useQuery(runsQuery(machine, enabled));
   const query = useQuery(computeQuery(machine, enabled));
   const blocked = usageBlocked(machine);
-  const groups = groupsOf(machine.id, query, namesOf(runs.data));
+  const groups = blocked ? [] : groupsOf(machine.id, query, namesOf(runs.data));
   const outdated = query.data === null ? m.metrics_update_to_see() : null;
   return { groups, error: blocked ?? outdated ?? query.error?.message ?? null, loading: !blocked && query.isPending };
 }
@@ -409,6 +409,7 @@ export function useActiveRuns(machines: AgentMachine[], enabled: boolean): Activ
   const compute = useQueries({ queries: machines.map((machine, i) => computeQuery(machine, running(i))) });
 
   return machines.flatMap((machine, i) => {
+    if (usageBlocked(machine)) return [];
     const names = namesOf(runs[i].data);
     const own = ownSample(machine, usage[i], names);
     const groups = groupsOf(machine.id, compute[i], names);

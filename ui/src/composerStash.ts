@@ -1,5 +1,6 @@
 import type { AgentSelection, Api, UploadedAttachment } from "./api";
 import type { TextAnnotation } from "./api.gen";
+import type { WorkspaceClient } from "./queries/client";
 import type { WorkspaceEvents } from "./workspace";
 import { showAlert } from "./components/ui/Toast";
 import { ltr } from "./i18n";
@@ -51,8 +52,8 @@ export const isAudioType = (mediaType: string, name?: string) =>
 export const isPdfType = (mediaType: string, name?: string) =>
   mediaType === "application/pdf" || (name ? PDF_FILE.test(name) : false);
 
-export async function readAttachmentText({ file, previewUrl }: ComposerAttachment, limit: number): Promise<string | null> {
-  const content = file?.slice(0, limit) ?? await fetch(previewUrl, { headers: { range: `bytes=0-${limit - 1}` } });
+export async function readAttachmentText({ request }: WorkspaceClient, { file, previewUrl }: ComposerAttachment, limit: number): Promise<string | null> {
+  const content = file?.slice(0, limit) ?? await request(previewUrl, { headers: { range: `bytes=0-${limit - 1}` } });
   if (content instanceof Response && !content.ok) throw new Error(`Reading ${previewUrl} failed: ${content.status}`);
   const bytes = new Uint8Array(await content.arrayBuffer());
   try {

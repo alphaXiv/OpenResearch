@@ -17,6 +17,7 @@ import { DebugWithAgent, RemoteSetupBody, RuntimeContext, sessionPollMs, usable 
 import { StepBar } from "./AddAgentDialog";
 import { ProgressBar } from "./ProgressBar";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
+import { machineStatus, MachineStatus } from "./MachineStatus";
 import { MachineIconButton } from "./RemoteIcon";
 import { forgetMachine } from "./RemoteStopDialog";
 import { AgentList } from "./SettingsPage";
@@ -25,6 +26,8 @@ import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal"
 import { Badge, Button, DialogActionsSlot, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, StatusIndicator, Tooltip } from "./ui";
 
 interface RemoteHostDialogOptions {
+  shown?: RemoteSessionInfo | null;
+  signIn?: boolean;
   initialHost?: string;
   onboarding?: boolean;
   forCompute?: boolean;
@@ -48,12 +51,6 @@ export function sshAddress(host: SshHost): string | null {
   return address === host.host ? null : address;
 }
 
-export function sessionNeedsSetup(session: RemoteSessionInfo | null): boolean {
-  if (!session) return false;
-  if (session.status === "needsInstall" || session.status === "needsUpdate" || session.status === "needsLocalUpdate") return true;
-  return session.status === "disconnected" && !session.canStartNewHost && (session.error !== null || session.repairCommand !== null);
-}
-
 type Step = "host" | "use" | "connect" | "agents";
 
 const STEP_LABELS: Record<Step, () => string> = {
@@ -67,20 +64,6 @@ type ComputeCheck =
   | { state: "running"; attempt: number }
   | { state: "done"; attempt: number; result: SshPreflight }
   | { state: "failed"; attempt: number; error: string };
-
-function hostRowStatus(session: RemoteSessionInfo | null) {
-  if (!session) return null;
-  if (session.status === "connected") {
-    return { tone: "success" as const, live: false, stale: false, label: m.remote_machine_connected() };
-  }
-  if (["connecting", "reconnecting", "applying", "restarting"].includes(session.status)) {
-    return { tone: "info" as const, live: true, stale: false, label: m.remote_machine_connecting() };
-  }
-  if (sessionNeedsSetup(session)) {
-    return { tone: "warning" as const, live: false, stale: false, label: m.remote_machine_needs_setup() };
-  }
-  return { tone: "neutral" as const, live: false, stale: true, label: m.remote_machine_disconnected() };
-}
 
 function ScopedRemoteWorkspace({
   workspace: target,
@@ -104,10 +87,11 @@ function ScopedRemoteWorkspace({
     refetchIntervalInBackground: pollRuntime,
   });
   const liveSession = runtimeQuery.data?.kind === "ssh" ? runtimeQuery.data.session : session;
+  const fresh = runtimeQuery.isSuccess && runtimeQuery.isFetchedAfterMount;
 
   useEffect(() => {
-    if (runtimeQuery.data?.kind === "ssh") onRuntimeSession?.(runtimeQuery.data.session);
-  }, [runtimeQuery.data, onRuntimeSession]);
+    if (fresh && runtimeQuery.data.kind === "ssh") onRuntimeSession?.(runtimeQuery.data.session);
+  }, [fresh, runtimeQuery.data, onRuntimeSession]);
 
   const activeRuntime = useContext(RuntimeContext);
   const runtime: RuntimeInfo = runtimeQuery.data ?? {
@@ -128,7 +112,9 @@ function ScopedRemoteWorkspace({
 }
 
 function RemoteHostDialog({
-  initialHost,
+  shown = null,
+  signIn = machineStatus(shown).state === "needsSignIn",
+  initialHost = shown?.host,
   onboarding: resumedOnboarding = false,
   forCompute = false,
   onConnected,
@@ -148,15 +134,15 @@ function RemoteHostDialog({
   const { getSshSettingsQuery, listRemoteHostsQuery, listRemoteSessionsQuery } = owner.queries;
 
   const hostsQuery = useQuery(listRemoteHostsQuery(), owner.queryClient);
-  const sessionsQuery = useQuery(listRemoteSessionsQuery(), owner.queryClient);
+  const sessionsQuery = useQuery({ ...listRemoteSessionsQuery(), refetchOnMount: "always" }, owner.queryClient);
   const sshConfigQuery = useQuery(getSshSettingsQuery(), owner.queryClient);
   const computeHostsQuery = useQuery(workspace.queries.getSshSettingsQuery(), workspace.queryClient);
   const hosts = hostsQuery.data ?? null;
-  const sessions = sessionsQuery.data ?? [];
-  const sessionByHost = useMemo(
-    () => new Map((sessionsQuery.data ?? []).map((session) => [session.host, session])),
-    [sessionsQuery.data],
-  );
+  const unanswered = !(sessionsQuery.isSuccess && sessionsQuery.isFetchedAfterMount);
+  const sessionByHost = useMemo(() => {
+    const byHost = new Map((sessionsQuery.data ?? []).map((session) => [session.host, session]));
+    return unanswered && shown ? byHost.set(shown.host, shown) : byHost;
+  }, [sessionsQuery.data, unanswered, shown]);
   const suggestions = (sshConfigQuery.data?.hosts ?? [])
     .filter((host) => !hosts?.some((saved) => saved.host === host.host));
 
@@ -165,7 +151,7 @@ function RemoteHostDialog({
 
   const [step, setStep] = useState<Step>(() => {
     if (!initialHost) return "host";
-    const existing = sessions.find((entry) => entry.host === initialHost);
+    const existing = sessionByHost.get(initialHost);
     return existing && usable(existing.status) ? "agents" : "connect";
   });
   const [selectedHost, setSelectedHost] = useState<string | null>(initialHost ?? null);
@@ -182,9 +168,9 @@ function RemoteHostDialog({
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [latestSession, setLatestSession] = useState<RemoteSessionInfo | null>(() =>
-    initialHost ? sessions.find((entry) => entry.host === initialHost) ?? null : null,
+    initialHost ? sessionByHost.get(initialHost) ?? null : null,
   );
-  const [retriedInteractiveError, setRetriedInteractiveError] = useState<string | null>(null);
+  const [signInFor, setSignInFor] = useState(signIn ? shown?.id : undefined);
   const [onboarding, setOnboarding] = useState(resumedOnboarding);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
 
@@ -204,17 +190,18 @@ function RemoteHostDialog({
     : null;
   if (!onboarding && liveSession?.status === "needsInstall") setOnboarding(true);
 
-  const startConnect = useCallback(async (host: string) => {
+  const startConnect = useCallback(async (host: string, clicked = true) => {
     const attempt = ++connectAttempt.current;
     setSelectedHost(host);
     setStep("connect");
+    setSignInFor(undefined);
     setConnecting(true);
     setConnectError(null);
-    setRetriedInteractiveError(null);
     try {
       const session = await machines.connectBackground(host);
       if (connectAttempt.current !== attempt) return;
       setLatestSession(session);
+      if (clicked) setSignInFor(session.id);
     } catch (error) {
       if (connectAttempt.current !== attempt) return;
       setConnectError(error instanceof Error ? error.message : String(error));
@@ -227,10 +214,10 @@ function RemoteHostDialog({
     if (!initialHost || autoStartedInitial.current) return;
     autoStartedInitial.current = true;
     const existing = sessionByHost.get(initialHost) ?? null;
-    if (!existing || (existing.status === "disconnected" && !sessionNeedsSetup(existing))) {
-      void startConnect(initialHost);
+    if (machineStatus(existing).state === "disconnected") {
+      void startConnect(initialHost, !resumedOnboarding);
     }
-  }, [initialHost, sessionByHost, startConnect]);
+  }, [initialHost, resumedOnboarding, sessionByHost, startConnect]);
 
   useEffect(() => {
     if (isDisabled || step !== "connect" || connecting || !liveSession || !remoteMachine || !usable(liveSession.status)) return;
@@ -245,6 +232,7 @@ function RemoteHostDialog({
   useEffect(() => {
     if (step !== "agents" || !liveSession) return;
     if (!usable(liveSession.status)) {
+      setSignInFor(undefined);
       setStep("connect");
     }
   }, [step, liveSession]);
@@ -262,7 +250,6 @@ function RemoteHostDialog({
   function chooseSavedHost(host: string) {
     setAddError(null);
     setConnectError(null);
-    setRetriedInteractiveError(null);
     setViaUse(false);
     setTyped(null);
     setSelectedHost(host);
@@ -272,7 +259,9 @@ function RemoteHostDialog({
       setStep("agents");
       return;
     }
-    if (existing && (sessionNeedsSetup(existing) || ["connecting", "reconnecting", "applying", "restarting"].includes(existing.status))) {
+    const { state } = machineStatus(existing);
+    if (state !== "disconnected") {
+      setSignInFor(state === "needsSignIn" ? existing?.id : undefined);
       setStep("connect");
       return;
     }
@@ -338,7 +327,6 @@ function RemoteHostDialog({
     connectAttempt.current++;
     setConnecting(false);
     setConnectError(null);
-    setRetriedInteractiveError(null);
     setComputeCheck(null);
   }
 
@@ -479,7 +467,6 @@ function RemoteHostDialog({
                     const machine = machines.machines.find((entry) => entry.id === session?.id);
                     const name = machines.machineName(host.host);
                     const rowAddress = sshAddress(host) ?? (name === host.host ? null : host.host);
-                    const status = hostRowStatus(session);
                     return (
                       <li key={host.host} className="group flex items-center gap-1 ps-1">
                         {session && machine && usable(session.status) ? (
@@ -497,16 +484,7 @@ function RemoteHostDialog({
                             <span dir="auto" className="block truncate">{name}</span>
                             {rowAddress && <span className="block truncate text-sm text-subtext" dir="ltr">{rowAddress}</span>}
                           </span>
-                          {status && (
-                            <StatusIndicator
-                              tone={status.tone}
-                              live={status.live}
-                              stale={status.stale}
-                              className="shrink-0 text-xs font-normal text-subtext"
-                            >
-                              {status.label}
-                            </StatusIndicator>
-                          )}
+                          {session && <MachineStatus status={machineStatus(session)} />}
                         </Button>
                         <Tooltip interactive content={m.remote_forget_host({ host: autoDir(name) })}>
                           <IconButton
@@ -626,8 +604,7 @@ function RemoteHostDialog({
                 <RemoteSetupBody
                   session={liveSession}
                   embedded
-                  retriedInteractiveError={retriedInteractiveError}
-                  setRetriedInteractiveError={setRetriedInteractiveError}
+                  startSignIn={signInFor === liveSession.id}
                   onDebugStarted={cancel}
                 />
               </ScopedRemoteWorkspace>

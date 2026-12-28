@@ -12,10 +12,27 @@ export interface EventFeed {
   handlers: { [K in keyof UiEventMap]: (data: UiEventMap[K]) => void };
 }
 
+type Outcome = Response | "down" | "closed" | "aborted";
+
+export interface SocketUpload {
+  file: File;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+interface Answer {
+  head?: Extract<ServerFrame, { type: "response" }>;
+  onReady?: () => void;
+  onProgress?: (loaded: number) => void;
+  settle: (outcome: Outcome) => void;
+}
+
 const feeds = new Map<EventFeed, () => void>();
 const subscriptions = new Map<number, EventFeed>();
+const answers = new Map<number, Answer>();
 let lastId = 0;
 let socket: WebSocket | null = null;
+let settleAttempt: (takes: boolean) => void;
+let takesRequests = nextAttempt();
 let usesSources = false;
 let retryTimer: number | undefined;
 let countedFailures = 0;
@@ -31,10 +48,65 @@ export function openEventFeed(feed: EventFeed): () => void {
   };
 }
 
+export async function requestOverSocket(target: string, init: { signal: AbortSignal; body?: string | null } & RequestInit, { keep, upload }: { keep?: boolean; upload?: SocketUpload } = {}): Promise<Response | null> {
+  if (retryTimer === undefined) connect();
+  if (!(await takesRequests)) return null;
+
+  const { method, url, headers } = new Request(target, init);
+  const request = { method, path: url.slice(location.origin.length), headers: Object.fromEntries(headers), body: init.body, keep, upload: upload && crypto.randomUUID() };
+  const read = method === "GET" || method === "HEAD";
+  const response = (await ask(request, init.signal, upload)) ?? (read ? await ask(request, init.signal) : null);
+  if (!response) throw new TypeError("The answer broke off");
+  return response;
+}
+
+async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "type" | "id">, signal: AbortSignal, upload?: SocketUpload): Promise<Response | null> {
+  signal.throwIfAborted();
+  const id = ++lastId;
+  const answer: Answer = { settle: () => {} };
+  const settled = new Promise<Outcome>((resolve) => { answer.settle = resolve; });
+  const cancel = () => answer.settle("aborted");
+  const handover = new AbortController();
+  if (upload) {
+    const { file, onProgress } = upload;
+    answer.onReady = () => {
+      fetch(`/api/uploads/${request.upload}`, { method: "POST", body: file, redirect: "error", signal: handover.signal })
+        .then(async (received) => {
+          if (received.status === 204) return;
+          if (received.ok) throw new TypeError("A page answered the upload");
+          const refusal = new Response(await received.text(), received);
+          send({ type: "unsubscribe", id });
+          answer.settle(refusal);
+        })
+        .catch(cancel);
+    };
+    answer.onProgress = (loaded) => onProgress?.(loaded, file.size);
+  }
+  answers.set(id, answer);
+  signal.addEventListener("abort", cancel);
+  send({ type: "request", id, ...request });
+
+  const outcome = await settled;
+  handover.abort();
+  answers.delete(id);
+  signal.removeEventListener("abort", cancel);
+  if (outcome === "aborted") {
+    send({ type: "unsubscribe", id });
+    signal.throwIfAborted();
+  }
+  if (outcome === "closed") throw new TypeError("The socket closed");
+  return outcome instanceof Response ? outcome : null;
+}
+
+function nextAttempt() {
+  return new Promise<boolean>((resolve) => { settleAttempt = resolve; });
+}
+
 function connect() {
-  if (socket || feeds.size === 0) return;
+  if (socket) return;
   window.clearTimeout(retryTimer);
   const attempt = new WebSocket(`${location.origin.replace("http", "ws")}/api/events/ws`);
+  attempt.binaryType = "arraybuffer";
   socket = attempt;
   let opened = false;
 
@@ -42,7 +114,10 @@ function connect() {
     if (socket !== attempt) return;
     window.clearTimeout(deadline);
     socket = null;
+    if (opened) takesRequests = nextAttempt();
+    else settleAttempt(false);
     subscriptions.clear();
+    for (const answer of answers.values()) answer.settle("closed");
     attempt.close();
     if (!usesSources) {
       for (const feed of feeds.keys()) feed.onError();
@@ -58,18 +133,34 @@ function connect() {
     if (!usesSources) for (const feed of feeds.keys()) subscribe(feed);
   };
 
-  attempt.onmessage = ({ data }: MessageEvent<string>) => {
+  attempt.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
     if (socket !== attempt) return;
+    if (data instanceof ArrayBuffer) {
+      const answer = answers.get(Number(new DataView(data).getBigUint64(0)));
+      answer?.settle(new Response(data.byteLength > 8 ? new Uint8Array(data, 8) : null, answer.head));
+      return;
+    }
     const frame = parse<ServerFrame>(data);
     if (!frame) return;
 
     if (frame.type === "hello") {
       opened = true;
       window.clearTimeout(deadline);
+      settleAttempt(frame.requests ?? false);
+      takesRequests = Promise.resolve(frame.requests ?? false);
       countedFailures = 0;
       streamCheck?.source.close();
       streamCheck = null;
       if (usesSources) leaveSources();
+      return;
+    }
+
+    const answer = answers.get(frame.id);
+    if (answer) {
+      if (frame.type === "response") answer.head = frame;
+      if (frame.type === "down") answer.settle("down");
+      if (frame.type === "ready") answer.onReady?.();
+      if (frame.type === "progress") answer.onProgress?.(frame.loaded);
       return;
     }
 

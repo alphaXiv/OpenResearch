@@ -568,7 +568,6 @@ pub trait TurnHost: Send {
     fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
     fn permission_pending(&self) -> bool;
     fn prompted(&self) -> bool;
-    fn take_prompted(&mut self) -> bool;
     fn answers(&self) -> PromptAnswers;
 }
 

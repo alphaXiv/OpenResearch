@@ -1137,7 +1137,11 @@ export const mutUpdateRemote = mutations.define({
 export const mutReconnectRemote = mutations.define({
   id: "remote/reconnect",
   mutate: (ws: Workspace) => ws.api.reconnectCurrentRemote(),
-  optimistic: () => {},
+  optimistic({ helpers, args: [ws] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.getRuntimeQuery(), (runtime): api.RuntimeInfo => runtime.kind === "ssh"
+      ? { ...runtime, session: { ...runtime.session, status: "connecting", error: null, repairCommand: null, needsUser: null } }
+      : runtime);
+  },
   describe: "reconnect",
   describeResult: null,
 });

@@ -52,12 +52,14 @@ import {
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
 import { m } from "../paraglide/messages.js";
+import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { AttachmentModal } from "./AttachmentModal";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { LitSourceLogo } from "./LitSourceLogo";
 import { mediaUnavailable } from "./MediaUnavailable";
+import { Picture } from "./Picture";
 import { ResizeHandle } from "./ResizeHandle";
 import { CommandIcon, SkillPreviewCard } from "./SkillChips";
 
@@ -180,11 +182,13 @@ const chipCleanups = new WeakMap<HTMLElement, () => void>();
 
 class ChipWidget extends WidgetType {
   readonly chip: Chip;
+  readonly workspace: Workspace;
   readonly uploads?: AttachmentUploads;
 
-  constructor(chip: Chip, uploads?: AttachmentUploads) {
+  constructor(chip: Chip, workspace: Workspace, uploads?: AttachmentUploads) {
     super();
     this.chip = chip;
+    this.workspace = workspace;
     this.uploads = uploads;
   }
 
@@ -221,20 +225,13 @@ class ChipWidget extends WidgetType {
       span.ariaLabel = m.run_media_open({ name: ltr(name) });
       span.setAttribute("aria-haspopup", "dialog");
 
-      let lead: HTMLElement;
-      if (isImageChip(this.chip)) {
-        const thumbnail = document.createElement("img");
-        thumbnail.src = attachment.previewUrl;
-        thumbnail.alt = "";
-        thumbnail.className = "size-4 shrink-0 rounded-xs object-cover";
-        lead = thumbnail;
-      } else {
-        lead = document.createElement("span");
-        lead.className = "flex size-4 shrink-0 items-center justify-center";
-        const root = createRoot(lead);
-        root.render(<FileTypeIcon name={name} />);
-        chipRoots.set(span, root);
-      }
+      const lead = document.createElement("span");
+      lead.className = "flex size-4 shrink-0 items-center justify-center";
+      const root = createRoot(lead);
+      root.render(isImageChip(this.chip)
+        ? <WorkspaceContext value={this.workspace}><Picture src={attachment.previewUrl} alt="" className="size-4 rounded-xs object-cover" /></WorkspaceContext>
+        : <FileTypeIcon name={name} />);
+      chipRoots.set(span, root);
       const label = document.createElement("span");
       label.className = "min-w-0 truncate";
       label.textContent = name;
@@ -323,21 +320,21 @@ function removeButton(view: EditorView, chip: HTMLElement, name: string) {
 
 const refreshChips = StateEffect.define<null>();
 
-function chipDecorations(state: EditorState, source: ChipSource): DecorationSet {
+function chipDecorations(state: EditorState, source: ChipSource, workspace: Workspace): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   for (const { from, to, chip } of findChips(state.doc.toString(), source)) {
     if ((chip.kind === "command" || chip.kind === "file") && revealedSpan(state, from, to)) continue;
-    ranges.push(Decoration.replace({ widget: new ChipWidget(chip, source.uploads) }).range(from, to));
+    ranges.push(Decoration.replace({ widget: new ChipWidget(chip, workspace, source.uploads) }).range(from, to));
   }
   return Decoration.set(ranges);
 }
 
-function chips(source: () => ChipSource): Extension {
+function chips(source: () => ChipSource, workspace: Workspace): Extension {
   const field = StateField.define<DecorationSet>({
-    create: (state) => chipDecorations(state, source()),
+    create: (state) => chipDecorations(state, source(), workspace),
     update: (value, transaction) =>
       revealChanged(transaction) || transaction.effects.some((effect: StateEffect<unknown>) => effect.is(refreshChips))
-        ? chipDecorations(transaction.state, source())
+        ? chipDecorations(transaction.state, source(), workspace)
         : value,
     provide: (self) => [
       EditorView.decorations.from(self),
@@ -499,6 +496,7 @@ export function ComposerEditor({
   const [cap, setCap] = useState<number | null>(null);
   const [heightLimit, setHeightLimit] = useState(Number.POSITIVE_INFINITY);
   const closeTimer = useRef<number | null>(null);
+  const workspace = useWorkspace();
 
   const ariaAttributes = () => ({
     "aria-label": latest.current.inlinePlaceholder ?? latest.current.placeholder,
@@ -553,7 +551,7 @@ export function ComposerEditor({
             return true;
           },
         })),
-        chips(() => latest.current.chipSource),
+        chips(() => latest.current.chipSource, workspace),
         EditorView.lineWrapping,
         EditorView.perLineTextDirection.of(true),
         compartments.placeholder.of(placeholderText(latest.current.placeholder)),
@@ -827,6 +825,7 @@ export function ComposerEditor({
 }
 
 function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attachment: ComposerAttachment }) {
+  const workspace = useWorkspace();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [position, setPosition] = useState<CSSProperties>({});
   useLayoutEffect(() => {
@@ -843,17 +842,17 @@ function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attach
       return;
     }
     let cancelled = false;
-    void readAttachmentText(attachment, 1024).then((text) => {
+    void readAttachmentText(workspace, attachment, 1024).then((text) => {
       if (!cancelled) setExcerpt(text ? text.split("\n").slice(0, 12).join("\n") : null);
     }, () => {
       if (!cancelled) setExcerpt(null);
     });
     return () => { cancelled = true; };
-  }, [skipText, attachment]);
+  }, [skipText, attachment, workspace]);
   const shown = "pointer-events-none fixed z-100 max-w-80 rounded-md border border-border bg-background shadow-dropdown";
   return createPortal(
     picture ? (
-      <img src={attachment.previewUrl} alt={attachment.name ?? m.chat_pasted_image()} style={position} className={`${shown} max-h-60 object-contain`} />
+      <Picture src={attachment.previewUrl} alt={attachment.name ?? m.chat_pasted_image()} style={position} className={`${shown} max-h-60 object-contain`} />
     ) : video ? (
       <video src={attachment.previewUrl} muted playsInline preload="auto" style={position} className={`${shown} max-h-52 bg-canvas object-contain`} />
     ) : excerpt ? (
