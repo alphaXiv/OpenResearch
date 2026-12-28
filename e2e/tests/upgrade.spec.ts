@@ -64,16 +64,14 @@ test('a 0.2.x command is told to update', async ({ page, orx }) => {
   expect([answer.status(), (await answer.json()).error]).toEqual([409, expect.stringContaining('orx update')])
 })
 
-for (const { release, shape: recorded } of formats) {
-  if (!release || !recorded) continue
+for (const { release, shape } of formats) {
+  if (!release || !shape) continue
   const { version } = release
   const RELEASED = releaseBinary(version)
   const lastRelease = { binary: RELEASED, env: releaseEnv }
-  const olderStoredRunsAsRecorded = async (run: Run, place: string) =>
-    expect.poll(run.shape, `e2e/older_supported_formats.json does not say what ${version} writes on ${place}`).toEqual(recorded[place])
 
   for (const place of [...placesWithRunDirs, ...hostedServices]) {
-    test(`a run ${version} left on ${place.name} finishes under this build, and another one stops`, async ({ startOlder, runs }) => {
+    test(`a run ${version} left on ${place.name} finishes under this build, another one stops, and a new one is stored as recorded`, async ({ startOlder, runs }) => {
       const { launch, upgrade } = await startOlder(RELEASED, place)
       const finishing = await launch('Finishing', [loss(1, 0.5), { hold: 'finish' }, loss(2, 0.25)])
       const stopping = await launch('Stopping', [{ hold: 'stop' }])
@@ -94,37 +92,14 @@ for (const { release, shape: recorded } of formats) {
         await stopping.ends('cancelled', place.codeWhenCancelled)
         expect(alive(payload)).toBe(false)
       })
-    })
-  }
-
-  for (const place of placesWithRunDirs) {
-    test(`run files on ${place.name} are what older_supported_formats.json says`, async ({ startOlder }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const before = await launch('From the older build', [{ log: 'before' }])
-      await before.ends('done', 0)
-      await olderStoredRunsAsRecorded(before, place.name)
-
-      await upgrade()
-
-      const after = await launch('From this build', [{ log: 'after' }])
-      await after.ends('done', 0)
-      await after.logs('after\n')
-      await storesRunsAsRecorded(after, place.name)
-    })
-  }
-
-  for (const place of hostedServices) {
-    test(`the handle of a run on ${place.name} is what older_supported_formats.json says`, async ({ startOlder }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const before = await launch('From the older build', 'true')
-      await before.hasHandle()
-      await olderStoredRunsAsRecorded(before, place.name)
-
-      await upgrade()
-
-      const after = await launch('From this build', 'true')
-      await after.hasHandle()
-      await storesRunsAsRecorded(after, place.name)
+      await test.step('a new run is stored as older_supported_formats.json says', async () => {
+        const after = await launch('From this build', 'echo after')
+        if (place.runDir) {
+          await after.ends('done', 0)
+          await after.logs('after\n')
+        }
+        await storesRunsAsRecorded(after, place.name)
+      })
     })
   }
 

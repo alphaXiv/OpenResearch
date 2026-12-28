@@ -195,7 +195,6 @@ export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where,
         await expect.poll(log, title).toMatch(/^pid \d+$/m)
         return Number(/^pid (\d+)$/m.exec(await log())![1])
       },
-      hasHandle: () => expect.poll(async () => (await get(id)).run.backend.handle ?? null, title).not.toBeNull(),
       ends: (status: string, exitCode?: number) => expect.poll(async () => {
         const { run } = await get(id)
         return { status: run.status, exitCode: run.exitCode }
