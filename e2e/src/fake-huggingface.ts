@@ -30,7 +30,9 @@ export async function startHuggingFace() {
   function info(id: string) {
     const { submission, job } = jobs.get(id)!
     const { secrets, ...shown } = submission
-    const status = !job.finishedAt
+    const status = job.queued()
+      ? { stage: 'SCHEDULING', message: null }
+      : !job.finishedAt
       ? { stage: 'RUNNING', message: null }
       : job.stopped
         ? { stage: 'CANCELED', message: null }
@@ -42,8 +44,7 @@ export async function startHuggingFace() {
       ...shown,
       secrets: Object.keys(secrets),
       createdAt: job.startedAt.toISOString(),
-      startedAt: job.startedAt.toISOString(),
-      finishedAt: job.finishedAt?.toISOString() ?? null,
+      ...(job.queued() ? {} : { startedAt: job.startedAt.toISOString(), finishedAt: job.finishedAt?.toISOString() }),
       status,
       owner: { id: '5e9ecfc04957053f60648a3e', name: NAMESPACE, type: 'user' },
     }
@@ -66,8 +67,8 @@ export async function startHuggingFace() {
     if (resource !== 'jobs' || namespace !== NAMESPACE) return reply({ error: 'Not Found' }, 404)
     if (!id && request.method === 'POST') return reply(info(submit((await json(request)) as Submission)))
     if (!id) {
-      const [label, value] = url.searchParams.get('labels')!.split('=')
-      return reply([...jobs].filter(([, { submission }]) => submission.labels[label] === value).map(([id]) => info(id)))
+      const wanted = url.searchParams.getAll('label').map((label) => label.split('='))
+      return reply([...jobs].filter(([, { submission }]) => wanted.every(([label, value]) => submission.labels[label] === value)).map(([id]) => info(id)))
     }
     const found = jobs.get(id)
     if (!found) return reply({ error: 'Job not found' }, 404)
@@ -79,13 +80,14 @@ export async function startHuggingFace() {
       const hungUp = new AbortController()
       response.once('close', () => hungUp.abort())
       response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write(': keep-alive\n\n')
       const print = ({ at, text }: { at: string; text: string }) => response.write(`data: ${JSON.stringify({ data: text, timestamp: at })}\n\n`)
       const tail = url.searchParams.get('tail')
       if (!tail) print({ at: found.job.startedAt.toISOString(), text: `===== Job started at ${found.job.startedAt.toISOString().slice(0, 19).replace('T', ' ')} =====` })
       await found.job.follow(tail ? Math.max(0, found.job.lines.length - Number(tail)) : 0, print, hungUp.signal)
       return response.end()
     }
-    return reply(info(id))
+    return action ? reply({ error: 'Not Found' }, 404) : reply(info(id))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 

@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 import { shapeOf } from '../compat.ts'
 import { installScript } from './fake-command.ts'
 import { startDocker } from './fake-docker.ts'
-import { startOpenResearch } from './fake-openresearch.ts'
+import { startOpenResearch, TOKEN as OPENRESEARCH_TOKEN } from './fake-openresearch.ts'
 import { startHuggingFace, TOKEN } from './fake-huggingface.ts'
 import { startKubernetes } from './fake-kubernetes.ts'
 import { startRay } from './fake-ray.ts'
@@ -29,6 +29,7 @@ export type Place = {
   runDir?: (orx: Orx, id: string) => string
   filesOnHost?: (orx: Orx, id: string) => string[]
   codeWhenCancelled?: number
+  serviceLines?: RegExp
 }
 
 const engine = (orx: Orx, host: string) => path.join(orx.root, 'remotes', host, '.orx', 'engine')
@@ -67,7 +68,7 @@ export const sshContainer: Place = {
   where: ['--backend', 'ssh', '--host', 'gpu-box', '--container', 'trainer'],
   async start() {
     const docker = await startDocker()
-    return { seed: (root) => docker.install(path.join(root, 'remotes', 'bin', 'docker'), containerHome(root)), close: docker.close }
+    return { seed: (root) => docker.install(path.join(root, 'remotes', 'bin', 'docker'), containerHome(root)), close: () => docker.close() }
   },
   runDir: runDirOn('gpu-box'),
   filesOnHost: (orx, id) => [runDirOn('gpu-box')(orx, id), path.join(containerHome(orx.root), '.orx', 'runs', id)],
@@ -82,7 +83,7 @@ export const huggingFace: Place = {
     return {
       env: { HF_ENDPOINT: huggingFace.url, HF_TOKEN: TOKEN },
       seed: (root) => installScript(path.join(root, 'home/.config/openresearch/envs/huggingface/bin/python'), `export PYTHONPATH='${path.join(import.meta.dirname, 'fake-huggingface')}' PYTHONDONTWRITEBYTECODE=1\nexec python3 "$@"`),
-      close: huggingFace.close,
+      close: () => huggingFace.close(),
     }
   },
 }
@@ -92,16 +93,17 @@ export const kubernetes: Place = {
   where: ['--backend', 'k8s'],
   async start() {
     const cluster = await startKubernetes()
-    return { seed: (root) => cluster.install(path.join(root, 'bin', 'kubectl')), close: cluster.close }
+    return { seed: (root) => cluster.install(path.join(root, 'bin', 'kubectl')), close: () => cluster.close() }
   },
 }
 
 export const ray: Place = {
   name: 'Ray',
   where: ['--backend', 'ray'],
+  serviceLines: /^.* -- Runtime env is setting up\.\nRunning entrypoint for job .*\n/,
   async start() {
     const cluster = await startRay()
-    return { env: { RAY_DASHBOARD_URL: cluster.url }, close: cluster.close }
+    return { env: { RAY_DASHBOARD_URL: cluster.url }, close: () => cluster.close() }
   },
 }
 
@@ -119,6 +121,8 @@ export const modal: Place = {
   }),
   codeWhenCancelled: 137,
 }
+
+export const modalGpu: Place = { ...modal, name: 'a Modal GPU', where: ['--backend', 'modal', '--flavor', 't4'] }
 
 export const vercel: Place = {
   name: 'Vercel',
@@ -140,7 +144,7 @@ export const rentedBox: Place = {
         installScript(path.join(root, 'remotes', 'bin', 'uv'), 'exit 0')
         const config = path.join(root, 'home', '.config', 'openresearch')
         mkdirSync(config, { recursive: true })
-        writeFileSync(path.join(config, 'credentials.json'), JSON.stringify({ apiUrl: api.url, token: 'e2e' }))
+        writeFileSync(path.join(config, 'credentials.json'), JSON.stringify({ apiUrl: api.url, token: OPENRESEARCH_TOKEN }))
       },
       close: api.close,
     }
@@ -169,7 +173,7 @@ async function createProject(orx: Orx) {
 
 export type Run = Awaited<ReturnType<Awaited<ReturnType<typeof prepareLaunches>>>>
 
-export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where, runDir }: Pick<Place, 'where' | 'runDir'>) {
+export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where, runDir, serviceLines = /^/ }: Pick<Place, 'where' | 'runDir' | 'serviceLines'>) {
   await orx.onboard()
   const project = await createProject(orx)
   const get = async (route: string) => {
@@ -178,7 +182,7 @@ export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where,
     return response.json()
   }
   return async (title: string, work: RunStep[] | string) => {
-    const command = typeof work === 'string' ? work : `echo "pid $$"; ${runs.script(work)}`
+    const command = typeof work === 'string' ? work : `echo "pid $BASHPID"; ${runs.script(work)}`
     const created = await orx.cli(['create-experiment', project.id, '--title', title, '--run-command', command])
     const experiment = /id: *(\S+)/.exec(created)![1]
     const id = /Run (\S+) submitted/.exec(await orx.cli(['exp', 'run', experiment, ...where]))![1]
@@ -199,13 +203,13 @@ export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where,
         const { run } = await get(id)
         return { status: run.status, exitCode: run.exitCode }
       }, title).toEqual({ status, exitCode }),
-      logs: (text: string) => expect.poll(async () => (await log()).replace(/^pid \d+\n/, ''), title).toBe(text),
+      logs: (text: string) => expect.poll(async () => (await log()).replace(serviceLines, '').replace(/^pid \d+\n/, ''), title).toBe(text),
       charts: (points: number[][]) => expect.poll(async () => (await get(`${id}/monitor`)).series.loss, title).toEqual(points),
     }
   }
 }
 
-export const alive = (pid: number) => execFileSync('ps', ['-A', '-o', 'pid='], { encoding: 'utf8' }).split('\n').some((line) => Number(line) === pid)
+export const alive = (pid: number) => execFileSync('ps', ['-A', '-o', 'pid=,stat='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/)).some(([id, stat]) => Number(id) === pid && !stat.startsWith('Z'))
 
 export const readJson = (run: Run, name: string) => JSON.parse(readFileSync(path.join(run.dir, name), 'utf8'))
 export const writeJson = (run: Run, name: string, value: object) => writeFileSync(path.join(run.dir, name), JSON.stringify(value))

@@ -409,7 +409,10 @@ if (isJump) {
       }
       env.PATH = `${dir}:${env.PATH}`
     }
-    if (command?.includes('ORX1')) process.stderr.write(`Authenticated to ${destination} (fake).\n`)
+    if (command?.includes('ORX1')) {
+      const { stdout } = spawnSync('/usr/bin/ssh', ['-G', ...args.slice(0, separator), destination], { argv0: 'ssh', encoding: 'utf8' })
+      process.stderr.write(`Authenticated to ${/^hostname (.*)$/m.exec(stdout)?.[1] ?? destination} (fake).\n`)
+    }
     const startup = existsSync(file('rc')) ? '. "$HOME/rc"; ' : ''
     const child = spawn('/bin/sh', ['-c', startup + (command ?? 'true')], { cwd: home, env, stdio: ['pipe', 'pipe', 'inherit'] })
     child.stdin.on('error', () => {})

@@ -22,14 +22,19 @@ export async function startRay() {
     jobs.set(submission.submission_id, { submission, job: startJob(['bash', '-c', submission.entrypoint], directory, submission.runtime_env.env_vars) })
   }
 
+  const logs = ({ submission, job }: { submission: Submission; job: Job }) =>
+    `${job.startedAt.toISOString().replace('T', ' ').replace('.', ',').replace('Z', '')}\tINFO job_manager.py:588 -- Runtime env is setting up.\nRunning entrypoint for job ${submission.submission_id}: ${submission.entrypoint}\n${job.output()}`
+
   function details({ submission, job }: { submission: Submission; job: Job }) {
-    const [status, message] = !job.finishedAt
+    const [status, message] = job.queued()
+      ? ['PENDING', 'Job has not started yet. It may be waiting for the runtime environment to be set up.']
+      : !job.finishedAt
       ? ['RUNNING', 'Job is currently running.']
       : job.stopped
         ? ['STOPPED', 'Job was intentionally stopped.']
         : job.exitCode === 0
           ? ['SUCCEEDED', 'Job finished successfully.']
-          : ['FAILED', `Job entrypoint command failed with exit code ${job.exitCode}`]
+          : ['FAILED', `Job entrypoint command failed with exit code ${job.exitCode}, last available logs (truncated to 20,000 chars):\n${logs({ submission, job }).slice(-20_000)}`]
     return {
       type: 'SUBMISSION',
       job_id: null,
@@ -39,8 +44,8 @@ export async function startRay() {
       entrypoint: submission.entrypoint,
       metadata: submission.metadata,
       start_time: job.startedAt.getTime(),
-      end_time: job.finishedAt?.getTime() ?? null,
-      driver_exit_code: job.finishedAt && !job.stopped ? job.exitCode : null,
+      end_time: job.queued() ? null : (job.finishedAt?.getTime() ?? null),
+      driver_exit_code: job.queued() || job.stopped ? null : (job.exitCode ?? null),
     }
   }
 
@@ -65,10 +70,10 @@ export async function startRay() {
     if (resource !== 'jobs' || !found) return refuse(404, `Job ${id} does not exist`)
     if (action === 'stop') {
       const stopped = !found.job.finishedAt
-      await found.job.stop()
+      found.job.stop(3000).catch(console.error)
       return reply({ stopped })
     }
-    if (action === 'logs') return reply({ logs: found.job.lines.map(({ text }) => `${text}\n`).join('') })
+    if (action === 'logs') return reply({ logs: found.job.queued() ? '' : logs(found) })
     return reply(details(found))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { serveCommand } from './fake-command.ts'
+import { exitCode, type Exit } from './fake-job.ts'
 
 const container = {
   Id: 'c0ffee'.repeat(11).slice(0, 64),
@@ -12,15 +13,15 @@ const listed = { ID: container.Id, Names: 'trainer' }
 
 const render = (template: string, value: object) =>
   template.replace(/{{(json )?\.([\w.]+)}}/g, (_, json, at: string) => {
-    const field = at.split('.').reduce((from, key) => (from as Record<string, object>)[key], value)
-    return json ? JSON.stringify(field) : String(field)
+    const field = at.split('.').reduce((from: unknown, key) => (from as Record<string, unknown>)[key], value)
+    return json ? JSON.stringify(field) : field as string
   })
 
 const names = (reference: string) => reference === 'trainer' || container.Id.startsWith(reference)
 
 export async function startDocker() {
   let home = ''
-  const daemon = await serveCommand(async (args, stdin, reply) => {
+  const daemon = await serveCommand(async (args, stdin, reply, hungUp) => {
     const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
     const missing = (reference: string) => {
       reply.err(`Error response from daemon: No such container: ${reference}\n`)
@@ -46,12 +47,13 @@ export async function startDocker() {
       if (!names(reference)) return missing(reference)
       const child = spawn(program, rest, { cwd: home, env: { HOME: home, PATH: process.env.PATH }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
       child.stdin.on('error', () => {})
-      if (interactive) stdin.pipe(child.stdin)
-      else child.stdin.end()
+      if (interactive) {
+        stdin.pipe(child.stdin)
+        hungUp.addEventListener('abort', () => child.stdin.end())
+      } else child.stdin.end()
       child.stdout.on('data', reply.out)
       child.stderr.on('data', reply.err)
-      const [code] = await once(child, 'close')
-      return code ?? 137
+      return exitCode(await once(child, 'close') as Exit)
     }
     reply.err(`fake docker: ${args.join(' ')} is not faked\n`)
     return 125
@@ -62,6 +64,6 @@ export async function startDocker() {
       mkdirSync(home, { recursive: true })
       daemon.install(file)
     },
-    close: daemon.close,
+    close: () => daemon.close(),
   }
 }

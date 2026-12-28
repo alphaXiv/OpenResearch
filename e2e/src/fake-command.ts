@@ -60,5 +60,6 @@ if (import.meta.main) {
     process.stderr.write(`${path.basename(import.meta.filename)}: ${error.message}\n`)
     process.exit(1)
   })
+  outgoing.flushHeaders()
   process.stdin.pipe(outgoing)
 }

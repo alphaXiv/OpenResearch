@@ -4,7 +4,7 @@ import { changed, formats, releaseBinary, written } from '../compat.ts'
 import type { Orx } from '../src/orx.ts'
 import { send, test as base } from '../src/test.ts'
 import {
-  alive, BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, type Place, prepareLaunches, ray, readJson, releaseEnv,
+  alive, BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, modalGpu, type Place, prepareLaunches, ray, readJson, releaseEnv,
   rentedBox, type Run, type Service, slurm, slurmCluster, sshContainer, sshHost, thisBuild, thisComputer, tinker, vercel, writeJson,
 } from '../src/upgrade.ts'
 
@@ -35,7 +35,7 @@ test.skip(process.platform === 'win32', 'runs detach differently on Windows')
 
 const linux = process.platform === 'linux'
 const placesWithRunDirs = [sshHost, slurmCluster, thisComputer, tinker, rentedBox, ...(linux ? [sshContainer] : [])]
-const hostedServices = [huggingFace, kubernetes, ray, modal, vercel]
+const hostedServices = [huggingFace, kubernetes, ray, modal, modalGpu, vercel]
 
 const loss = (step: number, value: number) => ({ orx: { step, m: { loss: value } } })
 const lossLine = (step: number, value: number) => `::orx:: ${JSON.stringify({ step, m: { loss: value } })}\n`
@@ -218,7 +218,7 @@ for (const { release, shape } of formats) {
 
   test(`a ${version} job still waiting in the Slurm queue starts under this build, and another one is withdrawn`, async ({ startOlder }) => {
     const { orx, launch, upgrade } = await startOlder(RELEASED, slurmCluster)
-    slurm(orx, 'next', 'PENDING')
+    slurm(orx, 'hold')
     const queued = await launch('Queued', [{ log: 'waited its turn' }])
     const withdrawn = await launch('Withdrawn', 'true')
 
@@ -227,15 +227,17 @@ for (const { release, shape } of formats) {
     await withdrawn.cancel()
     await withdrawn.ends('cancelled')
     expect(slurm(orx, 'state', withdrawn.id)).toBe('CANCELLED')
-    slurm(orx, 'start')
+    slurm(orx, 'release')
     await queued.ends('done', 0)
     await queued.logs('waited its turn\n')
   })
 
-  test(`a ${version} job whose Slurm node failed is reported failed once its grace period is over`, async ({ startOlder }) => {
+  test(`a ${version} job whose Slurm node failed is reported failed once its grace period is over`, async ({ startOlder, runs }) => {
     const { orx, launch, upgrade } = await startOlder(RELEASED, slurmCluster)
-    slurm(orx, 'next', 'NODE_FAIL')
-    const run = await launch('Evicted', 'true')
+    const run = await launch('Evicted', [{ hold: 'evicted' }])
+    await runs.reached('evicted')
+    slurm(orx, 'fail', run.id)
+    await launch('Makes orx ask Slurm again', 'true')
     await hasFile(run, 'slurm-terminal.json')
 
     await upgrade(async () => {

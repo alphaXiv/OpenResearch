@@ -1,4 +1,4 @@
-import json, types, urllib.request
+import json, types, urllib.error, urllib.request
 from pathlib import Path
 
 
@@ -8,8 +8,12 @@ class HfApi:
 
     def _request(self, method, path, body):
         request = urllib.request.Request(f"{self.endpoint}{path}", data=body, method=method, headers={"authorization": f"Bearer {self.token}", "content-type": "application/json"})
-        with urllib.request.urlopen(request) as response:
-            return json.load(response)
+        try:
+            with urllib.request.urlopen(request) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            error.response = types.SimpleNamespace(status_code=error.code)
+            raise
 
     def sync_job_volume(self, source, mount_path, *, remote_name, read_only, namespace):
         bucket = f"{namespace}/jobs-artifacts"

@@ -10,11 +10,12 @@ type Container = { name: string; command: string[]; env: { name: string; value: 
 type Manifest = {
   kind: string
   metadata: { name: string; namespace?: string; labels?: Record<string, string> }
-  spec: { activeDeadlineSeconds?: number; template: { metadata: { labels: object; annotations: object }; spec: { containers: Container[] } } }
+  spec: { activeDeadlineSeconds?: number; template: { metadata: { labels: object; annotations: object }; spec: { containers: Container[]; terminationGracePeriodSeconds?: number } } }
 }
-type Running = { manifest: Manifest; pod: string; files: string; job: Job }
+type Running = { manifest: Manifest; pod: string; files: string; job: Job; deletedAt?: Date }
 
 const SOURCE = '/tmp/orx-source'
+const JOB_LAGS_POD_MS = 1000
 const second = (time: Date) => `${time.toISOString().slice(0, 19)}Z`
 
 export async function startKubernetes() {
@@ -27,24 +28,29 @@ export async function startKubernetes() {
     const files = path.join(root, name)
     mkdirSync(files)
     const [container] = manifest.spec.template.spec.containers
-    const env = Object.fromEntries(container.env.map(({ name, value }) => [name, inPod(value, { files })]))
+    const env: Record<string, string> = {}
+    const expand = (value: string) => value.replace(/\$(\$|\((\w+)\))/g, (reference: string, escaped: string, name: string) => escaped === '$' ? '$' : (env[name] ?? reference))
+    for (const { name, value } of container.env) env[name] = expand(inPod(value, { files }))
     jobs.set(name, { manifest, pod: `${name}-x7k2p`, files, job: startJob(container.command, files, env) })
   }
 
-  function jobObject({ manifest, job }: Running) {
+  function jobObject({ manifest, job, deletedAt }: Running) {
     const startTime = second(job.startedAt)
-    const status = !job.finishedAt
-      ? { startTime, active: 1, ready: 1 }
+    const status = !job.finishedAt || Date.now() - job.finishedAt.getTime() < JOB_LAGS_POD_MS
+      ? { startTime, active: 1, ready: job.queued() || job.finishedAt ? 0 : 1 }
       : job.exitCode === 0
         ? { startTime, succeeded: 1, completionTime: second(job.finishedAt), conditions: [{ type: 'Complete', status: 'True' }] }
         : { startTime, failed: 1, conditions: [{ type: 'Failed', status: 'True', reason: 'BackoffLimitExceeded', message: 'Job has reached the specified backoff limit' }] }
-    return { ...manifest, status }
+    const metadata = deletedAt ? { ...manifest.metadata, deletionTimestamp: second(deletedAt), finalizers: ['foregroundDeletion'] } : manifest.metadata
+    return { ...manifest, metadata, status }
   }
 
   function podObject({ manifest, pod, job }: Running) {
     const { metadata, spec } = manifest.spec.template
     const startedAt = second(job.startedAt)
-    const state = job.finishedAt
+    const state = job.queued()
+      ? { waiting: { reason: 'ContainerCreating' } }
+      : job.finishedAt
       ? { terminated: { exitCode: job.exitCode, reason: job.exitCode ? 'Error' : 'Completed', startedAt, finishedAt: second(job.finishedAt) } }
       : { running: { startedAt } }
     return {
@@ -52,7 +58,7 @@ export async function startKubernetes() {
       kind: 'Pod',
       metadata: { ...metadata, name: pod, namespace: manifest.metadata.namespace, labels: { ...metadata.labels, 'job-name': manifest.metadata.name } },
       spec,
-      status: { phase: !job.finishedAt ? 'Running' : job.exitCode ? 'Failed' : 'Succeeded', startTime: startedAt, containerStatuses: [{ name: spec.containers[0].name, state }] },
+      status: { phase: job.queued() ? 'Pending' : !job.finishedAt ? 'Running' : job.exitCode ? 'Failed' : 'Succeeded', startTime: startedAt, containerStatuses: [{ name: spec.containers[0].name, state }] },
     }
   }
 
@@ -67,6 +73,13 @@ export async function startKubernetes() {
       return 1
     }
     const ofPod = (name: string) => [...jobs.values()].find(({ pod }) => pod === name)
+    const waiting = ({ pod, manifest }: Running) => {
+      const [{ name }] = manifest.spec.template.spec.containers
+      reply.err(verb === 'logs'
+        ? `Error from server (BadRequest): container "${name}" in pod "${pod}" is waiting to start: ContainerCreating\n`
+        : `error: Internal error occurred: unable to upgrade connection: container not found ("${name}")\n`)
+      return 1
+    }
     const [verb, subject, name] = args
 
     if (verb === 'version') return 0
@@ -90,6 +103,10 @@ export async function startKubernetes() {
       reply.out(`job.batch/${manifest.metadata.name} created\n`)
       return 0
     }
+    if (verb === 'get' && subject === 'job' && option('-l')) {
+      const [label, value] = option('-l')!.split('=')
+      return print({ apiVersion: 'v1', kind: 'List', items: [...jobs.values()].filter(({ manifest }) => manifest.metadata.labels?.[label] === value).map(jobObject) })
+    }
     if (verb === 'get' && subject === 'job') return jobs.has(name) ? print(jobObject(jobs.get(name)!)) : missing('jobs.batch', name)
     if (verb === 'get' && subject === 'pod') return ofPod(name) ? print(podObject(ofPod(name)!)) : missing('pods', name)
     if (verb === 'get' && subject === 'pods') {
@@ -103,12 +120,18 @@ export async function startKubernetes() {
     }
     if (verb === 'cp') {
       const [, pod, file] = /^[^/]+\/([^:]+):(.+)$/.exec(name)!
-      copyFileSync(subject, inPod(file, ofPod(pod)!))
+      const running = ofPod(pod)
+      if (!running) return missing('pods', pod)
+      if (running.job.queued()) return waiting(running)
+      copyFileSync(subject, inPod(file, running))
       return 0
     }
     if (verb === 'exec') {
       const separator = args.indexOf('--')
-      const running = ofPod(args[separator - 1])!
+      const pod = args[separator - 1]
+      const running = ofPod(pod)
+      if (!running) return missing('pods', pod)
+      if (running.job.queued()) return waiting(running)
       const [program, ...rest] = args.slice(separator + 1).map((arg) => inPod(arg, running))
       const { status, stderr } = spawnSync(program, rest, { encoding: 'utf8' })
       if (status) reply.err(`${stderr}command terminated with exit code ${status}\n`)
@@ -118,6 +141,7 @@ export async function startKubernetes() {
       const pod = args.find((arg) => arg.startsWith('pod/'))!.slice('pod/'.length)
       const running = ofPod(pod)
       if (!running) return missing('pods', pod)
+      if (running.job.queued()) return waiting(running)
       const since = args.find((arg) => arg.startsWith('--since-time='))?.slice('--since-time='.length)
       const from = since ? running.job.lines.findIndex(({ at }) => at.slice(0, 19) >= since.slice(0, 19)) : 0
       await running.job.follow(from < 0 ? running.job.lines.length : from, ({ at, text }) => reply.out(`${at} ${text}\n`), hungUp)
@@ -125,9 +149,10 @@ export async function startKubernetes() {
     }
     if (verb === 'delete') {
       const job = subject.replace('job/', '')
-      if (!jobs.has(job)) return missing('jobs.batch', job)
-      await jobs.get(job)!.job.stop()
-      jobs.delete(job)
+      const running = jobs.get(job)
+      if (!running) return missing('jobs.batch', job)
+      running.deletedAt ??= new Date()
+      running.job.stop((running.manifest.spec.template.spec.terminationGracePeriodSeconds ?? 30) * 1000).then(() => jobs.delete(job)).catch(console.error)
       reply.out(`job.batch "${job}" deleted\n`)
       return 0
     }
