@@ -72,7 +72,7 @@ say which timer.
 `older_supported_formats.json` maps each compatibility test to the last release that needs it, `current` while this
 build still writes the format. `upgrade.spec.ts` starts on each row's `release`, leaves work
 unfinished and restarts into this build. It also compares the files and keys both builds store for a
-finished run, and when they differ says which row to add. It can't see a change of meaning, or one to
+finished run (for a hosted service, its stored handle), and when they differ says which row to add. It can't see a change of meaning, or one to
 the files of a cancelled run, saved logs, signals or the SSH registry: add a row for those yourself.
 
 ```sh
