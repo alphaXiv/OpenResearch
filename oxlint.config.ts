@@ -4,7 +4,7 @@ import { defineConfig } from "oxlint";
 export default defineConfig({
   $schema: "./node_modules/oxlint/configuration_schema.json",
   options: { typeAware: true },
-  ignorePatterns: ["**/node_modules/**", "**/dist/**", "src/paraglide/**", "**/*.gen.ts"],
+  ignorePatterns: ["**/node_modules/**", "**/dist/**", "ui/src/paraglide/**", "**/*.gen.ts"],
   env: {
     browser: true,
     es6: true,
