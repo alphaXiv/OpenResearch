@@ -130,9 +130,11 @@ export function safeLocation(value: unknown): string | null {
   return value;
 }
 
+export const withPane = (path: string, pane?: Pane | null): string =>
+  pane ? `${path}?${new URLSearchParams({ pane: JSON.stringify(pane) })}` : path;
+
 export function taskLocation(projectId: string, sessionId: string | null, pane?: Pane | null): string {
-  const path = `/projects/${encodeURIComponent(projectId)}/tasks/${sessionId ? encodeURIComponent(sessionId) : "new"}`;
-  return pane ? `${path}?${new URLSearchParams({ pane: JSON.stringify(pane) })}` : path;
+  return withPane(`/projects/${encodeURIComponent(projectId)}/tasks/${sessionId ? encodeURIComponent(sessionId) : "new"}`, pane);
 }
 
 export const emptyProjectWorkspace = (): ProjectWorkspace => ({ version: 1, lastTaskId: null, lastLocation: null, tasks: {} });
