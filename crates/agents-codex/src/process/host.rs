@@ -882,6 +882,32 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
     Ok(overrides)
 }
 
+const GIT_HOOK_ENV_VARS: [&str; 4] = [
+    "ORX_GIT_GUARD_REPO",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+];
+
+fn convert_git_hook_env_to_codex_args(command: &std::process::Command) -> Vec<String> {
+    let vars: Vec<_> = command
+        .get_envs()
+        .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+        .filter(|(key, _)| GIT_HOOK_ENV_VARS.contains(key))
+        .collect();
+    if vars.len() != GIT_HOOK_ENV_VARS.len() || !vars.contains(&("GIT_CONFIG_COUNT", "1")) {
+        return Vec::new();
+    }
+    vars.iter()
+        .flat_map(|(key, value)| {
+            [
+                "-c".to_owned(),
+                format!("shell_environment_policy.set.{key}={}", json!(value)),
+            ]
+        })
+        .collect()
+}
+
 async fn spawn_client(
     session_id: &str,
     events: Arc<dyn SessionHost>,
@@ -902,6 +928,8 @@ async fn spawn_client(
     agents_shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd).await?;
+    let args = convert_git_hook_env_to_codex_args(cmd.as_std());
+    cmd.args(args);
     let state = ClientState {
         personal: agent_home == AgentHome::Personal,
         profile: profile.clone(),

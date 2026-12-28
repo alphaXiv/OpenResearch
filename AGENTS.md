@@ -19,6 +19,7 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - Report related problems you notice. If you identify a poorly designed abstraction, a module that is too large, or an interface that is too wide, flag it to the user. Code quality is critical.
 - **Ask before a choice that is costly to undo:** a stored field, a file format, a command agents call, a new dependency.
 - **Prefer less code.** Use what exists and delete what your change makes dead.
+- **Name functions so a reader knows what they do** without opening them.
 - **Say what you tested and what you didn't.**
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
