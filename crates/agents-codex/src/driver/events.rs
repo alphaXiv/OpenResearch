@@ -246,7 +246,7 @@ pub(super) fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
             {
                 continue;
             }
-            // `thread/turns/list` re-mints ids (`item-N`) for content the live stream
+            // `thread/read` re-mints ids (`item-N`) for content the live stream
             // keyed by its Responses id (`msg_…`/`rs_…`), so an unknown id whose
             // text continues a non-empty same-kind part is that part's item
             // renamed, not new content (OR-181) — adopt the authoritative text in

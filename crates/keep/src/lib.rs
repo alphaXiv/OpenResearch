@@ -1057,6 +1057,7 @@ impl KeptLines {
                 }
                 None => {
                     let line = std::mem::take(&mut self.pending);
+                    self.searched = 0;
                     self.pending_start += line.len() as u64;
                     return Ok(Some((
                         String::from_utf8_lossy(&line).into_owned(),
