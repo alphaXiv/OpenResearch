@@ -6,9 +6,11 @@
   "scripts": {
     "test": "node run.ts",
     "typecheck": "tsc",
+    "ast-grep": "ast-grep scan --config ../sgconfig.yml ..",
     "report": "playwright show-report"
   },
   "devDependencies": {
+    "@ast-grep/cli": "0.51.4",
     "@playwright/test": "1.64.1",
     "@types/node": "26.6.6",
     "typescript": "5.9.3"

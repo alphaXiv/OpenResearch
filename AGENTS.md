@@ -31,6 +31,7 @@ Run the checks your change touches:
 
 ```sh
 cargo fmt --all && cargo clippy --all-targets --locked -- -D warnings
+pnpm --dir e2e ast-grep
 pnpm --dir ui build && pnpm --dir ui lint && pnpm --dir ui lint:styles
 pnpm --dir e2e typecheck && node e2e/run.ts <spec>.spec.ts
 ```

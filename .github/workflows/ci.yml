@@ -114,6 +114,13 @@ jobs:
           "$zizmor_bin" --offline --format github .github
       - name: Clippy exemptions
         run: node scripts/check-clippy-exemptions.mjs
+      - name: Setup Node and E2E dependencies
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: e2e
+          commit: 'false'
+      - name: Silenced Rust lints
+        run: pnpm --dir e2e ast-grep
 
   frontend:
     name: Frontend
