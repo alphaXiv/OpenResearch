@@ -3131,7 +3131,7 @@ export function ChatPanel({
             />
           )}
           {parked.length > 0 && (
-            <div className="composer-queued flex flex-col gap-1 mb-2.5">
+            <div className="composer-queued flex max-h-48 flex-col gap-1 overflow-y-auto mb-2.5">
               {parked.map((q, index) => {
                 const canStartPaused = paused && !usageLimit && !limitTimerStopped && !(limitTurn && !usageLimit);
                 const canSendNow = q.dispatchState === "queued" && ((canSteerTurn && q.canSteer === true) || canStartPaused);
@@ -3139,7 +3139,7 @@ export function ChatPanel({
                 return (
                 <div
                   key={q.id}
-                  className="queued-chip flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 px-2.5 text-sm text-subtext bg-background border border-border rounded-sm"
+                  className="queued-chip flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 px-2.5 text-sm text-subtext bg-background border border-border rounded-sm"
                   title={q.error ? `${q.text}\n\n${q.error}` : q.text}
                 >
                   {q.dispatchState === "blocked"

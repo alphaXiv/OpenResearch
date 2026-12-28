@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import { chatGptLogin, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
@@ -597,6 +598,39 @@ test('a weekly-only usage report releases the chat only for the matching reset t
   await expect(await refresh()).toBeOK()
   await expect(page.getByText('The figures are ready.')).toBeVisible()
   await expect(timer).toHaveCount(0)
+})
+
+test('an early weekly reset resumes the chat with no window open', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'early-weekly')
+  writeFileSync(orx.root + '/home/reset-in', String(3 * 86_400))
+  agent.script('Review the figures.', [{ usageLimit: 'weekly' }])
+  await send(page, 'Review the figures.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  const url = page.url()
+  await page.goto('about:blank')
+  agent.script(/.*/, [{ say: 'The figures are ready.' }])
+  await orx.restart()
+  await expect.poll(() => requests(orx, 'turn/start').length, { timeout: 45_000 }).toBe(2)
+  await page.goto(url)
+  await expect(page.getByText('The figures are ready.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toHaveCount(0)
+})
+
+test('a chat resumes after its reset even when the store was locked at that moment', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'locked-reset')
+  writeFileSync(orx.root + '/home/reset-in', '8')
+  agent.script('Review the figures.', [{ usageLimit: 'account' }])
+  await send(page, 'Review the figures.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  agent.script(/.*/, [{ say: 'The figures are ready.' }])
+  const store = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5_000 })
+  store.exec('BEGIN IMMEDIATE')
+  await expect.poll(() => readFileSync(orx.log, 'utf8'), { timeout: 60_000 }).toContain("could not clear codex's usage limit")
+  store.exec('ROLLBACK')
+  store.close()
+  await expect(page.getByText('The figures are ready.')).toBeVisible({ timeout: 30_000 })
 })
 
 test("a Codex model's own usage limit is recorded against that model, not another model's bucket", async ({ page, agent, launchOrx }) => {

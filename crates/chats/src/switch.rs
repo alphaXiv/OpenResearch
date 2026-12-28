@@ -98,6 +98,7 @@ impl Chats {
         }
         guard.release().await;
         self.emit_session(Some(session.clone())).await;
+        tokio::spawn(self.clone().resume_after_switch(session.clone()));
         Ok(session)
     }
 

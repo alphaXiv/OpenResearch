@@ -1064,7 +1064,7 @@ test('a queued Fable prompt can switch back to the running chat’s Sonnet model
   expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
 })
 
-test('an account switch keeps follow-ups behind the failed prompt', async ({ page, agent, launchOrx }) => {
+test('an account switch continues the failed prompt before its follow-ups', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await orx.onboard('', { harness: 'claude-code' })
   await addResearchProfile(orx, page)
@@ -1077,14 +1077,64 @@ test('an account switch keeps follow-ups behind the failed prompt', async ({ pag
   await send(page, 'Label that peak.')
   await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
   agent.script('Label that peak.', [{ say: 'Peak labeled.' }])
+  agent.script('Find the peak.', [{ say: 'Peak found.' }])
   await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
   await page.getByRole('button', { name: /Sonnet 4.6 on Research/ }).click()
   await expect(page.getByRole('button', { name: 'Stop timer' })).toHaveCount(0)
-  await page.reload()
-  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
-  agent.script('Find the peak.', [{ say: 'Peak found.' }])
-  await page.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByRole('feed')).toContainText(/Peak found\.[\s\S]*Peak labeled\./)
+})
+
+test('a swarm member out of usage gets no board wakes until a switch resumes it', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const { id: research } = await addResearchProfile(orx, page)
+  const project = await orx.createProject('limited-member')
+  await project.open(page)
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByRole('button', { name: /Fable 5.2 on Research/ }).click()
+  agent.script('Plan the sweep.', [{ usageLimit: 'fable' }])
+  await send(page, 'Plan the sweep.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  const { sessions } = await orx.api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${project.id}`)
+
+  const model = 'claude-fable-5-2[1m]'
+  const kickoff = /You are \*\*@[\w-]+\*\* in an OpenResearch Swarm/
+  agent.script(kickoff, [{ usageLimit: 'fable' }])
+  agent.script(kickoff, [{ usageLimit: 'fable' }])
+  const { swarm } = await orx.api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
+    sourceSessionId: sessions[0]!.id,
+    title: 'Limited member',
+    goal: 'Run one lane.',
+    config: { agents: [{ harness: 'claude-code', model, count: 2 }] },
+    launchTurns: true,
+  })
+  type Member = { id: string; name: string; sessionId: string }
+  const { members } = await orx.api<{ members: Member[] }>(`/api/swarms/${swarm.id}`)
+  const [member, peer] = members as [Member, Member]
+  const limits = async () => (await orx.api<{ limits: unknown[] }>('/api/usage')).limits.length
+  await expect.poll(limits).toBe(2)
+
+  await page.goto(`${orx.url}/projects/${project.id}/tasks/${member.sessionId}`)
+  const switchTo = ({ id }: Member, to: string) => orx.api(`/api/swarms/${swarm.id}/members/${id}/agent`, {
+    agent: { harness: 'claude-code', profile: research, model: to, permissionMode: null, reasoningLevel: null },
+  })
+  const queued = async () => (await chatState(page, member.sessionId)).queued.length
+  await switchTo(member, model)
+  await expect.poll(queued).toBe(1)
+
+  agent.script(/The user switched you from/, [{ say: 'Peer is back.' }])
+  await switchTo(peer, 'claude-sonnet-4-6')
+  const answered = async () => JSON.stringify((await chatState(page, peer.sessionId)).messages)
+  await expect.poll(answered, { timeout: 30_000 }).toContain('Peer is back.')
+  agent.script(/compare the seeds/, [{ say: 'Seeds compared.' }])
+  await orx.api(`/api/swarms/${swarm.id}/posts`, { body: `@${member.name} @${peer.name} compare the seeds.` })
+  await expect.poll(answered, { timeout: 30_000 }).toContain('Seeds compared.')
+  expect(await queued()).toBe(1)
+
+  agent.script(/The user switched you from/, [{ say: 'Back on the lane.' }])
+  await switchTo(member, 'claude-sonnet-4-6')
+  await expect(page.getByText('Back on the lane.')).toBeVisible({ timeout: 30_000 })
+  await expect.poll(queued).toBe(0)
 })
 
 test('a successful older Claude turn cannot clear a newer account or model limit', async ({ page, agent, launchOrx }) => {

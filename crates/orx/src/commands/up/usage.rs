@@ -3,6 +3,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::*;
 use agents::usage::{PlanUsage, Reader, Sweep, PLANS};
 
+const LIMIT_CHECK: Duration = Duration::from_secs(5 * 60);
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
@@ -109,6 +110,23 @@ async fn report(
     .await
     .map_err(|error| anyhow!("Reading usage stopped: {error}"))??;
     Ok(report)
+}
+
+pub(super) async fn keep_checking_limits(state: Server) {
+    loop {
+        tokio::time::sleep(system::clock::paced(LIMIT_CHECK)).await;
+        match Store::open().and_then(|store| chats::Chats::usage_limits(&store)) {
+            Ok(limits) if limits.is_empty() => continue,
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("orx up: could not read the accounts out of usage: {error:#}");
+                continue;
+            }
+        }
+        if let Some(sweep) = PLANS.begin_sweep(std::time::Instant::now(), false) {
+            read_plans(state.clone(), false, sweep).await;
+        }
+    }
 }
 
 async fn read_plans(state: Server, force: bool, sweep: Sweep<'static>) {
