@@ -79,7 +79,7 @@ A step that names the thing and offers a button answers none of them. orx-copy h
 - **Say why nothing happened.** A button that can't act now is disabled with the reason nearby, or acts and explains. It never silently does nothing.
 - **Errors live on the object,** next to the chat, run, host or field they concern, with the way forward. `showAlert` toasts are for events with no home; warnings and errors stay until closed, so keep them for what the user must see.
 - **Nothing disappears silently.** Blocked or unrenderable content leaves a visible trace: alt text, a plain link, "couldn't render". When a turn, a queued message or a run can't finish, show why and offer the next step.
-- **A view shows changes made elsewhere as they happen,** by the CLI, an agent or another window, and never overwrites what the user is typing with them (arc/dashboard.md, "Live state").
+- **A view shows changes made elsewhere as they happen,** by the CLI, an agent or another window, and never overwrites what the user is typing with them.
 - **A reload or restart mid-action reopens on where that action stands,** read back from the server, never on a blank form, a lost draft or a spinner with nothing behind it.
 - **Never show success over a degraded state,** and never the previous item's data under the next item's name. A view that has lost its event stream says so (`OfflineBanner`).
 

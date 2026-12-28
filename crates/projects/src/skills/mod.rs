@@ -7,10 +7,7 @@ use std::path::Path;
 
 use system::error::Result;
 
-pub use bundled::{
-    find, find_resource, skills as bundled, AgentSkill, AgentSkillResource, SkillSet,
-    RETIRED_SKILL_NAMES,
-};
+pub use bundled::{find, find_resource, install, AgentSkill, AgentSkillResource, BUNDLED};
 pub use catalog::{Skill, CATALOG};
 pub use templates::{list as templates, save_upload as save_template, LatexTemplate};
 pub use uploaded::{
@@ -42,10 +39,7 @@ pub fn instructions(name: &str, cx: &Context) -> Option<Instructions> {
             }
         });
     }
-    if let Some(skill) = bundled(SkillSet::Local)
-        .into_iter()
-        .find(|skill| skill.name == name)
-    {
+    if let Some(skill) = BUNDLED.iter().find(|skill| skill.name == name) {
         return Some(Instructions::Builtin {
             name: skill.name,
             text: format!(
@@ -66,7 +60,7 @@ pub fn selects_project_skill(token: &str) -> bool {
 
 pub fn install_into(worktree: &Path, skills_dir: Option<&str>) -> Result<()> {
     if let Some(dir) = skills_dir {
-        bundled::ensure_session_skills(worktree, dir)?;
+        install(&worktree.join(dir))?;
         uploaded::write_into_session(worktree, dir)?;
     }
     templates::write_into_session(worktree)

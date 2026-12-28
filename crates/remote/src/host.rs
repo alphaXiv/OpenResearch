@@ -6,6 +6,14 @@ pub const CONTROL_PROTOCOL: u32 = 2;
 pub const HOST_MARKER: &str = "ORX_REMOTE_HOST=";
 pub const ATTACHED_MARKER: &str = "ORX_REMOTE_ATTACHED=1";
 pub const HOST_NOT_RESPONDING: &str = "The persistent OpenResearch host is not responding.";
+pub const RESTART_REFUSED: &str = "OpenResearch can't restart yet:";
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RestartReq {
+    pub stop_agents: bool,
+    pub stop_sessions: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +30,8 @@ pub struct HostDescriptor {
     pub dashboard_protocol: u32,
     #[serde(default)]
     pub control_protocol: u32,
+    #[serde(default)]
+    pub applies_staged_updates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -48,6 +58,18 @@ pub enum ControlRequest {
     Restart {
         expected_instance_id: String,
         binary: PathBuf,
+        #[serde(default)]
+        required_dashboard_protocol: Option<u32>,
+        #[serde(default)]
+        update_channel: Option<String>,
+        #[serde(default)]
+        requester_version: Option<String>,
+        #[serde(default)]
+        requester_build_id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        legacy_fallback: bool,
+        #[serde(default)]
+        stops: RestartReq,
     },
     Attach {
         expected_instance_id: String,
@@ -56,6 +78,14 @@ pub enum ControlRequest {
     Stop {
         expected_instance_id: String,
         expected_preview: StopPreview,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        legacy_fallback: bool,
+    },
+    HandOff {
+        expected_instance_id: String,
+        version: String,
+        #[serde(default)]
+        build_id: Option<String>,
     },
 }
 
@@ -67,6 +97,9 @@ pub enum ControlResponse {
         preview: StopPreview,
     },
     Stopping {
+        descriptor: HostDescriptor,
+    },
+    HandingOff {
         descriptor: HostDescriptor,
     },
     Attached {

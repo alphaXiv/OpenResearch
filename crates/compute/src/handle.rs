@@ -316,7 +316,11 @@ impl Key {
     pub fn budget(&self) -> Duration {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
-            Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
+            Self::Api { provider, .. }
+                if matches!(provider.as_str(), "k8s_job" | "modal_job" | "vercel_job") =>
+            {
+                Duration::from_secs(25)
+            }
             Self::Local => system::clock::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
         }

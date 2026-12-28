@@ -20,9 +20,21 @@ pub(super) fn apply_notification(
     }
     match method {
         "account/rateLimits/updated" => {
-            if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
+            let limits = &params["rateLimits"];
+            if let Some(reset_at) = used_up_until(limits) {
                 let mut resets = ctx.sink.view().usage_resets.clone();
-                resets.account = Some(reset_at);
+                let names_model = |model: &str| {
+                    [&limits["limitId"], &limits["normalModelSlug"]]
+                        .iter()
+                        .any(|name| name.as_str() == Some(model))
+                };
+                match limits["limitId"].as_str() {
+                    None | Some("codex") => resets.account = Some(reset_at),
+                    Some(_) if ctx.model.as_deref().is_some_and(names_model) => {
+                        resets.model = resets.model.max(Some(reset_at))
+                    }
+                    Some(_) => {}
+                }
                 ctx.sink.report(Report::UsageResets(resets));
             }
             ctx.sink.report(Report::PlanLimitsChanged);
@@ -123,8 +135,9 @@ pub(super) fn apply_notification(
         // Codex 0.144 emits this before the typed review event; ignoring it avoids duplicate rows.
         "guardianWarning" => {}
         "item/autoApprovalReview/started" | "item/autoApprovalReview/completed" => {
-            if let Some(message) = guardian_review_failure(params) {
-                ctx.sink.write(Write::Error(message));
+            let id = format!("approval-review-{}", ctx.sink.parts().len());
+            if let Some(part) = guardian_review_failure(id, params) {
+                ctx.sink.parts().push(part);
             }
         }
         "turn/completed" => {
@@ -306,7 +319,7 @@ pub(super) fn error_message(error: Option<&Value>) -> String {
         .unwrap_or_else(|| "codex reported an error".to_string())
 }
 
-fn guardian_review_failure(params: &Value) -> Option<String> {
+fn guardian_review_failure(id: String, params: &Value) -> Option<WirePart> {
     let review = params.get("review");
     let status = review
         .and_then(|value| value.get("status"))
@@ -314,23 +327,18 @@ fn guardian_review_failure(params: &Value) -> Option<String> {
     if matches!(status, Some("inProgress") | Some("approved")) {
         return None;
     }
-    if let Some(rationale) = review
+    let rationale = review
         .and_then(|value| value.get("rationale"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-    {
-        return Some(rationale.to_string());
+        .map(str::to_string);
+
+    let mut part = WirePart::tool(id, "approval_review", "error", rationale);
+    if let Some(state) = part.state.as_mut() {
+        state.input = Some(serde_json::json!({ "status": status }));
     }
-    Some(
-        match status {
-            Some("denied") => "Automatic approval review denied.",
-            Some("timedOut") => "Automatic approval review timed out.",
-            Some("aborted") => "Automatic approval review aborted.",
-            _ => "Automatic approval review failed.",
-        }
-        .to_string(),
-    )
+    Some(part)
 }
 
 pub(super) fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {

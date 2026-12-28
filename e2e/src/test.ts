@@ -7,6 +7,8 @@ import { startRunScripts, type Runs } from './run.ts'
 
 export { expect }
 
+export const openChatRow = (page: Page, name: RegExp) => page.getByRole('complementary').getByRole('button', { name }).and(page.locator('[aria-current="page"]'))
+
 export const composer = (page: Page) => page.getByRole('textbox', { name: /^(Describe |Ask a follow-up)/ })
 
 export async function send(page: Page, text: string) {
@@ -16,12 +18,11 @@ export async function send(page: Page, text: string) {
 }
 
 export type ChatState = {
-  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string } }[] }[]
+  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string }; prompt?: { plan?: string } }[] }[]
   queued: { text: string; dispatchState: string; error?: string }[]
 }
 
-export async function chatState(page: Page): Promise<ChatState> {
-  const id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]): Promise<ChatState> {
   if (!id) throw new Error(`No chat is open at ${page.url()}`)
   const response = await page.request.get(new URL(`/api/chat/sessions/${id}/messages`, page.url()).toString())
   if (!response.ok()) throw new Error(`Reading chat ${id} failed: ${response.status()}`)
@@ -32,6 +33,8 @@ export const told = (state: ChatState, text: string) => ({
   sent: state.messages.filter(({ role, parts }) => role === 'user' && parts.some((part) => part.text?.includes(text))).length,
   steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
 })
+
+const RESIZE_NOTICE = 'ResizeObserver loop completed with undelivered notifications.'
 
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 const since = (file: string, offset: number) => (size(file) ? readFileSync(file).subarray(offset).toString() : '')
@@ -100,9 +103,9 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
       watched.add(target)
       target.on('console', (message) => browserLog.push(`[${message.type()}] ${message.text()}`))
       target.on('pageerror', (error) => {
-        const text = error.stack ?? error.message
+        const text = error.stack || error.message
         browserLog.push(`[pageerror] ${text}`)
-        pageErrors.push(`Uncaught page error: ${text}`)
+        if (browser.browserType().name() !== 'webkit' || error.message !== RESIZE_NOTICE) pageErrors.push(`Uncaught page error: ${text}`)
       })
     }
     watchPage(page)

@@ -14,11 +14,11 @@ import { createDialogs } from "./dialog";
 import { createComposerState } from "./composerStash";
 import { createUnreadChats } from "./unreadChats";
 
-export function createWorkspace(identity: string, basePath = "", queryClient = createQueryClient()) {
+export function createWorkspace(identity: string, basePath = "", queryClient = createQueryClient(), machine = "local") {
   const client = createWorkspaceClient(queryClient, identity, basePath);
   const invalidation = createInvalidation(client);
   const api = createApi(client, invalidation);
-  const events = createEvents(client);
+  const events = createEvents(client, machine);
   const queries = {
     ...createProjectQueries(client, api),
     ...createFileQueries(client, api),
@@ -29,7 +29,7 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
   const persistence = createGlobalPersistence(client, api, queries);
   const projects = createProjectPersistence(client, api, queries);
   const dialogs = createDialogs();
-  const composers = createComposerState();
+  const composers = createComposerState(machine, api, events);
   client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
   return {

@@ -70,9 +70,9 @@ import type {
   ComputeSettings,
   ComputeTarget,
   ComputeTargetId,
+  ComputeUsage,
   ConnectionView,
-  GpuMachine,
-  GpuReport,
+  GpuUsage,
   Harness,
   HarnessId,
   HarnessModel,
@@ -82,6 +82,7 @@ import type {
   HfValidationStatus,
   Instructions,
   Integration,
+  MachineUsage,
   Me,
   ModalSettings,
   ModalTokenSource,
@@ -94,12 +95,12 @@ import type {
   PendingRun,
   PendingSession,
   PendingWork,
+  PendingWrite,
   PlanUsage,
   Preset,
-  ProcessSample,
+  ProcessUsage,
   ProviderView,
   QueuedMessage,
-  ReportView,
   RestartReq,
   RunLogPage,
   RunStatus,
@@ -116,10 +117,14 @@ import type {
   SwarmConfig,
   SwarmMemberRow,
   SwarmSpendView,
-  SystemMetrics,
   UiState,
   UsageLimit,
+  UsageMachine,
   UsageReport,
+  UsageTarget,
+  UsageRun,
+  UsagePlace,
+  Cost,
   Instance as GeneratedInstance,
 } from "./api.gen";
 export type {
@@ -135,6 +140,8 @@ export type {
   ComputeDefault,
   ComputeSettings,
   ComputeTargetId,
+  ComputeUsage,
+  GpuUsage,
   Harness,
   HarnessId,
   HarnessModel,
@@ -143,6 +150,7 @@ export type {
   HfTokenSource,
   HfValidationStatus,
   Instructions,
+  MachineUsage,
   ModalSettings,
   ModalTokenSource,
   ModelName,
@@ -154,7 +162,9 @@ export type {
   PendingRun,
   PendingSession,
   PendingWork,
+  PendingWrite,
   PlanUsage,
+  ProcessUsage,
   QueuedMessage,
   RestartReq,
   RunStatus,
@@ -164,24 +174,27 @@ export type {
   SshSettings,
   SwarmAgentConfig,
   SwarmConfig,
-  SystemMetrics,
   UiState,
   UsageLimit,
+  UsageMachine,
   UsageReport,
+  UsageTarget,
+  UsageRun,
+  UsagePlace,
+  Cost,
 };
 type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
 export type Instance = Omit<GeneratedInstance, keyof RunProjections> & RunProjections;
 export type LogPage = RunLogPage;
-export type ChatReport = ReportView;
 export type Swarm = StoredSwarm;
 export type SwarmMember = SwarmMemberRow;
 export type SwarmQuestion = StoredSwarmQuestion;
 export type SwarmPost = StoredSwarmPost;
-export type SwarmSpend = SwarmSpendView;
-export type SystemProcessSample = ProcessSample;
-export type ComputeGpus = GpuReport;
-export type ComputeMachine = GpuMachine;
+export type SwarmSpend = Omit<SwarmSpendView, "computeUnpriced" | "computeRunning"> & {
+  computeUnpriced?: number;
+  computeRunning?: boolean;
+};
 export type LocalModelConnection = ConnectionView;
 export type OpenCodeProvider = ProviderView;
 export type OpenCodeIntegration = Integration;
@@ -196,10 +209,13 @@ export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
 };
 export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
 export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView>>;
-export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
+export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns" | "spend"> & {
+  shownRuns: ChatShownRun[];
+  spend: SwarmSpend;
+};
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
-import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
+import { ConnectionLostError, isUnreachable, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
 
 import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
@@ -258,6 +274,8 @@ export type RunContact = Exclude<Contact, { type: "live" }>;
 
 export class RejectedResponseError extends Error {}
 
+export class UnconfirmedSendError extends Error {}
+
 export class LookTooSoonError extends RejectedResponseError {
   constructor(message: string, readonly notBefore: number) {
     super(message);
@@ -287,13 +305,6 @@ export type AgentSelection = StoredAgentSelection;
 
 
 
-export interface ChatReportRoute {
-  harness: HarnessId;
-  profile: string | null;
-  model: string;
-}
-
-export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
 
@@ -676,6 +687,7 @@ export interface ChatToolState {
   input?: {
     command?: string;
     commandArgv?: string[];
+    outputFiles?: string[];
     filePath?: string;
     description?: string;
     retryOwner?: "native" | "orx";
@@ -755,27 +767,6 @@ export interface SwarmSetupProposal {
 
 export type { ChatShownRun as SwarmShownRun };
 
-
-
-export interface ComputeGpu {
-  index: number;
-  runId: string | null;
-  busy: boolean | null;
-  utilization: number | null;
-  memoryUsedBytes: number | null;
-  memoryTotalBytes: number | null;
-  powerWatts: number | null;
-  temperatureC: number | null;
-}
-
-
-
-
-
-
-
-
-
 export interface ChatPart {
   id: string;
   type: string; // text | reasoning | tool | prompt | image | steer
@@ -800,6 +791,7 @@ export interface ChatMessage {
   completedAt?: number | null;
   parentId?: string | null;
   uploadIds?: number[];
+  submitted?: boolean;
 }
 
 export interface UploadedAttachment {
@@ -989,7 +981,8 @@ export function createApi(
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
       }
-      const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
+      const ErrorType = isUnreachable(res) ? ConnectionLostError
+        : res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
       throw new ErrorType(message || `HTTP ${res.status}`);
     }
     const data = await (res.json() as Promise<T>);
@@ -1115,16 +1108,21 @@ export function createApi(
   const chatAttachmentUrl = (name: string) =>
     url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
-  const uploadChatAttachment = (
-    file: File,
-    opts: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
-  ): Promise<UploadedAttachment> =>
-    new Promise((resolve, reject) => {
+  type UploadOptions = { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal };
+
+  const uploadChatAttachment = async (file: File, opts: UploadOptions = {}) => {
+    const path = `/api/chat/attachments?name=${encodeURIComponent(file.name)}`;
+    const headers = { "content-type": file.type || "application/octet-stream" };
+    const response = await client.uploadToMachine(path, { method: "POST", headers, signal: opts.signal }, { file, onProgress: opts.onProgress });
+    return response ? json<UploadedAttachment>(response) : postAttachment(path, file, opts);
+  };
+
+  const postAttachment = (path: string, file: File, opts: UploadOptions) =>
+    new Promise<UploadedAttachment>((resolve, reject) => {
       if (opts.signal?.aborted) {
         reject(new DOMException("Upload aborted", "AbortError"));
         return;
       }
-      const target = url(`/api/chat/attachments?name=${encodeURIComponent(file.name)}`);
       const xhr = new XMLHttpRequest();
       const abort = () => xhr.abort();
       opts.signal?.addEventListener("abort", abort, { once: true });
@@ -1133,7 +1131,7 @@ export function createApi(
         opts.signal?.removeEventListener("abort", abort);
         unsubscribe();
       };
-      xhr.open("POST", target);
+      xhr.open("POST", url(path));
       xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.upload.onprogress = (event) => {
         const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
@@ -1207,7 +1205,7 @@ export function createApi(
     collapsedModelSections?: string[];
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
-    statusForNewChats?: boolean;
+    keepResearching?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
@@ -1550,8 +1548,6 @@ export function createApi(
 
   const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null);
 
-  const updateRemoteSession = (id: string) => call("remote.update", { id }, null);
-
   const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
 
   const installRemoteSession = (paths: RemoteInstallPathsInfo) =>
@@ -1559,7 +1555,7 @@ export function createApi(
 
   const reconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/reconnect", undefined, invalidateRemote);
 
-  const updateCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/update", undefined, invalidateRemote);
+  const updateCurrentRemote = (stop: RestartReq) => writeJson<RemoteSessionInfo>("POST", "/_orx/update", stop, invalidateRemote);
 
   const disconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/disconnect", undefined, invalidateRemote);
 
@@ -1740,19 +1736,21 @@ export function createApi(
     call("projects.github.push", { id: projectId }, null) as Promise<ProjectWithGit>;
 
   async function shareProject(projectId: string, options: ShareChoice) {
-    const res = await write(`/api/projects/${encodeURIComponent(projectId)}/share`, {
+    const init = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(options),
+    };
+    return client.download(`/api/projects/${encodeURIComponent(projectId)}/share`, init, async (res) => {
+      if (!res.ok) return json<never>(res);
+      const header = res.headers.get("x-orx-share");
+      const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
+      const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
+        ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
+        : [];
+      const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
+      return { file: await res.blob(), fileName, skipped };
     });
-    if (!res.ok) return json<never>(res);
-    const header = res.headers.get("x-orx-share");
-    const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
-    const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
-      ? summary.skipped.filter((path: unknown): path is string => typeof path === "string")
-      : [];
-    const fileName = decodeURIComponent(/filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.orx");
-    return { file: await res.blob(), fileName, skipped };
   }
 
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
@@ -1959,10 +1957,10 @@ export function createApi(
   const sendChatMessage = (
     sessionId: string,
     text: string,
+    clientTurnId: string,
     opts: TurnOptions = {},
     attachments?: AttachmentRef[],
     annotations?: TextAnnotation[],
-    clientTurnId?: string,
     mode?: "steer" | "queue",
   ) => {
     const message = {
@@ -1980,12 +1978,29 @@ export function createApi(
     const sent = opts.agent
       ? call("chats.takeOver", { id: sessionId }, { agent: opts.agent, ...message })
       : call("chats.send", { id: sessionId }, message);
-    return sent as Promise<{ ok: boolean; turn?: SendMessageResult; steered?: boolean }>;
+    return sent.catch((error: unknown) => {
+      if (error instanceof RejectedResponseError) throw error;
+      throw new UnconfirmedSendError(error instanceof Error ? error.message : String(error), { cause: error });
+    });
   };
 
   /** A positive result confirms admission; absence does not prove rejection. */
   const getChatSubmission = (sessionId: string, clientTurnId: string) =>
-    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null);
+    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
+      .then((r) => r.accepted)
+      .catch((error: unknown) => error instanceof RejectedResponseError ? false : undefined);
+
+  const awaitChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
+    let delay = 500;
+    while (active()) {
+      const accepted = await getChatSubmission(sessionId, clientTurnId);
+      if (!active()) return;
+      if (accepted !== undefined) return accepted;
+
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 5_000);
+    }
+  };
 
   const compactChatSession = (sessionId: string) =>
     call("chats.compact", { id: sessionId }, null) as Promise<{ message: ChatMessage }>;
@@ -2012,6 +2027,9 @@ export function createApi(
 
   const interruptChat = (sessionId: string) =>
     call("chats.interrupt", { id: sessionId }, null);
+
+  const stopResearch = (sessionId: string) =>
+    call("chats.stopResearch", { id: sessionId }, null);
 
   const setChatLimitTimer = (sessionId: string, stopped: boolean) =>
     call("chats.setLimitTimer", { id: sessionId }, { stopped });
@@ -2061,29 +2079,11 @@ export function createApi(
     return Array.isArray(data) ? { runs: data } : data;
   };
 
-  const getChatReport = async (sessionId: string, signal?: AbortSignal): Promise<ChatReport | null | false> => {
-    const response = await request("chats.report", { id: sessionId }, null, { signal });
-    if (response.status === 404) return false;
-    return json<ChatReport | null>(response);
+  const getRunMonitor = async (runId: string, held?: RunMonitor, signal?: AbortSignal) => {
+    const headers = held && { "if-none-match": `"${held.generation}:${held.rev}"` };
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/monitor`, { headers, signal });
+    return held && response.status === 304 ? held : json<RunMonitor>(response);
   };
-
-  const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.report.models", { id: sessionId }, null, signal).then((r) => r.models);
-
-  const chooseChatReportModel = (sessionId: string, choice: ChatReportChoice) =>
-    call("chats.report.setModel", { id: sessionId }, choice);
-
-  const setChatReportEnabled = (sessionId: string, enabled: boolean) =>
-    call("chats.report.setEnabled", { id: sessionId }, { enabled });
-
-  const markChatReportRead = (sessionId: string, version: number) =>
-    call("chats.report.markRead", { id: sessionId }, { version });
-
-  const refreshChatReport = (sessionId: string) =>
-    call("chats.report.refresh", { id: sessionId }, null);
-
-  const getRunMonitor = (runId: string, signal?: AbortSignal) =>
-    get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
 
   const editRunChart = ({ runId, viewFrom }: Pick<RunMonitor, "runId" | "viewFrom">, block: number, edit: ChartEdit) => {
     const scope = workspaceScope();
@@ -2161,12 +2161,12 @@ export function createApi(
   ) =>
     call("swarms.answerQuestion", { id: swarmId, question_id: questionId }, body).then((r) => r.question);
 
-  const getSystemMetrics = () =>
-    call("system.metrics", null, null);
+  const getSystemMetrics = (signal?: AbortSignal) =>
+    call("system.metrics", null, null, signal);
 
-  const getComputeGpus = (backend: string, signal?: AbortSignal) =>
-    request("compute.gpus", null, { backend }, { signal })
-      .then((r) => r.status === 404 ? null : json<Commands["compute.gpus"]["output"]>(r));
+  const getComputeUsage = (signal?: AbortSignal, backend?: string) =>
+    request("compute.usage", null, { backend }, { signal })
+      .then((r) => r.status === 404 ? null : json<Commands["compute.usage"]["output"]>(r));
 
   return {
     projectFileUrl,
@@ -2291,7 +2291,6 @@ export function createApi(
     listRemoteSessions,
     createRemoteSession,
     reconnectRemoteSession,
-    updateRemoteSession,
     disconnectRemoteSession,
     installRemoteSession,
     reconnectCurrentRemote,
@@ -2395,6 +2394,7 @@ export function createApi(
     editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
+    awaitChatSubmission,
     compactChatSession,
     runShellCommand,
     recoverChatTurn,
@@ -2404,6 +2404,7 @@ export function createApi(
     interruptChat,
     setChatLimitTimer,
     stopAndArchiveChat,
+    stopResearch,
     stopBackgroundTask,
     respondChat,
     getLocalModels,
@@ -2432,12 +2433,6 @@ export function createApi(
     cancelOpenCodeSignIn,
     listChatActiveRuns,
     listChatShownRuns,
-    getChatReport,
-    setChatReportEnabled,
-    listChatReportModels,
-    chooseChatReportModel,
-    refreshChatReport,
-    markChatReportRead,
     getRunMonitor,
     editRunChart,
     dismissShownRun,
@@ -2455,7 +2450,7 @@ export function createApi(
     controlSwarmCheckin,
     answerSwarmQuestion,
     getSystemMetrics,
-    getComputeGpus,
+    getComputeUsage,
   };
 }
 

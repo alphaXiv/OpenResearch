@@ -36,6 +36,7 @@ export interface ToolActivity {
   runIds?: string[];
   experimentIds?: string[];
   spawnedSessionIds?: string[];
+  review?: boolean;
   runLabel?: (experiment: string) => string;
   runProgressLabel?: (experiment: string) => string;
   aside?: boolean;
@@ -98,6 +99,12 @@ function nativeOrxSkillPath(tool: string, skillName: string): string | null {
   if (tool === "skill") return `.opencode/skills/${skillName}/SKILL.md`;
   return null;
 }
+
+const AUTO_REVIEWER_LABELS: Record<string, (() => string) | undefined> = {
+  denied: m.activity_auto_reviewer_denied,
+  timedOut: m.activity_auto_reviewer_timed_out,
+  aborted: m.activity_auto_reviewer_stopped,
+};
 
 const GUIDE_LABELS: Record<string, [done: () => string, progress: () => string] | undefined> = {
   "orx-agent-delegation": [m.activity_guide_delegation, m.activity_guide_delegation_progress],
@@ -340,6 +347,13 @@ function computeToolActivity(part: ChatPart): ToolActivity {
       return { kind: "edit", icon: "image", label: m.activity_generated_image(), progressLabel: m.activity_generating_image() };
     case "error":
       return { kind: "command", label: m.chat_panel_tool_failed() };
+    case "approval_review":
+      return {
+        kind: "command",
+        icon: "stop",
+        label: (AUTO_REVIEWER_LABELS[inputString(normalizedInput, "status") ?? ""] ?? m.activity_auto_reviewer_failed)(),
+        aside: true,
+      };
     case "importedchat":
       return { kind: "project", icon: "import", label: m.activity_imported_chat(), aside: true };
     case "contextcompaction":
@@ -515,12 +529,15 @@ function orxToolActivity(tool: string, input: Record<string, unknown>, output: s
       const model = inputString(input, "model");
       const title = inputString(input, "title");
       const named = model ? ltr(model) : null;
-      const activity = title && named
+      const review = input.review === true;
+      const activity = review
+        ? chat("users", m.activity_started_progress_review(), m.activity_starting_progress_review())
+        : title && named
         ? chat("users", m.activity_delegated_to({ title: autoDir(title), model: named }), m.activity_delegating_to({ title: autoDir(title), model: named }))
         : named
           ? chat("users", m.activity_delegated_task_to({ model: named }), m.activity_delegating_task_to({ model: named }))
           : chat("users", m.chat_panel_delegated_a_task_to_a_new_agent(), m.activity_delegating());
-      return { ...activity, spawnedSessionIds: spawnedSessionIds(output) };
+      return { ...activity, spawnedSessionIds: spawnedSessionIds(output), review };
     }
     case "send":
       return chat("send", m.activity_messaged_chat(), m.activity_messaging_chat());

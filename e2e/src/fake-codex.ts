@@ -11,6 +11,7 @@ type Turn = { id: string; threadId: string; items: Item[]; abort: AbortControlle
 const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: Message) => void>()
+const folders = new Map<string, string>()
 const turns = new Map<string, Turn>()
 let nextId = 0
 let active: Turn | undefined
@@ -50,7 +51,7 @@ function stream(turn: Turn, type: 'agentMessage' | 'reasoning', text: string) {
 async function command(turn: Turn, line: string) {
   const id = `command-${nextId++}`
   started(turn, { id, type: 'commandExecution', command: line, status: 'inProgress' })
-  const child = spawn('/bin/sh', ['-c', line], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn('/bin/sh', ['-c', line], { cwd: folders.get(turn.threadId), stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', (chunk) => {
     output += chunk
@@ -100,7 +101,11 @@ async function play(turn: Turn, text: string) {
         const resetsAt = Math.ceil(Date.now() / 1000) + delay
         if (step.usageLimit === 'weekly') weeklyReset = resetsAt
         const primary = { usedPercent: 100, windowDurationMins: weeklyReset ? 10080 : 300, resetsAt }
-        notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
+        if (step.usageLimit === 'model') {
+          const other = { ...primary, resetsAt: resetsAt + 3600 }
+          notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_other', normalModelSlug: 'gpt-other', primary: other } })
+          notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_gpt_e2e', limitName: 'GPT E2E', normalModelSlug: model.id, primary } })
+        } else if (step.usageLimit !== 'unknown') notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
         const error = { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }
         active = undefined
         notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })
@@ -123,7 +128,8 @@ async function play(turn: Turn, text: string) {
       if ('nativeRetry' in step) {
         notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
         await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
-      } else if ('say' in step) stream(turn, 'agentMessage', step.say)
+      } else if ('denied' in step) notify('item/autoApprovalReview/completed', { threadId: turn.threadId, turnId: turn.id, review: { status: 'denied', rationale: step.denied } })
+      else if ('say' in step) stream(turn, 'agentMessage', step.say)
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
         const id = `plan-${nextId++}`
@@ -233,9 +239,11 @@ async function handle(message: Message) {
       const dir = process.env.CODEX_HOME + '/sessions'
       mkdirSync(dir, { recursive: true })
       writeFileSync(`${dir}/rollout-${id}.jsonl`, JSON.stringify({ type: 'session_meta', payload: { id, cwd: message.params.cwd } }) + '\n')
+      folders.set(id, message.params.cwd)
       return reply({ thread: { id }, model: model.model })
     }
     case 'thread/resume':
+      folders.set(message.params.threadId, message.params.cwd)
       return reply({ thread: { id: message.params.threadId }, model: model.model })
     case 'thread/read': {
       const owned = [...turns.values()].filter((turn) => turn.threadId === message.params.threadId)

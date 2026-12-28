@@ -680,7 +680,11 @@ pub fn user_id_on_disk() -> Option<String> {
         Some(tokens) => tokens.access_token,
         None => {
             let body = std::fs::read(forwarded_path()).ok()?;
-            serde_json::from_slice::<Access>(&body).ok()?.access_token
+            let lent = serde_json::from_slice::<Access>(&body).ok()?;
+            if lent.expires_at_ms <= system::now_ms() {
+                return None;
+            }
+            lent.access_token
         }
     };
     jwt_claim(&token, "sub")

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
-use crate::Chats;
+use crate::{Chats, QueueMessageRequest};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, PromptAnswer, WirePrompt};
 use store::StoredChatSession;
 use system::error::{anyhow, bail, Context, Result};
@@ -165,20 +165,22 @@ impl Chats {
         };
         self.steer_message(
             &session.id,
-            format!("{ORX_MESSAGE_PREFIX}{told}"),
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            None,
-            Some(OrxDisplay {
-                text: told.into(),
-                source: OrxSource {
-                    kind: OrxKind::Message,
-                    from: None,
-                    status: None,
-                    post_ids: Vec::new(),
-                },
-            }),
+            QueueMessageRequest {
+                text: format!("{ORX_MESSAGE_PREFIX}{told}"),
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id: None,
+                orx: Some(OrxDisplay {
+                    text: told.into(),
+                    source: OrxSource {
+                        kind: OrxKind::Message,
+                        from: None,
+                        status: None,
+                        post_ids: Vec::new(),
+                    },
+                }),
+            },
         )
         .await
         .context("The agent couldn't be told your answer. Answer the card again to retry")?;

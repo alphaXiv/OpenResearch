@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import type { Orx } from '../src/orx.ts'
+import { chatGptLogin, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Logged = { direction: '→' | '←'; message: { id?: number; method?: string; params?: any; result?: any } }
@@ -22,6 +22,72 @@ async function openCodex(orx: Orx, page: Page, name: string) {
   const project = await orx.createProject(name)
   await project.open(page)
 }
+
+for (const text of ['Plan the ablation.', '!python ablate.py']) {
+  test(`a refused /plan message comes back as it was typed for Codex, and plans when sent again: ${text}`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx({ codex: true })
+    await openCodex(orx, page, 'codex-plan-again')
+    agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+    agent.script(text, [{ say: 'Here is the ablation.' }])
+    await send(page, 'Size the sweep.')
+    await expect(page.getByText('Eight seeds.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    await page.route('**/api/chat/sessions/*/message', (route) => route.continue({ url: route.request().url().replace(/sessions\/[^/]+/, 'sessions/missing') }), { times: 1 })
+    await send(page, `/plan ${text}`)
+    await expect(page.getByText(/^Message not sent/)).toBeVisible()
+    await page.reload()
+    await expect(composer(page)).toHaveText(`Plan ${text}`)
+    await composer(page).press('Enter')
+    await expect(page.getByText('Here is the ablation.').first()).toBeVisible()
+    expect(requests(orx, 'turn/start').at(-1)!.message.params.collaborationMode?.mode).toBe('plan')
+  })
+}
+
+test('the lost first message of a new side chat still plans when it is sent again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-side-plan')
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  agent.script('Check the loss.', [{ say: 'The loss is flat.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'New side chat' }).click()
+  const side = page.getByRole('region', { name: 'Side chat', exact: true })
+  const draft = side.getByRole('textbox', { name: /^(Describe |Ask a follow-up)/ })
+  await draft.pressSequentially('/plan Check the loss.')
+  await expect(side.getByRole('button', { name: 'Exit plan mode' })).toBeVisible()
+  await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'), { times: 1 })
+  await draft.press('Enter')
+  await side.getByRole('button', { name: 'Put back Check the loss.' }).click()
+  await expect(draft).toHaveText('Check the loss.')
+  await draft.press('Enter')
+  await expect(page.getByText('The loss is flat.').first()).toBeVisible()
+  expect(requests(orx, 'turn/start').at(-1)!.message.params.collaborationMode?.mode).toBe('plan')
+})
+
+test('a new chat keeps the agent and Plan mode picked for its draft across a reload', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, codex: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const project = await orx.createProject('codex-new-chat-picks')
+  await orx.api(`/api/projects/${project.id}/settings`, { agent: { harness: 'claude-code', model: 'claude-e2e', permissionMode: 'auto' } }, 'PATCH')
+  await project.open(page)
+  await page.getByRole('button', { name: /Agent and model for this chat: Claude E2E/ }).click()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('GPT E2E')
+  await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
+  const codex = page.getByRole('button', { name: /Agent and model for this chat: GPT E2E/ })
+  await expect(codex).toBeVisible()
+  const planned = page.getByRole('button', { name: 'Exit plan mode' })
+  await composer(page).pressSequentially('/plan Plan the ablation.')
+  await expect(planned).toBeVisible()
+  await page.reload()
+  await expect(composer(page)).toHaveText('Plan the ablation.')
+  await expect(codex).toBeVisible()
+  await expect(planned).toBeVisible()
+  agent.script('Plan the ablation.', [{ say: 'Here is the ablation.' }])
+  await composer(page).press('Enter')
+  await expect(page.getByText('Here is the ablation.').first()).toBeVisible()
+  expect(requests(orx, 'turn/start').at(-1)!.message.params.collaborationMode?.mode).toBe('plan')
+})
 
 test('a Codex turn streams text, reasoning, a command and a plan, and the next turn reuses its thread', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
@@ -78,6 +144,27 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   expect(agent.steers()).toHaveLength(1)
   expect(agent.steers()[0]).toContain('Skip rates above 1e-3.')
   expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test('a Codex message steers after permissions change mid-turn, and the next turn uses them', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-steer-permissions')
+  agent.script('Tune the learning rate.', [{ hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.script('Start the long run.', [{ say: 'The long run started.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Full access(?:\s|$)/ }).click()
+  await send(page, 'Skip rates above 1e-3.')
+  await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeVisible()
+  expect((await chatState(page)).queued).toEqual([])
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await send(page, 'Start the long run.')
+  await expect(page.getByText('The long run started.')).toBeVisible()
+  const [first, second] = requests(orx, 'turn/start').map(({ message }) => message.params.sandboxPolicy.type)
+  expect(first).not.toBe('dangerFullAccess')
+  expect(second).toBe('dangerFullAccess')
 })
 
 test('a Codex steer that reaches the agent after its turn completed goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {
@@ -179,10 +266,18 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   })
   await expect(page.getByTitle('curve.png', { exact: true })).toBeVisible()
   await composer(page).pressSequentially(' Check this loss curve.')
+  const shown = await page.evaluateHandle(() => {
+    const most = { pictures: 0 }
+    const count = () => { most.pictures = Math.max(most.pictures, document.querySelectorAll('img[alt="curve.png"]:not([src^="blob:"])').length) }
+    new MutationObserver(count).observe(document.body, { childList: true, subtree: true })
+    return most
+  })
   await composer(page).press('Enter')
 
   await expect(page.getByText('Queued', { exact: true })).toBeHidden()
-  await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.locator('.msg-steer').getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.locator('.msg-steer-pending')).toBeHidden()
+  expect(await shown.evaluate(({ pictures }) => pictures), 'a steered message is never on screen twice').toBe(1)
   await expect.poll(() => agent.steers().length).toBe(1)
   expect(agent.steers()[0]).toContain('Check this loss curve.')
   expect(agent.steers()[0]).toContain('curve.png')
@@ -205,6 +300,20 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
   await expect(page.getByText('Compare against cosine decay.', { exact: true })).toBeVisible()
   await expect(page.locator('[data-work-toggle]')).toHaveCount(2)
+})
+
+test('an action the Codex auto-reviewer denied stays inside the work fold', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-denied')
+  agent.script('Tune the learning rate.', [{ run: 'echo swept' }, { denied: 'Deleting checkpoints was not requested.' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const rationale = page.getByText('Deleting checkpoints was not requested.')
+  await expect(rationale).toBeHidden()
+  await page.getByRole('button', { name: /^Worked for/ }).click()
+  await page.getByRole('button', { name: 'Show error details for Auto reviewer denied an action' }).click()
+  await expect(rationale).toBeVisible()
 })
 
 for (const { title, name, restart } of [
@@ -399,8 +508,7 @@ test('an OpenAI API key entered before choosing its agent signs in a new Codex a
 })
 
 function codexSubscription(root: string) {
-  const claims = Buffer.from(JSON.stringify({ email: 'researcher@example.com' })).toString('base64url')
-  writeFileSync(root + '/home/.codex/auth.json', JSON.stringify({ tokens: { id_token: 'fake.' + claims + '.fake' } }))
+  writeFileSync(root + '/home/.codex/auth.json', chatGptLogin('researcher'))
 }
 
 async function usageWindows(page: Page, orx: Orx) {
@@ -491,6 +599,40 @@ test('a weekly-only usage report releases the chat only for the matching reset t
   await expect(timer).toHaveCount(0)
 })
 
+test("a Codex model's own usage limit is recorded against that model, not another model's bucket", async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'codex-model-limit')
+  agent.script('Compare the runs.', [{ usageLimit: 'model' }])
+  const sent = Date.now()
+  await send(page, 'Compare the runs.')
+  await expect(page.getByText(/GPT E2E.*is out of usage/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  const limits = async () => (await (await page.request.get(orx.url + '/api/usage')).json()).limits
+  await expect.poll(limits).toEqual([expect.objectContaining({ harness: 'codex', model: 'gpt-e2e' })])
+  expect((await limits())[0].resetAt).toBeLessThan(sent + 5400_000)
+})
+
+test('a Codex usage limit with no known reset holds the queue until Try again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'codex-unknown-reset')
+  agent.script('Summarize the sweep.', [{ hold: 'summarizing' }, { usageLimit: 'unknown' }])
+  agent.script('Then plot it.', [{ say: 'The plot is ready.' }])
+  agent.onSteer({ reject: 'Codex is busy.' })
+  await send(page, 'Summarize the sweep.')
+  await agent.reached('summarizing')
+  await send(page, 'Then plot it.')
+  await expect.poll(async () => (await chatState(page)).queued.map(({ text }) => text)).toEqual([expect.stringContaining('Then plot it.')])
+  agent.release('summarizing')
+  await expect(page.getByText('No reset time is known. This chat waits until you try again.')).toBeVisible()
+  await expect(page.locator('.queued-chip').getByText('Waiting', { exact: true })).toBeVisible()
+  expect(requests(orx, 'turn/start')).toHaveLength(1)
+  agent.script(/.*/, [{ say: 'The sweep summary is ready.' }])
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByText('The sweep summary is ready.')).toBeVisible()
+  await expect(page.getByText('The plot is ready.')).toBeVisible()
+  await expect(page.getByText('No reset time is known. This chat waits until you try again.')).toHaveCount(0)
+})
+
 test('Stop sends a Codex steer the app-server has not confirmed back to the queue, and it runs once after Resume', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-stop-steer')
@@ -558,4 +700,69 @@ test('Stop closes a pending Codex approval card without accepting it', async ({ 
   const request = codexLog(orx).find(({ direction, message }) => direction === '→' && message.method === 'item/commandExecution/requestApproval')
   expect(codexLog(orx).filter(({ direction, message }) => direction === '←' && message.id === request!.message.id && message.result?.decision === 'accept')).toEqual([])
   await expect.poll(() => requests(orx, 'turn/interrupt').length).toBe(1)
+})
+
+test('on Windows, an update leaves the terminal its Codex sign-in, finishes the running turn and asks for a new sign-in', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  const terminalLogin = path.join(orx.root, 'home', '.codex', 'auth.json')
+  const orxLogin = path.join(orx.data, 'agents', 'codex', 'auth.json')
+  const before = readFileSync(terminalLogin, 'utf8')
+  await openCodex(orx, page, 'codex-own-sign-in')
+  agent.script('Start the sweep.', [{ hold: 'sweep' }, { say: 'The sweep is running.' }])
+  await send(page, 'Start the sweep.')
+  await agent.reached('sweep')
+  expect(readFileSync(orxLogin, 'utf8')).toBe(before)
+
+  await orx.restart('SIGKILL', { meanwhile: async () => { Object.assign(orx.env, { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' }) } })
+  await page.reload()
+  expect(existsSync(orxLogin)).toBe(false)
+  agent.release('sweep')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+
+  const signedOut = page.getByRole('status').filter({ hasText: 'needs its own sign-in here, separate from your terminal' })
+  await signedOut.locator('..').getByRole('button', { name: 'Sign in' }).click()
+  await expect(signedOut).toHaveCount(0)
+  agent.script('Carry on.', [{ say: 'Carrying on after signing in.' }])
+  await send(page, 'Carry on.')
+  await expect(page.getByText('Carrying on after signing in.')).toBeVisible()
+  const threads = requests(orx, 'turn/start').map(({ message }) => message.params.threadId)
+  expect(threads).toEqual([threads[0], threads[0]])
+  expect(readFileSync(orxLogin, 'utf8')).toBe(chatGptLogin('orx'))
+  expect(readFileSync(terminalLogin, 'utf8')).toBe(before)
+})
+
+test('on Windows, the first Codex account takes an API key, and replacing it stops the running turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, env: { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' } })
+  const terminalLogin = path.join(orx.root, 'home', '.codex', 'auth.json')
+  const orxLogin = path.join(orx.data, 'agents', 'codex', 'auth.json')
+  const before = readFileSync(terminalLogin, 'utf8')
+  const setKey = async (apiKey: string) => {
+    const saved = await page.request.put(`${orx.url}/api/agent-profiles/codex/key`, { data: { apiKey }, headers: { origin: orx.url } })
+    expect(saved.ok()).toBe(true)
+  }
+  await setKey('sk-e2e-first')
+  await openCodex(orx, page, 'codex-first-account-key')
+  agent.script('Delete the stale checkpoints.', [{ hold: 'deleting' }])
+  await send(page, 'Delete the stale checkpoints.')
+  await agent.reached('deleting')
+  await setKey('sk-e2e-second')
+  await expect(page.getByRole('feed', { name: 'Messages' }).getByText('Codex stopped because its sign-in changed. Send a message to continue.')).toBeVisible()
+
+  const url = page.url()
+  rmSync(orxLogin)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await page.getByRole('button', { name: 'Refresh' }).first().click()
+  await page.getByRole('button', { name: /^OpenAI Codex.*Not signed in/ }).click()
+  await page.getByRole('button', { name: 'API key', exact: true }).click()
+  await page.getByRole('dialog').getByLabel('OpenAI API key').fill('sk-e2e-third')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Replace key', exact: true })).toBeVisible()
+  expect(JSON.parse(readFileSync(orxLogin, 'utf8'))).toEqual({ OPENAI_API_KEY: 'sk-e2e-third' })
+
+  await page.goto(url)
+  agent.script('Keep them.', [{ say: 'Keeping the checkpoints.' }])
+  await send(page, 'Keep them.')
+  await expect(page.getByText('Keeping the checkpoints.')).toBeVisible()
+  expect(readFileSync(terminalLogin, 'utf8')).toBe(before)
 })

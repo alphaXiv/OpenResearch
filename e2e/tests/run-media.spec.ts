@@ -120,7 +120,7 @@ test('an authored media gallery follows workspace images on the run page and in 
   }
 
   await page.getByRole('button', { name: 'New tab' }).click()
-  await page.getByRole('menuitem', { name: 'Experiments' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
   const experiments = page.getByRole('list', { name: 'Experiments' })
   await experiments.getByRole('button', { name: 'Simulation', exact: true }).click()
   const latest = page.locator('section', { has: page.getByRole('heading', { name: 'Latest run', exact: true }) })

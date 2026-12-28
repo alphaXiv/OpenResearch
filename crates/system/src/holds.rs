@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -48,10 +49,22 @@ impl PendingSession {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingWrite {
+    pub request: String,
+    pub session_id: Option<String>,
+}
+
 enum Holder {
-    Request { described: String, write: bool },
+    Request {
+        write: Option<PendingWrite>,
+        since: Instant,
+    },
     Session(PendingSession),
 }
+
+const LASTING: Duration = Duration::from_secs(1);
 
 static HOLDS: Mutex<BTreeMap<u64, Holder>> = Mutex::new(BTreeMap::new());
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -60,8 +73,11 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub struct Hold(u64);
 
 impl Hold {
-    pub fn request(described: String, write: bool) -> Self {
-        Self::register(Holder::Request { described, write })
+    pub fn request(write: Option<PendingWrite>) -> Self {
+        Self::register(Holder::Request {
+            write,
+            since: Instant::now(),
+        })
     }
 
     pub fn session(session: PendingSession) -> Self {
@@ -97,15 +113,20 @@ pub fn sessions() -> Vec<PendingSession> {
         .collect()
 }
 
-pub fn writes() -> Vec<String> {
+pub fn writes() -> Vec<PendingWrite> {
+    writes_open_for(Duration::ZERO)
+}
+
+pub fn lasting_writes() -> Vec<PendingWrite> {
+    writes_open_for(LASTING)
+}
+
+fn writes_open_for(least: Duration) -> Vec<PendingWrite> {
     holds()
         .values()
         .filter_map(|holder| match holder {
-            Holder::Request {
-                described,
-                write: true,
-            } => Some(described.clone()),
-            Holder::Request { write: false, .. } | Holder::Session(_) => None,
+            Holder::Request { write, since } if since.elapsed() >= least => write.clone(),
+            Holder::Request { .. } | Holder::Session(_) => None,
         })
         .collect()
 }

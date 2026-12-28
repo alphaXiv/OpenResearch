@@ -27,7 +27,7 @@ use agents_contract::transcript::SteerMessage;
 use agents_contract::HarnessAuthState;
 use agents_contract::{next_steer, CompactInput, DeliveryState, SessionHost, TurnHost, TurnInput};
 use agents_contract::{CompactOutcome, SkillsFingerprint, TurnResult};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::Waited;
 use agents_shared::{within_budget, Turn};
 use events::apply_event;
@@ -48,12 +48,41 @@ fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
     }
 }
 
-fn spawn_config(ctx: &mut Turn<'_>, native_store: NativeStore) -> SpawnConfig {
+async fn adopt_settings(ctx: &mut Turn<'_>, client: &ClaudeClient, steer: &SteerMessage) {
+    let running = client.config();
+
+    if let Some(model) = steer.model.as_deref() {
+        if running.model.as_deref() != Some(model) {
+            match client.switch_model(model).await {
+                Ok(()) => {
+                    ctx.model = Some(model.to_string());
+                    ctx.sink.report(Report::ModelSwitched(model));
+                }
+                Err(error) => ctx.sink.write(Write::Error(format!(
+                    "Claude Code didn't confirm the new model, so this turn may still use the old one. ({error:#})"
+                ))),
+            }
+        }
+    }
+
+    if let Some(level) = steer.reasoning_level.as_deref() {
+        let effort = claude_effort(Some(level)).map(str::to_string);
+        if running.effort != effort {
+            if let Err(error) = client.switch_effort(effort).await {
+                ctx.sink.write(Write::Error(format!(
+                    "Claude Code didn't confirm the new effort, so this turn may still use the old one. ({error:#})"
+                )));
+            }
+        }
+    }
+}
+
+fn spawn_config(ctx: &mut Turn<'_>, agent_home: AgentHome) -> SpawnConfig {
     SpawnConfig {
         permission_mode: ctx.permission_mode,
         effort: claude_effort(ctx.reasoning_level.as_deref()).map(str::to_string),
         model: ctx.model.clone(),
-        native_store,
+        agent_home,
         profile: ctx.profile.clone(),
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
         bridge_active: uses_permission_bridge(ctx.permission_mode)
@@ -148,8 +177,15 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     break (route, rx, None);
                 }
                 Err(error) => {
-                    host().kill_session(&ctx.session_id).await;
                     let signed_out = error.downcast_ref::<agents_shared::SignedOut>().is_some();
+                    if signed_out {
+                        ctx.events.notify(SessionNote::AuthChanged {
+                            profile: None,
+                            state: HarnessAuthState::NeedsLogin,
+                        });
+                    } else {
+                        host().kill_session(&ctx.session_id).await;
+                    }
                     let refused = error.downcast_ref::<RootBypassUnconfirmed>().is_some();
                     let retried = !signed_out
                         && !refused
@@ -177,8 +213,13 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     let client = route.client();
     let keeper = client.keeper();
     let mut applied = route.start();
-    let auth_generation = client.auth_generation();
     let resumed = progress.is_some();
+    let generation = host().auth_snapshot().generation;
+    let auth_generation = if resumed || resumed_alone {
+        client.auth_generation().max(generation)
+    } else {
+        generation
+    };
     let mut progress = progress.unwrap_or_else(|| Progress {
         turn: TurnState {
             bridge_active: client.config().bridge_active,
@@ -281,6 +322,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     .pending_steer(PendingSteer::Id(&steer.id))
                     .is_some()
                 {
+                    adopt_settings(ctx, client, &steer).await;
                     progress.steers.retain(|sent| {
                         ctx.sink.pending_steer(PendingSteer::Id(&sent.id)).is_some()
                     });
@@ -457,7 +499,6 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(&ctx.events, ctx.skills_fingerprint).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    ctx.sink.take_prompted();
     if ctx.resume.is_none() {
         let _ = ctx.sink.record(Record::StalePrompts);
     }
@@ -469,11 +510,11 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         None => None,
     };
     let native_session = native_session
-        .filter(|session| ctx.profile.is_none() || session.store == NativeStore::Isolated);
-    let native_store = native_session
+        .filter(|session| ctx.profile.is_none() || session.agent_home == AgentHome::Isolated);
+    let agent_home = native_session
         .as_ref()
-        .map(|session| session.store)
-        .unwrap_or(NativeStore::Isolated);
+        .map(|session| session.agent_home)
+        .unwrap_or(AgentHome::Isolated);
     let resume = ctx
         .native_session_id
         .clone()
@@ -491,7 +532,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         playbook,
         resume: resume.clone(),
         fork_at,
-        config: spawn_config(ctx, native_store),
+        config: spawn_config(ctx, agent_home),
         skills,
         tools: ctx.tools.clone(),
     };
@@ -515,7 +556,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 state: HarnessAuthState::NeedsLogin,
             });
             ctx.sink.write(Write::Error(
-                "Claude Code is signed out of this account. Sign in to it again, then retry this message."
+                "Claude Code is signed out of this account. Sign in to it again to continue this chat."
                     .to_string(),
             ));
             state = attempt;
@@ -523,16 +564,14 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         }
 
         let auth = if retry_count == 0 {
-            host()
-                .recover_auth_failure(&ctx.session_id, failed_generation)
-                .await
+            host().recover_auth_failure(failed_generation).await
         } else {
-            host()
-                .reject_auth_generation(&ctx.session_id, failed_generation)
-                .await
+            host().reject_auth_generation(failed_generation).await
         };
         let snapshot = host().auth_snapshot();
-        if host().claim_auth_announcement(snapshot.generation) {
+        if host().claim_auth_announcement(snapshot.generation)
+            || snapshot.state == HarnessAuthState::NeedsLogin
+        {
             ctx.events.notify(SessionNote::AuthChanged {
                 profile: None,
                 state: snapshot.state,
@@ -567,7 +606,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         );
         let detail = match auth {
             HarnessAuthState::NeedsLogin if signed_out => {
-                "Claude Code is signed out. Sign in with `claude auth login`, then retry this message."
+                "Claude Code is signed out. Sign in with `claude auth login` to continue this chat."
             }
             HarnessAuthState::NeedsLogin => {
                 "Claude Code authentication needs attention. Check `claude auth status`, then retry this message."
@@ -582,7 +621,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         break;
     }
 
-    let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
+    let saw_prompt = state.saw_prompt || ctx.sink.prompted();
     if plan_mode && !saw_prompt && !state.turn_errored && !state.last_text.trim().is_empty() {
         let plan = std::mem::take(&mut state.last_text);
         let card = agents_shared::plan_card(ctx.sink.view().message_id, &plan, true);
@@ -624,7 +663,7 @@ pub(super) async fn compact(
             .ok_or_else(|| {
                 anyhow!("Claude Code's saved conversation is unavailable for compaction")
             })?;
-    if input.profile.is_some() && native_session.store == NativeStore::Legacy {
+    if input.profile.is_some() && native_session.agent_home == AgentHome::Personal {
         return Ok(CompactOutcome::Fallback);
     }
     let (skills, (repo, playbook)) = session_files(&events, input.skills_fingerprint).await?;
@@ -638,7 +677,7 @@ pub(super) async fn compact(
             permission_mode: input.permission_mode,
             effort: claude_effort(input.reasoning_level.as_deref()).map(str::to_string),
             model: input.model.clone(),
-            native_store: native_session.store,
+            agent_home: native_session.agent_home,
             profile: input.profile.clone(),
             alphaxiv_signed_in: ::account::alphaxiv::signed_in(),
             bridge_active: uses_permission_bridge(input.permission_mode)

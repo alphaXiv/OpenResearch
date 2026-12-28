@@ -330,19 +330,12 @@ fn cheap_kind(model: &str) -> Option<&'static str> {
     cheap_name(model).filter(|name| canonical.split('-').any(|part| part == *name))
 }
 
-pub fn watch_rank(harness: &Harness, model: &str) -> Option<u8> {
+pub fn can_watch(harness: &Harness, model: &str) -> bool {
     // Claude Code's one-shot runs Haiku whatever model it is given.
     let fixed = crate::registry::spec(harness)
         .filter(|spec| !spec.caps.one_shot_honours_model)
         .and_then(|spec| spec.first_party);
-    if fixed.is_some_and(|first_party| cheap_kind(model) != Some(first_party.cheap)) {
-        return None;
-    }
-    Some(match model {
-        model if cheap_kind(model).is_some() => 0,
-        model if free(model) => 1,
-        _ => 2,
-    })
+    fixed.is_none_or(|first_party| cheap_kind(model) == Some(first_party.cheap))
 }
 
 pub enum WatchPick {

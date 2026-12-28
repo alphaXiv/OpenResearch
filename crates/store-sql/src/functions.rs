@@ -12,6 +12,8 @@ extern "SQL" {
         fallback: Nullable<ST>,
     ) -> Nullable<ST>;
 
+    fn length(value: Jsonb) -> BigInt;
+
     fn substr(text: Text, start: Integer, length: Integer) -> Text;
 
     #[aggregate]
@@ -19,9 +21,6 @@ extern "SQL" {
     fn sum_bigint(value: Nullable<BigInt>) -> Nullable<BigInt>;
 
     fn nullif<ST: SingleValue>(value: ST, other: ST) -> Nullable<ST>;
-
-    #[sql_name = "nullif"]
-    fn nullif_nullable<ST: SingleValue>(value: Nullable<ST>, other: Nullable<ST>) -> Nullable<ST>;
 
     #[sql_name = "min"]
     fn least<ST: SingleValue>(left: ST, right: ST) -> ST;

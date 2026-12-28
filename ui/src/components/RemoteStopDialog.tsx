@@ -120,7 +120,7 @@ function LeaveMachineDialog({
   const [stop, setStop] = useState(forget);
 
   const name = autoDir(machines.machineName(host));
-  const stopWorkspace = workspace && session && session.status !== "needsInstall" ? workspace : null;
+  const stopWorkspace = workspace && session && session.status !== "needsInstall" && !session.needsUser ? workspace : null;
   const previewQuery = useQuery({
     ...(stopWorkspace ?? machines.owner).queries.getRemoteStopPreviewQuery(),
     enabled: stopWorkspace !== null && stop,

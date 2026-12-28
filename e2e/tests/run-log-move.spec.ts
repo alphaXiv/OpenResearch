@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, send, test } from '../src/test.ts'
 
 const logText = 'orx-move-log'
@@ -67,7 +68,7 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
   const showLog = async () => {
     await project.open(page)
     await page.getByRole('button', { name: 'New tab' }).click()
-    await page.getByRole('menuitem', { name: 'Experiments' }).click()
+    await page.getByRole('menuitem', { name: 'Progress' }).click()
     const experiments = page.getByRole('list', { name: 'Experiments' })
     await expect(experiments).toBeVisible()
     const baseline = experiments.getByRole('listitem').filter({ hasText: 'Baseline' })
@@ -91,6 +92,7 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
 
   const renamed = path.join(orx.root, 'renamed-data')
   await move(renamed)
+  expect(() => readFileSync(orx.data)).toThrow(/ENOENT/)
   expect(readRanges(renamed).map((range) => path.dirname(range.file))).toEqual(readRanges(renamed).map(() => path.join(renamed, 'run-logs')))
   await readLog('after-rename')
   await showLog()
@@ -111,4 +113,33 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
   for (const range of readRanges(copied)) expect(range.futureField).toEqual({ retained: true })
   await readLog('after-copy')
   await showLog()
+
+  if (process.platform !== 'linux') return
+  const otherFilesystem = mkdtempSync('/dev/shm/orx-e2e-')
+  try {
+    const shm = path.join(otherFilesystem, 'data')
+    await move(shm)
+    expect(readRanges(shm).map((range) => path.dirname(range.file))).toEqual(readRanges(shm).map(() => path.join(shm, 'run-logs')))
+    await readLog('after-copy-to-another-filesystem')
+  } finally {
+    await orx.stop()
+    rmSync(otherFilesystem, { recursive: true, force: true })
+  }
+})
+
+test('the data folder stays where it is while running experiments cannot be counted', async ({ page, launchOrx }) => {
+  const orx = await launchOrx({ appWindow: true })
+  const store = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  const move = () => page.request.post(`${orx.url}/api/settings/data-dir/move`, { headers: { origin: orx.url }, data: { path: path.join(orx.root, 'moved-data') } })
+
+  store.exec('ALTER TABLE runs RENAME TO runs_out_of_reach')
+  const refused = await move()
+  expect(refused.status()).toBe(500)
+  expect((await refused.json()).error).toMatch(/^Could not check for running experiments, so the data folder was not moved: /)
+
+  store.exec('ALTER TABLE runs_out_of_reach RENAME TO runs')
+  store.close()
+  const serves = orx.serves()
+  expect((await move()).status()).toBe(202)
+  await expect.poll(() => orx.serves(), { message: 'orx up serves again after the move', timeout: 30_000 }).toBe(serves + 1)
 })

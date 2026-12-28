@@ -27,11 +27,14 @@ import { DatabaseSync } from 'node:sqlite'
 if (process.env.OPENCODE_DB && process.env.OPENCODE_DB !== ':memory:') {
   const db = new DatabaseSync(process.env.OPENCODE_DB)
   db.exec(\`
+    PRAGMA busy_timeout = 5000;
+    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, directory TEXT);
     CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT);
     CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER);
     INSERT OR IGNORE INTO migration (id, time_completed) VALUES ('20260910120000_clear_v1_session_permission', 1);
+    COMMIT;
   \`)
   db.close()
 }

@@ -176,6 +176,14 @@ def billed(since):
         totals[row.description] = totals.get(row.description, 0) + row.cost
     print(json.dumps({app: str(cost) for app, cost in totals.items()}))
 
+def probe(sid):
+    modal = _modal()
+    script = sys.stdin.read()
+    proc = modal.Sandbox.from_id(sid).exec("sh", "-c", script, timeout=15)
+    out = proc.stdout.read()
+    proc.wait()
+    sys.stdout.write(out)
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
     submit()
@@ -191,6 +199,8 @@ elif cmd == "rates":
     rates()
 elif cmd == "billed":
     billed(sys.argv[2])
+elif cmd == "probe":
+    probe(sys.argv[2])
 else:
     sys.stderr.write("unknown launcher subcommand: %r" % cmd)
     sys.exit(2)
@@ -200,9 +210,8 @@ pub(crate) const MODAL_ENV: ManagedEnv = ManagedEnv {
     name: "modal",
     label: "Modal",
     min_python: (3, 10),
-    requirement: "modal>=1.4.3",
-    ready_check:
-        "import inspect, modal; assert 'tags' in inspect.signature(modal.Sandbox.create).parameters",
+    requirement: "modal>=1.6.0",
+    ready_check: "import inspect, modal; assert 'tags' in inspect.signature(modal.Sandbox.create).parameters; b = modal.Workspace.from_context().billing; assert hasattr(b, 'rates') and hasattr(b, 'report')",
     override_var: Some("ORX_MODAL_PYTHON"),
 };
 
@@ -475,6 +484,17 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<Quote> {
     })
 }
 
+pub async fn usage(sandbox_id: &str) -> Result<orx_usage::MachineUsage> {
+    let out = launcher_capture(
+        &["probe", sandbox_id],
+        Some(orx_usage::PROBE),
+        Some(Duration::from_secs(15)),
+        None,
+    )
+    .await?;
+    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
+}
+
 pub fn run_app(run_id: &str) -> String {
     format!("orx-{run_id}")
 }
@@ -533,11 +553,17 @@ fn sandbox_hourly_micros(
             .trim_end_matches('!')
             .to_ascii_lowercase()
             .replace('-', "_");
-        let fallback = (name == "a100").then(|| "gpu_hour_cost_a100_40gb".to_string());
-        let names: Vec<String> = std::iter::once(format!("gpu_hour_cost_{name}"))
-            .chain(fallback)
-            .collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let fallback = match name.as_str() {
+            "a100" => Some("gpu_hour_cost_a100_40gb"),
+            "a10" => Some("gpu_hour_cost_a10g"),
+            "rtx_pro_6000" | "rtx_6000" => Some("gpu_hour_cost_rtx6000"),
+            _ => None,
+        };
+        let primary = format!("gpu_hour_cost_{name}");
+        let mut names = vec![primary.as_str()];
+        if let Some(fallback) = fallback {
+            names.push(fallback);
+        }
         dollars += count * rate(&names)?;
     }
     Ok((dollars * 1e6).round() as u64)

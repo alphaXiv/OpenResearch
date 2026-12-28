@@ -1,3 +1,5 @@
+import type { ChatPart } from "./api";
+
 export const CITED_ID = /(?<![\w-])(?:msg_[0-9a-f]{8}|chat_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![\w-])/g;
 
 export function messageRef(messageId: string): string | undefined {
@@ -14,3 +16,5 @@ export function firstLine(text: string): string {
     .replace(/\*+|__|`/g, "")
     .trim();
 }
+
+export const asksForReview = (part: ChatPart) => part.orx?.kind === "other" && part.orx.status === "research_review";

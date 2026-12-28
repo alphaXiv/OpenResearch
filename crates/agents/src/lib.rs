@@ -23,7 +23,7 @@ pub mod contract {
     };
 }
 pub use agents_contract::transcript;
-pub use agents_shared::native_store;
+pub use agents_shared::agent_home;
 
 pub use agents_acp::{
     definition as acp_definition, presets as custom_agent_presets, start as start_native_state,
@@ -78,6 +78,12 @@ pub fn gate_save_stop_error(session_id: &str, saved: &serde_json::Value) {
     ) {
         eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
     }
+}
+
+pub fn proposes_plan(part: &transcript::WirePart) -> bool {
+    agents_cursor::proposed_plan(part)
+        .or_else(|| agents_antigravity::proposed_plan(part))
+        .is_some()
 }
 
 pub fn auth_unknown_causes() -> impl Iterator<Item = &'static str> {

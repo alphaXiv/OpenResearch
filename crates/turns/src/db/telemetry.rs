@@ -19,6 +19,13 @@ pub(crate) enum SampleCost<'a> {
     Unreported { one_request: bool },
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct UsageSource<'a> {
+    pub harness: &'a agents::Harness,
+    pub model: Option<&'a str>,
+    pub provider: Option<&'a str>,
+}
+
 fn reports_own_cost(harness: &agents::Harness) -> bool {
     agents::spec(harness).is_some_and(|spec| spec.caps.reports_own_cost)
 }
@@ -313,17 +320,16 @@ impl TurnsDb<'_> {
         .get_result(&mut *self.conn())?)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_cumulative_usage(
         self,
         execution_id: &str,
-        harness: &agents::Harness,
+        source: UsageSource<'_>,
         native_scope: &str,
         native_turn: &str,
-        model: Option<&str>,
         total: &TokenUsage,
         last: &TokenUsage,
     ) -> Result<()> {
+        let harness = source.harness;
         total.validate()?;
         last.validate()?;
         let prefix = format!("cumulative:{native_scope}:{native_turn}");
@@ -351,9 +357,7 @@ impl TurnsDb<'_> {
             self.record_usage_sample(
                 execution_id,
                 &sample_id,
-                harness,
-                model,
-                None,
+                source,
                 &delta,
                 SampleCost::Unreported { one_request },
             )?;
@@ -479,9 +483,11 @@ impl TurnsDb<'_> {
                     self.record_usage_sample(
                         execution_id,
                         &sample_id,
-                        harness,
-                        Some(model),
-                        provider.as_deref(),
+                        UsageSource {
+                            harness,
+                            model: Some(model),
+                            provider: provider.as_deref(),
+                        },
                         &delta,
                         match &cost {
                             Some(cost) => SampleCost::Reported(cost),
@@ -725,9 +731,11 @@ impl TurnsDb<'_> {
                 self.record_usage_sample(
                     execution_id,
                     &sample_id,
-                    harness,
-                    model.as_deref(),
-                    None,
+                    UsageSource {
+                        harness,
+                        model: model.as_deref(),
+                        provider: None,
+                    },
                     usage,
                     SampleCost::Unreported { one_request: false },
                 )?;
@@ -738,14 +746,15 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_usage_sample(
         self,
         execution_id: &str,
         sample_id: &str,
-        harness: &agents::Harness,
-        model: Option<&str>,
-        provider: Option<&str>,
+        UsageSource {
+            harness,
+            model,
+            provider,
+        }: UsageSource<'_>,
         usage: &TokenUsage,
         cost: SampleCost,
     ) -> Result<()> {
@@ -883,9 +892,11 @@ impl TurnsDb<'_> {
             self.record_usage_sample(
                 execution_id,
                 "cost:acp",
-                harness,
-                None,
-                None,
+                UsageSource {
+                    harness,
+                    model: None,
+                    provider: None,
+                },
                 &TokenUsage::default(),
                 SampleCost::Reported(&spent),
             )?;

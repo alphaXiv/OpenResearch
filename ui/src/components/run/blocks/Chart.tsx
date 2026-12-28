@@ -66,7 +66,7 @@ function clip(points: Point[], lo: number, hi: number): Point[] {
   return out;
 }
 
-function ticks(lo: number, hi: number, count: number): number[] {
+export function ticks(lo: number, hi: number, count: number): number[] {
   const rough = (hi - lo || 1) / count;
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const q = rough / magnitude;
@@ -251,7 +251,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const yRange = !page && drawn.length > 0 ? rangeLine(yName, Math.min(...ys), Math.max(...ys), yLabel, yLog) : "";
   const rangeWidth = (xRange + yRange).replace(/[\u2066-\u2069]/g, "").length * CHAR_WIDTH + 12;
   const ranged = !page && boxHeight >= 44 && !blank && rangeWidth <= width;
-  const margin = page ? { start: 38, end: categories ? 6 : 48, top: yCaption ? 22 : 8, bottom: 22 } : { start: 5, end: 5, top: 5, bottom: ranged ? 17 : 5 };
+  const margin = page ? { start: 44, end: categories ? 6 : 48, top: yCaption ? 22 : 8, bottom: categories ? 22 : 34 } : { start: 5, end: 5, top: 5, bottom: ranged ? 17 : 5 };
   const innerWidth = Math.max(1, width - margin.start - margin.end);
   const innerHeight = Math.max(1, boxHeight - margin.top - margin.bottom);
   let y0 = Math.min(...ys);
@@ -419,7 +419,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
 
   const cursorAt = readout && x(readout.anchor.point[0]);
   const cursor = readout && <>
-    <line x1={cursorAt!} x2={cursorAt!} y1={margin.top} y2={margin.top + innerHeight} stroke="var(--border)" />
+    <line x1={cursorAt!} x2={cursorAt!} y1={margin.top} y2={margin.top + innerHeight} stroke={page ? "var(--subtext)" : "var(--border)"} />
     {mark !== "bars" && readout.hits.map(({ line, point, level }) => (
       <g key={line.name}>
         {level !== null && <circle cx={x(point[0])} cy={y(point[1]!)} r="3" fill={line.color} stroke="var(--base)" strokeWidth="1.5" />}
@@ -490,13 +490,12 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
 
   const xCaption = table ? [xSpec?.unit ?? (lead ? xName(lead) : null), xLog ? m.run_chart_log() : null].filter(Boolean).join(", ") : xLog ? `${coordinate}, ${m.run_chart_log()}` : coordinate;
   const dotted = (line: Series) => !line.ghost && !smoothOf(line) && line.points.length > 0 && line.points.length * DOT_SPACING <= innerWidth;
-  const captionStart = margin.start + innerWidth + margin.end - 2 - xCaption.length * CHAR_WIDTH;
   const spaced = (values: number[]) => {
     if (!table && !xLog && !elapsed) return values;
     let reach = -Infinity;
     return values.filter((value) => {
       const half = (xLabel(value).length * CHAR_WIDTH) / 2;
-      if (x(value) - half < reach + 6 || x(value) + half > captionStart - 6) return false;
+      if (x(value) - half < reach + 6 || x(value) + half > width) return false;
       reach = x(value) + half;
       return true;
     });
@@ -520,21 +519,29 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     <div dir="ltr" className="group relative w-full outline-none" style={{ height: boxHeight }} {...interact}>
       {width > 0 && focusRing}
       <svg width={width} height={boxHeight} role="img" aria-label={blank ? empty : label} className="block overflow-visible text-xs">
+          {drawn.length > 0 && xTicks.map((value) => <line key={value} x1={x(value)} x2={x(value)} y1={margin.top} y2={margin.top + innerHeight} stroke="var(--border-variant)" />)}
           {drawn.length > 0 && yTicks.map((value) => (
             <g key={value}>
               <line x1={margin.start} x2={margin.start + innerWidth} y1={y(value)} y2={y(value)} stroke="var(--border-variant)" />
-              <text x={margin.start - 6} y={y(value) + 3.5} textAnchor="end" fill="var(--subtext)">{yLabel(value)}</text>
+              <line x1={margin.start - 4} x2={margin.start} y1={y(value)} y2={y(value)} stroke="var(--subtext)" />
+              <text x={margin.start - 7} y={y(value) + 3.5} textAnchor="end" fill="var(--subtext)">{yLabel(value)}</text>
             </g>
           ))}
-          {drawn.length > 0 && yCaption && <text x={margin.start - 6} y={10} textAnchor="start" fill="var(--subtext)">{yCaption}</text>}
-          <line x1={margin.start} x2={margin.start + innerWidth} y1={margin.top + innerHeight} y2={margin.top + innerHeight} stroke="var(--border)" />
-          {xTicks.map((value) => <text key={value} x={x(value)} y={boxHeight - 6} textAnchor="middle" fill="var(--subtext)">{xLabel(value)}</text>)}
+          {drawn.length > 0 && yCaption && <text x={margin.start - 7} y={10} textAnchor="start" fill="var(--subtext)">{yCaption}</text>}
+          {drawn.length > 0 && <line x1={margin.start} x2={margin.start} y1={margin.top} y2={margin.top + innerHeight} stroke="var(--subtext)" strokeWidth="1.25" />}
+          <line x1={margin.start} x2={margin.start + innerWidth} y1={margin.top + innerHeight} y2={margin.top + innerHeight} stroke="var(--subtext)" strokeWidth="1.25" />
+          {xTicks.map((value) => (
+            <g key={value}>
+              <line x1={x(value)} x2={x(value)} y1={margin.top + innerHeight} y2={margin.top + innerHeight + 4} stroke="var(--subtext)" />
+              <text x={x(value)} y={margin.top + innerHeight + 14} textAnchor="middle" fill="var(--subtext)">{xLabel(value)}</text>
+            </g>
+          ))}
           {drawn.length > 0 && categories?.map((word, index) => (
             <foreignObject key={index} x={x(index) - slot / 2} y={boxHeight - 18} width={slot} height={18}>
               <div dir="auto" className="truncate px-0.5 text-center text-xs text-subtext">{word}</div>
             </foreignObject>
           ))}
-          {!categories && <text x={margin.start + innerWidth + margin.end - 2} y={boxHeight - 6} textAnchor="end" fill="var(--subtext)">{xCaption}</text>}
+          {!categories && <text x={margin.start + innerWidth / 2} y={boxHeight - 2} textAnchor="middle" fill="var(--subtext)">{xCaption}</text>}
           {blank && <text x={margin.start + innerWidth / 2} y={margin.top + innerHeight / 2} textAnchor="middle" fill="var(--subtext)">{empty}</text>}
           {mark === "bars" && bars(false)}
           {mark === "points" && series.map((line) => <g key={line.name}>{points(line, 3.5)}</g>)}

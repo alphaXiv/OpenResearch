@@ -2,6 +2,7 @@
 
 interface Window {
   __ORX_MEDIA_DISABLED__?: boolean;
+  __orxRequestServerUpdate?: () => void;
   ipc?: { postMessage(message: string): void };
   orxUpdateOverlay?: {
     begin(record: { from: string; to: string; title: string; body: string }): void;

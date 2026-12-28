@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { useWorkspace } from "../../workspace";
 import { chatSearchRanges } from "../../chatSearch";
 import { DelegateCard } from "../DelegateCard";
+import { asksForReview } from "../../agentMessages";
 import type { DelegateRow } from "../../delegates";
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { LOCAL_PREFIX } from "../../queries/chatState";
@@ -53,6 +54,13 @@ function latestToolStates(messages: ChatMessage[]): { messageId: string; states:
   };
   visit(message.parts, message.id);
   return { messageId: message.id, states };
+}
+
+function reviewRequestRow(rows: ChatMessage[][], from: number): number {
+  for (let row = from; row >= 0; row--) {
+    if (rows[row][0].role === "user") return rows[row].some((message) => message.parts.some(asksForReview)) ? row : -1;
+  }
+  return -1;
 }
 
 export function firstPendingPermission(messages: ChatMessage[]): { id: string; path: string; label: string } | null {
@@ -285,9 +293,10 @@ export const Transcript = memo(({
     [messages, activePermissionId, checkinFrom],
   );
   const delegatesByRow = useMemo(() => {
-    const rows = new Map<number, { atEnd: DelegateRow[]; inline: Map<string, DelegateRow[]> }>();
+    type RowDelegates = { atEnd: DelegateRow[]; inline: Map<string, DelegateRow[]>; reviewer?: DelegateRow };
+    const rows = new Map<number, RowDelegates>();
     const rowOf = (index: number) => {
-      const row = rows.get(index) ?? { atEnd: [], inline: new Map<string, DelegateRow[]>() };
+      const row: RowDelegates = rows.get(index) ?? { atEnd: [], inline: new Map() };
       rows.set(index, row);
       return row;
     };
@@ -296,9 +305,18 @@ export const Transcript = memo(({
       const settled = status === "finished" || status === "failed" || status === "stopped";
       const launchedBy = (part: ChatPart) => part.type === "tool" && Boolean(part.state?.output?.includes(session.id))
         && Boolean(toolActivity(part).spawnedSessionIds?.includes(session.id));
-      const launchRow = settled ? visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy))) : -1;
+      const launchRow = visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy)));
       const launch = visibleMessages[launchRow]?.flatMap((message) => message.parts).find(launchedBy);
-      if (launch) {
+      const reviewCall = launch ?? (settled ? undefined : visibleMessages.at(-1)?.flatMap((message) => message.parts).find((part) =>
+        part.type === "tool" && part.state?.status === "running" && !part.state.output && toolActivity(part).review));
+      const requestRow = reviewCall && toolActivity(reviewCall).review
+        ? reviewRequestRow(visibleMessages, launch ? launchRow : visibleMessages.length - 1)
+        : -1;
+      if (requestRow >= 0 && !rows.get(requestRow)?.reviewer) {
+        rowOf(requestRow).reviewer = delegate;
+        if (status !== "asking" && status !== "approval") continue;
+      }
+      if (launch && settled) {
         const { inline } = rowOf(launchRow);
         inline.set(launch.id, [...(inline.get(launch.id) ?? []), delegate]);
         continue;
@@ -639,6 +657,8 @@ export const Transcript = memo(({
             onOpenPlan={onOpenPlan}
             onOpenSubagent={onOpenSubagent}
             delegatesAt={rowDelegates?.inline}
+            reviewer={rowDelegates?.reviewer}
+            reviewing={busy && item.index === reviewRequestRow(visibleMessages, visibleMessages.length - 1)}
             onOpenDelegate={onOpenDelegate}
             busy={recoveryDisabled}
             recoveringTurnId={recoveringTurnId}

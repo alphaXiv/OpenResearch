@@ -18,12 +18,12 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { EscapeScope } from "../EscapeScope";
 import type { SidebarGrouping, WorkingPlace } from "../../sidebarPrefs";
 import { ProjectInfoCard } from "../ProjectInfoCard";
+import { openShareProject } from "../ShareProjectDialog";
 import { MachineIcon, useMachineUiState } from "../RemoteIcon";
 import { ProjectIconTile, initialsMark } from "../ProjectIcon";
 import { AgentIconTile } from "../AgentIcon";
 import { CARD_FADE_MS, SessionHoverCard } from "../SessionHoverCard";
 import type { SidebarMachine } from "../../sidebarLayout";
-import { mutSetChatReportEnabled } from "../../queries/chat";
 import { sessionAcpHarness } from "../../acp";
 import { selectionHarness } from "../../modelSelection";
 import { useQuery } from "@tanstack/react-query";
@@ -299,11 +299,7 @@ function SessionRow({
   const plain = variant === "list";
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const open = menuAt !== null;
-  const report = useQuery({ ...workspace.queries.getChatReportQuery(session.id), enabled: open, subscribed: open });
   const uiState = useMachineUiState(workspace);
-  const runWatching = uiState?.runWatching;
-  const statusOff = (report.data === null || report.data && !report.data.enabled)
-    && runWatching !== false && !session.delegate && !session.sideParentSessionId;
   const runMark = sessionRunMark(runs, session.id);
   const runFlag = runMark === "waiting" || runMark === "flagged";
   const swarmDetailQuery = useQuery({
@@ -550,6 +546,7 @@ function SessionRow({
       tabIndex={0}
       data-sidebar-keyboard-row
       aria-label={sessionDescription}
+      aria-current={active ? "page" : undefined}
       aria-describedby={cardShown ? cardId : undefined}
       onMouseEnter={() => {
         stopAim();
@@ -561,7 +558,6 @@ function SessionRow({
           const { queryClient, queries } = workspace;
           void queryClient.prefetchQuery(queries.getSessionExperimentsQuery(session.id));
           for (const { run } of runs) if (run.monitor) void queryClient.prefetchQuery(queries.getRunMonitorQuery(run.id));
-          void queryClient.prefetchQuery(queries.getChatReportQuery(session.id));
           const settle = () => {
             const wait = (cardHover.current.aim?.until ?? 0) - Date.now();
             if (wait > 0) openTimer.current = window.setTimeout(settle, wait);
@@ -582,7 +578,6 @@ function SessionRow({
       }}
       onFocus={(event) => {
         preloadSession();
-        void workspace.queryClient.prefetchQuery(workspace.queries.getChatReportQuery(session.id));
         if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) showCard();
       }}
       onBlur={(event) => {
@@ -804,7 +799,7 @@ function SessionRow({
           onMarkBelowDone={onMarkBelowDone}
           onMoveToProject={onMoveToProject}
           onProjectSettings={project.unnamed ? undefined : onProjectSettings}
-          onTurnOnStatus={statusOff ? () => mutSetChatReportEnabled.run(workspace, session.id, true) : undefined}
+          onShareProject={project.unnamed ? undefined : () => openShareProject(workspace, project, ref)}
           onDelete={onDelete}
         />
       )}
@@ -813,7 +808,7 @@ function SessionRow({
   );
 }
 
-function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
+function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onShareProject, onDelete }: {
   at: { x: number; y: number };
   label: string;
   archiveLabel: string;
@@ -823,7 +818,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
   onProjectSettings?: () => void;
-  onTurnOnStatus?: () => void;
+  onShareProject?: () => void;
   onDelete: () => void;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -852,7 +847,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}
-              {onTurnOnStatus && <Menu.Item nativeButton render={item} onClick={onTurnOnStatus}>{m.status_report_turn_on()}</Menu.Item>}
+              {onShareProject && <Menu.Item nativeButton render={item} onClick={onShareProject}>{m.share_project()}</Menu.Item>}
               <Menu.Separator className="my-1 border-t border-border" />
               <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={onDelete}>{m.chat_delete_forever()}</Menu.Item>
               <Menu.Item nativeButton render={item} onClick={onSetArchived}>{archiveLabel}</Menu.Item>

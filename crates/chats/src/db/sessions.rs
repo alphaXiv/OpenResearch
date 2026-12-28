@@ -363,7 +363,10 @@ impl ChatsDb<'_> {
         let attachments = self
             .chat_attachment_names_where(AttachmentScope::Chat(id))
             .unwrap_or_default();
-        diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
+        self.change_research(id, "deleted", || {
+            diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
+            Ok(())
+        })?;
         tx.commit()?;
         leases
             .at(self.data_dir())
@@ -387,7 +390,8 @@ impl ChatsDb<'_> {
             }
             AttachmentScope::All => {}
         }
-        let messages = turns::db::message_parts(self.0, |session| match scope {
+        let snapshot = self.begin_read()?;
+        let messages = turns::db::attachment_message_parts(self.0, |session| match scope {
             AttachmentScope::Chat(id) => Some(store_sql::fragment(session.eq(id.to_owned()))),
             AttachmentScope::Project(id) => Some(store_sql::fragment(
                 session.eq_any(
@@ -398,11 +402,28 @@ impl ChatsDb<'_> {
             )),
             AttachmentScope::All => None,
         })?;
+        let queued = queued.load::<serde_json::Value>(&mut *self.conn())?;
+        snapshot.commit()?;
         let mut names = std::collections::HashSet::new();
         for (role, parts) in messages {
             for part in json_each(&parts) {
                 if role == "user" && part.get("type").is_some_and(|kind| kind == "image") {
                     names.extend(json_text(part, "text"));
+                }
+                if role == "user"
+                    && part
+                        .get("tool")
+                        .is_some_and(|tool| tool == crate::shell::USER_SHELL_TOOL)
+                {
+                    let files = part.pointer("/state/input/outputFiles");
+                    names.extend(
+                        files
+                            .map(json_each)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                    );
                 }
                 if part.get("type").is_some_and(|kind| kind == "steer") {
                     for child in part.get("children").map(json_each).into_iter().flatten() {
@@ -413,7 +434,7 @@ impl ChatsDb<'_> {
                 }
             }
         }
-        for payload in queued.load::<serde_json::Value>(&mut *self.conn())? {
+        for payload in queued {
             for attachment in payload
                 .get("attachments")
                 .map(json_each)
@@ -559,7 +580,10 @@ impl ChatsDb<'_> {
     }
 
     pub fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {
-        self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
+        let cause = if archived { "archived" } else { "resume" };
+        self.change_research(id, cause, || {
+            self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
+        })
     }
 
     pub fn touch_chat_session(self, id: &str) -> Result<()> {
@@ -774,14 +798,6 @@ impl ChatsDb<'_> {
         use schema::chat_sessions;
         diesel::update(chat_sessions::table.filter(chat_sessions::id.eq_any(session_ids)))
             .set(chat_sessions::project_id.eq(project_id))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub fn set_chat_watch_route(self, chat: &str, route: Option<&str>) -> Result<()> {
-        use schema::chat_sessions;
-        diesel::update(chat_sessions::table.find(chat))
-            .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
             .execute(&mut *self.conn())?;
         Ok(())
     }

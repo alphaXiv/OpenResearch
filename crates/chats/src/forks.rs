@@ -132,6 +132,7 @@ impl Chats {
         } else {
             rewind.clone().map(|native| (native, None))
         };
+        self.user_wrote(session_id).await?;
         turns::Turns::set_branch(
             &store,
             owners,

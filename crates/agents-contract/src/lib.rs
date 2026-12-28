@@ -203,7 +203,6 @@ pub struct AgentCaps {
     pub spells_variants: bool,
     pub context_suffix: bool,
     pub model_in_thread: bool,
-    pub watcher_catalog: bool,
     pub skill_name_from_dir: bool,
     pub skills_ignore_config_dir: bool,
     pub reports_own_cost: bool,
@@ -233,7 +232,6 @@ impl AgentCaps {
         spells_variants: false,
         context_suffix: false,
         model_in_thread: false,
-        watcher_catalog: false,
         skill_name_from_dir: false,
         skills_ignore_config_dir: false,
         reports_own_cost: false,
@@ -491,6 +489,7 @@ pub enum Report<'a> {
     },
     FailureCleared,
     UsageResets(UsageResets),
+    ModelSwitched(&'a str),
     NativeRetry {
         reason: &'a str,
         attempt: i64,
@@ -569,7 +568,6 @@ pub trait TurnHost: Send {
     fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
     fn permission_pending(&self) -> bool;
     fn prompted(&self) -> bool;
-    fn take_prompted(&mut self) -> bool;
     fn answers(&self) -> PromptAnswers;
 }
 
@@ -616,7 +614,7 @@ pub struct Provisions {
 #[async_trait]
 pub trait SessionHost: Send + Sync {
     fn notify(&self, note: SessionNote<'_>);
-    fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
+    async fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
     fn provisions(&self) -> Provisions;
     fn delegated(&self) -> bool;
@@ -782,7 +780,7 @@ pub trait Account: Send + Sync {
         None
     }
 
-    fn profile_login_env(&self, _profile: &str) -> Result<Vec<(&'static str, OsString)>> {
+    fn prepare_login_env(&self, _profile: Option<&str>) -> Result<Vec<(&'static str, OsString)>> {
         Ok(Vec::new())
     }
 
@@ -824,6 +822,8 @@ pub trait Account: Send + Sync {
     }
 
     fn sign_in_finished(&self, _profile: Option<&str>) {}
+
+    async fn login_changed(&self, _profile: Option<&str>) {}
 
     fn model_override(&self) -> Option<String> {
         None

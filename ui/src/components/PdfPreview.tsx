@@ -54,7 +54,7 @@ export default function PdfPreview({
   url: string;
   name: string;
   download: boolean;
-  onError: () => void;
+  onError: (status?: number) => void;
 }) {
   const paneRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -126,8 +126,8 @@ export default function PdfPreview({
         linkService.setDocument(pdf);
         setPageCount(pdf.numPages);
       },
-      () => {
-        if (!cancelled) onErrorRef.current();
+      ({ status }: { status?: number }) => {
+        if (!cancelled) onErrorRef.current(status);
       },
     );
     return () => {

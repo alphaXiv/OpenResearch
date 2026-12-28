@@ -20,7 +20,16 @@ pub(crate) fn current_release_channel() -> ReleaseChannel {
     }
 }
 
+static CHANNEL_OVERRIDE: OnceLock<ReleaseChannel> = OnceLock::new();
+
+pub fn set_channel_override(channel: ReleaseChannel) {
+    let _ = CHANNEL_OVERRIDE.set(channel);
+}
+
 pub fn update_channel() -> ReleaseChannel {
+    if let Some(&channel) = CHANNEL_OVERRIDE.get() {
+        return channel;
+    }
     match system::settings::read() {
         Ok(settings) => settings
             .update_channel()

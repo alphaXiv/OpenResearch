@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_methods)]
 mod keeper;
 pub mod wire;
 

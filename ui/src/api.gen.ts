@@ -40,6 +40,8 @@ export type AgentStatus = { running: boolean; port?: number | null; projectId?: 
 
 export type AgentStatusReply = { running: boolean; agents: AgentStatus[] };
 
+export type Allocation = { gpus: number | null; model: string | null; memoryBytes: number | null; runs: Record<string, number>; others: number | null };
+
 export type AlphaXivFolders = { id: string; name: string; parentId: string | null; paperCount: number }[];
 
 export type AlphaXivPage = { papers: { paperGroupId: string; title: string; authors: string[]; authorCount: number; url: string }[]; nextCursor: string | null };
@@ -118,7 +120,7 @@ export type ChatProjectMove = { project: ProjectView; pending: boolean } | { pen
 
 export type ChatProjectReq = { name: string; path: string; project?: string | null; scratch?: boolean | null; proposal?: string | null };
 
-export type ChatSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null };
+export type ChatSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; researching?: boolean | null };
 
 export type ChatSessionDetail = { session: ChatSession; reportedModel?: string | null };
 
@@ -145,6 +147,8 @@ export type CitedPath = { cited: string };
 export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
+
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
 
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
@@ -175,6 +179,8 @@ export type ComputeSettingsQuery = { projectId?: string | null };
 export type ComputeTarget = { id: ComputeTargetId; configured: boolean; fromEnvironmentTab?: boolean | null; unverified?: boolean | null; signedIn?: boolean | null; summary: string; enabled: boolean; disabledReason?: string | null };
 
 export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "openresearch";
+
+export type ComputeUsage = { sampledAt: number; targets: UsageTarget[]; runs: UsageRun[] };
 
 export type ConfiguredBackend = { clearedSavedCredentials?: boolean } & SshSettings | { clearedSavedCredentials?: boolean } & SlurmSettings | { clearedSavedCredentials?: boolean } & RaySettings | { clearedSavedCredentials?: boolean } & K8sSettings | { clearedSavedCredentials?: boolean } & HfSettings | { clearedSavedCredentials?: boolean } & ModalSettings | { clearedSavedCredentials?: boolean } & SavedModalToken | { clearedSavedCredentials?: boolean } & TinkerSettings | { clearedSavedCredentials?: boolean } & { error: string };
 
@@ -336,7 +342,11 @@ export type Gpu = { name: string; memMib: number | null };
 
 export type GpuMachine = { name: string; model: string | null; memoryBytes: number | null; total: number | null; runs: Record<string, number>; others: number | null; gpus: GpuUse[] };
 
+export type GpuProcess = { pid: number | null; user: string | null; command: string | null; runId: string | null; memoryBytes: number | null };
+
 export type GpuReport = { sampledAt: number; machines: GpuMachine[]; gaps: string[]; flavors: Record<string, string> };
+
+export type GpuUsage = { index: number; name: string; uuid: string | null; sharedMemory: boolean; utilization: number | null; memoryUsedBytes: number | null; memoryTotalBytes: number | null; temperatureC: number | null; powerWatts: number | null; powerLimitWatts: number | null; processes: GpuProcess[] | null };
 
 export type GpuUse = { index: number; runId: string | null; busy: boolean | null; utilization: number | null; memoryUsedBytes: number | null; memoryTotalBytes: number | null; powerWatts: number | null; temperatureC: number | null };
 
@@ -444,6 +454,8 @@ export type LookStarted = { lookId: number; state: LookState };
 
 export type LookState = "prepared" | "sent";
 
+export type MachineUsage = { sampledAt: number; hostname?: string | null; cpuPercent: number; cpuCores: number; cpuLimit?: number | null; cpuBrand?: string | null; perCoreCpu?: number[] | null; loadAvg?: number[] | null; memUsedBytes: number; memTotalBytes: number; memPercent: number; memCachedBytes?: number | null; memAvailableBytes?: number | null; swapUsedBytes?: number | null; swapTotalBytes?: number | null; diskUsedBytes?: number | null; diskTotalBytes?: number | null; diskReadBytesPerSec?: number | null; diskWriteBytesPerSec?: number | null; processes: ProcessUsage[]; gpus?: GpuUsage[]; gaps?: string[] };
+
 export type ManageFileReq = { path: string; action: FileAction; newName?: string | null; sessionId?: string | null };
 
 export type ManagedFile = { ok: boolean; path: string };
@@ -471,10 +483,6 @@ export type MetricsAnswer = { runs: MetricsRunReport[] };
 export type MetricsRequest = { runs: string[]; metrics: string[]; points: number };
 
 export type MetricsRunReport = { report: RunMetrics; target: TrackioTarget };
-
-export type MilestoneNoted = { noted: boolean; why: string } | { noted: boolean };
-
-export type MilestoneRequest = { note: string };
 
 export type ModalSettings = { tokenConfigured: boolean; tokenSource?: ModalTokenSource | null; maskedTokenId?: string | null; maskedTokenSecret?: string | null; processEnv: boolean };
 
@@ -504,7 +512,7 @@ export type NativeConfigurationInput = { optionId: string; value: string };
 
 export type NativePermissionChoice = { id: string; label: string; kind: string };
 
-export type NeedsModel = { same: boolean };
+export type NeedsUser = "signIn" | "hostKeyChanged";
 
 export type NudgeColors = { from: string; to: string; icon?: string | null };
 
@@ -528,7 +536,7 @@ export type OpenResearchSettings = SignedOut | SignedIn;
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
-export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
+export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
@@ -584,7 +592,9 @@ export type PendingRun = { projectId: string; project?: string | null; experimen
 
 export type PendingSession = { kind: SessionKind; detail?: string | null; projectId?: string | null; project?: string | null };
 
-export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[]; sessions?: PendingSession[] };
+export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[]; sessions?: PendingSession[]; writes?: PendingWrite[] };
+
+export type PendingWrite = { request: string; sessionId?: string | null };
 
 export type PickedFolder = { path?: string | null };
 
@@ -612,7 +622,7 @@ export type PrewarmStarterPromptsReq = { name: string; paperId?: string | null; 
 
 export type Probe = { baseUrl: string; apiKey?: string };
 
-export type ProcessSample = { pid: number; name: string; cpuPercent: number; memBytes: number };
+export type ProcessUsage = { pid: number; name: string; cpuPercent: number; memBytes: number };
 
 export type ProfilePaper = { paperId: string; title?: string | null };
 
@@ -704,7 +714,7 @@ export type RemoteHosts = { hosts: SshHost[] };
 
 export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
 
-export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
+export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
 export type RemoteSessionPath = { id: string };
 
@@ -717,20 +727,6 @@ export type RemoteUiPreferences = { theme?: string | null; locale?: string | nul
 export type RemoveLocalModelQuery = { model?: string | null };
 
 export type RepoAccessQuery = { owner: string; repo: string };
-
-export type ReportEnabledReq = { enabled: boolean };
-
-export type ReportError = { message: string; at: number | null };
-
-export type ReportModelReq = { same?: boolean; harness?: string | null; profile?: string | null; model?: string | null };
-
-export type ReportReadReq = { version: number };
-
-export type ReportRoute = { harness: HarnessId; profile?: string | null; model: string };
-
-export type ReportRoutes = { models: ReportRoute[] };
-
-export type ReportView = { body: string | null; version: number | null; read: boolean; updatedAt: number | null; enabled: boolean; writing: boolean; error: ReportError | null; needsModel: NeedsModel | null };
 
 export type RepositoryState = "notRepository" | "unborn" | "ready" | "detached" | "invalid";
 
@@ -748,7 +744,7 @@ export type ResolvedPaperOutput = { paper: ResolvedPaper };
 
 export type RespondReq = { promptId: string; approve?: boolean; resumeMode?: string | null; answers?: string[]; note?: string | null; annotations?: TextAnnotation[]; env?: EnvAnswer[] };
 
-export type RestartReq = { stopAgents: boolean; stopSessions?: boolean };
+export type RestartReq = { stopAgents?: boolean; stopSessions?: boolean };
 
 export type Restarting = { restarting: boolean; version: string };
 
@@ -826,6 +822,8 @@ export type SendMessageResult = { turnId: string; queued: boolean; existing: boo
 
 export type SendMode = "steer" | "queue";
 
+export type ServerFrame = { requests?: boolean; type: "hello" } | { id: number; type: "ready" } | { id: number; type: "down" } | { id: number; event: string; data: unknown; type: "event" } | { id: number; loaded: number; type: "progress" } | { id: number; status: number; headers: Record<string, string>; type: "response" };
+
 export type SessionCurrentRun = { id: string; experimentId: string; status: RunStatus; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend?: Record<string, unknown> | null; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: RunOutcome | null; cancelRequested: boolean };
 
 export type SessionExperimentRow = { experiment: LocalExperiment; projectName: string; currentRun: SessionCurrentRun | null };
@@ -878,7 +876,7 @@ export type SetTelemetryReq = { enabled: boolean };
 
 export type SetTinkerKeyReq = { key: string };
 
-export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; statusForNewChats?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
+export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; keepResearching?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
 
 export type SetUpdateChannelReq = { channel: ReleaseChannel };
 
@@ -896,7 +894,7 @@ export type SidebarCard = { sessionId: string; session?: SidebarSession | null; 
 
 export type SidebarCursor = { updatedAt: number; id: string };
 
-export type SidebarSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; background: ChatBackground | null; awaitingInput: boolean; lastTurn: LastTurn | null; lastRun?: ApiRun | null };
+export type SidebarSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; researching?: boolean | null; background: ChatBackground | null; awaitingInput: boolean; lastTurn: LastTurn | null; lastRun?: ApiRun | null };
 
 export type SidebarTotals = { active: number; archived: number };
 
@@ -955,6 +953,8 @@ export type SshPreflight = { reachable: boolean; toolsFound: boolean; missingToo
 export type SshPreflightReq = { host: string; container?: string | null };
 
 export type SshSettings = { hosts: SshHost[]; defaultHost?: string | null };
+
+export type StartResearchRequest = { goal: string };
 
 export type StarterAgent = { profile?: string | null; harness: string; model?: string | null };
 
@@ -1018,15 +1018,13 @@ export type SwarmQuestionStatus = "open" | "answered" | "dismissed";
 
 export type SwarmShownRun = { sessionId: string; run: ApiRun; experimentName: string | null; experimentSlug: string; runNo: number; runCount: number };
 
-export type SwarmSpendView = { agentsUsd: number | null; computeUsd: number; agentsBilled: boolean; computeBilled: boolean };
+export type SwarmSpendView = { agentsUsd: number | null; computeUsd: number; agentsBilled: boolean; computeBilled: boolean; computeUnpriced: number; computeRunning: boolean };
 
 export type SwarmStatus = "running" | "paused" | "stopped" | "completed";
 
 export type SwitchMemberAgentBody = { agent: StoredAgentSelection };
 
 export type SyncedSource = "env" | "syncedEnv";
-
-export type SystemMetrics = { cpuPercent: number; cpuCores: number; cpuBrand?: string | null; perCoreCpu?: number[] | null; loadAvg?: number[] | null; memUsedBytes: number; memTotalBytes: number; memPercent: number; memCachedBytes?: number | null; memAvailableBytes?: number | null; swapUsedBytes?: number | null; swapTotalBytes?: number | null; diskUsedBytes?: number | null; diskTotalBytes?: number | null; diskReadBytesPerSec?: number | null; diskWriteBytesPerSec?: number | null; processes: ProcessSample[]; sampledAt: number };
 
 export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
@@ -1058,11 +1056,11 @@ export type TreeViewport = { x: number; y: number; zoom: number };
 
 export type TurnPath = { id: string; turnId: string };
 
-export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: ApiRun } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: LocalExperiment } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: HostView } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: ChatSession } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: QueuedMessage[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.report"; data: { sessionId: string; report?: ReportView | null } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
+export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: ApiRun } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: LocalExperiment } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: HostView } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: ChatSession } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: QueuedMessage[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
 
 export type UiEventReq = { name: string; choice?: string | null; step?: string | null; kind?: string | null; experiment?: string | null; slot?: number | null; surface?: string | null; action?: string | null; model?: string | null; harness?: string | null; section?: string | null; new?: boolean | null; free?: boolean | null; pane?: string | null; announcement?: string | null };
 
-export type UiState = { onboardingCompleted: boolean; tourCompleted: boolean; preferredAgent: StoredAgentSelection | null; workspace?: GlobalWorkspaceState | null; nestedDelegation: boolean; opencodeFreeModels: boolean; opencodeReviewModel: string | null; favoriteModels: string[]; hiddenModels: string[]; hiddenAgents: string[]; modelSectionOrder: string[]; collapsedModelSections: string[]; modelSightings?: unknown; runBanner: RunBannerLevel; runWatching: boolean; seenNudges: string[]; createdAt?: number | null; statusForNewChats: boolean; machineIcon?: AgentIcon | null; machineNames: Record<string, string> };
+export type UiState = { onboardingCompleted: boolean; tourCompleted: boolean; preferredAgent: StoredAgentSelection | null; workspace?: GlobalWorkspaceState | null; nestedDelegation: boolean; opencodeFreeModels: boolean; opencodeReviewModel: string | null; favoriteModels: string[]; hiddenModels: string[]; hiddenAgents: string[]; modelSectionOrder: string[]; collapsedModelSections: string[]; modelSightings?: unknown; runBanner: RunBannerLevel; runWatching: boolean; seenNudges: string[]; createdAt?: number | null; keepResearching: boolean; machineIcon?: AgentIcon | null; machineNames: Record<string, string> };
 
 export type UiStateProject = { id: string };
 
@@ -1084,11 +1082,21 @@ export type UploadSkillReq = { filename: string; contentBase64: string };
 
 export type UsageLimit = { harness: HarnessId; profile?: string | null; model?: string | null; resetAt: number };
 
-export type UsageQuery = { chat?: string | null };
+export type UsageMachine = { name: string; usage: MachineUsage | null; allocation: Allocation | null; gap: string | null; gpus?: GpuUsage[] | null };
+
+export type UsagePlace = { name: string; target: string | null; gpus: number | null; usage: MachineUsage | null; gap: string | null };
+
+export type UsageQuery = { backend?: string | null };
+
+export type UsageQuery2 = { chat?: string | null };
 
 export type UsageReport = { plans: PlanUsage[] | null; days: string[]; agents: AgentSpend[]; compute: BackendSpend[]; limits: UsageLimit[]; chat?: ChatSpend | null };
 
 export type UsageReset = { outcome: ResetOutcome };
+
+export type UsageRun = { runId: string; backend: string; requested: string | null; spend: Cost | null; places: UsagePlace[]; note: string | null };
+
+export type UsageTarget = { backend: string; target: string; name: string; sampledAt: number | null; gap: string | null; machines: UsageMachine[] };
 
 export type UserSkillList = { skills: UserSkillView[]; discovery: SkillDiscovery[] };
 
@@ -1245,12 +1253,6 @@ export interface Commands {
     output: SavedProjectFile;
     error: SaveFileError;
   };
-  "chat.milestone": {
-    params: SessionPath;
-    input: MilestoneRequest;
-    output: MilestoneNoted;
-    error: ApiError;
-  };
   "chats.activeRuns": {
     params: null;
     input: null;
@@ -1297,6 +1299,12 @@ export interface Commands {
     params: ShownRunPath;
     input: null;
     output: Dismissed;
+    error: ApiError;
+  };
+  "chats.endResearch": {
+    params: SessionPath;
+    input: null;
+    output: OkReply;
     error: ApiError;
   };
   "chats.experiments": {
@@ -1401,42 +1409,6 @@ export interface Commands {
     output: Submitted;
     error: ApiError;
   };
-  "chats.report": {
-    params: SessionPath;
-    input: null;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.markRead": {
-    params: SessionPath;
-    input: ReportReadReq;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.models": {
-    params: SessionPath;
-    input: null;
-    output: ReportRoutes;
-    error: ApiError;
-  };
-  "chats.report.refresh": {
-    params: SessionPath;
-    input: null;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.setEnabled": {
-    params: SessionPath;
-    input: ReportEnabledReq;
-    output: ReportView | null;
-    error: ApiError;
-  };
-  "chats.report.setModel": {
-    params: SessionPath;
-    input: ReportModelReq;
-    output: ReportView | null;
-    error: ApiError;
-  };
   "chats.respond": {
     params: SessionPath;
     input: RespondReq;
@@ -1479,6 +1451,12 @@ export interface Commands {
     output: ShownRuns;
     error: ApiError;
   };
+  "chats.startResearch": {
+    params: SessionPath;
+    input: StartResearchRequest;
+    output: OkReply;
+    error: ApiError;
+  };
   "chats.stopAndArchive": {
     params: SessionPath;
     input: null;
@@ -1487,6 +1465,12 @@ export interface Commands {
   };
   "chats.stopBackground": {
     params: BackgroundTaskPath;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "chats.stopResearch": {
+    params: SessionPath;
     input: null;
     output: OkReply;
     error: ApiError;
@@ -1561,6 +1545,12 @@ export interface Commands {
     params: HostAliasPath;
     input: null;
     output: HostView;
+    error: ApiError;
+  };
+  "compute.usage": {
+    params: null;
+    input: UsageQuery;
+    output: ComputeUsage;
     error: ApiError;
   };
   "experiments.archive": {
@@ -2235,12 +2225,6 @@ export interface Commands {
     output: RemoteSessions;
     error: ApiError;
   };
-  "remote.update": {
-    params: RemoteSessionPath;
-    input: null;
-    output: RemoteSessionInfo;
-    error: ApiError;
-  };
   "remote.updateHost": {
     params: HostPath;
     input: AddSshHostReq;
@@ -2778,7 +2762,7 @@ export interface Commands {
   "system.metrics": {
     params: null;
     input: null;
-    output: SystemMetrics;
+    output: MachineUsage;
     error: ApiError;
   };
   "telemetry.event": {
@@ -2867,7 +2851,7 @@ export interface Commands {
   };
   "usage.get": {
     params: null;
-    input: UsageQuery;
+    input: UsageQuery2;
     output: UsageReport;
     error: ApiError;
   };
@@ -2879,7 +2863,7 @@ export interface Commands {
   };
   "usage.refresh": {
     params: null;
-    input: UsageQuery;
+    input: UsageQuery2;
     output: UsageReport;
     error: ApiError;
   };
@@ -2923,6 +2907,8 @@ export interface Commands {
 
 export const dashboardProtocol = 10;
 
+export const restartRefused = "OpenResearch can't restart yet:";
+
 export const commands = {
   "account.openresearch": { method: "GET", path: "/api/account/openresearch" },
   "account.openresearch.logout": { method: "POST", path: "/api/settings/openresearch/logout" },
@@ -2944,7 +2930,6 @@ export const commands = {
   "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
   "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
   "artifacts.write": { method: "PUT", path: "/api/projects/{id}/files" },
-  "chat.milestone": { method: "POST", path: "/api/chat/sessions/{id}/milestone" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },
   "chats.citedMessage": { method: "GET", path: "/api/chat/messages/{cited}" },
@@ -2953,6 +2938,7 @@ export const commands = {
   "chats.create": { method: "POST", path: "/api/chat/sessions" },
   "chats.delete": { method: "DELETE", path: "/api/chat/sessions/{id}" },
   "chats.dismissShownRun": { method: "POST", path: "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss" },
+  "chats.endResearch": { method: "POST", path: "/api/chat/sessions/{id}/end-research" },
   "chats.experiments": { method: "GET", path: "/api/chat/sessions/{id}/experiments" },
   "chats.fork": { method: "POST", path: "/api/chat/sessions/{id}/fork" },
   "chats.get": { method: "GET", path: "/api/chat/sessions/{id}" },
@@ -2970,12 +2956,6 @@ export const commands = {
   "chats.queue.retry": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.steer": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}/steer" },
   "chats.recoverTurn": { method: "POST", path: "/api/chat/sessions/{id}/turns/{turnId}/recover" },
-  "chats.report": { method: "GET", path: "/api/chat/sessions/{id}/report" },
-  "chats.report.markRead": { method: "POST", path: "/api/chat/sessions/{id}/report/read" },
-  "chats.report.models": { method: "GET", path: "/api/chat/sessions/{id}/report/models" },
-  "chats.report.refresh": { method: "POST", path: "/api/chat/sessions/{id}/report/refresh" },
-  "chats.report.setEnabled": { method: "POST", path: "/api/chat/sessions/{id}/report/enabled" },
-  "chats.report.setModel": { method: "POST", path: "/api/chat/sessions/{id}/report/model" },
   "chats.respond": { method: "POST", path: "/api/chat/sessions/{id}/respond" },
   "chats.resume": { method: "POST", path: "/api/chat/sessions/{id}/resume" },
   "chats.selectBranch": { method: "POST", path: "/api/chat/sessions/{id}/branch" },
@@ -2983,8 +2963,10 @@ export const commands = {
   "chats.setLimitTimer": { method: "POST", path: "/api/chat/sessions/{id}/limit-timer" },
   "chats.shell": { method: "POST", path: "/api/chat/sessions/{id}/shell" },
   "chats.shownRuns": { method: "GET", path: "/api/chat/shown-runs" },
+  "chats.startResearch": { method: "POST", path: "/api/chat/sessions/{id}/start-research" },
   "chats.stopAndArchive": { method: "POST", path: "/api/chat/sessions/{id}/stop-and-archive" },
   "chats.stopBackground": { method: "POST", path: "/api/chat/sessions/{id}/background/{task}/stop" },
+  "chats.stopResearch": { method: "POST", path: "/api/chat/sessions/{id}/stop-research" },
   "chats.subagent": { method: "GET", path: "/api/chat/sessions/{id}/subagent" },
   "chats.submission": { method: "GET", path: "/api/chat/sessions/{id}/submissions/{client_id}" },
   "chats.swarm": { method: "GET", path: "/api/chat/sessions/{id}/swarm" },
@@ -2997,6 +2979,7 @@ export const commands = {
   "compute.gpus": { method: "GET", path: "/api/compute/gpus" },
   "compute.hosts": { method: "GET", path: "/api/compute/hosts" },
   "compute.retryHost": { method: "POST", path: "/api/compute/hosts/{alias}/retry" },
+  "compute.usage": { method: "GET", path: "/api/compute/usage" },
   "experiments.archive": { method: "PATCH", path: "/api/experiments/{id}/archive" },
   "experiments.commitDiff": { method: "GET", path: "/api/experiments/{id}/commits/{sha}/diff" },
   "experiments.commits": { method: "GET", path: "/api/experiments/{id}/commits" },
@@ -3109,7 +3092,6 @@ export const commands = {
   "remote.removeHost": { method: "DELETE", path: "/api/remote/hosts/{host}" },
   "remote.session": { method: "GET", path: "/api/remote/sessions/{id}" },
   "remote.sessions": { method: "GET", path: "/api/remote/sessions" },
-  "remote.update": { method: "POST", path: "/api/remote/sessions/{id}/update" },
   "remote.updateHost": { method: "PUT", path: "/api/remote/hosts/{host}" },
   "runs.abandon": { method: "POST", path: "/api/runs/{id}/abandon" },
   "runs.byProject": { method: "GET", path: "/api/projects/{id}/runs" },
@@ -3243,7 +3225,6 @@ export interface UiEventMap {
   "chat.usage": { sessionId: string; usage?: ContextUsage | null };
   "chat.queued": { sessionId: string; items: QueuedMessage[] };
   "chat.branch": { sessionId: string; activeLeafId?: string | null };
-  "chat.report": { sessionId: string; report?: ReportView | null };
   "chat.sidebar": { cards: SidebarCard[]; totals: SidebarTotals };
   "swarm.updated": { swarmId: string; sessionId: string; projectId: string; status: string };
   "harness.auth": { harness: string; authState: HarnessAuthState };

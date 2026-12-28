@@ -53,6 +53,11 @@ async function turn(prompt: string) {
     } else if ('think' in step) {
       emit({ type: 'thinking', subtype: 'delta', text: step.think })
       emit({ type: 'thinking', subtype: 'completed' })
+    } else if ('plan' in step) {
+      const callId = `call_${nextId++}`
+      const call = (result?: object) => ({ createPlanToolCall: { args: { plan: step.plan }, ...(result && { result }) } })
+      emit({ type: 'tool_call', subtype: 'started', call_id: callId, tool_call: call() })
+      emit({ type: 'tool_call', subtype: 'completed', call_id: callId, tool_call: call({ success: {} }) })
     } else if ('run' in step) await shell(step.run)
     else if ('hold' in step) await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST' })
     else if ('exit' in step) process.exit(step.exit)

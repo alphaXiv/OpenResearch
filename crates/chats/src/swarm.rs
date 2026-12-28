@@ -13,7 +13,7 @@ use crate::db::{
     StoredSwarmPost, StoredSwarmQuestion, SwarmPostMeta, SwarmProvider, SwarmQuestionOption,
     DIRECTOR_SUBSCRIBER_ID,
 };
-use crate::{ChatEvent, Chats};
+use crate::{ChatEvent, Chats, QueueMessageRequest};
 use account::StoredAgentSelection;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
@@ -678,12 +678,14 @@ pub async fn start_swarm(
                 if let Err(err) = chat_bg
                     .send_message(
                         &member.session_id,
-                        prompt,
-                        TurnOverrides::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        Some(format!("ct_swarm_kickoff_{}", member.id)),
-                        Some(display),
+                        QueueMessageRequest {
+                            text: prompt,
+                            overrides: TurnOverrides::default(),
+                            attachments: Vec::new(),
+                            annotations: Vec::new(),
+                            client_turn_id: Some(format!("ct_swarm_kickoff_{}", member.id)),
+                            orx: Some(display),
+                        },
                     )
                     .await
                 {
@@ -910,6 +912,23 @@ fn model_family_nudge(model: &str) -> &'static str {
     }
 }
 
+pub(crate) fn cli_compute_backend(backend: &str) -> &str {
+    backend.strip_suffix("_job").unwrap_or(backend)
+}
+
+pub(crate) fn launch_command(cli_backend: &str) -> String {
+    let needs_flavor = compute::kinds()
+        .iter()
+        .any(|backend| backend.id == cli_backend && backend.requires_flavor);
+    let flavor = if needs_flavor {
+        " --flavor <flavor>"
+    } else {
+        ""
+    };
+
+    format!("orx exp run <expId> --backend {cli_backend}{flavor}")
+}
+
 fn build_kickoff_prompt(
     swarm: &StoredSwarm,
     member: &StoredSwarmMember,
@@ -917,12 +936,15 @@ fn build_kickoff_prompt(
 ) -> String {
     let mut constraints = Vec::new();
     if let Some(backend) = swarm.config.compute_backend.as_deref() {
-        constraints.push(format!("Compute backend: `{backend}`"));
+        let cli = cli_compute_backend(backend);
+        constraints.push(format!(
+            "Compute backend: `{cli}` — launch every experiment through `{}` (never invoke provider CLIs or SDKs directly, so `orx` tracks runs, logs, and compute spend)",
+            launch_command(cli)
+        ));
     }
     if let Some(cap) = swarm.config.max_concurrent_runs {
         constraints.push(format!(
-            "Max concurrent runs across swarm: {cap} (queue target: keep {cap} running + ~1 queued; builders may keep up to 2 independent jobs in flight when `running + queued < {}`, and hold new launches when `queued >= 2`)",
-            cap + 1
+            "Max concurrent runs across swarm: {cap}, counting runs still waiting on the backend. `orx exp run` refuses launches past it: when the swarm is full, commit your next experiment, post it on the board, and launch it when a slot frees."
         ));
     }
     if let Some(limit) = swarm.config.spend_limit_usd {
@@ -958,7 +980,7 @@ fn build_kickoff_prompt(
          **How this Swarm works**\n\
          - Coordinate on the shared board via `swarm_read`, `swarm_post`, `swarm_reply`, `swarm_status`, and `swarm_who`. Your communication channel is the board — keep your private turn reply to 1 short line.\n\
          - When a decision needs the Director or the operator (e.g. local machine CPU/GPU/install impact, ambiguous architecture or metric tradeoffs, human-only datasets/credentials, external/irreversible actions), call **`swarm_ask`** (never block on interactive question tools and never pause idle). `swarm_ask` returns immediately with a short question ID (e.g. `q1`) and routes to the Director for triage (who will answer it or escalate it to the operator's queue). Always pass a concrete `fallback` describing the productive work you will continue while waiting, call `swarm_question_dedupe` if `swarm_ask` flags an existing similar open question, and call `swarm_question_dismiss` if your own open question is no longer needed.\n\
-         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead; `@operator` pings the human running the swarm, so use it only for a question or decision that needs them) and do NOT run `orx milestone` (the Swarm Director maintains the unified status report).\n\
+         - Do NOT spawn `delegate` sub-agents (coordinate with peers via `@handle` instead; `@operator` pings the human running the swarm, so use it only for a question or decision that needs them).\n\
          - Your working directory is a plain Git worktree managed by `orx`. Do NOT initialize or run `jj`.\n\
          - Always call `swarm_read` and `swarm_who` before claiming or launching so you don't duplicate a peer's lane and can see live GPU/run queue depth.\n\
          - Complete **one concrete unit of work per turn** (inspect code/data, launch an experiment, review a finished peer run, or synthesize findings), lead your board post with a **1-line bold verdict + exact numbers** (citing runs and files the way the playbook says), call `swarm_status`, and **end your turn**.\n\
@@ -1068,6 +1090,7 @@ pub async fn propose_swarm_setup(
         summary.push(format!("Roster ({total} agents): {}", roster.join(", ")));
     }
     if let Some(backend) = normalized.compute_backend.as_deref() {
+        let backend = cli_compute_backend(backend);
         let slots = normalized
             .max_concurrent_runs
             .map(|n| format!(" ({n} max concurrent)"))
@@ -1398,6 +1421,54 @@ fn swarm_run_counts(
     Ok((running, queued, done, active_by_session))
 }
 
+pub async fn admit_swarm_run(session_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>> {
+    let (swarm, cap) = {
+        let store = Store::open()?;
+        let Some(member) = ChatsDb(&store).get_swarm_member_by_session(session_id)? else {
+            return Ok(None);
+        };
+        let swarm = ChatsDb(&store)
+            .get_swarm(&member.swarm_id)?
+            .ok_or_else(|| anyhow!("Swarm {} not found.", member.swarm_id))?;
+        let Some(cap) = swarm.config.max_concurrent_runs.filter(|&cap| cap > 0) else {
+            return Ok(None);
+        };
+        (swarm, cap as usize)
+    };
+
+    static GATES: OnceLock<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let gate = GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(swarm.id.clone())
+        .or_default()
+        .clone();
+    let guard = gate.lock_owned().await;
+
+    let store = Store::open()?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
+    let (running, queued, _, active_by_session) = swarm_run_counts(&store, &swarm, &members)?;
+    if running + queued < cap {
+        return Ok(Some(guard));
+    }
+
+    let holders = members
+        .iter()
+        .filter_map(|member| {
+            let active = active_by_session.get(&member.session_id)?;
+            Some(format!("@{} has {active}", member.name))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    bail!(
+        "Swarm \"{}\" is at its limit of {cap} concurrent run(s) ({holders}), so this run was not started. \
+         Commit your next experiment, post it with `swarm_post` so peers know it is ready, \
+         and run `orx exp run` again when `swarm_read` shows a free slot.",
+        swarm.title
+    )
+}
+
 pub async fn mcp_swarm_who(chat: &Chats, caller_session_id: &str, args: &Value) -> Result<String> {
     let store = Store::open()?;
     let (swarm, role) = resolve_swarm_for_reader(&store, caller_session_id, args)?;
@@ -1411,13 +1482,10 @@ pub async fn mcp_swarm_who(chat: &Chats, caller_session_id: &str, args: &Value) 
     lines.push(format!("Swarm: {} (status: {})", swarm.title, swarm.status));
     if let Some(cap) = swarm.config.max_concurrent_runs {
         let cap_u = cap as usize;
-        let target = cap_u + 1;
-        let guidance = if queued >= 2 {
-            "queue full — hold new launches and audit/review"
-        } else if running + queued < target {
-            "headroom open — builders may launch (up to 2 in flight)"
+        let guidance = if running + queued < cap_u {
+            "slot free — builders may launch"
         } else {
-            "on target"
+            "full — commit and post your next experiment, launch when a slot frees"
         };
         lines.push(format!(
             "Runs: {running}/{cap_u} running · {queued} queued · {done} completed ({guidance})"
@@ -1794,6 +1862,8 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
 pub struct SwarmSpend {
     pub agents_usd: Option<f64>,
     pub compute_usd: f64,
+    pub compute_unpriced: u32,
+    pub compute_running: bool,
 }
 
 pub async fn subscription_accounts(chat: &Chats) -> Option<HashSet<SwarmProvider>> {
@@ -1820,14 +1890,23 @@ pub async fn subscription_accounts(chat: &Chats) -> Option<HashSet<SwarmProvider
 }
 
 fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
+    with_delegates(
+        store,
+        ChatsDb(store)
+            .list_swarm_members(&swarm.id)?
+            .into_iter()
+            .map(|member| member.session_id)
+            .chain(swarm.companion_session_id.clone()),
+    )
+}
+
+pub(crate) fn with_delegates(
+    store: &Store,
+    roots: impl IntoIterator<Item = String>,
+) -> Result<Vec<String>> {
     let mut sessions = Vec::new();
     let mut seen = HashSet::new();
-    let mut queue: std::collections::VecDeque<String> = ChatsDb(store)
-        .list_swarm_members(&swarm.id)?
-        .into_iter()
-        .map(|member| member.session_id)
-        .chain(swarm.companion_session_id.clone())
-        .collect();
+    let mut queue: std::collections::VecDeque<String> = roots.into_iter().collect();
     while let Some(session) = queue.pop_front() {
         if !seen.insert(session.clone()) {
             continue;
@@ -1848,7 +1927,8 @@ pub fn swarm_spend(
     subscriptions: Option<&HashSet<SwarmProvider>>,
     now: i64,
 ) -> Result<SwarmSpend> {
-    let (mut agents, mut compute) = (0u64, 0u64);
+    let (mut agents, mut compute, mut compute_unpriced, mut compute_running) =
+        (0u64, 0u64, 0u32, false);
     for session in &swarm_sessions(store, swarm)? {
         if let Some(subscriptions) = subscriptions {
             for (provider, cost) in ChatsDb(store).swarm_chat_costs(session, swarm.started_at)? {
@@ -1857,11 +1937,17 @@ pub fn swarm_spend(
                 }
             }
         }
-        compute += runs::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
+        let session_compute =
+            runs::spend::compute_spend_usd(store, session, swarm.started_at, now)?;
+        compute += session_compute.micros;
+        compute_unpriced += session_compute.unpriced;
+        compute_running |= session_compute.running;
     }
     Ok(SwarmSpend {
         agents_usd: subscriptions.map(|_| agents as f64 / 1e6),
         compute_usd: compute as f64 / 1e6,
+        compute_unpriced,
+        compute_running,
     })
 }
 
@@ -2009,16 +2095,18 @@ pub async fn switch_member_agent(
             chat.unpause(&member.session_id, None).await?;
         }
         chat.take_over(
-            &member.session_id,
+            chat.lock_submission(&member.session_id).await,
             agent,
-            format!(
-                "{ORX_MESSAGE_PREFIX}{told} Catch up with `swarm_read` and continue your lane."
-            ),
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            Some(format!("{SWITCH_TURN_PREFIX}{}", uuid::Uuid::new_v4())),
-            Some(display),
+            QueueMessageRequest {
+                text: format!(
+                    "{ORX_MESSAGE_PREFIX}{told} Catch up with `swarm_read` and continue your lane."
+                ),
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id: Some(format!("{SWITCH_TURN_PREFIX}{}", uuid::Uuid::new_v4())),
+                orx: Some(display),
+            },
             false,
         )
         .await?;
@@ -2679,8 +2767,7 @@ fn build_checkin_prompt(
              **Your job this turn:**\n\
              1. Call `swarm_read` and `swarm_who` to read the final board updates and check whether any experiments are still finishing; verify headline metrics with `orx logs <run-id>`.\n\
              2. Do **not** call `swarm_steer` (the swarm has ended).\n\
-             3. Run `orx milestone \"<final verified frontier>\"` if the verified frontier moved.\n\
-             4. Write a **crisp, scannable Final Swarm Scorecard** (Markdown) for the user: best verified frontier vs baseline (with exact run IDs / commits / artifacts), top breakthroughs & ruled-out lanes, any runs still in flight, and your concrete recommendation for next steps (e.g. deploy, verify, or Resume with more time).",
+             3. Write a **crisp, scannable Final Swarm Scorecard** (Markdown) for the user: best verified frontier vs baseline (with exact run IDs / commits / artifacts), top breakthroughs & ruled-out lanes, any runs still in flight, and your concrete recommendation for next steps (e.g. deploy, verify, or Resume with more time).",
             title = swarm.title,
             goal = swarm.goal,
         );
@@ -2735,7 +2822,7 @@ fn build_checkin_prompt(
             - **Triage open member questions (`swarm_triage_question` / `swarm_question_dedupe` / `swarm_question_dismiss`):** Answer questions within your standing authority directly; escalate to the operator only when human judgment, local-machine impact, product/architecture tradeoffs, external assets/credentials, or irreversible actions are involved; dedupe duplicates; dismiss obsolete ones.\n\
             - **Surgical steer (`swarm_steer` with `notifyAll: false` + `@handles`):** Immediately unbench idle frontier models or idle builders (offline prep/smoke tests, error-slice diffs, paired strike teams) or fix a specific peer's lane/threshold without disturbing busy peers.\n\
             - **Board-wide steer (`swarm_steer` with `notifyAll: true`):** Close exhausted/noise-floor basins, fix broken shared gates or eval traps, promote a cross-lab verified breakthrough as the new base commit, open untouched high-leverage error buckets, or pivot into endgame stacking/souping/verification when the window is winding down. Calling `swarm_steer` automatically schedules a 10m follow-up check-in.\n\
-            - **Cancel waste & use leverage:** Cancel provably doomed, missing-gate, or superseded runs (`orx exp cancel --run <run-id> --reason \"...\"`), delegate deep offline log/error-slice audits via `delegate` when helpful, and run `orx milestone \"<what changed>\"` whenever the verified frontier moves.{swap_block}\n\
+            - **Cancel waste & use leverage:** Cancel provably doomed, missing-gate, or superseded runs (`orx exp cancel --run <run-id> --reason \"...\"`), delegate deep offline log/error-slice audits via `delegate` when helpful.{swap_block}\n\
             - **Hold steady only when healthy:** Skip steering only if compute and strong reasoning models are already productively allocated on clean, orthogonal, high-leverage lanes with no unpromoted wins.\n\
             - **Ask the user via `swarm_ask` only for human-only calls:** Goal/metric changes, time/spend limit extensions, local-machine impact, external data/credentials, or irreversible external actions — pass crisp options and a `fallback` rather than burying the question in prose, and never ask whether to send an obvious tactical steer.\n\
          3. Reply with a **crisp, scannable Director Update** (Markdown): **Actions taken** (what you already executed, or why you held steady), verified frontier vs. baseline, key discoveries/closed lanes, and compute & roster health.",
@@ -2931,12 +3018,14 @@ async fn trigger_companion_checkin(
     };
     chat.steer_message(
         &companion_id,
-        prompt,
-        TurnOverrides::default(),
-        Vec::new(),
-        Vec::new(),
-        Some(format!("ct_swarm_checkin_{swarm_id}_{now}")),
-        Some(display),
+        QueueMessageRequest {
+            text: prompt,
+            overrides: TurnOverrides::default(),
+            attachments: Vec::new(),
+            annotations: Vec::new(),
+            client_turn_id: Some(format!("ct_swarm_checkin_{swarm_id}_{now}")),
+            orx: Some(display),
+        },
     )
     .await?;
     Ok(updated)
@@ -3261,12 +3350,14 @@ pub async fn coordinator_sweep(
             match chat
                 .steer_message(
                     &member.session_id,
-                    wake_text,
-                    TurnOverrides::default(),
-                    Vec::new(),
-                    Vec::new(),
-                    Some(format!("ct_swarm_wake_{}_{highest_id}", member.id)),
-                    Some(display),
+                    QueueMessageRequest {
+                        text: wake_text,
+                        overrides: TurnOverrides::default(),
+                        attachments: Vec::new(),
+                        annotations: Vec::new(),
+                        client_turn_id: Some(format!("ct_swarm_wake_{}_{highest_id}", member.id)),
+                        orx: Some(display),
+                    },
                 )
                 .await
             {
@@ -3322,7 +3413,6 @@ pub async fn coordinator_sweep(
             if let Some(cap) = swarm.config.max_concurrent_runs.filter(|&c| c > 0) {
                 if past_grace && enough_time_left {
                     let cap_u = cap as usize;
-                    let target = cap_u + 1;
                     let to_wake: Vec<StoredSwarmMember> = {
                         let mut state = headroom_state()
                             .lock()
@@ -3334,7 +3424,7 @@ pub async fn coordinator_sweep(
                             &state.in_flight_launchers,
                             now,
                         );
-                        let open = target.saturating_sub(running + queued + busy_builders);
+                        let open = cap_u.saturating_sub(running + queued + busy_builders);
                         let last_wave = state.swarm_last_wave.get(&swarm.id).copied().unwrap_or(0);
                         if open == 0
                             || (last_wave > 0
@@ -3374,7 +3464,7 @@ pub async fn coordinator_sweep(
                             .copied()
                             .unwrap_or(0);
                         let wake_text = format!(
-                            "{ORX_MESSAGE_PREFIX}[COMPUTE HEADROOM] {running}/{cap_u} compute slots are running ({queued} queued; target {cap_u} running + 1 queued) and you currently have {active_runs} active run(s).\n\n\
+                            "{ORX_MESSAGE_PREFIX}[COMPUTE HEADROOM] {running}/{cap_u} compute slots are running ({queued} waiting on the backend) and you currently have {active_runs} active run(s).\n\n\
                              Call `swarm_read` and `swarm_who` to inspect the current frontier and active lanes, claim ONE unclaimed high-leverage experiment that advances the goal, launch it, post a concise update with `swarm_post`, and end your turn.\n\
                              If compute is genuinely blocked (quota/infra/disk/OOM), post once with `signal: \"blocker\"` instead of launching."
                         );
@@ -3390,12 +3480,17 @@ pub async fn coordinator_sweep(
                         if let Err(err) = chat
                             .steer_message(
                                 &member.session_id,
-                                wake_text,
-                                TurnOverrides::default(),
-                                Vec::new(),
-                                Vec::new(),
-                                Some(format!("ct_swarm_headroom_{}_{now}", member.id)),
-                                Some(display),
+                                QueueMessageRequest {
+                                    text: wake_text,
+                                    overrides: TurnOverrides::default(),
+                                    attachments: Vec::new(),
+                                    annotations: Vec::new(),
+                                    client_turn_id: Some(format!(
+                                        "ct_swarm_headroom_{}_{now}",
+                                        member.id
+                                    )),
+                                    orx: Some(display),
+                                },
                             )
                             .await
                         {
@@ -3464,12 +3559,14 @@ pub async fn coordinator_sweep(
                     if let Err(err) = chat
                         .steer_message(
                             &member.session_id,
-                            wake_text,
-                            TurnOverrides::default(),
-                            Vec::new(),
-                            Vec::new(),
-                            Some(format!("ct_swarm_idle_{}_{now}", member.id)),
-                            Some(display),
+                            QueueMessageRequest {
+                                text: wake_text,
+                                overrides: TurnOverrides::default(),
+                                attachments: Vec::new(),
+                                annotations: Vec::new(),
+                                client_turn_id: Some(format!("ct_swarm_idle_{}_{now}", member.id)),
+                                orx: Some(display),
+                            },
                         )
                         .await
                     {
@@ -3565,7 +3662,6 @@ fn sync_swarm_run_cards(
         .collect();
 
     let mut posted_any = false;
-    let mut posted_terminal = false;
     for run in runs {
         if run.created_at < swarm.started_at {
             continue;
@@ -3667,14 +3763,10 @@ fn sync_swarm_run_cards(
             )?;
             ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, "terminal", post.id)?;
             posted_any = true;
-            posted_terminal = true;
         }
     }
     if posted_any {
         emit_swarm_updated(chat, swarm);
-    }
-    if posted_terminal {
-        let _ = crate::report::on_swarm_activity(chat, store, &swarm.session_id);
     }
     Ok(())
 }
@@ -4572,12 +4664,14 @@ async fn deliver_director_question_answer(
     };
     chat.steer_message(
         &companion_id,
-        prompt,
-        TurnOverrides::default(),
-        Vec::new(),
-        Vec::new(),
-        Some(turn_id),
-        Some(display),
+        QueueMessageRequest {
+            text: prompt,
+            overrides: TurnOverrides::default(),
+            attachments: Vec::new(),
+            annotations: Vec::new(),
+            client_turn_id: Some(turn_id),
+            orx: Some(display),
+        },
     )
     .await?;
     let store = Store::open()?;
@@ -4653,12 +4747,14 @@ async fn deliver_answered_questions(
                     match chat
                         .steer_message(
                             &member.session_id,
-                            wake_text,
-                            TurnOverrides::default(),
-                            Vec::new(),
-                            Vec::new(),
-                            Some(format!("ct_swarm_q_ans_{}", q.id)),
-                            Some(display),
+                            QueueMessageRequest {
+                                text: wake_text,
+                                overrides: TurnOverrides::default(),
+                                attachments: Vec::new(),
+                                annotations: Vec::new(),
+                                client_turn_id: Some(format!("ct_swarm_q_ans_{}", q.id)),
+                                orx: Some(display),
+                            },
                         )
                         .await
                     {
@@ -4731,12 +4827,14 @@ async fn deliver_answered_questions(
             match chat
                 .steer_message(
                     &member.session_id,
-                    wake_text,
-                    TurnOverrides::default(),
-                    Vec::new(),
-                    Vec::new(),
-                    Some(format!("ct_swarm_q_sub_{}_{}", q.id, member.id)),
-                    Some(display),
+                    QueueMessageRequest {
+                        text: wake_text,
+                        overrides: TurnOverrides::default(),
+                        attachments: Vec::new(),
+                        annotations: Vec::new(),
+                        client_turn_id: Some(format!("ct_swarm_q_sub_{}_{}", q.id, member.id)),
+                        orx: Some(display),
+                    },
                 )
                 .await
             {

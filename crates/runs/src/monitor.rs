@@ -6,6 +6,7 @@ use compute::{Contact, StoredRun};
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -79,7 +80,7 @@ pub(crate) fn hand_over(path: &Path, snapshot: &Snapshot) {
 }
 
 fn log(line: std::fmt::Arguments) {
-    eprintln!("orx up: {line}");
+    let _ = writeln!(std::io::stderr(), "orx up: {line}");
 }
 
 fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry>) -> Fold {
@@ -3043,7 +3044,7 @@ fn with_cost(text: String, cost: Option<&Value>, last_seen: bool) -> String {
     }
 }
 
-pub fn short(ms: i64) -> String {
+pub(crate) fn short(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     let (minutes, hours) = (seconds / 60, seconds / 3600);
     match (hours, minutes) {
@@ -3059,7 +3060,7 @@ pub fn clock_text(ms: i64) -> String {
     format!("{} UTC", &iso[11..16])
 }
 
-pub fn value_text(value: &Value, spec: &Value) -> String {
+pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
     let raw = match value {
         Value::Number(n) => n.as_f64().map(|n| n.to_string()),
         Value::String(text) => Some(text.clone()),

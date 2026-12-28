@@ -23,9 +23,6 @@ pub(super) fn codex_used_tokens(usage: Option<&Value>) -> Option<u64> {
 }
 
 pub(super) fn used_up_until(limits: &Value) -> Option<i64> {
-    if limits["limitId"].as_str().is_some_and(|id| id != "codex") {
-        return None;
-    }
     ["primary", "secondary"]
         .into_iter()
         .filter_map(|window| limits.get(window))

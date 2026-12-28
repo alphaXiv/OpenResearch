@@ -1,5 +1,5 @@
-import type { Page, Request, Response } from '@playwright/test'
-import { expect, test } from '../src/test.ts'
+import type { Page, Request, Response, Route } from '@playwright/test'
+import { composer, expect, test } from '../src/test.ts'
 
 interface SwarmDetailResponse {
   swarm: { id: string; sessionId: string; companionSessionId: string | null }
@@ -321,7 +321,7 @@ test('a dismissed question wakes its asker, and pausing check-ins sends member q
   ])
   agent.script('Director dismissed your question', [
     { run: 'orx swarm post "Saw the dismissal, using the dev split."' },
-    { run: 'orx swarm ask --title "Which seed?" "Should the sweep fix the seed to 0?"' },
+    { run: 'orx swarm ask --title "Which seed?" --option "Fix it" --option "Sweep it" "Should the sweep fix the seed to 0?"' },
     { hold: 'blip-second' },
     { run: 'orx swarm ask --title "Is the full sweep approved?" "May I launch the full sweep on the cluster?"' },
     { say: 'Queued the second question.' },
@@ -392,6 +392,45 @@ test('a dismissed question wakes its asker, and pausing check-ins sends member q
 
     await page.goto(`${orx.url}/projects/${project.id}/tasks/${detail.swarm.sessionId}`)
     await expect(page.getByRole('button', { name: '2 questions waiting' })).toBeVisible({ timeout: 30_000 })
+  })
+
+  const seed = page.getByRole('group', { name: /Should the sweep fix the seed/ })
+
+  await test.step('a picked option is still there when a reload cuts its answer off', async () => {
+    const answered = Promise.withResolvers<Route>()
+    await page.route('**/api/swarms/*/questions/*/answer', (route) => answered.resolve(route), { times: 1 })
+    await seed.getByRole('button', { name: 'Fix it' }).click()
+    await answered.promise
+    await page.reload()
+    await expect(seed.getByRole('button', { name: 'Fix it' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  const note = page.getByRole('textbox', { name: 'Write an answer, or discuss it with the Director.' })
+  const refuse = (route: Route) => route.continue({ url: route.request().url().replace(/sessions\/[^/]+/, 'sessions/missing') })
+
+  await test.step('a refused message to the Director goes back into the chat, and answering its question leaves it there', async () => {
+    agent.script('Operator answered your question', [{ say: 'Fixing the seed.' }])
+    await page.route('**/api/chat/sessions/*/message', refuse, { times: 1 })
+    await note.fill('Should every run share it?')
+    await page.getByRole('button', { name: 'Ask Director', exact: true }).click()
+    await page.getByRole('button', { name: /^Put back / }).click()
+    await expect(seed).toBeHidden()
+    const { questions } = await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)
+    const { id } = questions.find((q) => q.title === 'Which seed?')!
+    const returned = `Re ${id}: Should every run share it?`
+    await expect(composer(page)).toHaveText(returned)
+    await expect(composer(page)).toBeFocused()
+
+    await page.getByRole('button', { name: '2 questions waiting' }).click()
+    await expect(note).toHaveText('Write an answer, or discuss it with the Director.')
+    await seed.getByRole('button', { name: 'Fix it' }).click()
+    await expect(seed).toBeHidden()
+    await page.reload()
+    await page.getByRole('button', { name: '1 question waiting' }).click()
+    await expect(composer(page)).toHaveText(returned)
+    await expect
+      .poll(async () => (await api<SwarmDetailResponse>(`/api/swarms/${detail.swarm.id}`)).questions.find((q) => q.id === id)?.answerDeliveredAt)
+      .toEqual(expect.any(Number))
   })
 })
 

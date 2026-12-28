@@ -2,6 +2,16 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Text};
 
+use crate::applied_migrations;
+
+pub fn uninitialized(conn: &mut SqliteConnection) -> QueryResult<bool> {
+    let empty: bool = diesel::select(sql::<Bool>(
+        "NOT EXISTS (SELECT 1 FROM sqlite_master WHERE tbl_name <> '__diesel_schema_migrations')",
+    ))
+    .get_result(conn)?;
+    Ok(empty && applied_migrations(conn)?.is_none_or(|applied| applied.is_empty()))
+}
+
 pub fn project_folders(conn: &mut SqliteConnection) -> QueryResult<Vec<String>> {
     diesel::select(sql::<Text>("repo_path FROM local_projects")).load(conn)
 }

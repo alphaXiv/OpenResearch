@@ -21,7 +21,7 @@ use system::now_ms;
 
 use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
-use crate::Chats;
+use crate::{Chats, QueueMessageRequest};
 
 pub use crate::db::UsageLimit;
 
@@ -837,253 +837,6 @@ impl Command for GetChatSession {
     }
 }
 
-pub struct ChatReport;
-
-impl Command for ChatReport {
-    const NAME: &'static str = "chats.report";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let owners = cx.chat.owners;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            Ok(crate::report::report_json(owners, &store, &id)?)
-        })
-        .await
-    }
-}
-
-pub struct RefreshChatReport;
-
-impl Command for RefreshChatReport {
-    const NAME: &'static str = "chats.report.refresh";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            crate::report::retry(&state.chat, &store, &chat)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ReportReadReq {
-    version: i64,
-}
-
-pub struct MarkChatReportRead;
-
-impl Command for MarkChatReportRead {
-    const NAME: &'static str = "chats.report.markRead";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
-    type Path = SessionPath;
-    type Input = ReportReadReq;
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportReadReq,
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            crate::report::mark_read(&state.chat, &store, &id, req.version)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ReportEnabledReq {
-    enabled: bool,
-}
-
-pub struct SetChatReportEnabled;
-
-impl Command for SetChatReportEnabled {
-    const NAME: &'static str = "chats.report.setEnabled";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
-    type Path = SessionPath;
-    type Input = ReportEnabledReq;
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportEnabledReq,
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            crate::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub struct ReportRoute {
-    harness: agents::Harness,
-    profile: Option<String>,
-    model: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub struct ReportRoutes {
-    models: Vec<ReportRoute>,
-}
-
-pub struct ChatReportModels;
-
-impl Command for ChatReportModels {
-    const NAME: &'static str = "chats.report.models";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/models";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = ReportRoutes;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<ReportRoutes, ApiError> {
-        let catalog = cx.catalog.payload(&Default::default()).await;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let models = report_routes(&store, &catalog)?
-                .into_iter()
-                .map(|route| ReportRoute {
-                    harness: route.harness,
-                    profile: route.profile,
-                    model: route.model,
-                })
-                .collect();
-            Ok(ReportRoutes { models })
-        })
-        .await
-    }
-}
-
-pub fn report_routes(
-    store: &Store,
-    catalog: &Value,
-) -> std::result::Result<Vec<runs::watch::WatchRoute>, ApiError> {
-    runs::watch::watch_routes(catalog, &account::ui_state(store)?)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "orx is still reading which models your agents offer. Try again in a moment.".into(),
-        )
-    })
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ReportModelReq {
-    #[serde(default)]
-    same: bool,
-    #[schemars(with = "Option<String>")]
-    harness: Option<agents::Harness>,
-    profile: Option<String>,
-    model: Option<String>,
-}
-
-pub struct SetChatReportModel;
-
-impl Command for SetChatReportModel {
-    const NAME: &'static str = "chats.report.setModel";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
-    type Path = SessionPath;
-    type Input = ReportModelReq;
-    type Output = Option<crate::report::ReportView>;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        cx: Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportModelReq,
-    ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
-        let state = cx;
-        let pick = match (req.same, req.harness, req.model) {
-            (true, None, None) => None,
-            (false, Some(harness), Some(model)) => Some(runs::watch::route_id(
-                &harness,
-                req.profile.as_deref(),
-                &model,
-            )),
-            _ => {
-                return Err(bad_request(
-                    "Send either `same: true` or a `harness` and `model`.",
-                ))
-            }
-        };
-        let catalog = state.catalog.payload(&Default::default()).await;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let routes = report_routes(&store, &catalog)?;
-            runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
-            ChatsDb(&store).set_chat_watch_route(&chat.id, pick.as_deref())?;
-            runs::watch::remember_routes(&catalog);
-            Ok(crate::report::picked_model(&state.chat, &store, &chat.id)?)
-        })
-        .await
-    }
-}
-
 pub struct ChatSessionExperiments;
 
 impl Command for ChatSessionExperiments {
@@ -1689,17 +1442,6 @@ impl Command for UpdateChatSession {
                 .await?
                 .ok_or_else(|| not_found("chat session"))?
         } else if let Some(permission_mode) = req.permission_mode {
-            let harness = Store::open()?
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?
-                .harness;
-            if let (Some(agent), Some(mode)) = (
-                agents::agent(&harness),
-                agents::harness_options(&harness)
-                    .and_then(|options| options.permission_mode(&permission_mode)),
-            ) {
-                agent.check_mode(mode).map_err(bad_request)?;
-            }
             state
                 .chat
                 .set_permission_mode(&id, &permission_mode)
@@ -1867,11 +1609,18 @@ impl Command for ChatMessagesList {
         // Messages first: these are two connections, so a turn writing between them
         // can only leave the leaf *ahead* of the list, which the client falls back on
         // safely — the other order hides a reply that is already in the list.
-        let messages = crate::list_messages(&id)?;
+        let mut queued = state.chat.queued_items(&id);
+        let messages = loop {
+            let messages = crate::list_messages(&id)?;
+            let still_queued = state.chat.queued_items(&id);
+            if still_queued == queued {
+                break messages;
+            }
+            queued = still_queued;
+        };
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let queued = state.chat.queued_items(&id);
         Ok(ChatMessages {
             messages,
             queued,
@@ -1904,10 +1653,11 @@ impl Command for ChatSubmission {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SubmissionPath { id, client_id }: SubmissionPath,
         (): (),
     ) -> std::result::Result<Submission, ApiError> {
+        let _submission = cx.chat.lock_submission(&id).await;
         let store = Store::open()?;
         if store.get_chat_session(&id)?.is_none() {
             return Err(not_found("chat session"));
@@ -1991,6 +1741,18 @@ impl Command for RunShellCommand {
         if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
+        let Some(_move_hold) = state
+            .chat
+            .leases()
+            .at(&system::paths::data_dir())
+            .hold_off_data_dir_move()
+            .map_err(ApiError::from)?
+        else {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A data-directory move is in progress. Try again once it finishes.".into(),
+            ));
+        };
         let session_id = id.clone();
         let root = tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
@@ -2140,6 +1902,7 @@ pub async fn submit_chat_message(
             "This window is out of date for attachments. Reload the page and send again.",
         ));
     }
+    let submission = state.chat.lock_submission(&id).await;
     let store = Store::open()?;
     let session = store
         .get_chat_session(&id)?
@@ -2184,7 +1947,15 @@ pub async fn submit_chat_message(
             ApiError::from(error)
         }
     };
-    let (response, capture_message) = if let Some(mut agent) = takeover {
+    let message = QueueMessageRequest {
+        text,
+        overrides,
+        attachments: req.attachments,
+        annotations,
+        client_turn_id: req.client_turn_id,
+        orx: None,
+    };
+    let turn = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         crate::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
         let catalog = state.catalog.payload(&Default::default()).await;
@@ -2195,108 +1966,37 @@ pub async fn submit_chat_message(
             agent.model.as_deref(),
         )
         .map_err(bad_request)?;
-        state.chat.unpause(&id, None).await?;
+        state.chat.user_wrote(&id).await?;
         let result = state
             .chat
-            .take_over(
-                &id,
-                agent,
-                text,
-                overrides,
-                req.attachments,
-                annotations,
-                req.client_turn_id,
-                None,
-                true,
-            )
+            .take_over(submission, agent, message, true)
             .await
             .map_err(conflict_or)?;
         if result.existing {
             state.chat.kick_queue(id.clone(), std::time::Duration::ZERO);
         }
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
-        )
-    } else if matches!(req.mode, Some(SendMode::Queue)) {
-        let result = state
-            .chat
-            .queue_message(
-                &id,
-                crate::QueueMessageRequest {
-                    text,
-                    overrides,
-                    attachments: req.attachments,
-                    annotations,
-                    client_turn_id: req.client_turn_id,
-                    orx: None,
-                },
-            )
-            .await
-            .map_err(conflict_or)?;
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
-        )
+        Some(result)
     } else if matches!(req.mode, Some(SendMode::Steer)) {
-        let result = state
+        state
             .chat
-            .steer_message(
-                &id,
-                text,
-                overrides,
-                req.attachments,
-                annotations,
-                req.client_turn_id,
-                None,
-            )
+            .steer_message_locked(submission, message)
             .await
-            .map_err(conflict_or)?;
-        match result {
-            Some(turn) => {
-                let capture = !turn.existing;
-                (Submitted::Turn { ok: true, turn }, capture)
-            }
-            None => (
-                Submitted::Steered {
-                    ok: true,
-                    steered: true,
-                },
-                true,
-            ),
-        }
+            .map_err(conflict_or)?
     } else {
-        let result = state
-            .chat
-            .send_message(
-                &id,
-                text,
-                overrides,
-                req.attachments,
-                annotations,
-                req.client_turn_id,
-                None,
-            )
-            .await
-            .map_err(conflict_or)?;
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
+        let admission = if matches!(req.mode, Some(SendMode::Queue)) {
+            crate::TurnAdmission::Queue
+        } else {
+            crate::TurnAdmission::QueueIfBusy
+        };
+        Some(
+            state
+                .chat
+                .send_message_locked(submission, message, admission)
+                .await
+                .map_err(conflict_or)?,
         )
     };
-    if capture_message {
+    if turn.as_ref().is_none_or(|turn| !turn.existing) {
         account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
             harness: agents::telemetry_harness(&harness),
         });
@@ -2308,7 +2008,13 @@ pub async fn submit_chat_message(
             });
         }
     }
-    Ok(response)
+    Ok(match turn {
+        Some(turn) => Submitted::Turn { ok: true, turn },
+        None => Submitted::Steered {
+            ok: true,
+            steered: true,
+        },
+    })
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -2391,6 +2097,7 @@ impl Command for RecoverChatTurn {
             )
             .await
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+        ChatsDb(&Store::open()?).note_user_resumed(&id, now_ms())?;
         Ok(Submitted::Turn {
             ok: true,
             turn: result,
@@ -2585,6 +2292,133 @@ impl Command for InterruptChat {
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
         state.chat.interrupt_by_user(&id).await?;
+        Ok(OK)
+    }
+}
+
+const MAX_GOAL: usize = 500;
+
+pub struct StartResearch;
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StartResearchRequest {
+    pub goal: String,
+}
+
+impl Command for StartResearch {
+    const NAME: &'static str = "chats.startResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/start-research";
+    const AGENT: api::Agent = api::Agent::CLI;
+    type Path = SessionPath;
+    type Input = StartResearchRequest;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        StartResearchRequest { goal }: StartResearchRequest,
+    ) -> std::result::Result<OkReply, ApiError> {
+        let goal = goal.split_whitespace().collect::<Vec<_>>().join(" ");
+        if goal.is_empty() || goal.chars().count() > MAX_GOAL {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Name the goal in at most {MAX_GOAL} characters: `orx research start \"<goal>\"`."
+                ),
+            ));
+        }
+        let refused = |message: &str| ApiError(StatusCode::CONFLICT, message.to_owned());
+        let session = {
+            let store = Store::open()?;
+            if store.get_chat_session(&id)?.is_none() {
+                return Err(ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so it can't keep researching."),
+                ));
+            }
+            if !account::ui_state(&store)?.keep_researching {
+                return Err(refused("The user turned off \"Let agents keep researching between messages\" in Settings, so orx won't ask for reviews between turns. Carry on without them: run results and delegates' answers still arrive in this chat."));
+            }
+            if !ChatsDb(&store).is_main_chat(&id)? {
+                return Err(refused("Only a main chat outside a swarm can keep researching. A delegate, side chat or swarm member finishes its task and ends its turn."));
+            }
+            if !ChatsDb(&store).start_chat_research(&id, &goal, now_ms())? {
+                return Err(refused("The user stopped this chat, so research can't start until they write or resume it. End your turn."));
+            }
+            store.get_chat_session(&id)?
+        };
+        cx.chat.emit_session(session).await;
+        Ok(OK)
+    }
+}
+
+pub struct StopResearch;
+
+impl Command for StopResearch {
+    const NAME: &'static str = "chats.stopResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/stop-research";
+    type Path = SessionPath;
+    type Input = ();
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        (): (),
+    ) -> std::result::Result<OkReply, ApiError> {
+        let session = {
+            let store = Store::open()?;
+            ChatsDb(&store).stop_chat_research(&id, now_ms())?;
+            store.get_chat_session(&id)?
+        };
+        cx.chat.stop_delegates_of_stopped(&id).await;
+        cx.chat.emit_session(session).await;
+        Ok(OK)
+    }
+}
+
+pub struct EndResearch;
+
+impl Command for EndResearch {
+    const NAME: &'static str = "chats.endResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/end-research";
+    const AGENT: api::Agent = api::Agent::CLI;
+    type Path = SessionPath;
+    type Input = ();
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        (): (),
+    ) -> std::result::Result<OkReply, ApiError> {
+        let session = {
+            let store = Store::open()?;
+            let ended = ChatsDb(&store).end_chat_research(&id, "agent")?;
+            let Some(session) = store.get_chat_session(&id)? else {
+                return Err(ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so there is no research to stop."),
+                ));
+            };
+            if !ended {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "This chat isn't researching on its own, so there is nothing to stop.".into(),
+                ));
+            }
+            session
+        };
+        cx.chat.emit_session(Some(session)).await;
         Ok(OK)
     }
 }
@@ -3037,66 +2871,6 @@ impl Command for SetChatLitSources {
         }
         Ok(ChatLitSources {
             disabled_lit_sources: disabled,
-        })
-    }
-}
-
-pub struct Milestone;
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-pub struct MilestoneRequest {
-    pub note: String,
-}
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum MilestoneNoted {
-    Skipped { noted: bool, why: String },
-    Noted { noted: bool },
-}
-
-impl Command for Milestone {
-    const NAME: &'static str = "chat.milestone";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
-    const AGENT: api::Agent = api::Agent::CLI;
-    type Path = SessionPath;
-    type Input = MilestoneRequest;
-    type Output = MilestoneNoted;
-    type Error = ApiError;
-    type Cx = Cx;
-
-    async fn handle(
-        _: Cx,
-        SessionPath { id }: SessionPath,
-        request: MilestoneRequest,
-    ) -> std::result::Result<MilestoneNoted, ApiError> {
-        use crate::report;
-        let note = request
-            .note
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                format!(
-                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                    report::MAX_NOTE
-                ),
-            ));
-        }
-        let store = Store::open()?;
-        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::GONE,
-                format!("Chat {id} no longer exists, so it has no status report."),
-            )
-        })?;
-        Ok(match report::milestone(&store, &chat, &note)? {
-            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
         })
     }
 }

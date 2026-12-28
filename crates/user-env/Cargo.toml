@@ -1,0 +1,23 @@
+[package]
+name = "user-env"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[features]
+test-hooks = ["dep:uuid"]
+
+[dependencies]
+dirs.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+uuid = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

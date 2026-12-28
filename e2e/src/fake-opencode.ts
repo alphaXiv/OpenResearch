@@ -19,11 +19,14 @@ const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const database = new DatabaseSync(process.env.OPENCODE_DB ?? ':memory:')
 database.exec(`
+  PRAGMA busy_timeout = 5000;
+  BEGIN IMMEDIATE;
   CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, directory TEXT, parent_id TEXT, time_updated INTEGER);
   CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT);
   CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER);
   INSERT OR IGNORE INTO migration (id, time_completed) VALUES ('20260910120000_clear_v1_session_permission', 1);
+  COMMIT;
 `)
 const sessions = new Map<string, Session>()
 const listeners = new Set<ServerResponse>()

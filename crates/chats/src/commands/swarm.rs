@@ -503,6 +503,8 @@ pub struct SwarmSpendView {
     compute_usd: f64,
     agents_billed: bool,
     compute_billed: bool,
+    compute_unpriced: u32,
+    compute_running: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -546,18 +548,21 @@ pub async fn build_swarm_detail(
             .any(|member| !subscriptions.contains(&swarm::provider_of(member))),
         None => swarm.config.spend_limit_usd.is_some(),
     };
-    let compute_billed = swarm
-        .config
-        .compute_backend
-        .as_deref()
-        .is_some_and(|backend| {
-            let kind = if backend.ends_with("_job") {
-                backend.to_string()
-            } else {
-                format!("{backend}_job")
-            };
-            compute::handle::BILLED.contains(&kind.as_str())
-        });
+    let compute_billed = spend.compute_usd > 0.0
+        || spend.compute_unpriced > 0
+        || spend.compute_running
+        || swarm
+            .config
+            .compute_backend
+            .as_deref()
+            .is_some_and(|backend| {
+                let kind = if backend.ends_with("_job") {
+                    backend.to_string()
+                } else {
+                    format!("{backend}_job")
+                };
+                compute::handle::BILLED.contains(&kind.as_str())
+            });
     let mut member_rows = Vec::with_capacity(members.len());
     for member in &members {
         let busy = state
@@ -627,6 +632,8 @@ pub async fn build_swarm_detail(
             compute_usd: spend.compute_usd,
             agents_billed,
             compute_billed,
+            compute_unpriced: spend.compute_unpriced,
+            compute_running: spend.compute_running,
         },
         shown_runs,
     })

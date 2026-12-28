@@ -733,7 +733,8 @@ fn settled(run: &StoredRun, flag: &Value) -> String {
     }
 }
 
-#[allow(clippy::type_complexity)]
+type ChoicePlan = (Vec<crate::db::FlagChoice>, Vec<StoredRun>);
+
 fn plan_choice(
     owners: store::Owners,
     store: &Store,
@@ -742,7 +743,7 @@ fn plan_choice(
     choice: &str,
     chat: Option<&str>,
     request: &FlagRequest,
-) -> std::result::Result<Option<(Vec<crate::db::FlagChoice>, Vec<StoredRun>)>, ApiError> {
+) -> std::result::Result<Option<ChoicePlan>, ApiError> {
     use crate::flags;
     let id = run.id.as_str();
     let exp = &run.experiment_id;

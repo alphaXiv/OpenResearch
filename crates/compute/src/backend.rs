@@ -544,8 +544,6 @@ pub struct Preflight {
 }
 
 #[async_trait]
-// async-trait marks its boxed futures `#[must_use]`; clippy 1.99 flags that generated code.
-#[allow(clippy::double_must_use)]
 pub(crate) trait ComputeBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     async fn preflight(&self, spec: &RunSpec) -> Result<Preflight>;

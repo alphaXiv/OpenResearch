@@ -20,7 +20,7 @@ use crate::db::{CollectionKind, RunNotice, SubmittingRun, INCOMPLETE_SIGNAL_NOTI
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
 use compute::adapters::{local::Local, ssh::Ssh};
-use compute::backend::{Release, Stop, PREPARATION_BUDGET};
+use compute::backend::{Ledger, Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use compute::StoredRun;
 use orx_host_proto::LogInfo;
@@ -87,6 +87,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 type HostCell = Arc<OnceCell<HostConn>>;
+
+pub(crate) enum LiveHost {
+    Alias { alias: String, slurm: bool },
+    Rental(String),
+}
 
 pub(crate) struct Runtime {
     engine: Arc<Engine>,
@@ -168,7 +173,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: system::paths::home_dir(),
+                    sharing_home: remote::ssh::sharing::home(),
                     askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
@@ -298,7 +303,7 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = system::paths::home_dir() {
+        if let Some(home) = remote::ssh::sharing::home() {
             if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
@@ -566,10 +571,7 @@ impl Runtime {
                     let error = match read {
                         Ok(None) => return,
                         Ok(Some(quote)) => match me.upgrade() {
-                            Some(me) => match me
-                                .store()
-                                .and_then(|store| RunsDb(&store).record_run_price(&run.id, &quote))
-                            {
+                            Some(me) => match me.engine.record_run_price(&run.id, &quote) {
                                 Ok(_) => return,
                                 Err(error) => error,
                             },
@@ -625,7 +627,7 @@ impl Runtime {
                 .await
                 .unwrap_or_else(|_| Err(anyhow!("no answer within 2 minutes")))?;
                 if let Some(quote) = quote {
-                    RunsDb(&*self.store()?).record_run_price(&run_id, &quote)?;
+                    self.engine.record_run_price(&run_id, &quote)?;
                 }
                 Ok::<_, system::error::Error>(())
             };
@@ -1417,6 +1419,7 @@ impl super::Runs {
         tokio::spawn(self.runtime.clone().backfill_prices());
         tokio::spawn(super::spend::keep_modal_bills(
             self.runtime.data_dir.clone(),
+            self.runtime.engine.bus.clone(),
         ));
     }
 
@@ -1608,6 +1611,54 @@ impl super::Runs {
             .collect();
         states.sort_by(|a, b| a.0.cmp(&b.0));
         states
+    }
+
+    pub(crate) fn live_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = lock(&self.runtime.conns)
+            .iter()
+            .filter(|(_, cell)| {
+                cell.get()
+                    .is_some_and(|conn| conn.state().borrow().status == Status::Live)
+            })
+            .map(|((alias, _), _)| alias.clone())
+            .collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
+    pub(crate) async fn request_live(
+        &self,
+        host: LiveHost,
+        body: orx_host_proto::Request,
+    ) -> Result<Option<orx_host_proto::Response>> {
+        let key = match host {
+            LiveHost::Rental(run) => {
+                let alias = RunsDb(&*self.runtime.store()?)
+                    .get_run(&run)?
+                    .as_ref()
+                    .and_then(box_of);
+                let Some(alias) = alias else {
+                    return Ok(None);
+                };
+                (alias, DEFAULT_ROOT.to_owned())
+            }
+            LiveHost::Alias { alias, slurm } => {
+                let key = Runtime::host_key(&alias, slurm)?;
+                let (Key::Ssh { root, .. } | Key::Slurm { root, .. }) = &key else {
+                    bail!("{alias} isn't an SSH host");
+                };
+                (alias, root.clone())
+            }
+        };
+        let conn = lock(&self.runtime.conns)
+            .get(&key)
+            .and_then(|cell| cell.get().cloned())
+            .filter(|conn| conn.state().borrow().status == Status::Live);
+        match conn {
+            Some(conn) => conn.request(body).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     pub(crate) async fn retry_host(&self, alias: &str) {

@@ -3,7 +3,7 @@ import { useContext, useRef, useState } from "react";
 import { WorkspaceDomContext } from "../../WorkspaceDom";
 import { useWorkspace } from "../../workspace";
 import { AgentMessageCard } from "../AgentMessageCard";
-import { EnvRequestCard } from "../EnvRequestCard";
+import { EnvRequestRecord } from "../EnvRequestCard";
 import { InstructionsProposalCard } from "../InstructionsProposalCard";
 import { useQueries } from "@tanstack/react-query";
 import { m } from "../../paraglide/messages.js";
@@ -112,7 +112,7 @@ export function PromptCard({
     }
   };
 
-  if (p.kind === "env") return <EnvRequestCard part={part} done={done} respond={respond} />;
+  if (p.kind === "env") return <EnvRequestRecord variables={p.variables} approved={p.approved} />;
   if (p.kind === "instructions") return <InstructionsProposalCard part={part} done={done} respond={respond} />;
   if (p.kind === "swarm_setup") {
     if (!p.resolved) return null;

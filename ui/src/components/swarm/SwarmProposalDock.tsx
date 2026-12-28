@@ -244,6 +244,8 @@ function buildOptimisticSwarmDetail(
       computeUsd: 0,
       agentsBilled: config.spendLimitUsd != null,
       computeBilled: config.computeSpendLimitUsd != null,
+      computeUnpriced: 0,
+      computeRunning: false,
     },
     shownRuns: [],
   };

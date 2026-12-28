@@ -23,8 +23,8 @@ use agents_contract::transcript::SteerMessage;
 use agents_contract::HarnessAuthState;
 use agents_contract::SetupFailure;
 use agents_contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionHost};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::lifecycle::{IdlePolicy, REAPER_INTERVAL};
-use agents_shared::native_store::NativeStore;
 use keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
@@ -225,7 +225,8 @@ pub struct SpawnConfig {
     pub permission_mode: Option<PermissionMode>,
     pub effort: Option<String>,
     pub model: Option<String>,
-    pub native_store: NativeStore,
+    #[serde(rename = "nativeStore")]
+    pub agent_home: AgentHome,
     pub profile: Option<String>,
     #[serde(default)]
     pub alphaxiv_signed_in: bool,
@@ -385,6 +386,9 @@ impl ClaudeClient {
         let age = system::now_ms().saturating_sub(record.started_at_ms).max(0) as u64;
         let mut turn = TurnSlot::new(now, resume_at.unwrap_or(keeper.start()));
         turn.background = record.background;
+        if !turn.background.is_empty() {
+            turn.background_since = Some(system::now_ms());
+        }
         if let Some(offset) = resume_at {
             lines.skip_to(offset).map_err(|error| {
                 anyhow!("Claude Code's turn cannot resume from its checkpoint: {error}")
@@ -483,6 +487,30 @@ impl ClaudeClient {
 
     pub fn auth_generation(&self) -> u64 {
         self.auth_generation.load(Ordering::Acquire)
+    }
+
+    pub async fn switch_model(&self, model: &str) -> Result<()> {
+        self.change_setting(json!({ "subtype": "set_model", "model": model }))
+            .await?;
+        self.config.lock().unwrap().model = Some(model.to_string());
+        self.publish_record();
+        Ok(())
+    }
+
+    pub async fn switch_effort(&self, effort: Option<String>) -> Result<()> {
+        let settings = json!({ "effortLevel": effort });
+        self.change_setting(json!({ "subtype": "apply_flag_settings", "settings": settings }))
+            .await?;
+        self.config.lock().unwrap().effort = effort;
+        self.publish_record();
+        Ok(())
+    }
+
+    async fn change_setting(&self, request: Value) -> Result<()> {
+        self.control_request(request)
+            .await?
+            .map(drop)
+            .map_err(|refusal| anyhow!(refusal))
     }
 
     pub async fn send_steer(&self, steer: &SteerMessage) -> Result<()> {
@@ -1009,11 +1037,11 @@ async fn spawn_client(
     }
     if let Some(profile) = spec.config.profile.as_deref() {
         super::home::profile_home(profile)?;
-        cmd.envs(super::home::profile_login_env(profile)?);
+        cmd.envs(super::home::added_account_env(profile)?);
     } else {
-        let native_store = spec.config.native_store;
+        let agent_home = spec.config.agent_home;
         let config_home =
-            tokio::task::spawn_blocking(move || super::home::prepare_claude(native_store))
+            tokio::task::spawn_blocking(move || super::home::prepare_claude(agent_home))
                 .await
                 .map_err(|error| anyhow!("Claude config preparation failed: {error}"))??;
         cmd.env("CLAUDE_CONFIG_DIR", config_home);
@@ -1022,7 +1050,7 @@ async fn spawn_client(
             crate::process::native::claude_secure_storage_config_dir(),
         );
     }
-    spec.events.prepare_command(&mut cmd)?;
+    spec.events.prepare_command(&mut cmd).await?;
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",
@@ -1122,7 +1150,6 @@ pub struct AuthSnapshot {
     pub credential_conflict: bool,
     pub auth_check_failed: bool,
     pub(crate) sequence: u64,
-    last_recovered_generation: Option<u64>,
 }
 
 impl Default for ClaudeHost {
@@ -1146,7 +1173,6 @@ impl ClaudeHost {
                 credential_conflict: false,
                 auth_check_failed: false,
                 sequence: 0,
-                last_recovered_generation: None,
             }),
             auth_recovery_lock: Mutex::new(()),
             announced_generation: AtomicU64::new(0),
@@ -1163,7 +1189,7 @@ impl ClaudeHost {
             let mut delay = std::time::Duration::from_secs(5);
             let mut observed_generation = claude.auth_snapshot().generation;
             loop {
-                tokio::time::sleep(delay).await;
+                tokio::time::sleep(system::clock::paced(delay)).await;
                 let before = claude.auth_snapshot();
                 if before.generation != observed_generation {
                     observed_generation = before.generation;
@@ -1342,7 +1368,6 @@ impl ClaudeHost {
             auth.auth_check_failed = false;
             if rotate {
                 auth.generation += 1;
-                auth.last_recovered_generation = None;
             }
         }
         auth.state != before.state
@@ -1372,7 +1397,6 @@ impl ClaudeHost {
         Self::auth_barrier(&mut auth);
         auth.auth_check_failed = false;
         auth.generation += 1;
-        auth.last_recovered_generation = None;
         true
     }
 
@@ -1388,53 +1412,41 @@ impl ClaudeHost {
         Self::auth_barrier(&mut auth);
         auth.auth_check_failed = false;
         auth.generation += 1;
-        auth.last_recovered_generation = None;
         true
     }
 
-    pub async fn recover_auth_failure(
-        &self,
-        session_id: &str,
-        failed_generation: u64,
-    ) -> HarnessAuthState {
-        self.kill_session(session_id).await;
+    pub async fn recover_auth_failure(&self, failed_generation: u64) -> HarnessAuthState {
         let _recovering = self.auth_recovery_lock.lock().await;
-        let current = self.auth_snapshot();
-        if current.generation > failed_generation {
-            return current.state;
-        }
-        if current.last_recovered_generation == Some(failed_generation) {
-            return current.state;
-        }
-        if current.state == HarnessAuthState::NeedsLogin {
-            return current.state;
-        }
-        let probe = current_auth_state().await;
-        let mut auth = self.auth.write().unwrap();
-        if auth.generation != current.generation
-            || auth.runtime_rejected
-            || probe.sequence <= auth.sequence
-        {
+        for _ in 0..3 {
+            let current = self.auth_snapshot();
+            if current.generation > failed_generation
+                || current.state == HarnessAuthState::NeedsLogin
+            {
+                return current.state;
+            }
+
+            let probe = current_auth_state().await;
+            let mut auth = self.auth.write().unwrap();
+            if auth.runtime_rejected {
+                return auth.state;
+            }
+            if probe.sequence <= auth.sequence {
+                continue;
+            }
+
+            Self::auth_barrier(&mut auth);
+            auth.generation += 1;
+            auth.state = probe.state;
+            auth.method = probe.method;
+            auth.provider = probe.provider;
+            auth.credential_conflict = probe.credential_conflict;
+            auth.auth_check_failed = probe.failed_check;
             return auth.state;
         }
-        auth.last_recovered_generation = Some(failed_generation);
-        Self::auth_barrier(&mut auth);
-        auth.generation += 1;
-        auth.state = probe.state;
-        auth.method = probe.method;
-        auth.provider = probe.provider;
-        auth.credential_conflict = probe.credential_conflict;
-        auth.auth_check_failed = probe.failed_check;
-        auth.runtime_rejected = false;
-        auth.state
+        self.auth_snapshot().state
     }
 
-    pub async fn reject_auth_generation(
-        &self,
-        session_id: &str,
-        failed_generation: u64,
-    ) -> HarnessAuthState {
-        self.kill_session(session_id).await;
+    pub async fn reject_auth_generation(&self, failed_generation: u64) -> HarnessAuthState {
         let _recovering = self.auth_recovery_lock.lock().await;
         let mut auth = self.auth.write().unwrap();
         if auth.generation > failed_generation {
@@ -1445,7 +1457,6 @@ impl ClaudeHost {
         Self::auth_barrier(&mut auth);
         auth.auth_check_failed = false;
         auth.generation += 1;
-        auth.last_recovered_generation = Some(failed_generation);
         auth.state
     }
 
@@ -1546,6 +1557,7 @@ impl ClaudeHost {
         }
         let live = self.inner.lock().await.get(&session).cloned();
         if let Some(live) = live {
+            let idle = live.turn.lock().unwrap().idle(Instant::now());
             if live.terminated.load(Ordering::Acquire) || live.keeper.try_wait().is_some() {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "exited").await;
@@ -1554,12 +1566,10 @@ impl ClaudeHost {
             {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, reason.as_str()).await;
-            } else if !profile && !unverified && !live.matches_auth(&auth) {
+            } else if idle && !profile && !unverified && !live.matches_auth(&auth) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "authentication-changed").await;
-            } else if agents_contract::playbook::skills_changed(live.skills, spec.skills)
-                && live.turn.lock().unwrap().idle(Instant::now())
-            {
+            } else if idle && agents_contract::playbook::skills_changed(live.skills, spec.skills) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "skills-changed").await;
             } else if live.config() == spec.config && runs_selection(&live) {
@@ -1567,7 +1577,8 @@ impl ClaudeHost {
                 let unverified_match = unverified
                     && latest.state == HarnessAuthState::Unknown
                     && [UNBOUND, latest.generation].contains(&live.auth_generation());
-                if profile
+                if !idle
+                    || profile
                     || unverified_match
                     || (latest.state == HarnessAuthState::Ready && live.matches_auth(&latest))
                 {

@@ -10,7 +10,6 @@ pub mod holds;
 mod invocation;
 mod keychain;
 pub mod lease;
-pub mod net;
 pub mod output;
 pub mod paths;
 pub mod process;
@@ -22,6 +21,8 @@ pub mod shell_env;
 mod ssh_session;
 mod synced_env;
 pub mod usage;
+
+pub use user_env::net;
 
 pub mod lock {
     pub use crate::data_dir::{

@@ -1605,8 +1605,23 @@ impl Repo {
             ],
             &[],
         )?;
-        let mut entries = split_nul(&bytes);
-        entries.retain(|e| !e.ends_with('/'));
+
+        let mut entries = Vec::new();
+        for raw in bytes.split(|&b| b == 0).filter(|raw| !raw.is_empty()) {
+            let metadata = path_from_git_bytes(raw)
+                .map_err(std::io::Error::other)
+                .and_then(|path| std::fs::symlink_metadata(repo.join(path)));
+            let gone = match metadata {
+                Ok(metadata) => metadata.is_dir(),
+                Err(error) => matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ),
+            };
+            if !gone {
+                entries.push(String::from_utf8_lossy(raw).into_owned());
+            }
+        }
         Ok(entries)
     }
 

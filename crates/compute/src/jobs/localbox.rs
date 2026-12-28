@@ -280,15 +280,17 @@ pub fn hardware_info() -> LocalHardware {
         model,
         cpu_count: std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
         mem_bytes,
-        gpus: cmd(
-            "nvidia-smi",
-            &[
-                "--query-gpu=name,memory.total",
-                "--format=csv,noheader,nounits",
-            ],
-        )
-        .map(|out| parse_nvidia_smi_csv(&out))
-        .unwrap_or_default(),
+        gpus: orx_usage::nvidia_gpus(|program| system::process::command(program))
+            .unwrap_or_else(|error| {
+                eprintln!("orx: couldn't list this computer's NVIDIA GPUs: {error}");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|gpu| Gpu {
+                name: gpu.name,
+                mem_mib: gpu.memory_total_bytes.map(|bytes| bytes >> 20),
+            })
+            .collect(),
     }
 }
 
@@ -413,20 +415,4 @@ fn windows_machine_string(key: &str, value: &str) -> Option<String> {
     system::shell_env::machine_registry_string(key, value)
         .map(|value| value.to_string_lossy().trim().to_string())
         .filter(|value| !value.is_empty())
-}
-
-fn parse_nvidia_smi_csv(out: &str) -> Vec<Gpu> {
-    out.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|line| match line.rsplit_once(',') {
-            Some((name, mem)) => Gpu {
-                name: name.trim().to_string(),
-                mem_mib: mem.trim().parse().ok(),
-            },
-            None => Gpu {
-                name: line.trim().to_string(),
-                mem_mib: None,
-            },
-        })
-        .collect()
 }

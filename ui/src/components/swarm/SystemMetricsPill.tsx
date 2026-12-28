@@ -2,7 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Cpu, HardDrive, MemoryStick } from "lucide-react";
 import { useContext, useEffect, useId, useMemo, useState } from "react";
-import type { SystemMetrics } from "../../api";
+import type { MachineUsage } from "../../api";
 import { m } from "../../paraglide/messages.js";
 import { useWorkspace } from "../../workspace";
 import { WorkspaceDomContext } from "../../WorkspaceDom";
@@ -201,7 +201,7 @@ export function SystemMetricsPill() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  const query = useQuery<SystemMetrics>({
+  const query = useQuery<MachineUsage>({
     queryKey: [...workspace.workspaceScope(), "systemMetrics"],
     queryFn: () => workspace.api.getSystemMetrics(),
     refetchInterval: visible ? POLL_MS : false,

@@ -6,7 +6,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio::sync::watch;
 
 use crate::attachments::{save_legacy_images, AttachmentRef, LegacyImageAttachment};
 use crate::client_turn_conflict;
@@ -21,51 +20,11 @@ use agents::transcript::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::held_reply;
 use turns::transcript::cap_tool_text;
+use turns::LiveSteer;
 use turns::SlotHolder;
 use turns::TurnOverrides;
-use turns::TurnSettings;
 use turns::{Reservation, Reserve};
-
-pub struct PendingClientTurnGuard {
-    pub host: Arc<Chats>,
-    pub key: (String, String),
-    pub outcome: watch::Sender<Option<bool>>,
-    pub finished: bool,
-}
-
-#[derive(Clone)]
-pub struct PendingClientTurn {
-    pub request_hash: String,
-    pub turn_id: String,
-    pub outcome: watch::Receiver<Option<bool>>,
-}
-
-impl PendingClientTurnGuard {
-    pub fn finish(mut self) {
-        self.finished = true;
-        let _ = self.outcome.send(Some(true));
-        self.host
-            .pending_client_turns
-            .lock()
-            .unwrap()
-            .remove(&self.key);
-    }
-}
-
-impl Drop for PendingClientTurnGuard {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.outcome.send(Some(false));
-        }
-        self.host
-            .pending_client_turns
-            .lock()
-            .unwrap()
-            .remove(&self.key);
-    }
-}
 
 pub struct QueueDispatchGuard {
     pub host: Arc<Chats>,
@@ -221,10 +180,22 @@ pub fn queued_label(m: &QueuedMessage) -> String {
     format!("{n} attachment{}", if n == 1 { "" } else { "s" })
 }
 
+pub(crate) fn switches_to_limited_model(
+    store: &Store,
+    session: &StoredChatSession,
+    overrides: &TurnOverrides,
+) -> Result<bool> {
+    let model = overrides.selected_model(session);
+    Ok(model != session.model.as_deref()
+        && ChatsDb(store)
+            .usage_limit(&session.harness, session.profile_id.as_deref(), model)?
+            .is_some())
+}
+
 pub fn queued_steer_ineligible_reason(
     m: &QueuedMessage,
     session: Option<&StoredChatSession>,
-    settings: Option<&TurnSettings>,
+    live: Option<&LiveSteer>,
 ) -> Option<&'static str> {
     if m.dispatch_error.is_some() {
         return Some("This queued message must be retried or removed.");
@@ -241,16 +212,32 @@ pub fn queued_steer_ineligible_reason(
     {
         return Some("This queued message cannot steer the current turn.");
     }
-    let Some(settings) = settings else {
+    let Some(live) = live else {
         return Some("No running turn can be steered right now.");
     };
     let Some(session) = session else {
         return Some("Could not verify this chat's current settings.");
     };
-    if !settings.accept_queued(session, &m.overrides) {
-        return Some("This queued message changes turn settings and waits for the next turn.");
+    let plan_mode = m.overrides.plan_mode.unwrap_or(session.plan_mode);
+    let permission_mode = m
+        .overrides
+        .permission_mode
+        .as_deref()
+        .or(session.permission_mode.as_deref());
+    if !live.accepts(&session.harness, Some(plan_mode), permission_mode) {
+        return Some("This queued message switches Plan mode and waits for the next turn.");
     }
-    None
+    match Store::open().and_then(|store| switches_to_limited_model(&store, session, &m.overrides)) {
+        Ok(false) => None,
+        Ok(true) => Some("This queued message switches to a model that is out of usage."),
+        Err(error) => {
+            eprintln!(
+                "orx up: could not read the usage limits for chat {}'s queue: {error:#}",
+                session.id
+            );
+            Some("Could not verify this chat's current settings.")
+        }
+    }
 }
 
 pub enum SteerQueuedOutcome {
@@ -343,11 +330,7 @@ impl Chats {
     }
 
     pub(crate) fn queued_items(&self, session_id: &str) -> Vec<Value> {
-        let settings = self
-            .turns
-            .steering()
-            .live(session_id)
-            .map(|sink| sink.settings().clone());
+        let live = self.turns.steering().live(session_id);
         let has_queued = self
             .queued
             .lock()
@@ -387,7 +370,7 @@ impl Chats {
                             "text": queued_label(m),
                             "target": target,
                             "planMode": m.overrides.plan_mode,
-                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
+                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), live.as_ref()).is_none(),
                             "canEdit": queued_editable(m),
                             "dispatchState": if error.is_some() {
                                 if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
@@ -612,14 +595,7 @@ impl Chats {
         item_id: &str,
         text: &str,
     ) -> Result<EditQueuedOutcome> {
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+        let _submission = self.lock_submission(session_id).await;
         let _mutation = self.queue_persistence.lock().unwrap();
         if self.steer_pending(session_id, item_id) {
             return Ok(EditQueuedOutcome::Conflict(
@@ -773,14 +749,7 @@ impl Chats {
         item_id: &str,
     ) -> Result<SteerQueuedOutcome> {
         let owners = self.owners;
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+        let submission = self.lock_submission(session_id).await;
         if self.steer_pending(session_id, item_id) {
             return Ok(SteerQueuedOutcome::Steered);
         }
@@ -800,23 +769,18 @@ impl Chats {
         let session = Store::open()?
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let settings = self
-            .turns
-            .steering()
-            .live(session_id)
-            .map(|sink| sink.settings().clone());
-        if settings.is_none() && !self.turns.state().occupied(session_id).await.is_some() {
-            return self.start_queued_now(session_id, item_id, &session).await;
+        let live = self.turns.steering().live(session_id);
+        if live.is_none() && !self.turns.state().occupied(session_id).await.is_some() {
+            return self.start_queued_now(submission, item_id, &session).await;
         }
-        if let Some(reason) =
-            queued_steer_ineligible_reason(&item, Some(&session), settings.as_ref())
-        {
+        if let Some(reason) = queued_steer_ineligible_reason(&item, Some(&session), live.as_ref()) {
             return Ok(SteerQueuedOutcome::Conflict(reason));
         }
         let mut attachments = item.attachments.clone();
         if !item.images.is_empty() {
             attachments.extend(save_legacy_images(&item.images)?);
         }
+        self.save_steer_settings(&session, &item.overrides).await?;
         let message = build_steer_message(
             owners,
             &session,
@@ -828,6 +792,7 @@ impl Chats {
                 attachments,
                 annotations: item.annotations.clone(),
                 client_turn_id: Some(item.client_turn_id.clone()),
+                overrides: item.overrides.clone(),
             },
         )
         .await?;
@@ -860,11 +825,7 @@ impl Chats {
                     "This queued message is no longer waiting.",
                 ));
             }
-            let sink = self
-                .turns
-                .steering()
-                .live(session_id)
-                .map(|sink| (sink.sender().clone(), sink.settings().clone()));
+            let live = self.turns.steering().live(session_id);
             let current_session = Store::open()?.get_chat_session(session_id)?;
             let mut queued = self.queued.lock().unwrap();
             let Some(q) = queued.get_mut(session_id) else {
@@ -877,14 +838,12 @@ impl Chats {
                     "This queued message is no longer waiting.",
                 ));
             };
-            if let Some(reason) = queued_steer_ineligible_reason(
-                &q[pos],
-                current_session.as_ref(),
-                sink.as_ref().map(|(_, settings)| settings),
-            ) {
+            if let Some(reason) =
+                queued_steer_ineligible_reason(&q[pos], current_session.as_ref(), live.as_ref())
+            {
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
-            let (tx, _) = sink.expect("checked in queued_steer_ineligible_reason");
+            let live = live.expect("checked in queued_steer_ineligible_reason");
             q.remove(pos);
             if q.is_empty() {
                 queued.remove(session_id);
@@ -901,7 +860,7 @@ impl Chats {
                 .unwrap()
                 .insert(session_id.to_string(), now_ms());
             self.emit_queued(session_id);
-            tx
+            live.sender().clone()
         };
 
         if sink_tx.send(message).is_err() {
@@ -915,10 +874,11 @@ impl Chats {
 
     async fn start_queued_now(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: crate::SubmissionLock<'_>,
         item_id: &str,
         session: &StoredChatSession,
     ) -> Result<SteerQueuedOutcome> {
+        let session_id = submission.session_id;
         let candidate = {
             let queued = self.queued.lock().unwrap();
             queued
@@ -934,6 +894,13 @@ impl Chats {
         if candidate.dispatch_error.is_some() {
             return Ok(SteerQueuedOutcome::Conflict(
                 "This queued message must be retried or removed.",
+            ));
+        }
+        if self.waits_for_sign_in(session_id)
+            && !self.signed_in((&session.harness, session.profile_id.as_deref()))
+        {
+            return Ok(SteerQueuedOutcome::Conflict(
+                "Sign in to continue this chat before sending a queued message.",
             ));
         }
         if candidate.held(&Store::open()?, session)? {
@@ -993,14 +960,15 @@ impl Chats {
         let (item, dispatch_cleanup) = match popped {
             Ok(pair) => pair,
             Err(reason) => {
+                drop(submission);
                 guard.release().await;
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
         };
-        if let Err(error) = self.unpause(session_id, None).await {
+        if let Err(error) = self.user_wrote(session_id).await {
             eprintln!("orx up: chat {session_id} stays paused after Send now: {error:#}");
         }
-        self.dispatch_queued_item(session_id, item, guard, dispatch_cleanup)
+        self.dispatch_queued_item(submission, item, guard, dispatch_cleanup)
             .await;
         Ok(SteerQueuedOutcome::Started)
     }
@@ -1013,7 +981,9 @@ impl Chats {
             let Some(guard) = self.turns.reserve(session_id, Reserve::TakeDrain).await else {
                 return;
             };
+            let submission = self.lock_submission(session_id).await;
             if self.refresh_persisted_queue(session_id).is_err() {
+                drop(submission);
                 guard.release().await;
                 return;
             }
@@ -1056,22 +1026,24 @@ impl Chats {
                 }
             };
             let Some(item) = item else {
+                drop(submission);
                 guard.release().await;
                 return;
             };
             let dispatch_cleanup = dispatch_cleanup.expect("popped queue item has cleanup");
-            self.dispatch_queued_item(session_id, item, guard, dispatch_cleanup)
+            self.dispatch_queued_item(submission, item, guard, dispatch_cleanup)
                 .await;
         })
     }
 
     async fn dispatch_queued_item(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: crate::SubmissionLock<'_>,
         item: QueuedMessage,
         guard: Reservation,
         mut dispatch_cleanup: QueueDispatchGuard,
     ) {
+        let session_id = submission.session_id;
         let overrides = item.overrides.clone();
         if let Some(plan_mode) = overrides.plan_mode {
             if let Ok(store) = Store::open() {
@@ -1091,10 +1063,6 @@ impl Chats {
             }
         }
         self.emit_queued(session_id);
-        let messages = vec![AnnotatedText {
-            text: item.text.clone(),
-            annotations: item.annotations.clone(),
-        }];
         let switched = match item.agent.clone() {
             Some(agent) => self.take_over_agent(session_id, agent).await,
             None => Ok(()),
@@ -1102,82 +1070,66 @@ impl Chats {
         if let Err(error) = &switched {
             eprintln!("orx up: chat {session_id} could not switch agents: {error:#}");
         }
-        let send_result = match switched {
+        let mut failed_guard = None;
+        let send_result = match switched.and_then(|()| save_legacy_images(&item.images)) {
             Err(error) => {
-                guard.release().await;
+                failed_guard = Some(guard);
                 Err(error)
             }
-            Ok(()) => {
-                let legacy = if item.images.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    save_legacy_images(&item.images)
-                };
-                match legacy {
-                    Err(error) => {
-                        guard.release().await;
-                        Err(error)
-                    }
-                    Ok(legacy) => {
-                        let mut attachments = item.attachments.clone();
-                        attachments.extend(legacy);
-                        self.send_message_showing(
-                            session_id,
-                            SendTurnRequest {
-                                messages,
-                                prepared_input: None,
-                                replace_settings: false,
-                                transcript: TranscriptDisplay {
-                                    text: item.transcript_text.clone(),
-                                    annotations: None,
-                                    orx: item.orx.clone(),
-                                    record_user_message: true,
-                                },
-                                overrides,
-                                images: TurnAttachments::Attached(attachments),
-                                admission: TurnAdmission::Preclaimed(guard),
-                                client_turn_id: Some(item.client_turn_id.clone()),
-                                request_hash: Some(item.request_hash.clone()),
-                                continuation: false,
-                            },
-                        )
-                        .await
-                    }
-                }
+            Ok(legacy) => {
+                let mut attachments = item.attachments.clone();
+                attachments.extend(legacy);
+                self.send_message_showing(
+                    session_id,
+                    SendTurnRequest {
+                        messages: vec![AnnotatedText {
+                            text: item.text.clone(),
+                            annotations: item.annotations.clone(),
+                        }],
+                        prepared_input: None,
+                        replace_settings: false,
+                        transcript: TranscriptDisplay {
+                            text: item.transcript_text.clone(),
+                            annotations: None,
+                            orx: item.orx.clone(),
+                            record_user_message: true,
+                        },
+                        overrides,
+                        images: TurnAttachments::Attached(attachments),
+                        admission: TurnAdmission::Preclaimed(guard),
+                        client_turn_id: Some(item.client_turn_id.clone()),
+                        request_hash: Some(item.request_hash.clone()),
+                        continuation: false,
+                    },
+                )
+                .await
             }
         };
-        match send_result {
+        let resume = match send_result {
             Ok(TurnSubmission::NotStarted) => {
-                let requeued = {
-                    let _mutation = self.queue_persistence.lock().unwrap();
-                    let cancelled = self
-                        .queue_dispatch_cancelled
-                        .lock()
-                        .unwrap()
-                        .contains(session_id);
-                    let deleting = self.turns.state().deleting(session_id);
-                    dispatch_cleanup.finish_locked(true);
-                    !cancelled
-                        && !deleting
-                        && Store::open()
-                            .and_then(|store| {
-                                self.refresh_persisted_queue_locked(session_id, &store)
-                            })
-                            .is_ok()
-                };
-                if requeued {
-                    self.resume_persisted_queues();
-                }
+                let _mutation = self.queue_persistence.lock().unwrap();
+                let cancelled = self
+                    .queue_dispatch_cancelled
+                    .lock()
+                    .unwrap()
+                    .contains(session_id);
+                let deleting = self.is_deleting(session_id);
+                dispatch_cleanup.finish_locked(true);
+                !cancelled
+                    && !deleting
+                    && Store::open()
+                        .and_then(|store| self.refresh_persisted_queue_locked(session_id, &store))
+                        .is_ok()
             }
             Ok(_) => {
+                let _mutation = self.queue_persistence.lock().unwrap();
+                dispatch_cleanup.finish_locked(true);
+                if let Err(error) = Store::open()
+                    .and_then(|store| ChatsDb(&store).delete_queued_chat_message(&item.id))
                 {
-                    let _mutation = self.queue_persistence.lock().unwrap();
-                    dispatch_cleanup.finish_locked(true);
-                    if let Ok(store) = Store::open() {
-                        let _ = ChatsDb(&store).delete_queued_chat_message(&item.id);
-                    }
+                    eprintln!("orx up: could not remove sent message {} from chat {session_id}'s queue: {error:#}", item.id);
                 }
-                self.resume_persisted_queues();
+                true
             }
             Err(err) => {
                 let _mutation = self.queue_persistence.lock().unwrap();
@@ -1186,9 +1138,9 @@ impl Chats {
                     .lock()
                     .unwrap()
                     .contains(session_id);
-                let deleting = self.turns.state().deleting(session_id);
-                if cancelled || deleting {
+                if cancelled || self.is_deleting(session_id) {
                     dispatch_cleanup.finish_locked(true);
+                    drop(submission);
                     return;
                 }
                 let suppression = self.queue_dispatch_suppressed.lock().unwrap();
@@ -1244,6 +1196,7 @@ impl Chats {
                     let session_id = session_id.to_string();
                     tokio::spawn(async move {
                         tokio::time::sleep(delay).await;
+                        let submission = host.lock_submission(&session_id).await;
                         let still_pending = host
                             .queued
                             .lock()
@@ -1261,17 +1214,19 @@ impl Chats {
                             .lock()
                             .unwrap()
                             .remove(&session_id);
-                        if host
-                            .turns
-                            .reserve(&session_id, Reserve::Drain)
-                            .await
-                            .is_some()
-                        {
-                            host.drain_queue(&session_id).await;
-                        }
+                        drop(submission);
+                        host.kick_queue(session_id, Duration::ZERO);
                     });
                 }
+                false
             }
+        };
+        drop(submission);
+        if let Some(guard) = failed_guard {
+            guard.release().await;
+        }
+        if resume {
+            self.resume_persisted_queues();
         }
     }
 }
@@ -1431,10 +1386,10 @@ impl Chats {
             .is_some_and(|at| *at >= since)
     }
 
-    pub(crate) fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
+    pub(crate) fn forget_steer(&self, session_id: &str, steer_id: &str) {
         let _mutation = self.queue_persistence.lock().unwrap();
         if !self.steer_pending(session_id, steer_id) {
-            return true;
+            return;
         }
         if let Err(error) =
             Store::open().and_then(|store| ChatsDb(&store).consume_queued_steer(steer_id))
@@ -1442,11 +1397,10 @@ impl Chats {
             eprintln!(
                 "orx up: could not remove read steer {steer_id} in chat {session_id}: {error}"
             );
-            return false;
+            return;
         }
         self.take_pending_steer(session_id, steer_id);
         self.emit_queued(session_id);
-        true
     }
 
     pub(crate) fn release_steer(self: &Arc<Self>, session_id: &str, steer_id: &str) {
@@ -1579,10 +1533,15 @@ pub fn send_live_steer(
 
 impl Chats {
     pub(crate) async fn record_continuation(self: &Arc<Self>, session_id: &str) {
+        if self.hold_for_sign_in(session_id) {
+            return;
+        }
         let Some(guard) = self.turns.reserve(session_id, Reserve::Turn(None)).await else {
             return;
         };
-        if !held_reply(session_id)
+        if !self
+            .turns
+            .held_reply(session_id)
             .await
             .is_some_and(|held| held.claim())
         {

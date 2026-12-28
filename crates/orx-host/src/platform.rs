@@ -410,6 +410,7 @@ pub fn pids() -> io::Result<Vec<u32>> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 pub fn parse_stat(pid: u32, uid: u32, stat: &str) -> io::Result<Process> {
     let (_, fields) = stat
         .rsplit_once(") ")

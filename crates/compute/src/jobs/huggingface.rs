@@ -544,6 +544,98 @@ pub async fn inspect_job(token: &str, namespace: &str, job_id: &str) -> Result<O
     Ok(Some(job))
 }
 
+pub async fn job_usage(
+    token: &str,
+    namespace: &str,
+    job_id: &str,
+) -> Result<Option<orx_usage::MachineUsage>> {
+    #[derive(Deserialize)]
+    struct Sample {
+        cpu_usage_pct: f64,
+        cpu_millicores: Option<f64>,
+        memory_used_bytes: u64,
+        memory_total_bytes: u64,
+        #[serde(default)]
+        gpus: std::collections::BTreeMap<String, Gpu>,
+    }
+    #[derive(Deserialize)]
+    struct Gpu {
+        utilization: Option<f64>,
+        memory_used_bytes: Option<u64>,
+        memory_total_bytes: Option<u64>,
+    }
+
+    let res = http()
+        .get(format!(
+            "{}/api/jobs/{namespace}/{job_id}/metrics",
+            endpoint()
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| anyhow!("Could not reach Hugging Face: {e}"))?;
+    if matches!(res.status().as_u16(), 404 | 406) {
+        return Ok(None);
+    }
+    let mut res = check(res, "job metrics").await?;
+    let mut buf = String::new();
+    let line = loop {
+        let complete = buf
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'))
+            .find_map(|line| line.strip_prefix("data:"));
+        if let Some(line) = complete {
+            break line.trim().to_owned();
+        }
+        let chunk = tokio::time::timeout(Duration::from_secs(10), res.chunk())
+            .await
+            .map_err(|_| anyhow!("Hugging Face sent no job metrics within 10 seconds"))?
+            .map_err(|e| anyhow!("Hugging Face's job metrics stream failed: {e}"))?;
+        match chunk {
+            Some(chunk) => buf.push_str(&String::from_utf8_lossy(&chunk)),
+            None => return Ok(None),
+        }
+    };
+    let sample: Sample = serde_json::from_str(&line)
+        .map_err(|e| anyhow!("Unreadable Hugging Face job metrics ({e}): {line}"))?;
+    let percent = |used: u64, total: u64| {
+        if total == 0 {
+            0.0
+        } else {
+            (used as f64 / total as f64 * 1000.0).round() / 10.0
+        }
+    };
+    Ok(Some(orx_usage::MachineUsage {
+        sampled_at: system::now_ms(),
+        cpu_percent: sample.cpu_usage_pct.clamp(0.0, 100.0),
+        cpu_cores: sample.cpu_millicores.map_or(1, |millicores| {
+            (millicores / 1000.0).ceil().max(1.0) as usize
+        }),
+        mem_used_bytes: sample.memory_used_bytes.min(sample.memory_total_bytes),
+        mem_total_bytes: sample.memory_total_bytes,
+        mem_percent: percent(sample.memory_used_bytes, sample.memory_total_bytes),
+        gpus: sample
+            .gpus
+            .into_values()
+            .enumerate()
+            .map(|(index, gpu)| orx_usage::GpuUsage {
+                index: index as u32,
+                name: String::new(),
+                uuid: None,
+                shared_memory: false,
+                utilization: gpu.utilization,
+                memory_used_bytes: gpu.memory_used_bytes,
+                memory_total_bytes: gpu.memory_total_bytes,
+                temperature_c: None,
+                power_watts: None,
+                power_limit_watts: None,
+                processes: None,
+            })
+            .collect(),
+        ..orx_usage::MachineUsage::default()
+    }))
+}
+
 pub async fn cancel_job(token: &str, namespace: &str, job_id: &str) -> Result<bool> {
     let res = http()
         .post(format!(

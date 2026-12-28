@@ -161,6 +161,7 @@ export function partIsVisible(part: ChatPart, activePermissionId?: string | null
   if (part.type === "tool" && part.tool?.toLowerCase() === "interrupted") return false;
   if (part.type === "prompt") {
     if (!part.prompt) return false;
+    if (part.prompt.kind === "env") return Boolean(part.prompt.resolved);
     if (part.prompt.kind === "permission") {
       if (part.prompt.resolved) return false;
       if (activePermissionId !== undefined) return part.id === activePermissionId;
@@ -252,7 +253,9 @@ export function groupResponseMessages(messages: ChatMessage[], previousGroups: C
     const previous = groups.at(-1);
     const providerChanged = message.parts.some((part) => part.tool === "provider_switch")
       || previous?.[0].parts.some((part) => part.tool === "provider_switch");
-    if (message.role === "assistant" && previous?.[0].role === "assistant" && !providerChanged
+    const previousFailed = previous?.at(-1)?.parts.some((part) => part.id === "turn-recovery"
+      || (part.type === "tool" && isUsageLimitPart(part)));
+    if (message.role === "assistant" && previous?.[0].role === "assistant" && !providerChanged && !previousFailed
       && message.parts.at(0)?.id !== LOCAL_ERROR_PART_ID
       && finalAnswerIndex(previous[previous.length - 1].parts, false) < 0) {
       previous.push(message);

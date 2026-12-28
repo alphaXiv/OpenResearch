@@ -38,7 +38,7 @@ function upsert<T extends { id: string; updatedAt: number }>(rows: T[] | undefin
 }
 
 export function QueryEvents() {
-  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds, unread } = useWorkspace();
+  const { workspaceScope, isCurrentScope, queryClient, deletedSessionIds, unread, persistence, projects } = useWorkspace();
   const { invalidateFamilies, repairLiveQueries, removeSession } = useWorkspace().invalidation;
   const {
     useOrxEventStream,
@@ -57,7 +57,6 @@ export function QueryEvents() {
     listChatSessionsQuery,
     listChatShownRunsQuery,
     getRunMonitorQuery,
-    getChatReportQuery,
     refreshHarnesses,
     refreshHarness,
     getHarnessesQuery,
@@ -156,11 +155,14 @@ export function QueryEvents() {
       }
     },
     onUsageChanged() {
-      invalidateFamilies(["getUsage"], scope);
+      if (!isCurrentScope(scope)) return;
+      invalidateFamilies(["getUsage", "getSessionSwarm", "getSwarm"], scope);
     },
     onReconnect() {
       if (!isCurrentScope(scope)) return;
       void repairLiveQueries();
+      void persistence.globalWorkspaceWriter.resume();
+      projects.resumeSaves();
       emitEntity.onReconnect();
     },
   });
@@ -216,11 +218,6 @@ export function QueryEvents() {
           : event.type === "queued" ? { type: "setQueued", sessionId: event.sessionId, items: event.items }
             : { type: "activeLeaf", sessionId: event.sessionId, leafId: event.activeLeafId }, true);
       }
-      if (event.type === "report") {
-        const { queryKey } = getChatReportQuery(event.sessionId);
-        markLiveUpdate(queryClient, queryKey);
-        queryClient.setQueryData(queryKey, (report) => report === undefined ? undefined : event.report);
-      }
       if (event.type === "swarmUpdated") {
         refreshSwarm(true);
       }
@@ -264,6 +261,6 @@ export function QueryEvents() {
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
     return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); clearTimeout(swarmTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
-  }, [scope, getChatReportQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
+  }, [scope, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
   return null;
 }

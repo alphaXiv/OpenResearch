@@ -7,6 +7,7 @@ import { ChevronRight, FolderPlus, SquarePen } from "lucide-react";
 import { isDemoProjectId, DEMO_EXPERIMENT_LABELS, DEMO_PROJECT_ID, fmtNumber, type ChatSession, type Project, type RuntimeInfo, type SidebarChatCursor, type Swarm } from "../api";
 import { chatStatus, chatStatusWorking } from "../chatStatus";
 import { markDemoSessionRead } from "../demoSessionState";
+import { errorText } from "../errorText";
 import { appHotkeys } from "../hotkeys";
 import { autoDir, ltr } from "../i18n";
 import { useMachines } from "../machineSelection";
@@ -33,6 +34,7 @@ import { SidebarHostRow } from "./SidebarHostRow";
 import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { StatusStrip } from "./StatusStrip";
 import { UpdateBanner, useUpdateStatus } from "./UpdateBanner";
+import { canUpdate } from "./WorkspaceConnection";
 import { Button, IconButton, showAlert, Spinner, Tooltip } from "./ui";
 import {
   MachineStatusRow,
@@ -425,7 +427,7 @@ function Sidebar({
   const allOtherActivity = useQueries({
     queries: allOtherMachines.map((machine, index) => ({
       ...machine.workspace.queries.listProjectActivityQuery(),
-      enabled: allOtherReachable[index] && sidebarGrouping === "projects",
+      enabled: allOtherReachable[index],
     })),
   });
   const allOtherShownRuns = useQueries({
@@ -575,21 +577,15 @@ function Sidebar({
       startChatIn(null, filteredProject.id);
       return;
     }
-    const listed = [
-      { machine: null as SidebarMachine | null, workspace },
-      ...reachableSidebarMachines.map((machine) => ({ machine, workspace: machine.workspace })),
-    ];
-    const activity = await Promise.allSettled(listed.map(({ workspace: listedWorkspace }) => queryClient.fetchQuery({ ...listedWorkspace.queries.listProjectActivityQuery(), staleTime: 0 })));
-    const failure = activity.find((result) => result.status === "rejected");
-    const latest = activity
-      .flatMap((result, index) => result.status === "fulfilled"
-        ? result.value.map((row) => ({ machine: listed[index].machine, projectId: row.projectId, at: row.lastActivityAt }))
-        : [])
+    const failure = await queryClient.fetchQuery({ ...listProjectActivityQuery(), staleTime: 0 }).then(() => null, (error: unknown) => error);
+    const latest = [{ machine: null, workspace }, ...reachableSidebarMachines.map((machine) => ({ machine, workspace: machine.workspace }))]
+      .flatMap(({ machine, workspace: { queries } }) => (queryClient.getQueryData(queries.listProjectActivityQuery().queryKey) ?? [])
+        .map((row) => ({ machine, projectId: row.projectId, at: row.lastActivityAt })))
       .reduce<{ machine: SidebarMachine | null; projectId: string; at: number } | null>((current, item) => !current || item.at > current.at ? item : current, null);
 
     if (latest) startChatIn(latest.machine, latest.projectId);
     else if (openProjectId) startChatIn(null, openProjectId);
-    else if (failure) showAlert(failure.reason instanceof Error ? failure.reason.message : String(failure.reason), "error");
+    else if (failure) showAlert(errorText(failure), "error");
     else startNewProject();
   };
   newChatRef.current = () => { void startNewTask(); };
@@ -721,7 +717,7 @@ function Sidebar({
   const listedChats = (listed: readonly ChatSession[], archived: boolean | null, machine: SidebarMachine | null = null): InboxChat[] => {
     const byId = new Map(listed.map((session) => [session.id, session]));
     const selected = (machine?.id ?? "local") === openRoute.machine ? openSession : undefined;
-    if (selected && !selected.delegate && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
+    if (selected && sidebarListed(selected) && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
     const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
     const projects = machine?.projects ?? sidebarProjects;
     const shown = (session: ChatSession) => !deleted.has(session.id) && (!filteredProject || session.projectId === filteredProject.id);
@@ -838,7 +834,7 @@ function Sidebar({
 
     for (const host of filteredProject ? [] : visibleHosts) {
       const session = hostSession(host);
-      if (session && usable(session.status)) continue;
+      if (session && usable(session.status) && !canUpdate(session)) continue;
       const machine = sidebarMachines.find((item) => item.id === session?.id);
       sidebarRows.push({ kind: "host", host, session, workspace: machine?.workspace ?? null, collapsed: true });
     }
@@ -1322,7 +1318,7 @@ function Sidebar({
         onPointerDown={onResize}
       />}
       <RailHeader onCollapse={onCollapse} />
-      <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none mac-titlebar:-mt-1">
+      <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none">
         <Button variant="ghost" size="small" className="-ms-2 min-w-0 px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
           <SquarePen size={14} aria-hidden="true" />
           {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}

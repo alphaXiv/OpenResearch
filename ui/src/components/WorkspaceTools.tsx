@@ -11,6 +11,7 @@ import { m } from "../paraglide/messages.js";
 import { IconButton, MENU_POPUP, MenuItem, Spinner, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 import { autoDir, fmtNumber } from "../i18n";
+import { mainChatId } from "../delegates";
 import { SwarmIcon } from "./swarm/SwarmIcon";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
@@ -55,7 +56,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
     { id: "terminal", label: m.workspace_terminal(), Icon: Terminal, menuKey: "T", onClick: opened("terminal", onTerminal), shortcut: appHotkeys["terminal.open"].hotkey, pressed: activeView === "terminal" },
     { id: "files", label: m.app_files(), Icon: FolderOpen, menuKey: "F", onClick: opened("files", onFiles), shortcut: appHotkeys["files.open"].hotkey, pressed: activeView === "files" },
     { id: "artifacts", label: m.app_artifacts(), Icon: Package, menuKey: "A", onClick: opened("artifacts", onArtifacts), shortcut: appHotkeys["artifacts.open"].hotkey, pressed: activeView === "artifacts" },
-    { id: "experiments", label: m.app_experiments(), Icon: FlaskConical, menuKey: "E", onClick: opened("experiments", onExperiments), shortcut: appHotkeys["experiments.open"].hotkey, pressed: activeView === "experiments" },
+    { id: "experiments", label: m.app_progress(), Icon: FlaskConical, menuKey: "P", onClick: opened("experiments", onExperiments), shortcut: appHotkeys["experiments.open"].hotkey, pressed: activeView === "experiments" },
   ];
   if (onBoard) tools.push({ id: "board", label: m.swarm_board_tab(), Icon: SwarmIcon, menuKey: "B", onClick: onBoard });
   if (sideChat) tools.push({ id: "side_chat", label: m.side_chat_new(), Icon: MessagesSquare, menuKey: "S", onClick: sideChat });
@@ -84,7 +85,8 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
     );
   }
 
-  const sideChats = sessionId ? sessions.filter((session) => session.sideParentSessionId === sessionId && !session.delegate)
+  const sideChats = sessionId ? sessions
+    .filter((session) => session.sideParentSessionId && !session.delegate && session.id !== sessionId && mainChatId(sessions, session.id) === sessionId)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)) : [];
   const selectSideChat = opened("side_chat", onSelectSideChat);
   let history;

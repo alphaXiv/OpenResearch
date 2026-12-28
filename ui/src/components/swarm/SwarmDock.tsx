@@ -485,6 +485,7 @@ export function SwarmDock({
             icon={<Cpu size={12} aria-hidden="true" />}
             spentUsd={spend.computeUsd}
             limitUsd={swarm.config.computeSpendLimitUsd ?? null}
+            unpricedCount={spend.computeUnpriced ?? 0}
             disabled={controlling || starting}
             onChange={(limitUsd) => runControl("limits", limitUsd === null ? { clearComputeSpendLimit: true } : { computeSpendLimitUsd: limitUsd })}
           />
@@ -506,6 +507,7 @@ function SwarmSpendPill({
   icon,
   spentUsd,
   limitUsd,
+  unpricedCount = 0,
   disabled,
   onChange,
 }: {
@@ -513,6 +515,7 @@ function SwarmSpendPill({
   icon: ReactNode;
   spentUsd: number | null;
   limitUsd: number | null;
+  unpricedCount?: number;
   disabled: boolean;
   onChange: (limitUsd: number | null) => Promise<void>;
 }) {
@@ -520,8 +523,17 @@ function SwarmSpendPill({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const spent = spentUsd === null ? m.swarm_spend_checking() : formatUsd(spentUsd);
-  const summary = limitUsd === null ? spent : `${spent} / ${formatUsd(limitUsd)}`;
+  const unpricedLabel = unpricedCount > 0
+    ? (new Intl.PluralRules(getLocale()).select(unpricedCount) === "one"
+      ? m.usage_runs_unpriced_one
+      : m.usage_runs_unpriced_other)({ count: unpricedCount })
+    : null;
+  const unavailable = spentUsd !== null && spentUsd <= 0 && unpricedCount > 0;
+  const amount = spentUsd === null || unavailable ? null : formatUsd(spentUsd);
+  const missing = unavailable ? m.usage_cost_unavailable() : m.swarm_spend_checking();
+  const withLimit = (spent: string) => limitUsd === null ? spent : `${spent} / ${formatUsd(limitUsd)}`;
+  const summary = withLimit(amount ?? (unavailable ? "—" : missing));
+  const accessibleSummary = [withLimit(amount ?? missing), unpricedLabel].filter(Boolean).join(" · ");
   const draftUsd = Number(draft);
   const draftValid = draft.trim() !== "" && Number.isFinite(draftUsd) && draftUsd > 0;
 
@@ -544,7 +556,7 @@ function SwarmSpendPill({
             size="small"
             variant="ghost"
             disabled={disabled}
-            aria-label={`${label}: ${summary}`}
+            aria-label={`${label}: ${accessibleSummary}`}
             className="h-7 gap-1 px-1.5 font-mono text-xs text-subtext tabular-nums [&:hover:not(:disabled)]:bg-hover-muted"
           />
         }
@@ -561,10 +573,13 @@ function SwarmSpendPill({
                 if (draftValid) apply(draftUsd);
               }}
             >
-              <div className="flex items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="text-xs font-medium text-text">{label}</span>
-                <span className="font-mono text-2xs text-subtext tabular-nums">{spentUsd === null ? m.swarm_spend_checking() : m.swarm_spent({ amount: formatUsd(spentUsd) })}</span>
+                <span className={cn("text-2xs text-subtext tabular-nums", amount !== null && "font-mono")}>{amount === null ? missing : m.swarm_spent({ amount })}</span>
               </div>
+              {unpricedLabel && (
+                <p className="mt-1 mb-0 text-2xs text-subtext">{unpricedLabel}</p>
+              )}
               <div className="mt-2.5 flex items-center gap-1.5">
                 <span className="text-xs font-medium text-subtext">$</span>
                 <Input

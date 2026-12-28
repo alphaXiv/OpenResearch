@@ -6,11 +6,12 @@ import { KeyField, TileMark, type AgentTile, type KeySignIn } from "./AddAgentDi
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { Button, DialogContent, DialogTitle, Spinner } from "./ui";
 
-export function KeyDialog({ name, icon, tile, method, save, confirm, cancel, isDisabled, isPending, errorMessage }: DialogContentProps<() => Promise<void>> & {
+export function KeyDialog({ name, icon, tile, method, adding, save, confirm, cancel, isDisabled, isPending, errorMessage }: DialogContentProps<() => Promise<void>> & {
   name: string;
   icon?: AgentIcon;
   tile: AgentTile;
   method?: KeySignIn;
+  adding?: boolean;
   save: (key: string) => Promise<void>;
 }) {
   const [key, setKey] = useState("");
@@ -28,7 +29,7 @@ export function KeyDialog({ name, icon, tile, method, save, confirm, cancel, isD
     >
       <div className="flex items-center gap-3">
         <AgentIconTile icon={icon ?? BRAND_ICON} brand={(size) => <TileMark tile={tile} size={size} />} />
-        <DialogTitle className="m-0 text-xl font-medium">{m.provider_key_replace_title({ name })}</DialogTitle>
+        <DialogTitle className="m-0 text-xl font-medium">{(adding ? m.provider_key_add_title : m.provider_key_replace_title)({ name })}</DialogTitle>
       </div>
       <div className="mt-4">
         <KeyField method={method} name={tile.name} value={key} disabled={isDisabled} onChange={setKey} inputRef={inputRef} />
@@ -37,7 +38,7 @@ export function KeyDialog({ name, icon, tile, method, save, confirm, cancel, isD
       <div className="mt-5 flex justify-end gap-2">
         <Button type="button" onClick={cancel} disabled={isPending}>{m.settings_page_cancel()}</Button>
         <Button type="submit" variant="primary" disabled={!ready}>
-          {isPending && <Spinner />}{m.provider_key_replace()}
+          {isPending && <Spinner />}{adding ? m.common_save() : m.provider_key_replace()}
         </Button>
       </div>
     </DialogContent>

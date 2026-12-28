@@ -10,4 +10,4 @@
 /dist-workspace.toml            @myles332 @sox8502
 /scripts/build-macos-app.sh     @myles332 @sox8502
 /scripts/package-macos-app.sh   @myles332 @sox8502
-/macos/                         @myles332 @sox8502
+/packaging/macos/               @myles332 @sox8502

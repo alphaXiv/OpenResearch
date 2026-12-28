@@ -30,15 +30,17 @@ export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan, 
   }, [resetAt]);
   const timer = useMutate(mutSetChatLimitTimer);
 
-  if (resetAt === null && !(stopped && queued > 0)) return null;
+  if (resetAt === null && !(stopped && queued > 0) && !retry) return null;
+  const unknownReset = resetAt === null && !!retry;
   const wait = resetAt !== null && resetAt > now ? fmtDuration(resetAt - now) : null;
   const time = resetAt === null ? "" : fmtClock(resetAt);
   const waiting = queued > 0 || !!retry;
-  const detail = resetAt === null ? null
+  const detail = unknownReset ? m.chat_limit_unknown_reset()
+    : resetAt === null ? null
     : !waiting ? m.chat_limit_new_chat({ time })
     : stopped ? m.chat_limit_waits({ time })
     : m.chat_limit_continues({ time });
-  const toggle = sessionId && waiting && (resetAt === null
+  const toggle = sessionId && waiting && !unknownReset && (resetAt === null
     ? { label: m.chat_limit_send_now(), stop: false }
     : { label: stopped ? m.chat_limit_start_timer() : m.chat_limit_stop_timer(), stop: !stopped });
   const resets = resetAt !== null && plan?.resets && plan.resets.available > 0 ? plan.resets : undefined;
@@ -47,7 +49,7 @@ export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan, 
     <div role="status" className="limit-banner mb-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-accent-amber-subtle px-3 py-2 text-sm text-text">
       <Gauge size={16} className="shrink-0 text-accent-amber" aria-hidden="true" />
       <div className="min-w-0 flex-1 basis-48">
-        <p className="m-0 font-medium">{resetAt === null ? m.chat_limit_back_waits() : m.chat_limit_title({ agent })}</p>
+        <p className="m-0 font-medium">{resetAt === null && !retry ? m.chat_limit_back_waits() : m.chat_limit_title({ agent })}</p>
         {detail && <p className="m-0 text-subtext">{detail}</p>}
         {timer.error !== undefined && (
           <p role="alert" dir="auto" className="m-0 text-accent-red">{errorText(timer.error)}</p>

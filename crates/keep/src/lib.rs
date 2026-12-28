@@ -389,7 +389,6 @@ async fn keeper_program() -> Result<PathBuf> {
             Err(error) => eprintln!("orx up: could not resolve orx-host: {error}"),
         }
     }
-    #[allow(unreachable_code)]
     system::paths::spawnable_exe().map_err(|error| anyhow!("Could not find orx: {error}"))
 }
 

@@ -257,7 +257,7 @@ pub async fn blocking_api<T: Send + 'static>(
         .map_err(|e| ApiError::from(system::error::anyhow!("Request worker failed: {e}")))?
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, JsonSchema, Deserialize)]
 pub struct OkReply {
     ok: bool,
 }

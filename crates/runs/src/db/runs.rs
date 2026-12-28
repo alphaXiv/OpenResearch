@@ -99,6 +99,8 @@ pub struct PendingWork {
     pub runs: Vec<PendingRun>,
     #[serde(default)]
     pub sessions: Vec<system::holds::PendingSession>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writes: Vec<system::holds::PendingWrite>,
 }
 
 impl PendingWork {
@@ -258,6 +260,7 @@ impl RunsDb<'_> {
             agents,
             runs,
             sessions,
+            writes: Vec::new(),
         })
     }
 
@@ -634,6 +637,7 @@ impl RunsDb<'_> {
         self,
         run_id: &str,
         attempt: u32,
+        started_at: Option<i64>,
         backend_json: impl FnOnce(&StoredRun) -> Result<serde_json::Value>,
     ) -> Result<bool> {
         use diesel::sqlite::expression::dsl::json_extract_string;
@@ -662,6 +666,7 @@ impl RunsDb<'_> {
                 "starting".into_sql::<Text>(),
             )
             .otherwise(runs::status)),
+            started_at.map(|at| runs::started_at.eq(at)),
             runs::updated_at.eq(now_ms()),
         ))
         .execute(&mut *self.conn())?;

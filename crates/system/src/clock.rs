@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-pub(crate) const CLOCK_JUMP: Duration = Duration::from_secs(30);
+pub const CLOCK_JUMP: Duration = Duration::from_secs(30);
 
 const BACKOFF: [Duration; 5] = [
     Duration::from_secs(5),

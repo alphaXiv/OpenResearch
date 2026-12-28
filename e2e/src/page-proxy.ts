@@ -1,0 +1,114 @@
+import { createServer, request } from 'node:http'
+import { connect, type AddressInfo, type Socket } from 'node:net'
+
+export type UpgradeFault = 'refuse' | 'close' | 'hold' | 'mute' | 'mute-page'
+export type PageFaults = { upgrades?: UpgradeFault; times?: number; streamDelayMs?: number; streamType?: string; health?: 403 }
+
+export type PageProxy = Awaited<ReturnType<typeof startPageProxy>>
+
+export async function startPageProxy(target: string, { assets = target }: { assets?: string } = {}) {
+  const { hostname: host, port } = new URL(target)
+  const upgrades: string[] = []
+  const streams: string[] = []
+  const sockets = new Set<Socket>()
+  const openStreams = new Set<object>()
+  let faults: PageFaults = {}
+
+  const server = createServer((page, answer) => {
+    const { pathname } = new URL(page.url!, 'http://page')
+    if (faults.health && pathname === '/api/health') {
+      answer.writeHead(faults.health).end()
+      return
+    }
+
+    const forward = () => {
+      const from = /^\/(api|_orx)\//.test(pathname) ? target : assets
+      const upstream = request(new URL(page.url!, from), { method: page.method, headers: page.headers }, (reply) => {
+        const type = pathname.endsWith('/api/events') && faults.streamType
+        answer.writeHead(reply.statusCode!, { ...reply.headers, ...(type && { 'content-type': type }) })
+        answer.flushHeaders()
+        reply.on('error', () => answer.destroy()).pipe(answer)
+      })
+      upstream.on('error', () => answer.destroy())
+      answer.on('close', () => upstream.destroy())
+      page.pipe(upstream)
+    }
+
+    if (!pathname.endsWith('/api/events')) {
+      forward()
+      return
+    }
+    streams.push(pathname)
+    openStreams.add(answer)
+    const delayed = setTimeout(forward, faults.streamDelayMs ?? 0)
+    answer.on('close', () => {
+      clearTimeout(delayed)
+      openStreams.delete(answer)
+    })
+  })
+
+  server.on('upgrade', (page, socket: Socket, head) => {
+    upgrades.push(page.url!)
+    sockets.add(socket)
+    socket.on('error', () => socket.destroy())
+    socket.on('end', () => socket.destroy())
+    socket.on('close', () => sockets.delete(socket))
+    const fault = faults.times === 0 ? undefined : faults.upgrades
+    if (faults.times) faults.times -= 1
+    if (fault === 'refuse') {
+      socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+      return
+    }
+    if (fault === 'hold') {
+      socket.resume()
+      return
+    }
+
+    const upstream = connect(Number(port), host)
+    upstream.on('error', () => socket.destroy())
+    upstream.on('close', () => socket.destroy())
+    socket.on('close', () => upstream.destroy())
+    const headers = page.rawHeaders.flatMap((name, index) => (index % 2 ? [] : [`${name}: ${page.rawHeaders[index + 1]}`]))
+    upstream.write([`GET ${page.url} HTTP/1.1`, ...headers, '', ''].join('\r\n'))
+    upstream.write(head)
+
+    if (fault === 'close' || fault === 'mute') {
+      let answered = ''
+      upstream.on('data', (chunk) => {
+        if (answered.includes('\r\n\r\n')) return
+        answered += chunk.toString('latin1')
+        const end = answered.indexOf('\r\n\r\n')
+        if (end < 0) return
+        socket.write(answered.slice(0, end + 4), 'latin1')
+        if (fault === 'close') socket.end()
+      })
+      socket.resume()
+      return
+    }
+    upstream.pipe(socket)
+    if (fault === 'mute-page') socket.resume()
+    else socket.pipe(upstream)
+  })
+
+  const dropSockets = () => {
+    for (const socket of sockets) socket.destroy()
+  }
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    upgrades,
+    streams,
+    openSockets: () => sockets.size,
+    openStreams: () => openStreams.size,
+    fault(next: PageFaults) {
+      faults = { ...next }
+    },
+    dropSockets,
+    close() {
+      dropSockets()
+      server.closeAllConnections()
+      return new Promise((resolve) => server.close(resolve))
+    },
+  }
+}

@@ -27,7 +27,7 @@ export function isImmutableQuery(query: Query) {
 const fileBodies = ["resolvedFile", "getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
-export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getChatReport", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
+export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
 type WriteCommand = { [K in keyof typeof commands]: (typeof commands)[K]["method"] extends "GET" ? never : K }[keyof typeof commands];
 type Params = Record<string, unknown> | null;
@@ -44,6 +44,7 @@ export function createInvalidation(client: WorkspaceClient) {
   let repairing: Promise<void> | undefined;
   let repairAgain = false;
   function repairLiveQueries() {
+    invalidateFamilies(["picture"], workspaceScope(), undefined, true);
     repairAgain = true;
     repairing ??= (async () => {
       const scope = workspaceScope();
@@ -118,7 +119,7 @@ export function createInvalidation(client: WorkspaceClient) {
     deletedSessionIds.add(sessionId);
     markLiveUpdate(queryClient, [...scope, "listChatSessions"], sessionId);
     queryClient.setQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] }, (rows) => rows?.filter((row) => row.id !== sessionId));
-    for (const family of ["getChatMessages", "getChatReport", "getSessionWorktree", "getSessionExperiments"]) void cancelAndRemove({ queryKey: [...scope, family, sessionId] });
+    for (const family of ["getChatMessages", "getSessionWorktree", "getSessionExperiments"]) void cancelAndRemove({ queryKey: [...scope, family, sessionId] });
   }
 
   function removeProject(projectId: string) {
@@ -182,13 +183,13 @@ export function createInvalidation(client: WorkspaceClient) {
     "artifacts.manage": projectFiles,
     "artifacts.reveal": none,
     "artifacts.write": projectFiles,
-    "chat.milestone": chat(),
     "chats.cancelProjectMove": chat(),
     "chats.compact": chat(),
     "chats.configure": chat(),
     "chats.create": chat("getProjectStarterPrompts", "listProjectActivity"),
     "chats.delete": chat(),
     "chats.dismissShownRun": chat(),
+    "chats.endResearch": chat(),
     "chats.fork": chat(),
     "chats.interrupt": chat(),
     "chats.litSources.set": chat(),
@@ -200,18 +201,16 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.queue.retry": chat(),
     "chats.queue.steer": chat(),
     "chats.recoverTurn": chat(),
-    "chats.report.markRead": none,
-    "chats.report.refresh": none,
-    "chats.report.setEnabled": none,
-    "chats.report.setModel": none,
     "chats.respond": chat("getEnvVars"),
     "chats.resume": chat(),
     "chats.selectBranch": chat(),
     "chats.send": chat(),
     "chats.setLimitTimer": chat(),
     "chats.shell": chat(),
+    "chats.startResearch": chat(),
     "chats.stopAndArchive": chat(),
     "chats.stopBackground": chat(),
+    "chats.stopResearch": chat(),
     "chats.takeOver": chat(),
     "chats.update": chat(),
     "compute.check": none,
@@ -281,7 +280,6 @@ export function createInvalidation(client: WorkspaceClient) {
     "remote.disconnect": remote,
     "remote.reconnect": remote,
     "remote.removeHost": remote,
-    "remote.update": remote,
     "remote.updateHost": remote,
     "runs.abandon": runs,
     "runs.cancel": runs,

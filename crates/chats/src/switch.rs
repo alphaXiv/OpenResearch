@@ -4,16 +4,15 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::attachments::AttachmentRef;
 use crate::db::ChatsDb;
 use crate::db::StoredQueuedChatMessage;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, Chats,
-    SendMessageResult,
+    QueueMessageRequest, SendMessageResult,
 };
-use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
+use agents::transcript::WirePart;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -58,7 +57,7 @@ impl Chats {
     ) -> Result<StoredChatSession> {
         let guard = self
             .turns
-            .reserve(session_id, Reserve::Switch { allow_queued: true })
+            .reserve(session_id, Reserve::Switch)
             .await
             .ok_or_else(|| anyhow!("Stop the turn before switching agents."))?;
         let store = Store::open()?;
@@ -204,27 +203,22 @@ impl Chats {
 }
 
 impl Chats {
-    #[expect(clippy::too_many_arguments)]
-    pub(crate) async fn take_over(
+    pub(super) async fn take_over(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: crate::SubmissionLock<'_>,
         agent: account::StoredAgentSelection,
-        text: String,
-        overrides: TurnOverrides,
-        attachments: Vec<AttachmentRef>,
-        annotations: Vec<TextAnnotation>,
-        client_turn_id: Option<String>,
-        orx: Option<OrxDisplay>,
+        req: QueueMessageRequest,
         interrupt: bool,
     ) -> Result<SendMessageResult> {
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+        let QueueMessageRequest {
+            text,
+            overrides,
+            attachments,
+            annotations,
+            client_turn_id,
+            orx,
+        } = req;
+        let session_id = submission.session_id;
         let client_turn_id = client_turn_id
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
@@ -293,6 +287,8 @@ impl Chats {
             })?;
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
+        drop(submission);
+
         let stopped = match running.filter(|_| interrupt) {
             Some(turn_id) => self.turns.stop(session_id, Stop::TakeOver(turn_id)).await?,
             None => false,

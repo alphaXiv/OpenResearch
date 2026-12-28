@@ -32,10 +32,10 @@ diesel::table! {
         collapsed_model_sections -> Nullable<Jsonb>,
         model_sightings -> Nullable<Jsonb>,
         seen_nudges -> Nullable<Jsonb>,
-        status_for_new_chats -> Bool,
         machine_icon -> Nullable<Jsonb>,
         machine_names -> Nullable<Jsonb>,
         created_at -> Nullable<BigInt>,
+        keep_researching -> Bool,
     }
 }
 

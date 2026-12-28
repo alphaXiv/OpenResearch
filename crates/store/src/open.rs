@@ -128,7 +128,6 @@ pub fn connect(path: &Path) -> Result<SqliteConnection> {
         std::thread::sleep(delay.min(remaining));
         delay = (delay * 2).min(Duration::from_millis(50));
     }
-    store_sql::synchronous_normal(&mut conn)?;
     Ok(conn)
 }
 
@@ -212,7 +211,8 @@ impl Store {
     }
 
     pub fn open() -> Result<Self> {
-        Self::open_at(data_dir())
+        require_owner()?;
+        Self::open_existing(data_dir())
     }
 
     pub fn open_read_only(dir: PathBuf) -> Result<Self> {
@@ -222,7 +222,7 @@ impl Store {
             .try_exists()
             .with_context(|| format!("Could not read {}", db.display()))?;
         if !exists {
-            return Self::open_at(dir);
+            return Self::open_existing(dir);
         }
         let mut conn = establish(&read_only_uri(&db)?, &db)?;
         require_known_migrations(&mut conn, &db)?;
@@ -237,7 +237,24 @@ impl Store {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
-        system::paths::create_dir_all(&dir.join("run-logs"))?;
+        Self::open_existing(dir)
+    }
+
+    fn open_existing(dir: PathBuf) -> Result<Self> {
+        let logs = dir.join("run-logs");
+        match std::fs::create_dir(&logs) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(anyhow!(
+                    "The data directory {} does not exist. If it is being moved, this clears up \
+                     when the move finishes; otherwise restart OpenResearch to create it again.",
+                    dir.display()
+                ))
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists || !logs.is_dir() => {
+                return Err(anyhow!("Could not create {}: {error}", logs.display()))
+            }
+            _ => {}
+        }
         let db = dir.join(STORE_FILE);
         let mut migrated = MIGRATED.lock().map_err(|_| {
             anyhow!("internal: the store's migration guard was poisoned by a panic")
@@ -258,11 +275,19 @@ impl Store {
         let mut conn = self.conn();
         let depth = AnsiTransactionManager::transaction_manager_status_mut(&mut *conn)
             .transaction_depth()?;
-        if depth.is_none() {
-            store_sql::begin_immediate(&mut conn)?;
-        } else {
+        if depth.is_some() {
             AnsiTransactionManager::begin_transaction(&mut *conn)?;
+            return Ok(Transaction {
+                store: self,
+                open: true,
+            });
         }
+        drop(conn);
+        self.begin_outer_immediate()
+    }
+
+    pub fn begin_outer_immediate(&self) -> Result<Transaction<'_>> {
+        store_sql::begin_immediate(&mut self.conn())?;
         Ok(Transaction {
             store: self,
             open: true,

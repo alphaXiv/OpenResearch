@@ -240,6 +240,15 @@ def finish(name):
         box.stop()
     box.destroy(delete_orphan_snapshots=True)
 
+def probe(name):
+    sandbox, _ = _sdk()
+    box = sandbox.get_sandbox(name=name)
+    if _status(box) != "running":
+        sys.stderr.write("sandbox %s isn't running" % name)
+        sys.exit(1)
+    script = sys.stdin.read()
+    sys.stdout.write(box.run_process("sh", ["-c", script], capture_output=True).stdout)
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
     submit()
@@ -251,6 +260,8 @@ elif cmd == "cancel":
     cancel(sys.argv[2])
 elif cmd == "finish":
     finish(sys.argv[2])
+elif cmd == "probe":
+    probe(sys.argv[2])
 else:
     sys.stderr.write("unknown launcher subcommand: %r" % cmd)
     sys.exit(2)
@@ -812,6 +823,7 @@ fn plan_limit_hint(stderr: &str) -> Option<&'static str> {
 async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
+    limit: Option<Duration>,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(VERCEL_ENV.interpreter());
@@ -826,7 +838,8 @@ async fn launcher_capture(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(limit.is_some());
     let mut child = cmd.spawn().map_err(|e| missing_python_hint(&e))?;
     if let Some(fence) = fence {
         fence.record_child(&mut child).await?;
@@ -838,10 +851,17 @@ async fn launcher_capture(
             drop(pipe);
         }
     }
-    let out = child
-        .wait_with_output()
-        .await
-        .map_err(|e| anyhow!("Could not run {}: {}", VERCEL_ENV.interpreter(), e))?;
+    let output = child.wait_with_output();
+    let out = match limit {
+        Some(limit) => tokio::time::timeout(limit, output).await.map_err(|_| {
+            anyhow!(
+                "The Vercel launcher didn't answer within {} seconds",
+                limit.as_secs()
+            )
+        })?,
+        None => output.await,
+    }
+    .map_err(|e| anyhow!("Could not run {}: {}", VERCEL_ENV.interpreter(), e))?;
     if !out.status.success() {
         return Err(launcher_error(
             args.first().copied().unwrap_or("?"),
@@ -850,6 +870,17 @@ async fn launcher_capture(
         ));
     }
     Ok(out.stdout)
+}
+
+pub async fn usage(sandbox_name: &str) -> Result<orx_usage::MachineUsage> {
+    let out = launcher_capture(
+        &["probe", sandbox_name],
+        Some(orx_usage::PROBE),
+        Some(Duration::from_secs(15)),
+        None,
+    )
+    .await?;
+    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
 }
 
 pub fn resolve_flavor(name: Option<&str>) -> Result<Option<u32>> {
@@ -925,7 +956,7 @@ pub async fn run_job(
         "tags": spec.tags,
         "sourceArchive": spec.source_archive,
     });
-    let out = launcher_capture(&["submit"], Some(&body.to_string()), fence).await?;
+    let out = launcher_capture(&["submit"], Some(&body.to_string()), None, fence).await?;
     let v: Value = serde_json::from_slice(&out).map_err(|e| {
         anyhow!(
             "Unreadable vercel sandbox submit output: {} ({:?})",
@@ -960,7 +991,7 @@ pub struct JobState {
 }
 
 pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<JobState>> {
-    let out = launcher_capture(&["status", sandbox_name, process_id], None, None).await?;
+    let out = launcher_capture(&["status", sandbox_name, process_id], None, None, None).await?;
     let v: Value = serde_json::from_slice(&out)
         .map_err(|e| anyhow!("Unreadable vercel sandbox status output: {e}"))?;
     if v["missing"] == true {
@@ -981,14 +1012,14 @@ pub async fn inspect_job(sandbox_name: &str, process_id: &str) -> Result<Option<
 }
 
 pub async fn cancel_job(sandbox_name: &str) -> Result<bool> {
-    let out = launcher_capture(&["cancel", sandbox_name], None, None).await?;
+    let out = launcher_capture(&["cancel", sandbox_name], None, None, None).await?;
     let v: Value = serde_json::from_slice(&out)
         .map_err(|e| anyhow!("Unreadable vercel sandbox cancel output: {e}"))?;
     Ok(v["missing"] != true)
 }
 
 pub async fn finish_job(sandbox_name: &str) -> Result<()> {
-    launcher_capture(&["finish", sandbox_name], None, None).await?;
+    launcher_capture(&["finish", sandbox_name], None, None, None).await?;
     Ok(())
 }
 
