@@ -1,2 +1,4 @@
 ruleDirs:
   - scripts/ast-grep-rules
+languageGlobs:
+  tsx: ['*.ts', '*.tsx']
