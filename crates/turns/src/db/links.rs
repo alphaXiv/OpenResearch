@@ -177,16 +177,23 @@ pub fn message_native_ids(
         .load(&mut *store.conn())?)
 }
 
-pub fn prompt_messages(
-    store: &Store,
+pub(super) fn with_prompts(
     session_id: &str,
-) -> Result<Vec<(String, serde_json::Value)>> {
-    Ok(chat_messages::table
+) -> chat_messages::BoxedQuery<'_, diesel::sqlite::Sqlite> {
+    chat_messages::table
         .filter(chat_messages::session_id.eq(session_id))
         .filter(store_sql::contains_text(
             chat_messages::parts_json,
             "prompt",
         ))
+        .into_boxed()
+}
+
+pub fn prompt_messages(
+    store: &Store,
+    session_id: &str,
+) -> Result<Vec<(String, serde_json::Value)>> {
+    Ok(with_prompts(session_id)
         .select((chat_messages::id, chat_messages::parts_json))
         .load(&mut *store.conn())?)
 }
