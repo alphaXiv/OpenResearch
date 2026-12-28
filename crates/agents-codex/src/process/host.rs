@@ -870,29 +870,25 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
     Ok(overrides)
 }
 
-fn guard_settings(command: &std::process::Command) -> Vec<String> {
-    let value = |name: &str| {
-        command
-            .get_envs()
-            .find_map(|(key, value)| (key == name).then_some(value?.to_str()?))
-    };
-    if value("ORX_GIT_GUARD_REPO").is_none() || value("GIT_CONFIG_COUNT") != Some("1") {
+const GIT_GUARD_VARS: [&str; 4] = [
+    "ORX_GIT_GUARD_REPO",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+];
+
+fn git_guard_config_overrides(command: &std::process::Command) -> Vec<String> {
+    let vars: Vec<_> = command
+        .get_envs()
+        .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+        .filter(|(key, _)| GIT_GUARD_VARS.contains(key))
+        .collect();
+    if vars.len() != GIT_GUARD_VARS.len() || !vars.contains(&("GIT_CONFIG_COUNT", "1")) {
         return Vec::new();
     }
-    [
-        "ORX_GIT_GUARD_REPO",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_CONFIG_VALUE_0",
-    ]
-    .into_iter()
-    .filter_map(|key| {
-        Some(format!(
-            "shell_environment_policy.set.{key}={}",
-            json!(value(key)?)
-        ))
-    })
-    .collect()
+    vars.iter()
+        .map(|(key, value)| format!("shell_environment_policy.set.{key}={}", json!(value)))
+        .collect()
 }
 
 async fn spawn_client(
@@ -915,8 +911,8 @@ async fn spawn_client(
     agents_shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd).await?;
-    let settings = guard_settings(cmd.as_std());
-    cmd.args(settings.iter().flat_map(|setting| ["-c", setting]));
+    let overrides = git_guard_config_overrides(cmd.as_std());
+    cmd.args(overrides.iter().flat_map(|value| ["-c", value]));
     let state = ClientState {
         legacy: native_store == NativeStore::Legacy,
         profile: profile.clone(),
