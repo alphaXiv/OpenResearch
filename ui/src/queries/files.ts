@@ -111,15 +111,22 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
       staleTime: gitRef && !isCommit(gitRef) ? 30_000 : Infinity,
       refetchOnMount: gitRef ? true : "always",
       refetchOnWindowFocus: gitRef ? true : "always",
-      queryFn: async ({ signal }): Promise<LoadedFile> => {
+      queryFn: async ({ signal, client }): Promise<LoadedFile> => {
+        const readProjectFile = async (path: string, opts: api.CheckoutRef) => {
+          const file = await api.getProjectFile(projectId, path, opts, signal);
+          client.setQueryData(getProjectFileQuery(projectId, path, opts).queryKey, file);
+          return file;
+        };
         const isAbsolute = source === "abs";
         const isArtifacts = source === "artifacts";
         const fromArtifacts = async (): Promise<ArtifactPreviewFile> => {
           const metadata = await api.getArtifactFileMetadata(projectId, path, signal);
+          client.setQueryData(getArtifactFileMetadataQuery(projectId, path).queryKey, metadata);
           const wantsBody = metadata?.presentation === "text" || metadata?.presentation === "unknown";
           const body = metadata && wantsBody
             ? await api.getArtifactFileText(projectId, path, signal)
             : null;
+          if (wantsBody) client.setQueryData(getArtifactFileTextQuery(projectId, path).queryKey, body);
           const notFound = metadata === null || (wantsBody && body === null);
           return {
             path,
@@ -137,7 +144,7 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
         };
         const fromCheckout = async (): Promise<api.ProjectFile | null> => {
           for (const candidate of [`artifacts/${path}`, path]) {
-            const file = await api.getProjectFile(projectId, candidate, { sessionId }, signal).catch(() => { signal.throwIfAborted(); return null; });
+            const file = await readProjectFile(candidate, { sessionId }).catch(() => { signal.throwIfAborted(); return null; });
             if (file && !file.notFound) return file;
           }
           return null;
@@ -150,7 +157,7 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
               const checkout = await fromCheckout();
               return checkout ? { source: "checkout", file: checkout } : { source: "artifact", file };
             })
-            : api.getProjectFile(projectId, path, { sessionId, ref: gitRef }, signal).then((d) =>
+            : readProjectFile(path, { sessionId, ref: gitRef }).then((d) =>
               d.notFound && !gitRef
                 ? fromArtifacts().then((f) =>
                   f.notFound
