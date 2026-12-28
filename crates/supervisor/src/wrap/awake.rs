@@ -18,7 +18,7 @@ mod os {
     const ASSERTION_ON: u32 = 255;
 
     #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn CFStringCreateWithCString(
             allocator: *const c_void,
             string: *const c_char,
@@ -28,7 +28,7 @@ mod os {
     }
 
     #[link(name = "IOKit", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn IOPMAssertionCreateWithName(
             kind: CFStringRef,
             level: u32,

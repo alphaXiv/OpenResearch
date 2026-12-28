@@ -443,7 +443,7 @@ impl ApiClient {
         &self,
         filter: &runs::commands::engine::Filter,
         deadline: Option<Instant>,
-    ) -> Result<impl futures::Stream<Item = Result<serde_json::Value>>> {
+    ) -> Result<impl futures::Stream<Item = Result<serde_json::Value>> + use<>> {
         use futures::{StreamExt, TryStreamExt};
         let response = self
             .send_waiting(true, deadline, |client| {

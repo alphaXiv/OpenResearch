@@ -190,8 +190,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
                         crate::commands::remote_host::TakeoverOutcome::HandedOff {
                             instance_id,
                         } => {
-                            std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
-                            std::env::set_var(TOOK_OVER_REMOTE_HOST_ENV, "1");
+                            // SAFETY: Rust code reads the environment only through std, which locks
+                            // it. This does not cover a C library reading it on another thread at
+                            // the same moment.
+                            unsafe {
+                                std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
+                                std::env::set_var(TOOK_OVER_REMOTE_HOST_ENV, "1");
+                            }
                             took_over_remote_port = Some(server.port);
                             prebound_listener = Some(bound);
                         }
@@ -278,7 +283,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if backend_lock.is_some() {
         updates::clear_required_protocol_pin_from_env();
     } else {
-        std::env::remove_var(updates::PROTOCOL_PIN_NONCE_ENV);
+        // SAFETY: Rust code reads the environment only through std, which locks it. This does not
+        // cover a C library reading it on another thread at the same moment.
+        unsafe { std::env::remove_var(updates::PROTOCOL_PIN_NONCE_ENV) };
     }
     let inherited = Lineage::inherited()?;
     let continues = inherited.is_some() || std::env::var_os("ORX_REMOTE_INSTANCE").is_some();
@@ -964,7 +971,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
             drop(backend_lock);
         }
         if let Some(nonce) = restart_protocol_pin_nonce.as_deref() {
-            std::env::set_var(updates::PROTOCOL_PIN_NONCE_ENV, nonce);
+            // SAFETY: Rust code reads the environment only through std, which locks it. This does
+            // not cover a C library reading it on another thread at the same moment.
+            unsafe { std::env::set_var(updates::PROTOCOL_PIN_NONCE_ENV, nonce) };
         }
         #[cfg(unix)]
         if let Some(instance) = remote_instance_id.as_deref() {
@@ -979,7 +988,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
             return Err(anyhow!("Could not restart the remote host: {error}"));
         }
         if let Some(instance) = host_instance_id.as_deref() {
-            std::env::set_var("ORX_REMOTE_INSTANCE", instance);
+            // SAFETY: Rust code reads the environment only through std, which locks it. This does
+            // not cover a C library reading it on another thread at the same moment.
+            unsafe { std::env::set_var("ORX_REMOTE_INSTANCE", instance) };
         }
         eprintln!("orx up: restarting");
         #[cfg(unix)]

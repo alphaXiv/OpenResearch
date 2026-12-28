@@ -277,7 +277,7 @@ mod mach {
     pub const CPU_STATE_IDLE: usize = 2;
     pub const CPU_STATE_NICE: usize = 3;
 
-    extern "C" {
+    unsafe extern "C" {
         static mach_task_self_: c_uint;
         fn mach_host_self() -> c_uint;
         fn host_processor_info(

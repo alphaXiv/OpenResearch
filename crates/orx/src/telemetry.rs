@@ -37,7 +37,9 @@ mod tests {
         assert_eq!(build_channel(), "production");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
-        std::env::set_var("ORX_TELEMETRY_HOST", &host);
+        // SAFETY: `in_test_child` gave this test its own process, its runtime has one thread, and
+        // libtest's own thread is only waiting for it.
+        unsafe { std::env::set_var("ORX_TELEMETRY_HOST", &host) };
         assert_eq!(telemetry_host(), host);
         let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
         let app = Router::new().route(

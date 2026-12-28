@@ -1226,7 +1226,9 @@ pub(crate) fn clear_required_protocol_pin_from_env() {
     let Ok(nonce) = std::env::var(PROTOCOL_PIN_NONCE_ENV) else {
         return;
     };
-    std::env::remove_var(PROTOCOL_PIN_NONCE_ENV);
+    // SAFETY: Rust code reads the environment only through std, which locks it. This does not
+    // cover a C library reading it on another thread at the same moment.
+    unsafe { std::env::remove_var(PROTOCOL_PIN_NONCE_ENV) };
     if let Err(error) = clear_required_protocol_pin_for_nonce(&nonce) {
         eprintln!("orx up: could not clear required update protocol pin: {error:#}");
     }

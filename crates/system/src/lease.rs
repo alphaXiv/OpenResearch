@@ -141,12 +141,11 @@ impl DataDirLeases<'_> {
             return Ok(());
         };
         let lock = open_lifecycle_lock_at(&data_dir_move_lock_path())?;
-        let released = match lock.try_read() {
+        match lock.try_read() {
             Ok(_guard) => self.release_data_dir_move(&token),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
             Err(error) => Err(error.into()),
-        };
-        released
+        }
     }
 
     pub fn release_data_dir_move(&self, token: &str) -> Result<()> {
