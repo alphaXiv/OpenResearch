@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -190,6 +190,32 @@ test('a chat an agent starts cannot amend a commit either', async ({ page, agent
   await send(page, 'Get the commit reworded.')
   await expect(page.getByText('Asked another chat.')).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => existsSync(report) && lines(report)).toEqual([expect.stringMatching(/ refused kept$/)])
+})
+
+test('starting an agent removes hooks this version no longer ships and keeps the current ones', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx()
+  await orx.onboard()
+  const project = await orx.createProject('old-hooks')
+  const hooks = path.join(orx.data, 'git-guard')
+  mkdirSync(hooks, { recursive: true })
+  writeFileSync(path.join(hooks, 'post-update'), '#!/bin/sh\nexit 1\n', { mode: 0o555 })
+  writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o555 })
+  const report = reportIn(orx, 'old-hooks.txt')
+  agent.script('Reword the last commit.', [
+    { run: ['git switch -qc work', 'git commit -q --allow-empty -m First', ...attempt(report), "attempt 'git commit --amend --allow-empty -m Second'", 'true'].join('\n') },
+    { say: 'The first commit stays.' },
+  ])
+  await project.open(page)
+  await send(page, 'Reword the last commit.')
+  await expect(page.getByText('The first commit stays.')).toBeVisible({ timeout: 30_000 })
+
+  const shipped = readdirSync(hooks)
+  expect(shipped).not.toContain('post-update')
+  expect(shipped).toEqual(expect.arrayContaining(['pre-commit', 'pre-rebase', 'reference-transaction']))
+  const current = readFileSync(path.join(hooks, 'reference-transaction'), 'utf8')
+  expect(current).toContain('OpenResearch stopped this command')
+  for (const name of shipped) expect(readFileSync(path.join(hooks, name), 'utf8'), name).toBe(current)
+  expect(lines(report)).toEqual([expect.stringMatching(/ refused kept$/)])
 })
 
 test('a chat says once when Git is too old to protect its history', async ({ page, agent, launchOrx }) => {

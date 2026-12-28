@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use system::error::{anyhow, Context as _, Result};
+use system::error::{anyhow, Result};
 
 const HOOK: &str = include_str!("git_guard.sh");
 const HOOKS_DIR: &str = "git-guard";
@@ -84,15 +84,8 @@ pub(crate) fn install(command: &mut std::process::Command, repo: &Path) -> Resul
 
 fn write_hooks() -> Result<PathBuf> {
     let dir = system::paths::data_dir().join(HOOKS_DIR);
-    std::fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-    for name in HOOKS {
-        let path = dir.join(name);
-        if std::fs::read(&path).is_ok_and(|current| current == HOOK.as_bytes()) {
-            continue;
-        }
-        system::paths::atomic_write_with_mode(&path, HOOK.as_bytes(), Some(0o555))
-            .with_context(|| format!("could not write {}", path.display()))?;
-    }
+    let files = HOOKS.map(|name| (name, HOOK.as_bytes()));
+    system::paths::make_folder_contain_only(&dir, &files, Some(0o555))?;
     Ok(if cfg!(windows) {
         dir.to_string_lossy().replace('\\', "/").into()
     } else {
