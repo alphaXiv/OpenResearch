@@ -1202,14 +1202,13 @@ function Sidebar({
           onFocusCapture={() => setFocusedSidebarRow(sidebarRowKey(row))}>
           <button data-sidebar-keyboard-row aria-expanded={!row.collapsed} onClick={toggle}
             onPointerEnter={row.section === "done" ? prefetchDone : undefined} onFocus={row.section === "done" ? prefetchDone : undefined}
-            className="group/section flex h-full w-full items-end gap-1 rounded-md px-2.25 pb-1.5 text-start text-sm font-medium text-subtext hover:text-text">
+            className="group/section flex h-full w-full items-center gap-2 rounded-md px-2 text-start font-mono text-xs font-medium tracking-wide text-ink-subtext hover:text-text">
             <span>{row.section === "inbox" ? m.sidebar_inbox() : row.section === "working" ? m.chat_inbox_working() : m.chat_inbox_done()}</span>
             {row.section === "done"
-              ? row.count > 0 && <span className={`tabular-nums text-muted ${row.collapsed ? "hidden group-hover/section:inline group-focus-visible/section:inline" : ""}`}>{fmtNumber(row.count)}</span>
-              : row.collapsed && <span className="tabular-nums text-muted">{fmtNumber(row.count)}</span>}
+              ? row.count > 0 && <span className={`tabular-nums text-ink-subtext ${row.collapsed ? "hidden group-hover/section:inline group-focus-visible/section:inline" : ""}`}>{fmtNumber(row.count)}</span>
+              : row.collapsed && <span className="tabular-nums text-ink-subtext">{fmtNumber(row.count)}</span>}
             <ChevronRight size={14} aria-hidden="true"
-              className={`mb-0.5 shrink-0 text-muted transition-transform duration-120 ease-standard motion-reduce:transition-none ${row.collapsed ? "" : "rotate-90"}`} />
-            <span aria-hidden="true" className="mb-2.25 ms-1.5 h-px flex-1 bg-border-variant" />
+              className={`ms-auto shrink-0 text-subtext transition-transform duration-120 ease-standard motion-reduce:transition-none ${row.collapsed ? "" : "rotate-90"}`} />
           </button>
         </div>
       );
@@ -1254,6 +1253,9 @@ function Sidebar({
     const { project } = row;
     const s = row.kind === "chat" || row.kind === "inbox" || row.kind === "done" ? row.session : null;
     const rowMachine = row.machine ?? null;
+    const nested = sidebarGrouping === "projects" && !project.unnamed && row.kind !== "project";
+    const next = nested ? (sidebarScrollable ? sidebarRows : defaultRows).at(index + 1) : undefined;
+    const continues = (next?.kind === "chat" || next?.kind === "more") && next.project.id === project.id;
     return (
       <div
         key={sidebarRowKey(row)}
@@ -1262,14 +1264,15 @@ function Sidebar({
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget) && !(event.relatedTarget instanceof Element && event.relatedTarget.closest(`[data-session-hover-card="${sidebarRowKey(row)}"]`))) setFocusedSidebarRow(null);
         }}
-        className={`relative${hasGroupedHosts ? " ms-4" : ""}`}
+        data-branch={nested ? (continues ? "through" : "end") : undefined}
+        className={`relative${hasGroupedHosts ? " ms-4" : ""}${nested ? " ps-8" : ""}`}
         style={{ height: sidebarRowHeight(row) }}
       >
         {row.kind === "project" ? (() => {
           const otherIdx = rowMachine ? allOtherMachines.findIndex((entry) => entry.id === rowMachine.id) : -1;
           const activityList = otherIdx >= 0 ? (allOtherActivity[otherIdx]?.data ?? []) : projectActivity;
           const card = (
-            <div className="group h-9 flex items-end gap-1 rounded-md px-2.25 text-text">
+            <div className="group h-9 flex items-center gap-1 rounded-lg ps-2 pe-1 text-text">
               <SidebarProjectCard
                 actions={sidebarActions}
                 machine={rowMachine?.id ?? null}
@@ -1283,13 +1286,11 @@ function Sidebar({
           );
           return rowMachine ? <WorkspaceContext value={rowMachine.workspace}>{card}</WorkspaceContext> : card;
         })() : s ? (
-          <div className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}>
-            {sessionRow({ machine: rowMachine, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
-          </div>
+          sessionRow({ machine: rowMachine, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))
         ) : row.kind === "more" ? (() => {
           const moreGroup = groupKey(rowMachine, project);
           return (
-            <Button variant="ghost" size="small" className="ms-5.5 font-normal text-subtext" aria-expanded={moreGroup in chatLimits} onClick={() => {
+            <Button variant="ghost" size="small" className={`font-normal text-ink-subtext ${nested ? "" : "ms-5.5"}`} aria-expanded={moreGroup in chatLimits} onClick={() => {
               setChatLimits((current) => {
                 const next = { ...current };
                 if (moreGroup in next) delete next[moreGroup];
@@ -1301,7 +1302,7 @@ function Sidebar({
             </Button>
           );
         })() : row.kind === "status" && (
-          <div className={`flex h-full items-center px-2.25 text-sm text-subtext ${sidebarGrouping === "projects" ? "ms-5.5" : ""}`}>
+          <div className="flex h-full items-center px-2.25 text-menu text-ink-subtext">
             {row.error ? <Button size="small" onClick={row.retry}>{m.app_retry()}</Button>
               : row.pending ? <Spinner />
                 : row.empty ?? (sessionFilter === "archived" ? m.chat_no_archived_sessions() : m.chat_no_sessions_yet())}
@@ -1312,17 +1313,17 @@ function Sidebar({
   };
 
   const rail = (
-    <aside style={mobile ? undefined : { width }} className="session-rail relative shrink-0 flex flex-col bg-background min-h-0 [&_.rail-body]:flex-1 [&_.rail-body]:min-h-0 [&_.rail-body]:pt-0 [&_.rail-body]:pb-0 [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 border-e border-e-border overflow-visible">
+    <aside style={mobile ? undefined : { width }} className="session-rail relative shrink-0 flex flex-col bg-canvas min-h-0 border-e border-e-border-variant overflow-visible">
       {!mobile && <div
         className="rail-resizer absolute -end-1 top-0 bottom-0 w-1.5 z-30 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover"
         onPointerDown={onResize}
       />}
       <RailHeader onCollapse={onCollapse} />
-      <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none">
-        <Button variant="ghost" size="small" className="-ms-2 min-w-0 px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
-          <SquarePen size={14} aria-hidden="true" />
+      <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 px-3 pt-1 pb-3 select-none">
+        <Button variant="inverse" className="h-9 min-w-0 flex-1 gap-2 rounded-lg px-3" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
+          <SquarePen size={16} className="shrink-0" aria-hidden="true" />
           {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
-          <span className={sidebarGrouping === "projects" ? "@max-[16.5rem]:hidden" : "@max-[14.5rem]:hidden"}>{m.chat_panel_new_chat()}</span>
+          <span className={sidebarGrouping === "projects" ? "truncate @max-[13rem]:hidden" : "truncate @max-[11rem]:hidden"}>{m.chat_panel_new_chat()}</span>
         </Button>
         <div className="rail-section-actions flex shrink-0 items-center gap-1">
           {sidebarGrouping === "projects" && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
@@ -1387,7 +1388,7 @@ function Sidebar({
           }
         }}>
       <div ref={setRailBody} tabIndex={-1}
-        className={`rail-body h-full overflow-x-hidden ${sidebarScrollable ? "overflow-y-auto" : "overflow-y-hidden"} data-pinned:mask-b-from-[calc(100%-var(--rail-pinned)-0.75rem)] data-pinned:mask-b-to-[calc(100%-var(--rail-pinned)+0.25rem)]`}>
+        className={`rail-body h-full px-2 overflow-x-hidden ${sidebarScrollable ? "overflow-y-auto" : "overflow-y-hidden"} data-pinned:mask-b-from-[calc(100%-var(--rail-pinned)-0.75rem)] data-pinned:mask-b-to-[calc(100%-var(--rail-pinned)+0.25rem)]`}>
         {allMachinesHidden ? (
           <div className="flex flex-col items-start gap-2 px-3 py-4 text-sm text-subtext">
             <p className="m-0">{m.machines_all_hidden()}</p>
@@ -1423,7 +1424,7 @@ function Sidebar({
         )}
       </div>
       {sidebarScrollable && !allMachinesHidden && (
-        <div ref={railPins} className="pointer-events-none absolute inset-x-0 bottom-0 ps-1 pe-1">
+        <div ref={railPins} className="pointer-events-none absolute inset-x-0 bottom-0 px-2">
           {sidebarRows.flatMap((row, index) => row.kind === "section" ? [
             <div key={sidebarRowKey(row)} data-pin={row.section} className="pointer-events-auto invisible">{renderRailRow({ row, top: railTops[index], index })}</div>,
           ] : [])}

@@ -260,7 +260,7 @@ export function RunBanner({ sessionId, agent, members = [], onOpenRun, onOpenRun
       {runs.length === 0 ? null : single ? (
         strip(models[0], 0)
       ) : (
-        <div data-run-frame="" className="@container relative mb-2.5 overflow-hidden rounded-lg border border-border bg-surface text-sm text-text">
+        <div data-run-frame="" className="@container relative mb-2.5 overflow-hidden rounded-xl border border-border-variant bg-surface text-sm text-text shadow-hairline">
           <RunSummary models={models} context={named.context} {...summarize(models, { labels, groups: named.groups }, watch, now, rows)} open={rows} onToggle={toggleRows} />
           {rows && (
             <ul role="list" className="m-0 max-h-[35vh] list-none overflow-y-auto overscroll-y-contain p-0">

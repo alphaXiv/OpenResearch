@@ -13,8 +13,8 @@ import { Rail } from "./Rail";
 import { RunStatus } from "./RunStatus";
 
 export const runFrame = (model: RunModel) => cn(
-  "@container relative mb-2.5 overflow-hidden rounded-lg border text-sm text-text",
-  model.needsChoice ? "border-accent-amber/45 bg-accent-amber-subtle" : "border-border bg-surface",
+  "@container relative mb-2.5 overflow-hidden rounded-xl border shadow-hairline text-sm text-text",
+  model.needsChoice ? "border-accent-amber/45 bg-accent-amber-subtle" : "border-border-variant bg-surface",
 );
 
 function Headline({ model }: { model: RunModel }) {
@@ -27,7 +27,7 @@ function Headline({ model }: { model: RunModel }) {
   }
   return (
     <span className="shrink-0 whitespace-nowrap text-ink-subtext @max-[40rem]:hidden">
-      {autoDir(headline.label)} <span className="font-medium tabular-nums text-text">{headline.value}</span>
+      {autoDir(headline.label)} <span className="font-mono font-medium tabular-nums text-text">{headline.value}</span>
       {delta && <> <Delta delta={delta} said />{!delta.flat && <> {m.run_than_parent()}</>}</>}
     </span>
   );

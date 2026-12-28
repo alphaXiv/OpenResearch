@@ -38,7 +38,8 @@ export function ClosableTab({
     <button
       id={active ? elementId("active-workspace-tab") : undefined}
       data-keyboard-horizontal-item
-      className={`tab [&.closable]:max-w-60 [&.closable]:pe-1.5 [&_.tab-label]:grid [&_.tab-label]:grid-cols-[minmax(0,_1fr)] [&_.tab-label]:min-w-0 [&_.tab-label]:overflow-hidden [&_.tab-label_>_span]:[grid-area:1_/_1] [&_.tab-label_>_span]:overflow-hidden [&_.tab-label_>_span]:text-ellipsis [&_.tab-label_>_span]:whitespace-nowrap [&_.tab-label::after]:[grid-area:1_/_1] [&_.tab-label::after]:overflow-hidden [&_.tab-label::after]:text-ellipsis [&_.tab-label::after]:whitespace-nowrap [&_.tab-label::after]:content-[attr(data-label)] [&_.tab-label::after]:invisible [&_.tab-label::after]:font-medium [&_.tab-close]:inline-flex [&_.tab-close]:items-center [&_.tab-close]:justify-center [&_.tab-close]:size-5 [&_.tab-close]:rounded-sm [&_.tab-close]:text-muted [&_.tab-close]:shrink-0 [&_.tab-close:hover]:bg-hover-strong [&.active_.tab-close:hover]:bg-surface [&_.tab-close:hover]:text-text relative inline-flex items-center gap-1 h-8 py-0 px-2 border border-transparent border-b-border rounded-[var(--radius-md)_var(--radius-md)_0_0] text-sm font-normal text-subtext whitespace-nowrap select-none min-w-0 [&:not(.active):hover]:bg-surface [&:hover]:text-text [&:not(.active)_+_.tab:not(.active)::before]:content-[''] [&:not(.active)_+_.tab:not(.active)::before]:absolute [&:not(.active)_+_.tab:not(.active)::before]:top-2.5 [&:not(.active)_+_.tab:not(.active)::before]:bottom-2.5 [&:not(.active)_+_.tab:not(.active)::before]:-start-px [&:not(.active)_+_.tab:not(.active)::before]:w-px [&:not(.active)_+_.tab:not(.active)::before]:bg-border [&.active]:border-border [&.active]:border-b-transparent [&.active]:bg-background [&.active]:text-text [&.active]:font-medium [&.active::after]:content-[''] [&.active::after]:absolute [&.active::after]:end-0 [&.active::after]:-bottom-px [&.active::after]:start-0 [&.active::after]:h-px [&.active::after]:bg-background closable ${active ? "active" : ""} ${preview ? PREVIEW_CLASS_NAME : ""}`}
+      aria-current={active ? "page" : undefined}
+      className={`tab closable relative inline-flex h-8 min-w-0 max-w-60 items-center gap-1 rounded-md border ps-2.5 pe-1 text-menu whitespace-nowrap select-none focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2 ${active ? "active border-border-variant bg-surface-bright font-medium text-text shadow-hairline" : "border-transparent text-subtext hover:bg-panel hover:text-text"} ${preview ? PREVIEW_CLASS_NAME : ""}`}
       onClick={onSelect}
       onDoubleClick={onPromote}
       onMouseDown={(event) => {
@@ -59,13 +60,13 @@ export function ClosableTab({
       }
     >
       {icon}
-      <span className="tab-label" data-label={label}>
-        <span className={shimmer ? "tool-running-shimmer" : ""}>{label}</span>
+      <span className="tab-label grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden after:invisible after:col-start-1 after:row-start-1 after:truncate after:font-medium after:content-[attr(data-label)]" data-label={label}>
+        <span className={`col-start-1 row-start-1 truncate ${shimmer ? "tool-running-shimmer" : ""}`}>{label}</span>
       </span>
       {dirty && <span className="tab-dirty size-1.5 rounded-full bg-accent-amber shrink-0" aria-hidden="true" />}
       <span
         role="button"
-        className="tab-close"
+        className="tab-close inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-subtext hover:bg-hover-strong hover:text-text"
         title={`${m.closable_tab_close_tab()} (${formatForDisplay(appHotkeys["tab.close"].hotkey ?? [])})`}
         onPointerDown={(event) => event.preventDefault()}
         onClick={(e) => {

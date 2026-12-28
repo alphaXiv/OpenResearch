@@ -32,10 +32,10 @@ export function SidebarToggle({ open, onClick, className }: { open: boolean; onC
 
 export function RailHeader({ onCollapse }: { onCollapse?: () => void }) {
   return (
-    <div className="rail-brand mac-titlebar-spacer flex h-12 shrink-0 items-center gap-1.5 ps-2.5 pe-2 max-md:ps-1 mac-titlebar:h-titlebar mac-titlebar:-mb-1 mac-titlebar:ps-[calc(var(--spacing-titlebar-toggle)+2.375rem)]">
+    <div className="rail-brand mac-titlebar-spacer @container flex h-13 shrink-0 items-center justify-between gap-1.5 ps-4 pe-2.5 mac-titlebar:h-titlebar mac-titlebar:-mb-1 mac-titlebar:ps-[calc(var(--spacing-titlebar-toggle)+2.375rem)]">
       {/* The macOS app keeps one toggle beside the traffic lights for both states. */}
-      {onCollapse && <SidebarToggle open onClick={onCollapse} className="mac-titlebar:hidden" />}
       <Brand />
+      {onCollapse && <SidebarToggle open onClick={onCollapse} className="mac-titlebar:hidden" />}
     </div>
   );
 }
@@ -89,9 +89,9 @@ function Brand() {
           closeDelay={150}
           type="button"
           aria-label={badge ? `OpenResearch ${badge}` : "OpenResearch"}
-          className="flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-medium text-text outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
+          className="flex min-w-0 items-center gap-2 rounded-sm text-base font-semibold leading-5 tracking-tight text-text @max-[13rem]:gap-1 @max-[13rem]:text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
         >
-          <span className="size-4.5 shrink-0"><BrandMark fill={dev ? "var(--accent-orange)" : undefined} /></span>
+          <span className="size-5 shrink-0 @max-[13rem]:size-4"><BrandMark fill={dev ? "var(--accent-orange)" : undefined} /></span>
           {/* The name wraps onto a clipped second line when it can't fit whole, leaving the logo and badge. */}
           <span className="flex h-5 min-w-0 flex-row-reverse flex-wrap content-start items-center justify-end overflow-hidden">
             {badge ? <Badge size="small" className="shrink-0">{badge}</Badge> : <span />}

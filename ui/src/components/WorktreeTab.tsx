@@ -176,7 +176,7 @@ export function WorktreeTab({
               description={m.files_empty_description()}
             />
           ) : (
-            <div data-keyboard-list className="file-tree py-1.5 px-0 text-sm">
+            <div data-keyboard-list className="file-tree p-1.5 text-menu">
               <TreeLevel
                 node={filesTree}
                 parentPath=""

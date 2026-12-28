@@ -325,21 +325,22 @@ let handedOffSearchNonce: number | undefined;
 
 const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
 
-const STARTER_ICONS = [BookOpen, Search, SquareTerminal, FlaskConical];
+const STARTER_ICONS = [
+  { Icon: BookOpen, tone: "bg-accent-blue-subtle text-accent-blue-strong" },
+  { Icon: Search, tone: "bg-accent-teal-subtle text-ink-teal" },
+  { Icon: SquareTerminal, tone: "bg-accent-amber-subtle text-ink-amber" },
+  { Icon: FlaskConical, tone: "bg-accent-purple-subtle text-ink-purple" },
+];
 const blankStarterPrompts = (): StarterPrompt[] => [
   { title: m.chat_panel_starter_blank_1_title(), prompt: m.chat_panel_starter_blank_1_prompt() },
   { title: m.chat_panel_starter_blank_2_title(), prompt: m.chat_panel_starter_blank_2_prompt() },
   { title: m.chat_panel_starter_blank_3_title(), prompt: m.chat_panel_starter_blank_3_prompt() },
   { title: m.chat_panel_starter_blank_4_title(), prompt: m.chat_panel_starter_blank_4_prompt() },
 ];
-const STARTER_TONES = [
-  { box: "border-accent-blue/45", icon: "text-accent-blue" },
-  { box: "border-accent-green/45", icon: "text-accent-green" },
-  { box: "border-accent-amber/45", icon: "text-accent-amber" },
-  { box: "border-accent-purple/45", icon: "text-accent-purple" },
-];
+const STARTER_CARD_CLASS =
+  "flex h-full min-h-20 w-full min-w-0 items-start gap-3 rounded-xl border border-border-variant bg-surface-bright p-3 pe-10 shadow-control-subtle @lg:min-h-24 @lg:py-4 @lg:ps-4";
 const STARTER_GRID_CLASS =
-  "mt-7 grid w-full max-w-readable grid-cols-1 gap-3 sm:grid-cols-2";
+  "mt-6 grid w-full max-w-readable grid-cols-1 gap-3 @lg:grid-cols-2 @2xl:mt-8";
 
 function ChatTitleField({ title, label, revealing, onRename, onDone }: {
   title: string;
@@ -2737,7 +2738,7 @@ export function ChatPanel({
   if (mainView !== "chat") {
     return (
       <>
-        <section inert={contentInert} className="chat-pane flex-1 min-w-0 flex flex-col bg-background min-h-0">
+        <section inert={contentInert} className="chat-pane flex-1 min-w-0 flex flex-col bg-canvas min-h-0">
           {mainView === "project" && !shell.railDocked && <div className="mac-titlebar-spacer flex h-12 mac-titlebar:h-titlebar shrink-0 items-center">{railClosedControls}</div>}
           {mainView !== "project" && <SettingsHeader active={mainView} onSelect={onSelectMainView} onPreload={preloadSettingsTab} leading={railReopen} />}
           {/* Keyed per view so no tab inherits the chat thread's or another tab's scroll offset. */}
@@ -2783,7 +2784,7 @@ export function ChatPanel({
               )}
               {!savedTitle && busy && <Spinner />}
               {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
-                <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
+                <span className="min-w-0 truncate rounded-md bg-surface px-2 py-1 text-xs font-medium text-subtext" title={projectName}>
                   {projectName}
                 </span>
               )}
@@ -2864,24 +2865,24 @@ export function ChatPanel({
             <p className="m-0 text-balance">{m.side_chat_empty()}</p>
           </div>
         ) : !threadMounted ? (
-          <div className="chat-empty min-h-0 flex-1 flex flex-col items-center justify-center-safe overflow-y-auto text-text px-8 before:h-8 before:shrink-0 after:h-8 after:shrink-0 text-center [&_h2]:m-0 [&_h2]:text-5xl [&_h2]:font-medium [&_h2]:tracking-tight [&_h2]:text-text">
-            <div className="chat-empty-mark w-10.5 h-10.5 mb-5.5 [&_svg]:block [&_svg]:w-full [&_svg]:h-full">
+          <div className="chat-empty @container min-h-0 flex-1 flex flex-col items-center justify-center-safe overflow-y-auto text-text px-6 before:h-8 before:shrink-0 after:h-8 after:shrink-0 text-center">
+            <div className="chat-empty-mark size-9 shrink-0 mb-5 [&_svg]:block [&_svg]:w-full [&_svg]:h-full">
               <BrandMark />
             </div>
-            <h2>{m.chat_panel_what_should_we_research()}</h2>
+            <h2 className="m-0 max-w-full text-balance font-display text-3xl font-medium tracking-tight @2xl:text-5xl">{m.chat_panel_what_should_we_research()}</h2>
             {starterLoading && (
               <>
                 <div className={STARTER_GRID_CLASS} aria-hidden="true">
-                  {STARTER_ICONS.map((Icon, index) => (
+                  {STARTER_ICONS.map(({ Icon, tone }, index) => (
                     <div
                       key={index}
-                      className={`flex min-h-22 animate-pulse flex-col items-start justify-center gap-2.5 rounded-xl border bg-background px-5 py-4 ${STARTER_TONES[index].box}`}
+                      className={`${STARTER_CARD_CLASS} motion-safe:animate-pulse`}
                     >
-                      <span className={`flex w-full items-center gap-2.5 ${STARTER_TONES[index].icon}`}>
-                        <Icon size={16} />
+                      <Icon size={16} className={`box-content shrink-0 rounded-lg p-2 ${tone}`} />
+                      <span className="flex flex-1 flex-col gap-3 pt-1">
                         <span className="h-3.5 w-2/5 rounded-xs bg-panel" />
+                        <span className="h-3 w-4/5 rounded-xs bg-panel" />
                       </span>
-                      <span className="h-3 w-4/5 rounded-xs bg-panel" />
                     </div>
                   ))}
                 </div>
@@ -2894,8 +2895,7 @@ export function ChatPanel({
             {starterPrompts && starterPrompts.length > 0 && (
               <div className={STARTER_GRID_CLASS} role="group" aria-label={m.chat_panel_starter_prompts()} inert={connection !== null}>
                 {starterPrompts.map((item, index) => {
-                  const Icon = STARTER_ICONS[index];
-                  const tone = STARTER_TONES[index];
+                  const { Icon, tone } = STARTER_ICONS[index];
                   const pickStarter = (edit: boolean) => {
                     captureUiEvent({ name: "project_starter_clicked", slot: index + 1 });
                     captureUiEvent({
@@ -2911,14 +2911,14 @@ export function ChatPanel({
                     <div key={index} className="relative min-w-0">
                       <button
                         type="button"
-                        className={`flex h-full min-h-22 w-full min-w-0 cursor-pointer flex-col items-start justify-center gap-1.5 rounded-xl border bg-background py-4 ps-5 pe-11 text-start font-sans transition-colors duration-120 ease-standard hover:bg-surface ${tone.box}`}
+                        className={`${STARTER_CARD_CLASS} cursor-pointer text-start transition-colors duration-120 ease-standard hover:border-border hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2`}
                         onClick={() => pickStarter(false)}
                       >
-                        <span className="flex items-center gap-2.5 text-base font-medium text-text">
-                          <Icon size={16} className={tone.icon} />
-                          {item.title}
+                        <Icon size={16} aria-hidden="true" className={`box-content shrink-0 rounded-lg p-2 ${tone}`} />
+                        <span className="min-w-0 wrap-anywhere">
+                          <span className="block text-sm font-semibold text-text">{item.title}</span>
+                          <span className="mt-1 line-clamp-1 text-menu text-subtext @lg:line-clamp-2">{item.prompt}</span>
                         </span>
-                        <span className="w-full truncate text-sm text-subtext">{item.prompt}</span>
                       </button>
                       <Tooltip interactive content={m.chat_panel_starter_edit({ title: item.title })} className="absolute end-2.5 top-2.5">
                         <IconButton
@@ -3415,8 +3415,8 @@ export function ChatPanel({
           )}
           {pendingEnv && <EnvRequestDock key={pendingEnv.id} part={pendingEnv} projectId={projectId} onRespond={respond} />}
           {composerTop}
-          <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
-            <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>
+          <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-2xl border bg-surface shadow-control-subtle ${bashMode && !asking ? "border-accent-amber" : "border-border focus-within:border-focus-border"}${connection ? " opacity-60" : ""}`} data-onboarding="composer">
+            <div className="composer-box relative flex flex-col min-h-0 rounded-t-2xl border-b border-border-variant bg-surface-bright">
               {draggingFiles && !asking && (
                 <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-accent-blue-border bg-background/85 text-accent-blue-strong">
                   <Plus size={18} />
@@ -3793,7 +3793,7 @@ export function ChatPanel({
                   ) : busy || (researching && composerEmpty) ? (
                     <Tooltip interactive content={m.chat_panel_stop()}>
                       <IconButton
-                        className="send-btn"
+                        className="send-btn" shape="circle"
                         variant="filled"
                         aria-label={m.chat_panel_stop()}
                         onClick={() => {
@@ -3822,7 +3822,7 @@ export function ChatPanel({
                   ) : paused && composerEmpty ? (
                     <Tooltip interactive content={m.chat_panel_resume()}>
                       <IconButton
-                        className="send-btn"
+                        className="send-btn" shape="circle"
                         variant="primary"
                         aria-label={m.chat_panel_resume()}
                         onClick={() => void resume()}
@@ -3834,6 +3834,7 @@ export function ChatPanel({
                   ) : (
                     <Tooltip interactive content={bashMode ? m.chat_panel_run() : m.chat_panel_send()}>
                       <IconButton
+                        shape="circle"
                         className={`send-btn ${demoHintVisible && activeHarness?.agentReady ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}
                         variant="primary"
                         aria-label={bashMode ? m.chat_panel_run() : m.chat_panel_send()}
@@ -3845,14 +3846,14 @@ export function ChatPanel({
                               ((!draft.trim() || bareLitReview) && annotations.length === 0)
                         }
                       >
-                        <CornerDownLeft size={16} />
+                        <CornerDownLeft size={16} strokeWidth={2.25} />
                       </IconButton>
                     </Tooltip>
                   )}
                 </div>
               </div>
             </div>
-            <div className="composer-actions @container flex min-w-0 items-center gap-1 px-1.5 py-1">
+            <div className="composer-actions @container flex min-w-0 items-center gap-1 px-2 py-1.5">
               {composerLeading && (
                 <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
                   {composerLeading}
@@ -4069,5 +4070,5 @@ export function ChatPanel({
 const BAR_BUTTON = "[&:hover:not(:disabled)]:bg-hover-muted [&.active]:bg-hover-muted";
 
 const COMPOSER_HINT_CLASS =
-  "flex items-center gap-2.5 mb-2.5 py-2 ps-3.5 pe-2 rounded-lg border border-border bg-surface text-text text-sm leading-normal";
+  "flex items-center gap-2.5 mb-2.5 py-2 ps-3.5 pe-2 rounded-xl bg-surface text-ink-subtext text-sm leading-normal";
 const EMPTY_SKILLS: SkillInfo[] = [];

@@ -2192,7 +2192,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               title={panelMax ? m.app_drag_to_restore_panel() : m.app_drag_to_resize_panel()}
               onPointerDown={resizePanel}
             />}
-            <div className={`tabs relative flex items-end gap-0 pt-1.5 pe-1.5 pb-0 ps-2 h-9.5 mac-titlebar:pt-2 mac-titlebar:h-[calc(2.5rem/min(1,var(--desktop-page-zoom,1)))] bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
+            <div className={`tabs relative flex items-center gap-1 px-2 h-12 mac-titlebar:h-titlebar bg-canvas shrink-0 border-b border-border-variant ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
               <TabStrip activeKey={activeTabKey}>
                 {shownSwarmTabs.map(({ key, swarmId, member }) => {
                   const session = member ? sessionsQuery.data?.find((item) => item.id === member.sessionId) : undefined;
@@ -2220,7 +2220,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     onSelect={() => selectRightTab(tab)} onClose={() => closeHomeTab(tab)} />;
                 })}
               </TabStrip>
-              {showWorkspaceTools && <div className="flex h-8 shrink-0 items-center self-end ps-1"><WorkspaceTools placement={panelCoversChat ? "max" : "tabs"} {...workspaceToolProps} /></div>}
+              {showWorkspaceTools && <div className="flex h-8 shrink-0 items-center ps-1"><WorkspaceTools placement={panelCoversChat ? "max" : "tabs"} {...workspaceToolProps} /></div>}
               <div className="panel-controls ms-auto inline-flex items-center gap-0.5 self-center py-0 ps-1.5 pe-0.5 mac-titlebar:pe-1 shrink-0">
                 <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
                   <IconButton

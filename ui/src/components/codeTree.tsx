@@ -10,10 +10,10 @@ import {
 } from "./FileTreeActions";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
 
-const FILE_TREE_ROW_CLASS_NAME = [
-  "file-tree-row flex items-center gap-1.5 w-full py-1 px-2.5 border-0",
+export const FILE_TREE_ROW_CLASS_NAME = [
+  "file-tree-row flex min-w-0 items-center gap-2 w-full py-1.5 ps-2.5 pe-1.75 mac-titlebar:pe-2.25 rounded-md border-0",
   "bg-transparent text-text text-start cursor-pointer font-[inherit]",
-  "[&:hover]:bg-panel [&_>_svg]:shrink-0",
+  "[&:hover]:bg-surface [&_>_svg]:shrink-0",
   "[&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted",
 ].join(" ");
 

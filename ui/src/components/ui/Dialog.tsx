@@ -37,7 +37,7 @@ export function DialogContent({ className, children, ...props }: StringClass<Bas
         <BaseDialog.Viewport className="fixed inset-0 z-200 flex items-center justify-center p-5">
           <BaseDialog.Popup
             className={cn(
-              "w-120 max-w-full rounded-xl border border-border bg-background p-6 shadow-modal outline-none",
+              "w-120 max-w-full rounded-2xl border border-border-variant bg-background p-6 shadow-modal outline-none",
               "transition-[opacity,scale] duration-150 ease-standard data-ending-style:scale-97 data-ending-style:opacity-0 data-starting-style:scale-97 data-starting-style:opacity-0",
               error && "motion-safe:animate-dialog-shake",
               className,
@@ -57,11 +57,11 @@ export function DialogHeader({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function DialogTitle({ className, ...props }: StringClass<BaseDialog.Title.Props>) {
-  return <BaseDialog.Title className={cn("m-0 text-xl font-medium text-text", className)} {...props} />;
+  return <BaseDialog.Title className={cn("m-0 text-xl font-semibold tracking-tight text-text", className)} {...props} />;
 }
 
 export function DialogDescription({ className, ...props }: StringClass<BaseDialog.Description.Props>) {
-  return <BaseDialog.Description className={cn("m-0 text-sm text-subtext", className)} {...props} />;
+  return <BaseDialog.Description className={cn("m-0 text-sm leading-relaxed text-subtext", className)} {...props} />;
 }
 
 export function DialogFooter({ className, ...props }: ComponentProps<"div">) {

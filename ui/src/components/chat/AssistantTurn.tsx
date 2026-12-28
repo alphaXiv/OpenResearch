@@ -33,7 +33,7 @@ import { PromptCard } from "./PromptCard";
 import type { DelegateRow } from "../../delegates";
 import { SteerUserBubble } from "./MessageAttachments";
 
-export const USER_MESSAGE_BUBBLE_CLASS_NAME = "bg-panel rounded-2xl py-2.5 px-4 text-base leading-normal whitespace-pre-wrap wrap-anywhere";
+export const USER_MESSAGE_BUBBLE_CLASS_NAME = "bg-surface rounded-2xl rounded-ee-md py-3 px-4 text-base leading-relaxed whitespace-pre-wrap wrap-anywhere";
 
 interface ReceiptItem {
   icon: React.ReactNode;

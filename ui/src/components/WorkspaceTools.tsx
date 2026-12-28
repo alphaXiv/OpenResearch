@@ -151,8 +151,8 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open={open} onOpenChange={(next, { reason }) => { if (next) opener.current = null; returnFocus.current = !next && reason === "escape-key"; setOpen(next); }} modal={false} loopFocus>
         <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["tab.new"].hotkey ?? [])})`} disabled={open}>
-          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : undefined} />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
-            <Plus size={14} aria-hidden="true" />
+          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : "border border-border-variant bg-surface-bright shadow-hairline"} />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
+            <Plus size={16} aria-hidden="true" />
           </Menu.Trigger>
         </Tooltip>
         <Menu.Portal container={portalContainer}>
@@ -164,7 +164,7 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
                 <Menu.Item key={id} nativeButton render={item} aria-keyshortcuts={menuKey?.toLowerCase()} onClick={onClick}
                   data-tip={shortcut ? formatForDisplay(shortcut) : undefined}>
                   <span className="flex min-w-0 items-center gap-3"><Icon size={16} className="shrink-0" aria-hidden="true" /><span className="truncate">{toolLabel}</span></span>
-                  <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-sans text-xs text-subtext" aria-hidden="true">{menuKey}</kbd>
+                  <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-mono text-xs text-subtext" aria-hidden="true">{menuKey}</kbd>
                 </Menu.Item>
               ))}
             </Menu.Popup>

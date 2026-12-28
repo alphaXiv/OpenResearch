@@ -124,7 +124,7 @@ export function ExperimentsTable({
                 <button
                   type="button"
                   data-keyboard-item
-                  className="experiment-table-title line-clamp-2 w-full overflow-hidden text-text font-medium text-start"
+                  className="experiment-table-title line-clamp-2 w-full overflow-hidden text-text font-semibold text-start"
                   {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
                     onOpen(experiment, intent),
                   { stopPropagation: true })}
@@ -138,10 +138,10 @@ export function ExperimentsTable({
                 <div className="experiment-table-status [grid-area:status] min-w-0">
                   <StatusBadge {...display} className="max-w-full" />
                 </div>
-                <div className="experiment-run-summary [grid-area:attempts] flex items-center gap-2 whitespace-nowrap text-sm text-subtext">
+                <div className="experiment-run-summary [grid-area:attempts] flex items-center gap-2 whitespace-nowrap text-menu tabular-nums text-subtext">
                   <span>{experimentRuns.length === 1 ? m.experiments_one_run() : m.experiments_run_count({ count: fmtNumber(experimentRuns.length) })}</span>
                 </div>
-                <div className="experiment-table-latest [grid-area:latest] min-w-0 text-xs text-subtext">
+                <div className="experiment-table-latest [grid-area:latest] min-w-0 text-xs tabular-nums text-subtext">
                   {latestRun ? <RunTiming run={latestRun} className="grid grid-cols-[minmax(max-content,_6rem)_minmax(0,_1fr)] @max-lg:grid-cols-1" /> : "–"}
                 </div>
               </div>

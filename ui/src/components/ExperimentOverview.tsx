@@ -108,18 +108,18 @@ export function ExperimentOverview({
 
   return (
     <ChatImageScope projectId={experiment.projectId} sessionId={chatSessionId}>
-    <div ref={overview} className="experiment-overview absolute inset-0 overflow-y-auto bg-background [&_h1]:m-0 [&_h1]:text-text [&_h1]:text-xl [&_h1]:leading-tight">
+    <div ref={overview} className="experiment-overview absolute inset-0 overflow-y-auto bg-background [&_h1]:m-0 [&_h1]:text-text [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h1]:leading-tight">
       <div className="experiment-overview-inner w-full max-w-230 my-0 mx-auto pt-6.5 px-7 pb-10 [@media((max-width:_720px))]:pt-5 [@media((max-width:_720px))]:px-4.5 [@media((max-width:_720px))]:pb-8">
         <header className="experiment-overview-head flex items-start justify-between gap-6">
           <div className="experiment-overview-heading min-w-0">
             <h1>{experiment.title || experiment.slug}</h1>
-            <div className="experiment-overview-slug mt-1 text-muted text-sm">{experiment.slug}</div>
+            <div className="experiment-overview-slug mt-1 font-mono text-xs wrap-anywhere text-subtext">{experiment.slug}</div>
             {waiting && <div className="mt-1 truncate text-subtext text-sm" title={waiting}>{autoDir(waiting)}</div>}
           </div>
           {display ? <StatusBadge {...display} waiting={undefined} /> : <StatusBadge status="idle" />}
         </header>
 
-        <div className="experiment-overview-actions flex gap-2 mt-4.5 [@media((max-width:_720px))]:flex-wrap">
+        <div className="experiment-overview-actions mt-4 flex flex-wrap gap-2">
           {run && (
             <Button
               {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
@@ -161,7 +161,7 @@ export function ExperimentOverview({
         </div>
 
         {experiment.description && (
-          <section className="experiment-overview-section mt-5.5 pt-4.5 border-t border-t-border-variant [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-3.5 [&_h2]:text-text [&_h2]:text-sm [&_h2]:font-semibold overview-description [&_.md]:text-text [&_.md]:leading-relaxed">
+          <section className={`${EXPERIMENT_OVERVIEW_SECTION_CLASS_NAME} overview-description [&_.md]:text-text [&_.md]:leading-relaxed`}>
             <h2>{m.experiment_overview_description()}</h2>
             <Md text={experiment.description} onOpenFile={openFile} />
           </section>
