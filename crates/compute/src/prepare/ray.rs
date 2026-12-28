@@ -2,13 +2,13 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::ray;
-use crate::Source;
+use crate::CommitSource;
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    source: &Source,
+    source: &CommitSource,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {

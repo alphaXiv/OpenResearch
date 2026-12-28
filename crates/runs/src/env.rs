@@ -8,7 +8,7 @@ pub(crate) const RUN_ENV: RunEnv = RunEnv {
     context: run_context_env,
 };
 
-pub(crate) fn run_source(run: &compute::StoredRun) -> Result<compute::Source> {
+pub(crate) fn run_source(run: &compute::StoredRun) -> Result<compute::CommitSource> {
     let project = store::Store::open()
         .and_then(|store| ::projects::get_local_project(&store, &run.project_id))?
         .with_context(|| format!("Run {}'s project no longer exists.", run.id))?;
@@ -16,7 +16,7 @@ pub(crate) fn run_source(run: &compute::StoredRun) -> Result<compute::Source> {
         .commit_sha
         .clone()
         .with_context(|| format!("Run {} has no recorded commit.", run.id))?;
-    Ok(compute::Source {
+    Ok(compute::CommitSource {
         repo: project.repo_path.into(),
         revision,
     })

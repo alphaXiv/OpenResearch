@@ -6,7 +6,7 @@ use super::{
 use crate::db::RunsDb;
 use crate::db::SubmittingRun;
 use compute::backend::ExpRunArgs;
-use compute::Source;
+use compute::CommitSource;
 use compute::{Contact, EngineRunState, LaunchSpec, SubmissionFence};
 use store::{LocalExperiment, Store};
 use system::clock::backoff;
@@ -341,7 +341,7 @@ fn invocation_identity(
 pub struct Submission {
     pub run_id: String,
     pub experiment: LocalExperiment,
-    pub source: Source,
+    pub source: CommitSource,
     pub command: String,
     pub launch: LaunchSpec,
     pub monitor_config: Option<serde_json::Value>,

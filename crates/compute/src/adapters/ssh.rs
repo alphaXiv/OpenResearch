@@ -222,7 +222,7 @@ impl Ssh {
     async fn deliver_source(
         &self,
         run: &str,
-        source: &crate::Source,
+        source: &crate::CommitSource,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), LaunchError> {
         let mut archive = source.archive("tar").map_err(rejected)?;

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
-use crate::Source;
+use crate::CommitSource;
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";
@@ -17,7 +17,7 @@ pub fn settings_for(spec: &RunSpec) -> Result<k8s::K8sSettings> {
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    source: &Source,
+    source: &CommitSource,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {

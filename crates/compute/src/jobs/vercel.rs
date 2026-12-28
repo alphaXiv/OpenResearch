@@ -944,7 +944,7 @@ pub struct Submitted {
 pub async fn run_job(
     spec: &VercelJobSpec,
     command: &str,
-    source: &crate::Source,
+    source: &crate::CommitSource,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Submitted> {
     let env = super::default_python_env(&spec.env);

@@ -407,7 +407,7 @@ pub(crate) async fn stage_source(
     namespace: &str,
     pod: &str,
     inbox: &Inbox,
-    source: &crate::Source,
+    source: &crate::CommitSource,
 ) -> Result<()> {
     let mut archive = source.archive("tar")?;
     let mut receiver = command(context)
