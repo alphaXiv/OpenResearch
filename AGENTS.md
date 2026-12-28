@@ -31,12 +31,13 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 Run the checks your change touches:
 
 ```sh
-cargo fmt --all && cargo clippy --all-targets --locked -- -D warnings
-pnpm --dir ui build && pnpm --dir ui lint && pnpm --dir ui lint:styles
+cargo fmt --all && pnpm lint:rust
+pnpm --dir ui build && pnpm lint
 pnpm --dir e2e typecheck && node e2e/run.ts <spec>.spec.ts
 ```
 
 - **Don't add unit tests.** Tests live in `e2e/`. Run only the specs that cover your change; CI runs the full suite.
+- **Lint rules live in one place per language:** `oxlint.config.ts` with our own rules in `scripts/oxlint-rules/`, and `Cargo.toml` with `scripts/ast-grep-rules/` for Rust. Install the tools with `pnpm install` in the root, `ui/` and `e2e/`.
 - **Never silence, loosen or skip a lint rule or a test.**
 - **Don't run Prettier** or reformat lines you didn't change.
 - **Never run `docker` or `container:` jobs in `ci.yml`.** Blacksmith's shared Docker cache can print private repos' images in this public repo's logs.
