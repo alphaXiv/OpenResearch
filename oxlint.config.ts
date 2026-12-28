@@ -12,6 +12,7 @@ export default defineConfig({
     vitest: true,
   },
   plugins: ["typescript", "oxc", "import", "vitest", "react"],
+  jsPlugins: ["./scripts/oxlint-rules.ts"],
   categories: {
     correctness: "error",
   },
@@ -161,4 +162,29 @@ export default defineConfig({
     "react/no-unescaped-entities": "off",
     "react/rules-of-hooks": "error",
   },
+  overrides: [
+    {
+      files: ["ui/src/**"],
+      rules: {
+        "orx/no-raw-api-paths": "error",
+      },
+    },
+    {
+      files: [
+        "ui/src/api.ts",
+        "ui/src/eventSocket.ts",
+        "ui/src/queries/client.ts",
+        "ui/src/components/AccountChip.tsx",
+        "ui/src/components/AcpAuthDialog.tsx",
+        "ui/src/components/HarnessSetupDialog.tsx",
+        "ui/src/components/Onboarding.tsx",
+        "ui/src/components/ProjectTerminal.tsx",
+        "ui/src/components/SettingsPage.tsx",
+        "ui/src/components/SshConnectTerminal.tsx",
+      ],
+      rules: {
+        "orx/no-raw-api-paths": "off",
+      },
+    },
+  ],
 });
