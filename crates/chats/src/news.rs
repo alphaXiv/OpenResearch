@@ -116,10 +116,7 @@ pub fn chat_news(store: &Store, leases: &Leases, subscriber: Option<&str>) -> Re
             });
         }
     }
-    for ready in ChatsDb(store).list_ready_chat_subscriptions(leases)? {
-        if subscriber.is_some_and(|id| id != ready.subscriber_session_id) {
-            continue;
-        }
+    for ready in ChatsDb(store).list_ready_chat_subscriptions(leases, subscriber)? {
         if echoes_its_subscriber(store, &ready)? {
             mark_told(
                 store,

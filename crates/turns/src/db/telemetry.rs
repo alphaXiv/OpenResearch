@@ -769,6 +769,7 @@ impl TurnsDb<'_> {
         let provider = provider.filter(|label| valid_model_label(label));
         use chat_usage_samples as s;
         use diesel::upsert::excluded;
+        let tx = self.begin_immediate()?;
         let written = diesel::insert_into(s::table)
             .values(
                 diesel::select((
@@ -846,7 +847,7 @@ impl TurnsDb<'_> {
                 chat_usage_samples::cost_currency.eq(cost.as_ref().map(|cost| &cost.currency)),
             ))
             .execute(&mut *self.conn())?;
-        Ok(())
+        tx.commit()
     }
 
     pub(crate) fn record_acp_cost(

@@ -60,9 +60,11 @@ pub(super) async fn remove_harness_install(
     state: Server,
     id: String,
 ) -> std::result::Result<(), ApiError> {
+    static REMOVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let id: agents::Harness = id.parse().map_err(bad_request)?;
     agents::managed::removable_key(&id.to_string()).map_err(bad_request)?;
-    let _data = state.lifecycle.data_dir_gate.lock().await;
+    let _data = state.lifecycle.data_dir_gate.read().await;
+    let _removing = REMOVING.lock().await;
     state.lifecycle.reject_if_moving()?;
     let _setup = agents::managed::lock_installations()
         .map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;

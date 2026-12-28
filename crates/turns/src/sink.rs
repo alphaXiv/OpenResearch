@@ -367,7 +367,7 @@ impl TurnHost for TurnCtx {
                     token_usage(&last),
                 ),
                 event @ UsageEvent::TurnEnded { .. } => {
-                    if let Err(error) = Store::open().and_then(|store| {
+                    if let Err(error) = crate::ctx::unflushed_store().and_then(|store| {
                         record_unowned(&store, &self.harness, &self.session_id, &event)
                     }) {
                         eprintln!("orx up: could not close {} usage: {error}", self.harness);
@@ -393,7 +393,7 @@ impl TurnHost for TurnCtx {
                 };
                 match usage {
                     NativeUsage::Prompts(samples) => {
-                        if let Err(error) = Store::open().and_then(|store| {
+                        if let Err(error) = crate::ctx::unflushed_store().and_then(|store| {
                             TurnsDb(&store).record_acp_prompt_usage(
                                 execution,
                                 &self.harness,
@@ -408,7 +408,7 @@ impl TurnHost for TurnCtx {
                         cost,
                         restored,
                     } => {
-                        if let Err(error) = Store::open().and_then(|store| {
+                        if let Err(error) = crate::ctx::unflushed_store().and_then(|store| {
                             TurnsDb(&store).record_acp_cost(
                                 execution,
                                 &self.harness,

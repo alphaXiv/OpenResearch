@@ -424,6 +424,7 @@ impl RunsDb<'_> {
             .filter(run_notices::chat_session_id.eq(session_id))
             .filter(run_notices::client_turn_id.eq(client_turn_id))
             .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::flag_id.ne(""))
             .filter(run_notices::retired_at.is_null())
             .select(run_notices::run_id)
             .distinct()
@@ -471,6 +472,7 @@ impl RunsDb<'_> {
         let query = run_notices::table
             .inner_join(runs::table)
             .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::flag_id.ne(""))
             .filter(runs::cancel_requested.eq(false))
             .filter(runs::cancel_accepted_at.is_null())
             .filter(diesel::dsl::not(diesel::dsl::exists(
@@ -659,6 +661,7 @@ impl RunsDb<'_> {
     pub fn pending_flag_review_runs(self) -> Result<Vec<String>> {
         Ok(run_notices::table
             .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::flag_id.ne(""))
             .filter(run_notices::retired_at.is_null())
             .filter(
                 run_notices::delivered_at

@@ -418,7 +418,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let instance = uuid::Uuid::new_v4().to_string();
     let project_lifecycle = Arc::new(ProjectLifecycle::default());
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
-    let data_dir_gate = Arc::new(tokio::sync::Mutex::new(()));
+    let data_dir_gate = Arc::new(tokio::sync::RwLock::new(()));
     let terminals: Arc<terminals::Terminals> = Arc::default();
     let stopping = Arc::new(AtomicBool::new(false));
 
@@ -1191,14 +1191,14 @@ const ORPHANED_RUN_SCAN_INTERVAL: Duration = Duration::from_secs(60);
 async fn reclaim_orphaned_run_artifacts(
     leases: system::lease::Leases,
     moving: Arc<AtomicBool>,
-    gate: Arc<tokio::sync::Mutex<()>>,
+    gate: Arc<tokio::sync::RwLock<()>>,
 ) {
     tokio::time::sleep(Duration::from_secs(5)).await;
     let mut reported = HashSet::new();
     loop {
         let mut more = false;
         if !moving.load(Ordering::SeqCst) {
-            let _gate = gate.lock().await;
+            let _gate = gate.read().await;
             if !moving.load(Ordering::SeqCst) {
                 let held = leases.clone();
                 match tokio::task::spawn_blocking(move || {

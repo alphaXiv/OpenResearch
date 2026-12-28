@@ -6,6 +6,8 @@ use compute::StoredRun;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
 use serde::Serialize;
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 use store::LocalExperiment;
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -16,6 +18,19 @@ pub struct SessionExperiment {
     pub experiment: LocalExperiment,
     pub project_name: String,
     pub current_run: Option<StoredRun>,
+}
+
+static WRITTEN_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn experiments_written() {
+    *WRITTEN_AT.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+}
+
+pub fn experiments_may_differ_since(read_at: Instant) -> bool {
+    WRITTEN_AT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|written_at| written_at >= read_at)
 }
 
 pub fn experiments(store: &store::Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
@@ -49,7 +64,9 @@ impl RunsDb<'_> {
                 local_experiments::run_monitor_json.eq(monitor),
             ))
             .execute(&mut *self.conn())?;
-        tx.commit()
+        tx.commit()?;
+        experiments_written();
+        Ok(())
     }
 
     pub fn get_local_experiment(self, id: &str) -> Result<Option<LocalExperiment>> {
@@ -163,6 +180,7 @@ impl RunsDb<'_> {
                 local_experiments::updated_at.eq(now_ms()),
             ))
             .execute(&mut *self.conn())?;
+        experiments_written();
         Ok(())
     }
 
@@ -197,6 +215,7 @@ impl RunsDb<'_> {
             }
         }
         tx.commit()?;
+        experiments_written();
         Ok(changed)
     }
 
@@ -302,6 +321,7 @@ impl RunsDb<'_> {
             self.queue_signal_refolds(experiment)?;
         }
         tx.commit()?;
+        experiments_written();
         Ok(Some(next))
     }
 }

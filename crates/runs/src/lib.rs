@@ -47,10 +47,10 @@ pub use compute::Phase;
 use compute::{Contact, EngineRunState, StoredRun, SubmissionFence};
 pub use db::{
     chat_has_active_run, chats_got_result_since, chats_launched_run_since,
-    cleanup_orphaned_run_artifacts, count_active_runs, experiments, is_terminal_status,
-    retire_legacy_runs, AfterQuit, OrphanPass, PendingWork, RunNotice, RunTables, StopBy,
-    StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE, ORPHAN_PASS_BUDGET,
-    SIGNAL_AVAILABILITY_PREFIX, TERMINAL, WATCH_FLAG,
+    cleanup_orphaned_run_artifacts, count_active_runs, experiments, experiments_may_differ_since,
+    is_terminal_status, project_counts, retire_legacy_runs, AfterQuit, OrphanPass, PendingWork,
+    RunNotice, RunTables, StopBy, StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE,
+    ORPHAN_PASS_BUDGET, SIGNAL_AVAILABILITY_PREFIX, TERMINAL, WATCH_FLAG,
 };
 pub use runtime::{ComputeAction, ComputeArgs, PromptEndpoint};
 use store::Store;

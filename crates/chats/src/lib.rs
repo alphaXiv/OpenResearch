@@ -456,6 +456,7 @@ pub struct Chats {
     lease_gate: turns::LeaseGate,
     harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    reconciling: Mutex<()>,
     submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     plan_changes: std::sync::Mutex<HashMap<String, (u64, bool)>>,
     permission_changes: std::sync::Mutex<HashMap<String, (u64, String)>>,
@@ -996,6 +997,7 @@ impl Chats {
             lease_gate: deps.lease_gate,
             harnesses: deps.harnesses,
             recovery_locks: Mutex::new(HashMap::new()),
+            reconciling: Mutex::new(()),
             submission_locks: Mutex::new(HashMap::new()),
             plan_changes: std::sync::Mutex::new(HashMap::new()),
             permission_changes: std::sync::Mutex::new(HashMap::new()),
@@ -3225,6 +3227,7 @@ impl Chats {
         if keep::handing_off() {
             return Ok(());
         }
+        let _reconciling = self.reconciling.lock().await;
         let turns = self.turns.adopt(turns::Adopt::Expired).await?;
         self.resume_turns_on_their_own(turns).await;
         self.resume_persisted_queues();
@@ -3241,7 +3244,7 @@ async fn keep_reconciling(chat: Arc<Chats>) {
         if gate.moving() {
             continue;
         }
-        let _gate = gate.lock().await;
+        let _gate = gate.read().await;
         if gate.moving() {
             continue;
         }
@@ -3259,10 +3262,11 @@ async fn keep_delivering_news(chat: Arc<Chats>) {
         if gate.moving() {
             continue;
         }
-        let _data_dir_guard = gate.lock().await;
+        let _data_dir_guard = gate.read().await;
         if gate.moving() {
             continue;
         }
+        let _reconciling = chat.reconciling.lock().await;
         let Ok(store) = Store::open() else { continue };
         if let Err(err) = news::deliver_news(&chat, store, &gate).await {
             eprintln!("orx up: news watcher: {err}");

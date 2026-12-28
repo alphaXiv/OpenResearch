@@ -20,6 +20,10 @@ pub fn skip_flush(conn: &mut SqliteConnection) -> QueryResult<()> {
     conn.batch_execute("PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 16000")
 }
 
+pub fn restore_flush(conn: &mut SqliteConnection) -> QueryResult<()> {
+    conn.batch_execute("PRAGMA synchronous = FULL; PRAGMA wal_autocheckpoint = 1000")
+}
+
 pub fn checkpoint(conn: &mut SqliteConnection) -> QueryResult<()> {
     conn.batch_execute("PRAGMA wal_checkpoint(TRUNCATE)")
 }

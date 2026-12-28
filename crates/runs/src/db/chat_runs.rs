@@ -4,8 +4,9 @@ use super::schema;
 use super::RunsDb;
 use compute::{Contact, StoredRun};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use store_sql::{fragment, literal, none_of, Fragment};
 use system::error::Result;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,24 +29,20 @@ const ACTIVE: [&str; 3] = ["submitting", "starting", "running"];
 
 const SETTLED: [&str; 4] = ["done", "failed", "cancelled", "lost"];
 
-type Unsettled = Box<
-    dyn BoxableExpression<
-        schema::runs::table,
-        diesel::sqlite::Sqlite,
-        SqlType = diesel::sql_types::Nullable<diesel::sql_types::Bool>,
-    >,
->;
-
-fn unsettled() -> Unsettled {
+pub(super) fn unsettled() -> Fragment<Nullable<Bool>> {
     use diesel::sqlite::expression::dsl::json_extract_string;
     use schema::runs;
-    Box::new(
-        runs::status
-            .ne_all(SETTLED)
+    fragment(
+        none_of(fragment(runs::status), &SETTLED)
             .or(runs::cancel_unconfirmed.is_not_null())
             .nullable()
-            .or(json_extract_string(runs::contact, "$.type").eq("stopping")),
+            .or(json_extract_string(runs::contact, literal("$.type"))
+                .eq(literal("stopping").nullable())),
     )
+}
+
+pub(super) fn active() -> Fragment<Nullable<Bool>> {
+    fragment(unsettled().and(schema::runs::status.eq_any(ACTIVE).nullable()))
 }
 
 impl RunsDb<'_> {
@@ -53,7 +50,7 @@ impl RunsDb<'_> {
         use schema::{chat_runs, runs};
         let mut conn = self.conn();
         let active = runs::table
-            .filter(runs::status.eq_any(ACTIVE))
+            .filter(active())
             .select(RunRow::as_select())
             .load::<RunRow>(&mut *conn)?
             .into_iter()
@@ -149,7 +146,21 @@ impl RunsDb<'_> {
                 .select((chat_runs::chat_session_id, chat_runs::run_id))
                 .load::<(String, String)>(conn)?,
         );
+        let (unflagged, delivered) =
+            diesel::alias!(run_notices as unflagged, run_notices as delivered);
+        let maybe_undelivered = unflagged
+            .filter(unflagged.field(run_notices::flag_id).eq(""))
+            .filter(
+                unflagged.field(run_notices::id).ne_all(
+                    delivered
+                        .filter(delivered.field(run_notices::kind).eq(crate::db::TERMINAL))
+                        .filter(delivered.field(run_notices::delivered_at).is_not_null())
+                        .select(delivered.field(run_notices::id)),
+                ),
+            )
+            .select(unflagged.field(run_notices::id));
         let mut notices = run_notices::table
+            .filter(run_notices::id.eq_any(maybe_undelivered))
             .filter(run_notices::kind.eq(crate::db::TERMINAL))
             .filter(run_notices::delivered_at.is_null())
             .select((
@@ -162,6 +173,7 @@ impl RunsDb<'_> {
         let latest_delivered = run_notices::table
             .filter(chats.chat_exists(store_sql::fragment(run_notices::chat_session_id)))
             .filter(run_notices::kind.eq(crate::db::TERMINAL))
+            .filter(run_notices::delivered_at.is_not_null())
             .group_by(run_notices::chat_session_id)
             .select((
                 run_notices::chat_session_id,

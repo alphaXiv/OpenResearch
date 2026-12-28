@@ -238,6 +238,7 @@ fn move_experiment_locked(
     check_move(&experiments, &project, &selected, parent)?;
     RunsDb(store).set_experiment_parent(&selected.id, parent)?;
     tx.commit()?;
+    crate::db::experiments_written();
     Ok(selected)
 }
 

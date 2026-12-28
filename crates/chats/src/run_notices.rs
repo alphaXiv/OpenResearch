@@ -401,7 +401,7 @@ pub async fn watch_run_notices(
         if gate.moving() {
             continue;
         }
-        let _data_dir_guard = gate.lock().await;
+        let _data_dir_guard = gate.read().await;
         let Ok(store) = Store::open() else { continue };
         match process_run_notices(&chat, store, &gate).await {
             Ok(held) => busy.extend(held),

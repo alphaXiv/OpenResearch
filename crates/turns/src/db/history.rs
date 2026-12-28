@@ -146,20 +146,23 @@ pub fn latest_turns(
     store: &Store,
     sessions: &[&str],
 ) -> Result<std::collections::HashMap<String, LatestTurn>> {
-    use super::schema::chat_turns as t;
+    use super::schema::{chat_turns as t, turn_sessions as s};
     let newest = diesel::alias!(super::schema::chat_turns as newest);
     Ok(t::table
-        .filter(t::session_id.eq_any(sessions))
         .filter(
-            t::id.nullable().eq(newest
-                .filter(newest.field(t::session_id).eq(t::session_id))
-                .order((
-                    newest.field(t::created_at).desc(),
-                    store_sql::alias_rowid(newest).desc(),
-                ))
-                .select(newest.field(t::id))
-                .limit(1)
-                .single_value()),
+            t::id.nullable().eq_any(
+                s::table.filter(s::session_id.eq_any(sessions)).select(
+                    newest
+                        .filter(newest.field(t::session_id).eq(s::session_id))
+                        .order((
+                            newest.field(t::created_at).desc(),
+                            store_sql::alias_rowid(newest).desc(),
+                        ))
+                        .select(newest.field(t::id))
+                        .limit(1)
+                        .single_value(),
+                ),
+            ),
         )
         .select((
             t::session_id,

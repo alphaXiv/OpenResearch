@@ -208,14 +208,14 @@ static FOREGROUND_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 pub fn prewarm(
     move_in_progress: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    data_dir_gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+    data_dir_gate: std::sync::Arc<tokio::sync::RwLock<()>>,
 ) {
     BACKGROUND_BUILD.with(|flag| flag.set(true));
     if move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     let onboarding_pending = {
-        let Ok(_guard) = data_dir_gate.try_lock() else {
+        let Ok(_guard) = data_dir_gate.try_read() else {
             return;
         };
         if move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {

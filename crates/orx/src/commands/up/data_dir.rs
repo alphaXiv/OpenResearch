@@ -246,7 +246,7 @@ async fn move_data_dir(
         state.harnesses.flush_disk_cache();
     };
 
-    let data_dir_guard = state.lifecycle.data_dir_gate.clone().lock_owned().await;
+    let data_dir_guard = state.lifecycle.data_dir_gate.clone().write_owned().await;
     let source_data_dir = system::paths::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
     if let Err(error) = remote::ssh::service::shutdown_idle().await {
