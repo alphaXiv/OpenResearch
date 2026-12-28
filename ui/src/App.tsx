@@ -1879,6 +1879,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     onSelectSideChat: focusSideTab,
     onRenameSideChat: renameSideChat,
     onDeleteSideChat: deleteSideChat,
+    onOpenSubagent: (sessionId: string, spawnPartId: string, label: string) => openSubagentTab(sessionId, spawnPartId, label, "keepOpen"),
   };
   const contentTabByKey = new Map<string, ContentTab>();
   for (const tab of [...expTabs, ...fileTabs, ...planTabs, ...subagentTabs, ...sideTabs, ...codeTabs]) {

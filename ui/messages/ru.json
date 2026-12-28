@@ -1387,6 +1387,8 @@
   "app_settings": "настройки",
   "app_startup_load_failed": "Не удалось загрузить {items} OpenResearch.",
   "app_subagent": "Субагент",
+  "workspace_subagents": "Субагенты",
+  "workspace_subagents_failed": "Не удалось загрузить всех субагентов: {error}",
   "app_files": "Файлы",
   "app_artifacts": "Артефакты",
   "app_experiments": "Эксперименты",

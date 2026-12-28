@@ -12,6 +12,7 @@ import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyMana
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
+import type { ownTranscript } from "../chatRendering";
 
 export function createChatQueries(
   client: WorkspaceClient,
@@ -100,6 +101,15 @@ export function createChatQueries(
       staleTime: Infinity,
       refetchOnMount: (query) => (Date.now() - query.state.dataUpdatedAt > 2_000 ? "always" : false),
       refetchOnWindowFocus: "always",
+    });
+
+  const getSubagentTranscriptQuery = (sessionId: string, spawnPartId: string, { native, opencode }: ReturnType<typeof ownTranscript>) =>
+    queryOptions({
+      queryKey: workspaceKey("getSubagentTranscript", sessionId, spawnPartId, native, opencode),
+      queryFn: ({ signal }) => api.getSubagentTranscript(sessionId, spawnPartId, signal),
+      refetchInterval: (query) => query.state.data?.state?.status === "running" ? 1500 : false,
+      refetchIntervalInBackground: true,
+      refetchOnMount: "always",
     });
 
   async function refreshChatMessages(sessionId: string) {
@@ -212,6 +222,7 @@ export function createChatQueries(
     listAllChatSessionsQuery,
     chatSearchQuery,
     getChatMessagesQuery,
+    getSubagentTranscriptQuery,
     refreshChatMessages,
     readSidebarChatPage,
     listSidebarChatSessionsQuery,

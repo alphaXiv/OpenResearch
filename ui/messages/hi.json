@@ -1387,6 +1387,8 @@
   "app_settings": "सेटिंग्स",
   "app_startup_load_failed": "OpenResearch {items} लोड नहीं हो सके।",
   "app_subagent": "सब-एजेंट",
+  "workspace_subagents": "सब-एजेंट",
+  "workspace_subagents_failed": "सभी सब-एजेंट लोड नहीं हो सके: {error}",
   "app_files": "फ़ाइलें",
   "app_artifacts": "आर्टिफ़ैक्ट",
   "app_experiments": "प्रयोग",

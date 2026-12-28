@@ -1381,6 +1381,8 @@
   "app_settings": "تنظیمات",
   "app_startup_load_failed": "بارگذاری {items} در OpenResearch ناموفق بود.",
   "app_subagent": "عامل فرعی",
+  "workspace_subagents": "عامل‌های فرعی",
+  "workspace_subagents_failed": "همهٔ عامل‌های فرعی بارگیری نشدند: {error}",
   "app_files": "فایل‌ها",
   "app_artifacts": "خروجی‌ها",
   "app_experiments": "آزمایش‌ها",

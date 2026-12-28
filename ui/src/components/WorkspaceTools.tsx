@@ -12,6 +12,7 @@ import { IconButton, MENU_POPUP, MenuItem, Spinner, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 import { autoDir, fmtNumber } from "../i18n";
 import { mainChatId } from "../delegates";
+import { SubagentMenu } from "./SubagentMenu";
 import { SwarmIcon } from "./swarm/SwarmIcon";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
@@ -26,7 +27,7 @@ type WorkspaceTool = {
   pressed?: boolean;
 };
 
-export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, onCompute, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onBoard, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat }: {
+export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, onCompute, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onBoard, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat, onOpenSubagent }: {
   placement: "corner" | "tabs" | "max" | "mobile";
   showAddMenu?: boolean;
   activeView: "files" | "artifacts" | "experiments" | "terminal" | null;
@@ -44,6 +45,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   onSelectSideChat: (sessionId: string) => void;
   onRenameSideChat: (session: ChatSession, title: string) => void;
   onDeleteSideChat: (session: ChatSession) => void;
+  onOpenSubagent: (sessionId: string, spawnPartId: string, label: string) => void;
 }) {
   const { api: { captureUiEvent } } = useWorkspace();
   const opened = <A extends unknown[]>(pane: WorkspacePane, open: (...args: A) => void) => (...args: A) => {
@@ -62,7 +64,12 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   if (sideChat) tools.push({ id: "side_chat", label: m.side_chat_new(), Icon: MessagesSquare, menuKey: "S", onClick: sideChat });
   tools.push({ id: "compute", label: m.workspace_default_compute(), Icon: Cpu, menuKey: "C", onClick: opened("compute", onCompute), shortcut: appHotkeys["compute.open"].hotkey });
 
-  if (placement === "tabs") return <WorkspaceAddMenu compact tools={tools} />;
+  const subagents = sessionId && (
+    <SubagentMenu sessionId={sessionId} sessions={sessions}
+      onOpenChat={opened("subagent", onSelectSideChat)} onOpenSubagent={opened("subagent", onOpenSubagent)} />
+  );
+
+  if (placement === "tabs") return <WorkspaceAddMenu compact tools={tools}>{subagents}</WorkspaceAddMenu>;
 
   if (placement === "mobile") {
     const search: WorkspaceTool = { id: "search", label: m.chat_search_title(), Icon: Search, onClick: opened("search", onFind), pressed: findOpen };
@@ -106,18 +113,18 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
         onSelect={selectSideChat} onRename={onRenameSideChat} onDelete={onDeleteSideChat} />
     );
   }
-  if (placement === "max") return <>{history}<WorkspaceAddMenu compact tools={tools} /></>;
+  if (placement === "max") return <>{history}<WorkspaceAddMenu compact tools={tools}>{subagents}</WorkspaceAddMenu></>;
   if (!showAddMenu && !history) return null;
 
   return (
     <div data-paired={history && showAddMenu ? true : undefined} className="workspace-tools absolute end-1.5 top-1.5 mac-titlebar:end-2 mac-titlebar:top-2 z-30 flex items-center gap-1">
       {history}
-      {showAddMenu && <WorkspaceAddMenu tools={tools} />}
+      {showAddMenu && <WorkspaceAddMenu tools={tools}>{subagents}</WorkspaceAddMenu>}
     </div>
   );
 }
 
-function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; compact?: boolean }) {
+function WorkspaceAddMenu({ tools, compact = false, children }: { tools: WorkspaceTool[]; compact?: boolean; children?: React.ReactNode }) {
   const label = m.workspace_new_tab();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
@@ -139,6 +146,7 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
   const item = <MenuItem className="data-highlighted:bg-surface last:after:top-auto last:after:bottom-[calc(100%_+_6px)]" />;
   const runMenuKey = (event: React.KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+    if (event.target instanceof Node && !event.currentTarget.contains(event.target)) return;
     const key = /^[a-z]$/i.test(event.key) ? event.key.toUpperCase() : /^\p{L}$/u.test(event.key) ? event.code.replace(/^Key/, "") : null;
     const tool = tools.find((candidate) => candidate.menuKey === key);
     if (!tool) return;
@@ -167,6 +175,7 @@ function WorkspaceAddMenu({ tools, compact = false }: { tools: WorkspaceTool[]; 
                   <kbd className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-surface px-1 font-sans text-xs text-subtext" aria-hidden="true">{menuKey}</kbd>
                 </Menu.Item>
               ))}
+              {children}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

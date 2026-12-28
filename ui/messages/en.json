@@ -1387,6 +1387,8 @@
   "app_settings": "settings",
   "app_startup_load_failed": "Couldn’t load OpenResearch {items}.",
   "app_subagent": "Sub-agent",
+  "workspace_subagents": "Sub-agents",
+  "workspace_subagents_failed": "Couldn't load every sub-agent: {error}",
   "app_files": "Files",
   "app_artifacts": "Artifacts",
   "app_experiments": "Experiments",

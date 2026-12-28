@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean; worktree?: 'own' }
+export type Delegate = { task: string; title?: string; model?: string; review?: boolean; notify?: boolean; worktree?: 'own' }
 
 export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit'; tool?: true } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
@@ -15,6 +15,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { denied: string }
   | { fail: string; wake: string }
   | { subagent: string }
+  | { collab: string[]; agentPath?: string; tool: 'spawnAgent' | 'wait'; report?: string; failed?: boolean }
 
 export type SteerFault = { hold?: string; unread?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
 export type Fault = { hold?: string; error?: { code: number; message: string } }

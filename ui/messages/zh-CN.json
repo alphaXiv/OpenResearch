@@ -1381,6 +1381,8 @@
   "app_settings": "设置",
   "app_startup_load_failed": "无法加载 OpenResearch 的{items}。",
   "app_subagent": "子智能体",
+  "workspace_subagents": "子智能体",
+  "workspace_subagents_failed": "无法加载全部子智能体：{error}",
   "app_files": "文件",
   "app_artifacts": "产物",
   "app_experiments": "实验",

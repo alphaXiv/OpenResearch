@@ -7,7 +7,7 @@ import { HarnessLogo } from "./HarnessLogo";
 import { useModelName } from "./pickerAgents";
 import { Spinner } from "./ui";
 
-function delegateStatusLabel(status: DelegateStatus): string {
+export function delegateStatusLabel(status: DelegateStatus): string {
   switch (status) {
     case "running":
       return m.status_running();
@@ -22,6 +22,10 @@ function delegateStatusLabel(status: DelegateStatus): string {
     case "stopped":
       return m.subagent_status_stopped();
   }
+}
+
+export function delegateStatusColor(status: DelegateStatus): string {
+  return status === "failed" ? "text-accent-red" : status === "asking" || status === "approval" ? "text-accent-amber" : "text-subtext";
 }
 
 export function DelegateCard({ session, status, onOpen }: {
@@ -46,7 +50,7 @@ export function DelegateCard({ session, status, onOpen }: {
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-base font-medium text-text">{session.title?.trim() || model}</span>
-          <span className={`shrink-0 text-sm ${status === "failed" ? "text-accent-red" : status === "asking" || status === "approval" ? "text-accent-amber" : "text-subtext"}`}>
+          <span className={`shrink-0 text-sm ${delegateStatusColor(status)}`}>
             {delegateStatusLabel(status)}
           </span>
         </span>
