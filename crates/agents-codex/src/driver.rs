@@ -340,12 +340,15 @@ fn codex_thread_setup(
 ) -> Result<Value> {
     let (sandbox_mode, approval_policy, approvals_reviewer) =
         codex_policies(permission_mode, auto_review_supported);
+    let developer_instructions = format!(
+        "{playbook_md}\n\nFor long commands, use a short initial yield (yield_time_ms=1000 when available) so they continue in the background and return promptly. Keep the session ID and poll that session in short waits. Keep the active sandbox and approval policy."
+    );
     let mut setup = serde_json::json!({
         "cwd": repo.to_string_lossy(),
         "sandbox": sandbox_mode,
         "approvalPolicy": approval_policy,
         "approvalsReviewer": approvals_reviewer,
-        "developerInstructions": playbook_md,
+        "developerInstructions": developer_instructions,
     });
     if let Some(service_tier) = service_tier {
         setup["serviceTier"] = Value::String(service_tier.to_string());
@@ -715,6 +718,20 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     EventScope::Parent => {}
                 }
                 capture_token_notification(ctx, client.turn_models(), &method, &params);
+                if method == "item/commandExecution/outputDelta" {
+                    if let (Some(item_id), Some(delta)) = (
+                        params.get("itemId").and_then(Value::as_str),
+                        params.get("delta").and_then(Value::as_str),
+                    ) {
+                        client.record_background_output(item_id, delta);
+                    }
+                }
+                if matches!(method.as_str(), "item/started" | "item/completed")
+                    && params.pointer("/item/type").and_then(Value::as_str)
+                        == Some("commandExecution")
+                {
+                    client.sync_background_terminals();
+                }
                 if method == "serverRequest/resolved" {
                     if let Some(request_id) = params.get("requestId") {
                         let part_id = request_part_id(turn_id.as_deref(), request_id);
@@ -1042,7 +1059,7 @@ async fn steer_turn(
             return Ok(());
         }
         Err(error) => {
-            ctx.sink.steer(SteerFate::Delivered(&steer));
+            ctx.sink.steer(SteerFate::Unconfirmed(&steer, None));
             ctx.sink.write(Write::Error(format!(
                 "codex did not confirm the steering message ({error})"
             )));

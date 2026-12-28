@@ -289,7 +289,7 @@ pub(super) async fn connect(
     let transport = ByteStreams::new(writer.compat_write(), reader.compat());
     let mut delegated = super::delegated::Delegated::new(cwd);
     if let Some(events) = &events {
-        delegated.set_session(session_id, &definition.id, events.clone());
+        delegated.set_session(session_id, definition, events.clone());
     }
     let delegated = Arc::new(delegated);
     match Path::new(&definition.executable)

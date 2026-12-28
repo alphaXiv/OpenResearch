@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::{stored_to_wire, Release, Turns};
+use agents::contract::DeliveryState;
 use agents::transcript::{SteerMessage, WireMessage, WirePart};
 use agents::{PermissionMode, PlanActivation};
 use store::{Store, StoredChatSession};
@@ -173,7 +174,7 @@ impl Turns {
                     });
                 message.parts.extend(read.iter().map(|steer| {
                     let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
-                    WirePart::from_steer(id, steer)
+                    WirePart::from_steer(id, steer, DeliveryState::Accepted)
                 }));
                 for steer in retained {
                     message.parts.push(WirePart::tool(
@@ -194,6 +195,7 @@ impl Turns {
                     message.parts.push(WirePart::from_steer(
                         format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4()),
                         steer,
+                        DeliveryState::Unknown,
                     ));
                     message.parts.push(WirePart::tool(
                         format!("steer-unknown-{}", uuid::Uuid::new_v4()),

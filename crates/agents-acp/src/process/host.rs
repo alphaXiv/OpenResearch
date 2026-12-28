@@ -8,8 +8,11 @@ use super::launch::{connect, spawn, stderr_path, Attached, StderrLog};
 use super::one_shot::stop_one_shots;
 pub use super::session::Event;
 use crate::process::native::Definition;
-use agents_contract::{InterruptOutcome, SessionHost, SessionRef};
+use agents_contract::{
+    Background, BackgroundTasks, HeldReply, InterruptOutcome, SessionHost, SessionRef, TaskStatus,
+};
 use agents_shared::accounts::installs::Copies;
+use async_trait::async_trait;
 use system::error::{anyhow, bail, Result};
 
 type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -147,6 +150,14 @@ impl Host {
         Ok(client)
     }
 
+    async fn background_client(&self, session_id: &str) -> Result<Arc<Client>> {
+        let client = self.connected(session_id).await?;
+        if client.is_closed() || !super::native::supports_background(&client.launch) {
+            bail!("This ACP agent does not expose managed background tasks");
+        }
+        Ok(client)
+    }
+
     pub async fn answer(&self, session_id: &str, id: &str, selected: &str) -> Result<()> {
         self.connected(session_id).await?.answer(id, selected)
     }
@@ -255,6 +266,88 @@ impl Host {
                     }
                 }
             }
+        }
+    }
+}
+
+#[async_trait]
+impl Background for Host {
+    async fn held_reply(&self, _session_id: &str) -> Option<Arc<dyn HeldReply>> {
+        None
+    }
+
+    async fn tasks(&self) -> Vec<BackgroundTasks> {
+        let clients: Vec<_> = self
+            .clients
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, slot)| (id.clone(), slot.clone()))
+            .collect();
+        let mut tasks = Vec::new();
+        for (session_id, slot) in clients {
+            let client = slot.try_lock().ok().and_then(|saved| saved.clone());
+            let Some(client) = client else {
+                continue;
+            };
+            if client.is_closed() || !super::native::supports_background(&client.launch) {
+                continue;
+            }
+            let commands = client.background_tasks();
+            if commands.is_empty() {
+                continue;
+            }
+            let since = commands
+                .iter()
+                .map(|(_, _, started)| *started)
+                .min()
+                .unwrap_or_default();
+            tasks.push(BackgroundTasks {
+                session_id,
+                tasks: commands
+                    .into_iter()
+                    .map(|(id, description, _)| {
+                        let name = if description.is_empty() {
+                            "Running ACP terminal".to_owned()
+                        } else {
+                            description
+                        };
+                        (id, name)
+                    })
+                    .collect(),
+                since,
+            });
+        }
+        tasks
+    }
+
+    async fn task_status(&self, session_id: &str, task_id: &str) -> Result<TaskStatus> {
+        let client = self.background_client(session_id).await?;
+        Ok(TaskStatus {
+            owner: client.wire.keeper.id().to_owned(),
+            running: client.task_status(task_id) == Some(true),
+        })
+    }
+
+    async fn output(&self, session_id: &str, task_id: &str) -> Result<Option<String>> {
+        let client = self.background_client(session_id).await?;
+        if client.task_status(task_id) != Some(true) {
+            return Ok(None);
+        }
+        Ok(client.task_output(task_id))
+    }
+
+    async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool> {
+        self.background_client(session_id)
+            .await?
+            .stop_task(task_id)
+            .await
+    }
+
+    async fn interrupt(&self, session_id: &str) -> bool {
+        match self.background_client(session_id).await {
+            Ok(client) => client.interrupt_background().await,
+            Err(_) => false,
         }
     }
 }

@@ -692,7 +692,8 @@ async fn settle_steers_on_error(
                     "The turn ended before the agent confirmed whether this steering message was applied: \"{}\"",
                     steer.display
                 );
-                ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
+                ctx.sink
+                    .steer(SteerFate::Unconfirmed(&steer, Some(insert_at)));
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;

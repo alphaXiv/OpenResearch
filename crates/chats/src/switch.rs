@@ -268,6 +268,7 @@ impl Chats {
                 dispatch_attempts: 0,
                 dispatch_error: None,
                 next_retry_at: None,
+                after_task: None,
                 agent: Some(agent),
             };
             let mut created_at = now_ms();

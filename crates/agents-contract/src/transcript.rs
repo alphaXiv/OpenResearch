@@ -225,7 +225,11 @@ impl WirePart {
         }
     }
 
-    pub fn from_steer(id: impl Into<String>, steer: &SteerMessage) -> Self {
+    pub fn from_steer(
+        id: impl Into<String>,
+        steer: &SteerMessage,
+        delivery: crate::DeliveryState,
+    ) -> Self {
         let mut children = Vec::with_capacity(steer.attachments.len() + steer.annotations.len());
         for (i, attachment) in steer.attachments.iter().enumerate() {
             children.push(Self::image(format!("img{i}"), attachment.file_name.clone()));
@@ -240,6 +244,13 @@ impl WirePart {
             orx: steer.orx.clone(),
             children,
             sent_at: Some(steer.sent_at),
+            state: steer.orx.is_none().then(|| WireToolState {
+                status: delivery.as_str().into(),
+                input: None,
+                output: None,
+                error: None,
+                title: None,
+            }),
             ..Self::steer(id, &steer.display)
         }
     }

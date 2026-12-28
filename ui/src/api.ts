@@ -682,8 +682,8 @@ export function tidyModelName(name: string): string {
 }
 
 
-export interface ChatToolState {
-  status: "running" | "completed" | "error";
+export interface ChatPartState {
+  status: "running" | "completed" | "error" | "accepted" | "unknown";
   input?: {
     command?: string;
     commandArgv?: string[];
@@ -775,7 +775,7 @@ export interface ChatPart {
   name?: string;
   mediaType?: string;
   tool?: string;
-  state?: ChatToolState;
+  state?: ChatPartState;
   prompt?: ChatPrompt;
   children?: ChatPart[];
   orx?: OrxSource;
@@ -1942,6 +1942,9 @@ export function createApi(
       activeLeafId: r.activeLeafId ?? null,
     }));
 
+  const prioritizeQueuedMessage = (sessionId: string, itemId: string) =>
+    call("chats.queue.prioritize", { id: sessionId, itemId }, null);
+
   const cancelQueuedMessage = (sessionId: string, itemId: string) =>
     call("chats.queue.cancel", { id: sessionId, itemId }, null);
 
@@ -1962,6 +1965,7 @@ export function createApi(
     attachments?: AttachmentRef[],
     annotations?: TextAnnotation[],
     mode?: "steer" | "queue",
+    afterTask?: string,
   ) => {
     const message = {
       text,
@@ -1974,6 +1978,7 @@ export function createApi(
       attachments,
       annotations,
       mode,
+      afterTask,
     };
     const sent = opts.agent
       ? call("chats.takeOver", { id: sessionId }, { agent: opts.agent, ...message })
@@ -2036,6 +2041,9 @@ export function createApi(
 
   const stopAndArchiveChat = (sessionId: string) =>
     call("chats.stopAndArchive", { id: sessionId }, null);
+
+  const getBackgroundTaskOutput = (sessionId: string, taskId: string, signal?: AbortSignal) =>
+    call("chats.backgroundOutput", { id: sessionId, task: taskId }, null, signal);
 
   const stopBackgroundTask = (sessionId: string, taskId: string) =>
     call("chats.stopBackground", { id: sessionId, task: taskId }, null);
@@ -2388,6 +2396,7 @@ export function createApi(
     citedMessage,
     openSideChat,
     getChatMessages,
+    prioritizeQueuedMessage,
     cancelQueuedMessage,
     retryQueuedMessage,
     steerQueuedMessage,
@@ -2405,6 +2414,7 @@ export function createApi(
     setChatLimitTimer,
     stopAndArchiveChat,
     stopResearch,
+    getBackgroundTaskOutput,
     stopBackgroundTask,
     respondChat,
     getLocalModels,

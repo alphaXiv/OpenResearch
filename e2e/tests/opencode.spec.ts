@@ -137,6 +137,8 @@ test('an OpenCode steer in the inbox when OpenCode exits is recorded once with a
   await agent.reached('admitted')
   agent.release('sweeping')
   await expect(page.getByText(/OpenCode did not confirm whether this steering message was delivered/).first()).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Delivery unconfirmed' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Delivered' })).toBeHidden()
   await expect(stop(page)).toBeHidden()
   const state = await chatState(page)
   expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })

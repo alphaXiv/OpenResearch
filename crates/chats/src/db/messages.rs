@@ -52,6 +52,21 @@ impl ChatsDb<'_> {
         Ok(())
     }
 
+    pub fn prioritize_queued_chat_message(
+        self,
+        session_id: &str,
+        id: &str,
+        first: i64,
+    ) -> Result<bool> {
+        use schema::chat_queued_messages as q;
+        Ok(
+            diesel::update(q::table.find(id).filter(q::session_id.eq(session_id)))
+                .set(q::created_at.eq(first.saturating_sub(1)))
+                .execute(&mut *self.conn())?
+                == 1,
+        )
+    }
+
     pub fn delete_queued_chat_message(self, id: &str) -> Result<()> {
         use schema::chat_queued_messages;
         diesel::delete(chat_queued_messages::table.find(id)).execute(&mut *self.conn())?;

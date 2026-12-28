@@ -25,6 +25,21 @@ pub fn definitions() -> Vec<Definition> {
     }
 }
 
+pub(crate) fn supports_background(definition: &Definition) -> bool {
+    definition.id == "antigravity" || is_gemini_cli(definition)
+}
+
+pub(crate) fn is_gemini_cli(definition: &Definition) -> bool {
+    Path::new(&definition.executable)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|name| name.eq_ignore_ascii_case("gemini"))
+        && definition
+            .arguments
+            .iter()
+            .any(|argument| matches!(argument.as_str(), "--acp" | "--experimental-acp"))
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Preset {

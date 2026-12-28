@@ -1,5 +1,6 @@
 pub(super) mod cards;
 mod events;
+mod shells;
 mod state;
 mod subagents;
 mod usage;
@@ -28,7 +29,6 @@ use agents_contract::HarnessAuthState;
 use agents_contract::{next_steer, CompactInput, DeliveryState, SessionHost, TurnHost, TurnInput};
 use agents_contract::{CompactOutcome, SkillsFingerprint, TurnResult};
 use agents_shared::agent_home::AgentHome;
-use agents_shared::Waited;
 use agents_shared::{within_budget, Turn};
 use events::apply_event;
 use state::TurnState;
@@ -109,6 +109,13 @@ struct Progress {
     finishing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     steers: Vec<SteerMessage>,
+}
+
+enum AttemptWait {
+    Event(Result<Option<TurnEvent>, tokio::time::error::Elapsed>),
+    Steer(Box<SteerMessage>),
+    Flush,
+    Background(Option<(String, bool)>),
 }
 
 fn checkpoint(ctx: &mut Turn<'_>, keeper: &keep::KeptHandle, applied: u64, progress: &Progress) {
@@ -257,6 +264,12 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             FIRST_EVENT_TIMEOUT
         };
     let mut queued: Option<TurnEvent> = None;
+    let mut shells = shells::ForegroundShells::default();
+    let (background_tx, mut background_rx) = tokio::sync::mpsc::unbounded_channel();
+    if resumed {
+        shells.restore(ctx);
+        shells.background_if_waiting(ctx, client, &progress.steers, &background_tx);
+    }
     loop {
         if progress.finishing {
             let grace = progress.turn.saw_background_task && !progress.turn.turn_errored;
@@ -299,23 +312,24 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             queued = Some(init);
         }
         let waited = match queued.take() {
-            Some(event) => Waited::Event(Ok(Some(event))),
+            Some(event) => AttemptWait::Event(Ok(Some(event))),
             None => {
                 let flush_due = commit_due(ctx.sink.view().commit_due);
                 let steering = &mut ctx.steering;
                 tokio::select! {
-                    event = tokio::time::timeout_at(deadline, rx.recv()) => Waited::Event(event),
-                    steer = next_steer(steering) => Waited::Steer(Box::new(steer)),
-                    _ = flush_due => Waited::Flush,
+                    event = tokio::time::timeout_at(deadline, rx.recv()) => AttemptWait::Event(event),
+                    result = background_rx.recv() => AttemptWait::Background(result),
+                    steer = next_steer(steering) => AttemptWait::Steer(Box::new(steer)),
+                    _ = flush_due => AttemptWait::Flush,
                 }
             }
         };
         let event = match waited {
-            Waited::Flush => {
+            AttemptWait::Flush => {
                 checkpoint(ctx, keeper, applied, &progress);
                 continue;
             }
-            Waited::Steer(steer) => {
+            AttemptWait::Steer(steer) => {
                 let steer = *steer;
                 if ctx
                     .sink
@@ -331,15 +345,22 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     if client.send_steer(&steer).await.is_err() {
                         ctx.sink.steer(SteerFate::Released(&steer.id));
                         progress.steers.retain(|sent| sent.id != steer.id);
+                    } else if steer.orx.is_none() {
+                        shells.background_if_waiting(ctx, client, &progress.steers, &background_tx);
                     }
                 }
                 continue;
             }
-            Waited::Event(Ok(event)) => {
+            AttemptWait::Background(Some((id, backgrounded))) => {
+                shells.confirmed(&(id, backgrounded));
+                continue;
+            }
+            AttemptWait::Background(None) => continue,
+            AttemptWait::Event(Ok(event)) => {
                 deadline = tokio::time::Instant::now() + agents_shared::TURN_WATCHDOG;
                 event
             }
-            Waited::Event(Err(_)) if ctx.sink.permission_pending() => {
+            AttemptWait::Event(Err(_)) if ctx.sink.permission_pending() => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
                         agents_shared::TURN_WATCHDOG
@@ -348,7 +369,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     };
                 continue;
             }
-            Waited::Event(Err(_)) => {
+            AttemptWait::Event(Err(_)) => {
                 commit_attempt_session(ctx, &progress.turn);
                 host().interrupt_session(&ctx.session_id).await;
                 let _ = ctx.sink.commit(Commit::Message);
@@ -409,6 +430,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 }
                 progress.finishing =
                     apply_event(ctx, &mut progress.turn, &value) && progress.accepted;
+                shells.observe(ctx, client, &value, &progress.steers, &background_tx);
                 if progress.turn.had_activity {
                     commit_attempt_session(ctx, &progress.turn);
                 }

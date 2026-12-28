@@ -42,6 +42,10 @@ async function run(sessionId: string, step: Extract<Step, { run: string } | { sh
   const created = await ask('terminal/create', { sessionId, ...command })
   const terminalId = created.result.terminalId
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, content: [{ type: 'terminal', terminalId }] })
+  if ('run' in step && step.detached) {
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { terminalId } })
+    return
+  }
   const exit = await ask('terminal/wait_for_exit', { sessionId, terminalId })
   const output = await ask('terminal/output', { sessionId, terminalId })
   await ask('terminal/release', { sessionId, terminalId })

@@ -490,7 +490,7 @@ impl Attempt<'_> {
                         "orx up: could not confirm OpenCode steer {inbox_id} for chat {}: {cause}",
                         ctx.session_id
                     );
-                    ctx.sink.steer(SteerFate::Delivered(&steer));
+                    ctx.sink.steer(SteerFate::Unconfirmed(&steer, None));
                     ctx.sink.write(Write::Error(format!(
                         "OpenCode did not confirm whether this steering message was delivered ({cause})"
                     )));

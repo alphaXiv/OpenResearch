@@ -696,7 +696,7 @@ export type QueueRetried = { ok: boolean; retried: boolean };
 
 export type QueueSteered = { ok: boolean; steered: boolean };
 
-export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; images?: string[]; annotations?: string[]; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; canEdit?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
+export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; images?: string[]; annotations?: string[]; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; canEdit?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; afterTask?: string | null; nextRetryAt?: number | null; error?: string | null };
 
 export type RayPreflight = { reachable: boolean; address: string; rayVersion: string | null; error: string | null };
 
@@ -816,7 +816,7 @@ export type SearchScope = "chat" | "project" | "all";
 
 export type SelectBranchReq = { leafId: string };
 
-export type SendChatReq = { text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
+export type SendChatReq = { text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null; afterTask?: string | null };
 
 export type SendMessageResult = { turnId: string; queued: boolean; existing: boolean };
 
@@ -1026,7 +1026,7 @@ export type SwitchMemberAgentBody = { agent: StoredAgentSelection };
 
 export type SyncedSource = "env" | "syncedEnv";
 
-export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
+export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null; afterTask?: string | null };
 
 export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
 
@@ -1259,6 +1259,12 @@ export interface Commands {
     output: ChatActiveRun[];
     error: ApiError;
   };
+  "chats.backgroundOutput": {
+    params: BackgroundTaskPath;
+    input: null;
+    output: string;
+    error: ApiError;
+  };
   "chats.cancelProjectMove": {
     params: SessionPath;
     input: CancelChatProjectMoveQ;
@@ -1388,6 +1394,12 @@ export interface Commands {
   "chats.queue.edit": {
     params: QueueItemPath;
     input: EditQueuedReq;
+    output: OkReply;
+    error: ApiError;
+  };
+  "chats.queue.prioritize": {
+    params: QueueItemPath;
+    input: null;
     output: OkReply;
     error: ApiError;
   };
@@ -2931,6 +2943,7 @@ export const commands = {
   "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
   "artifacts.write": { method: "PUT", path: "/api/projects/{id}/files" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
+  "chats.backgroundOutput": { method: "GET", path: "/api/chat/sessions/{id}/background/{task}/output" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },
   "chats.citedMessage": { method: "GET", path: "/api/chat/messages/{cited}" },
   "chats.compact": { method: "POST", path: "/api/chat/sessions/{id}/compact" },
@@ -2953,6 +2966,7 @@ export const commands = {
   "chats.openSide": { method: "POST", path: "/api/chat/sessions/{id}/side" },
   "chats.queue.cancel": { method: "DELETE", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.edit": { method: "PATCH", path: "/api/chat/sessions/{id}/queue/{itemId}" },
+  "chats.queue.prioritize": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}/prioritize" },
   "chats.queue.retry": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.steer": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}/steer" },
   "chats.recoverTurn": { method: "POST", path: "/api/chat/sessions/{id}/turns/{turnId}/recover" },

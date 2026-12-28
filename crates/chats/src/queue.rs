@@ -1,3 +1,5 @@
+mod tasks;
+
 use crate::db::ChatStore;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -86,6 +88,12 @@ impl Drop for QueueDispatchGuard {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TaskDependency {
+    pub id: String,
+    pub owner: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
@@ -108,6 +116,8 @@ pub struct QueuedMessage {
     pub dispatch_error: Option<String>,
     #[serde(default)]
     pub next_retry_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_task: Option<TaskDependency>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<account::StoredAgentSelection>,
 }
@@ -150,6 +160,7 @@ pub fn legacy_opening_message(
         dispatch_attempts: 0,
         dispatch_error: None,
         next_retry_at: None,
+        after_task: None,
         agent: None,
     };
     Ok(crate::db::StoredQueuedChatMessage {
@@ -375,6 +386,7 @@ impl Chats {
                             "dispatchState": if error.is_some() {
                                 if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
                             } else { "queued" },
+                            "afterTask": m.after_task.as_ref().map(|task| &task.id),
                             "nextRetryAt": m.next_retry_at,
                             "error": error,
                         })
@@ -1307,6 +1319,7 @@ impl Chats {
             dispatch_attempts: 0,
             dispatch_error: None,
             next_retry_at: None,
+            after_task: None,
             agent: None,
         };
         let payload_json = serde_json::to_value(&queued)?;

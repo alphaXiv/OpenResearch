@@ -75,7 +75,7 @@ export async function freePort(): Promise<number> {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, headless, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; headless?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, gemini, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, headless, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; gemini?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; headless?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -108,6 +108,9 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     const usage = `[ -f "$HOME/agy-usage.sh" ] && . "$HOME/agy-usage.sh"; echo '${quota}'`
     const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo '${models}' ;;\n  usage) ${usage} ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
     writeFileSync(path.join(bin, 'agy'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
+  }
+  if (gemini) {
+    writeFileSync(path.join(bin, 'gemini'), `#!/bin/sh\nexec '${process.execPath}' '${FAKE_AGENT}' "$@"\n`, { mode: 0o755 })
   }
   if (opencode) {
     const probes = `case "$1" in\n  --version) echo 2.0.6 ;;\n  serve) exec '${process.execPath}' --no-warnings '${FAKE_OPENCODE}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
@@ -213,7 +216,9 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
     async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode' } = {}) {
-      const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
+      const agent = gemini
+        ? { name: 'Gemini CLI', executable: path.join(bin, 'gemini'), arguments: ['--acp'] }
+        : { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
       const harness = native ?? (await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)).id
       let model: string | undefined
       await expect

@@ -5,7 +5,7 @@ import { LOCAL_ERROR_PART_ID } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { autoDir } from "../../i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
-import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "../../api";
+import { fmtNumber, type ChatPart, type ChatPartState, type Harness } from "../../api";
 import type { FailureCause } from "../../api.gen";
 import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "../../chatRendering";
 import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "../../chatRecovery";
@@ -145,7 +145,7 @@ function squashToolParts(parts: ChatPart[]): SquashedToolPart[] {
   return squashed;
 }
 
-export type FailureInput = NonNullable<ChatToolState["input"]>;
+export type FailureInput = NonNullable<ChatPartState["input"]>;
 
 export interface FailureActions {
   agent: (input: FailureInput) => Harness | undefined;

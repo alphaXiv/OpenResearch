@@ -56,6 +56,23 @@ Use `orx` and its `--help`, never the app's database or internal storage.
 
 ## Replies
 
+Keep the chat responsive during long commands. Use your tool's managed
+background mode when available, or yield early and check the same process
+in short waits. In Gemini CLI, use `is_background: true` when available
+for long `run_shell_command` calls. Return control to the user once the
+task is running if no work remains until it finishes. Keep the task ID.
+Check the result before starting dependent work or reporting success.
+When the user changes priorities, keep independent work running and stop
+conflicting work before replacing it. Never restart a command just because
+it moved to the background.
+
+When the user writes while you work, answer questions and progress requests
+promptly in visible chat text before continuing. If results are pending,
+say what you know and what is still running. For a change of direction,
+briefly explain how you will adjust. Respect requests to stop or stay quiet.
+This applies to the user's messages only, excluding automated notices and
+messages from other agents.
+
 Cite project evidence next to the claim. Label inferences. Keep links and
 tags outside backticks and code fences.
 

@@ -10,7 +10,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use agents_contract::SessionHost;
+use agents_contract::{SessionHost, SessionNote};
 use system::error::{anyhow, bail, Result};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -54,6 +54,8 @@ struct Terminal {
     output: Arc<Mutex<Output>>,
     keeper: keep::KeptHandle,
     exit: watch::Receiver<Option<TerminalExitStatus>>,
+    description: String,
+    started: i64,
 }
 
 impl Terminal {
@@ -85,6 +87,7 @@ pub struct Delegated {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Arc<Terminal>>>,
     shell_commands: AtomicBool,
+    report_tasks: bool,
     session: Option<(String, String, Arc<dyn SessionHost>)>,
 }
 
@@ -94,6 +97,7 @@ impl Delegated {
             cwd: cwd.to_owned(),
             terminals: Mutex::new(HashMap::new()),
             shell_commands: AtomicBool::new(false),
+            report_tasks: false,
             session: None,
         }
     }
@@ -106,14 +110,77 @@ impl Delegated {
             .any(|terminal| terminal.exit.borrow().is_none())
     }
 
+    pub fn background_tasks(&self) -> Vec<(String, String, i64)> {
+        let mut tasks: Vec<_> = self
+            .terminals
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, terminal)| terminal.exit.borrow().is_none())
+            .map(|(id, terminal)| (id.clone(), terminal.description.clone(), terminal.started))
+            .collect();
+        tasks.sort_by_key(|(_, _, started)| *started);
+        tasks
+    }
+
+    pub fn task_output(&self, id: &str) -> Option<String> {
+        self.terminals.lock().unwrap().get(id).map(|terminal| {
+            let output = terminal.output.lock().unwrap().text();
+            let start = output.ceil_char_boundary(output.len().saturating_sub(8192));
+            output[start..].to_owned()
+        })
+    }
+
+    pub fn task_status(&self, id: &str) -> Option<bool> {
+        self.terminals
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|terminal| terminal.exit.borrow().is_none())
+    }
+
+    pub async fn stop_task(&self, id: &str) -> Result<bool> {
+        let terminal = self.terminals.lock().unwrap().get(id).cloned();
+        let Some(terminal) = terminal.filter(|terminal| terminal.exit.borrow().is_none()) else {
+            return Ok(false);
+        };
+        terminal.kill().await?;
+        Ok(true)
+    }
+
+    pub async fn interrupt_background(&self) -> bool {
+        let terminals: Vec<_> = self
+            .terminals
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|terminal| terminal.exit.borrow().is_none())
+            .cloned()
+            .collect();
+        let mut stopped = false;
+        for terminal in terminals {
+            match terminal.kill().await {
+                Ok(()) => stopped = true,
+                Err(error) => eprintln!("orx up: could not stop ACP terminal: {error:#}"),
+            }
+        }
+        stopped
+    }
+
     pub fn set_agent(&self, name: &str) {
         if matches!(name, "affogato" | "grok" | "kiro-cli") {
             self.shell_commands.store(true, Ordering::Relaxed);
         }
     }
 
-    pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionHost>) {
-        self.session = Some((session_id.to_owned(), harness.to_owned(), events));
+    pub fn set_session(
+        &mut self,
+        session_id: &str,
+        definition: &super::native::Definition,
+        events: Arc<dyn SessionHost>,
+    ) {
+        self.report_tasks = super::native::supports_background(definition);
+        self.session = Some((session_id.to_owned(), definition.id.clone(), events));
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
@@ -228,7 +295,7 @@ impl Delegated {
                 .unwrap_or_else(|| PathBuf::from(&request.command));
             system::process::tokio_command(program)
         };
-        command.args(request.args).current_dir(cwd);
+        command.args(&request.args).current_dir(cwd);
         agents_shared::prepare_env(&mut command);
         for variable in request.env {
             command.env(variable.name, variable.value);
@@ -241,6 +308,10 @@ impl Delegated {
             .unwrap_or(MAX_OUTPUT as u64)
             .min(MAX_OUTPUT as u64) as usize;
         let state = json!({ "limit": limit });
+        let description = std::iter::once(request.command.as_str())
+            .chain(request.args.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
         let (session_id, harness) = self
             .session
             .as_ref()
@@ -261,18 +332,18 @@ impl Delegated {
             .to_value(),
         })
         .await?;
-        self.register(id.clone(), kept, limit);
+        self.register(id.clone(), kept, limit, description);
         Ok(json!({"terminalId": id}))
     }
 
     pub async fn adopt(&self, keep_id: &str, id: String, state: Value) -> Result<()> {
         let limit: usize = serde_json::from_value(state["limit"].clone())?;
         let kept = keep::attach(keep_id).await?;
-        self.register(id, kept, limit);
+        self.register(id, kept, limit, String::new());
         Ok(())
     }
 
-    fn register(&self, id: String, mut kept: keep::Kept, limit: usize) {
+    fn register(&self, id: String, mut kept: keep::Kept, limit: usize, description: String) {
         let keeper = kept.handle();
         keeper.close_stdin();
         let output = Arc::new(Mutex::new(Output {
@@ -288,8 +359,18 @@ impl Delegated {
                 output: output.clone(),
                 keeper: keeper.clone(),
                 exit,
+                description,
+                started: system::now_ms(),
             }),
         );
+        let events = self
+            .session
+            .as_ref()
+            .filter(|_| self.report_tasks)
+            .map(|(_, _, events)| events.clone());
+        if let Some(events) = &events {
+            events.notify(SessionNote::BackgroundChanged);
+        }
         tokio::spawn(async move {
             let mut position = pipe.position();
             while let Some((offset, bytes)) = pipe.chunk().await {
@@ -309,6 +390,9 @@ impl Delegated {
                         .or(status.reason),
                 );
             let _ = exit_sender.send(Some(status));
+            if let Some(events) = events {
+                events.notify(SessionNote::BackgroundChanged);
+            }
         });
     }
 

@@ -149,17 +149,44 @@ function result(last: string) {
   })
 }
 
-async function background(name: string) {
-  const task = { task_id: `task_${nextId++}`, task_type: 'local_bash', description: name }
+let shell: { id: string; move: () => void; ready: Promise<void>; refuse?: boolean; backgroundedFalse?: boolean; backgroundDelay?: string } | undefined
+
+async function background(name: string, foreground?: Extract<Step, { foreground: string }>) {
+  const task = { task_id: `task_${nextId++}`, task_type: 'local_bash', description: name, tool_use_id: `toolu_${nextId++}` }
   const system = (event: object) => emit({ type: 'system', session_id: sessionId, ...event })
+  if (foreground) {
+    const id = task.tool_use_id
+    const moved = Promise.withResolvers<void>()
+    shell = { id, move: moved.resolve, ready: moved.promise, refuse: foreground.refuseBackground, backgroundedFalse: foreground.backgroundedFalse, backgroundDelay: foreground.backgroundDelay }
+    assistant([{ type: 'tool_use', id, name: 'Bash', input: { command: name } }])
+    if (foreground.registration) await fetch(`${control}/hold/${foreground.registration}`, { method: 'POST' })
+    system({ subtype: 'task_started', ...task, is_backgrounded: false })
+    const finished = fetch(`${control}/hold/${encodeURIComponent(name)}`, { method: 'POST' })
+    const promoted = await Promise.race([moved.promise.then(() => true), finished.then(() => false)])
+    shell = undefined
+    if (!promoted) {
+      system({ subtype: 'task_notification', task_id: task.task_id, status: 'completed' })
+      toolResult(id, 'Done', false)
+      moved.resolve()
+      return
+    }
+    system({ subtype: 'background_tasks_changed', tasks: [task] })
+    system({ subtype: 'task_updated', task_id: task.task_id, patch: { is_backgrounded: true } })
+    toolResult(id, 'Command running in background', false)
+    void finished.then(finish)
+    return
+  }
   system({ subtype: 'background_tasks_changed', tasks: [task] })
   system({ subtype: 'task_started', ...task, is_backgrounded: true })
   await fetch(`${control}/hold/${encodeURIComponent(name)}`, { method: 'POST' })
-  system({ subtype: 'task_notification', task_id: task.task_id, status: 'completed' })
-  system({ subtype: 'background_tasks_changed', tasks: [] })
-  init()
-  stream('text', `Finished: ${name}.`)
-  result(`Finished: ${name}.`)
+  finish()
+  function finish() {
+    system({ subtype: 'task_notification', task_id: task.task_id, status: 'completed' })
+    system({ subtype: 'background_tasks_changed', tasks: [] })
+    init()
+    stream('text', `Finished: ${name}.`)
+    result(`Finished: ${name}.`)
+  }
 }
 
 async function turn(uuid: string, text: string) {
@@ -210,6 +237,7 @@ async function turn(uuid: string, text: string) {
       return
     }
     if ('background' in step) void background(step.background)
+    else if ('foreground' in step) await background(step.foreground, step)
     else if ('say' in step) {
       stream('text', step.say)
       last = step.say
@@ -229,11 +257,13 @@ async function turn(uuid: string, text: string) {
 }
 
 async function steer(uuid: string, text: string) {
+  const waiting = shell?.ready
   const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (waiting) await waiting
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   if (!busy) return turn(uuid, text)
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  stream('text', `Steer received: ${text.split('\n').at(-1)}`)
+  if (!fault.quiet) stream('text', `Steer received: ${text.split('\n').at(-1)}`)
 }
 
 const models = {
@@ -245,9 +275,28 @@ const models = {
   ],
 }
 
-function answer(request: { request_id: string; request: { subtype: string; model?: string } }) {
+async function answer(request: { request_id: string; request: { subtype: string; model?: string; tool_use_id?: string } }) {
   const success = (response: object) => emit({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response } })
   switch (request.request.subtype) {
+    case 'background_tasks':
+      const activeShell = shell
+      if (!activeShell || activeShell.id !== request.request.tool_use_id) return success({ backgrounded: false })
+      if (activeShell.backgroundDelay) {
+        const delay = activeShell.backgroundDelay
+        activeShell.backgroundDelay = undefined
+        await fetch(`${control}/hold/${encodeURIComponent(delay)}`, { method: 'POST' })
+      }
+      if (shell !== activeShell) return success({ backgrounded: false })
+      if (activeShell.refuse) {
+        activeShell.refuse = false
+        return emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: 'Background tasks disabled' } })
+      }
+      if (activeShell.backgroundedFalse) {
+        activeShell.backgroundedFalse = false
+        return success({ backgrounded: false })
+      }
+      activeShell.move()
+      return success({ backgrounded: true })
     case 'list_models':
       return success(models)
     case 'get_usage': {
@@ -266,6 +315,8 @@ function answer(request: { request_id: string; request: { subtype: string; model
     case 'apply_flag_settings':
     case 'stop_task':
       return success({})
+    case 'get_task_output':
+      return success({ output: 'Progress <b>42%</b>', total_bytes: 19 })
     default:
       emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: `Unsupported control request subtype: ${request.request.subtype}` } })
   }

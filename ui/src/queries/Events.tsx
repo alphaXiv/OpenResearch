@@ -234,7 +234,7 @@ export function QueryEvents() {
           if (!rows) return undefined;
           const old = rows.find((row) => row.id === event.session.id);
           if (!old) return [event.session, ...rows];
-          return upsert(rows, { ...event.session, contextUsage: event.session.contextUsage ?? old.contextUsage, awaitingInput: event.session.awaitingInput ?? old.awaitingInput });
+          return upsert(rows, { background: old.background, ...event.session, contextUsage: event.session.contextUsage ?? old.contextUsage, awaitingInput: event.session.awaitingInput ?? old.awaitingInput });
         });
       } else if (event.type === "sessionDeleted") {
         removeSession(event.sessionId);
