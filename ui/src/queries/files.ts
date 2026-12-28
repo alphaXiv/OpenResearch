@@ -3,7 +3,7 @@ import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
 import { isCommit } from "./invalidation";
 import { mutations } from "./mutations";
-import { queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import type * as api from "../api";
 import type { ArtifactEntry } from "../api.gen";
 
@@ -34,14 +34,6 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
     staleTime: opts.ref ? (isCommit(opts.ref) ? Infinity : 30_000) : Infinity,
     refetchOnMount: opts.ref ? true : "always",
     refetchOnWindowFocus: opts.ref ? true : "always",
-  });
-
-  const getAbsoluteFileQuery = (path: string) => queryOptions({
-    queryKey: workspaceKey("getAbsoluteFile", path),
-    queryFn: ({ signal }) => api.getAbsoluteFile(path, signal),
-    staleTime: Infinity,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
   });
 
   const getCodeTreeQuery = (projectId: string, opts: api.CheckoutRef = {}) => queryOptions({
@@ -119,20 +111,14 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
       staleTime: gitRef && !isCommit(gitRef) ? 30_000 : Infinity,
       refetchOnMount: gitRef ? true : "always",
       refetchOnWindowFocus: gitRef ? true : "always",
-      queryFn: async ({ signal, client }): Promise<LoadedFile> => {
-        const read = async <T>(options: FetchQueryOptions<T, Error, T, ReturnType<typeof workspaceKey>>) => {
-          signal.throwIfAborted();
-          const data = await client.fetchQuery({ ...options, staleTime: gitRef ? options.staleTime : 0 });
-          signal.throwIfAborted();
-          return data;
-        };
+      queryFn: async ({ signal }): Promise<LoadedFile> => {
         const isAbsolute = source === "abs";
         const isArtifacts = source === "artifacts";
         const fromArtifacts = async (): Promise<ArtifactPreviewFile> => {
-          const metadata = await read(getArtifactFileMetadataQuery(projectId, path));
+          const metadata = await api.getArtifactFileMetadata(projectId, path, signal);
           const wantsBody = metadata?.presentation === "text" || metadata?.presentation === "unknown";
           const body = metadata && wantsBody
-            ? await read(getArtifactFileTextQuery(projectId, path))
+            ? await api.getArtifactFileText(projectId, path, signal)
             : null;
           const notFound = metadata === null || (wantsBody && body === null);
           return {
@@ -151,20 +137,20 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
         };
         const fromCheckout = async (): Promise<api.ProjectFile | null> => {
           for (const candidate of [`artifacts/${path}`, path]) {
-            const file = await read(getProjectFileQuery(projectId, candidate, { sessionId })).catch(() => { signal.throwIfAborted(); return null; });
+            const file = await api.getProjectFile(projectId, candidate, { sessionId }, signal).catch(() => { signal.throwIfAborted(); return null; });
             if (file && !file.notFound) return file;
           }
           return null;
         };
         const loaded: LoadedFile = await ( isAbsolute
-          ? read(getAbsoluteFileQuery(path)).then((file) => ({ source: "absolute", file }))
+          ? api.getAbsoluteFile(path, signal).then((file) => ({ source: "absolute", file }))
           : isArtifacts
             ? fromArtifacts().then(async (file) => {
               if (!file.notFound) return { source: "artifact", file };
               const checkout = await fromCheckout();
               return checkout ? { source: "checkout", file: checkout } : { source: "artifact", file };
             })
-            : read(getProjectFileQuery(projectId, path, { sessionId, ref: gitRef })).then((d) =>
+            : api.getProjectFile(projectId, path, { sessionId, ref: gitRef }, signal).then((d) =>
               d.notFound && !gitRef
                 ? fromArtifacts().then((f) =>
                   f.notFound
@@ -180,23 +166,15 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
 
   async function refreshFile(projectId: string, path: string, source: "repo" | "artifacts" | "abs", sessionId?: string, gitRef?: string) {
     if (isCommit(gitRef)) return;
-    const options = resolvedFileQuery(projectId, path, source, sessionId, gitRef);
-    const keys = [options.queryKey, ...(source === "abs" ? [getAbsoluteFileQuery(path).queryKey] : [
-      getProjectFileQuery(projectId, path, { sessionId, ref: gitRef }).queryKey,
-      getProjectFileQuery(projectId, `artifacts/${path}`, { sessionId }).queryKey,
-      getArtifactFileTextQuery(projectId, path).queryKey,
-      getArtifactFileMetadataQuery(projectId, path).queryKey,
-    ])];
-    await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey, exact: true })));
-    await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "none" })));
-    await queryClient.invalidateQueries({ queryKey: options.queryKey, exact: true });
+    const { queryKey } = resolvedFileQuery(projectId, path, source, sessionId, gitRef);
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    await queryClient.invalidateQueries({ queryKey, exact: true });
   }
 
   return {
     getRunDiffQuery,
     getExperimentDiffQuery,
     getProjectFileQuery,
-    getAbsoluteFileQuery,
     getCodeTreeQuery,
     getSessionWorktreeQuery,
     getArtifactsQuery,
