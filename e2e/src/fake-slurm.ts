@@ -15,7 +15,8 @@ const option = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`)
 function start(job: Job) {
   save({ ...job, state: 'RUNNING' })
   const output = openSync(job.output, 'a')
-  spawn('bash', ['-c', job.script], { env: { ...process.env, SLURM_JOB_ID: job.id }, detached: true, stdio: ['ignore', output, output] }).unref()
+  const script = `bash -c "$1"; exec "$2" "$3" ended "$4"`
+  spawn('bash', ['-c', script, 'slurmd', job.script, process.execPath, import.meta.filename, job.id], { env: { ...process.env, SLURM_JOB_ID: job.id }, detached: true, stdio: ['ignore', output, output] }).unref()
 }
 
 if (program === 'sbatch') {
@@ -32,8 +33,14 @@ if (program === 'sbatch') {
 } else if (program === 'start') {
   rmSync(path.join(root, 'next'))
   for (const job of jobs().filter(({ state }) => state === 'PENDING')) start(job)
+} else if (program === 'ended') {
+  const job: Job = JSON.parse(readFileSync(file(args[0]), 'utf8'))
+  if (job.state === 'RUNNING') save({ ...job, state: 'COMPLETED' })
 } else if (program === 'scancel') {
   for (const job of jobs().filter(({ name }) => name === option('name'))) save({ ...job, state: 'CANCELLED' })
 } else if (program === 'squeue' && !args.includes('-h')) {
   for (const { id, name, state } of jobs()) console.log(`${id}|${name}|${state}|None`)
+} else if (program === 'squeue' && args.at(-1) === '%T') {
+  const job = jobs().find(({ id }) => id === args[args.indexOf('-j') + 1])
+  if (job && ['PENDING', 'RUNNING'].includes(job.state)) console.log(job.state)
 }

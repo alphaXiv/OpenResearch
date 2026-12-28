@@ -79,7 +79,21 @@
         "wrapper.log"
       ],
       "a rented box": [
-        "handle .descriptor .descriptor.jobId .descriptor.kind .descriptor.namespace .descriptor.sourceDigest .descriptor.sourcePath .descriptor.sourceSize .descriptor.sshHost .descriptor.sshPort .descriptor.sshUser .descriptor.timeoutSecs .type"
+        "handle .descriptor .descriptor.jobId .descriptor.kind .descriptor.namespace .descriptor.sourceDigest .descriptor.sourcePath .descriptor.sourceSize .descriptor.sshHost .descriptor.sshPort .descriptor.sshUser .descriptor.timeoutSecs .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "final_collected",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "rental.json .directory .rental .rental.apiUrl .rental.sandboxId .rental.token",
+        "repo",
+        "run.sh",
+        "source.tar",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
       ],
       "Modal": [
         "handle .account .account.context .account.target .ids .provider .type"

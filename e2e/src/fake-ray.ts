@@ -65,7 +65,7 @@ export async function startRay() {
     if (resource !== 'jobs' || !found) return refuse(404, `Job ${id} does not exist`)
     if (action === 'stop') {
       const stopped = !found.job.finishedAt
-      found.job.stop()
+      await found.job.stop()
       return reply({ stopped })
     }
     if (action === 'logs') return reply({ logs: found.job.lines.map(({ text }) => `${text}\n`).join('') })
@@ -76,7 +76,7 @@ export async function startRay() {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async close() {
-      for (const { job } of jobs.values()) job.stop()
+      await Promise.all([...jobs.values()].map(({ job }) => job.stop()))
       server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
       rmSync(root, { recursive: true, force: true })

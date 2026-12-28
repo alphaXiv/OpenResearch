@@ -20,6 +20,11 @@ export function startJob(command: string[], cwd: string, env: Record<string, str
       changes.emit('change')
     })
   }
+  const closed = once(child, 'close').then(([code]) => {
+    job.exitCode = code ?? 137
+    job.finishedAt = new Date()
+    changes.emit('change')
+  })
   const job = {
     startedAt: new Date(),
     finishedAt: undefined as Date | undefined,
@@ -33,16 +38,16 @@ export function startJob(command: string[], cwd: string, env: Record<string, str
         await once(changes, 'change', { signal }).catch(() => {})
       }
     },
-    stop() {
+    async stop() {
       if (job.finishedAt) return
       job.stopped = true
-      process.kill(-child.pid!, 'SIGKILL')
+      try {
+        process.kill(-child.pid!, 'SIGKILL')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      }
+      await closed
     },
   }
-  child.once('close', (code) => {
-    job.exitCode = code ?? 137
-    job.finishedAt = new Date()
-    changes.emit('change')
-  })
   return job
 }

@@ -72,7 +72,7 @@ export async function startHuggingFace() {
     const found = jobs.get(id)
     if (!found) return reply({ error: 'Job not found' }, 404)
     if (action === 'cancel') {
-      found.job.stop()
+      await found.job.stop()
       return reply(info(id))
     }
     if (action === 'logs') {
@@ -92,7 +92,7 @@ export async function startHuggingFace() {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async close() {
-      for (const { job } of jobs.values()) job.stop()
+      await Promise.all([...jobs.values()].map(({ job }) => job.stop()))
       server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
       rmSync(root, { recursive: true, force: true })

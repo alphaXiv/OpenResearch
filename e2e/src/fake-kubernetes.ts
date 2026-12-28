@@ -126,7 +126,7 @@ export async function startKubernetes() {
     if (verb === 'delete') {
       const job = subject.replace('job/', '')
       if (!jobs.has(job)) return missing('jobs.batch', job)
-      jobs.get(job)!.job.stop()
+      await jobs.get(job)!.job.stop()
       jobs.delete(job)
       reply.out(`job.batch "${job}" deleted\n`)
       return 0
@@ -138,7 +138,7 @@ export async function startKubernetes() {
   return {
     install: kubectl.install,
     async close() {
-      for (const { job } of jobs.values()) job.stop()
+      await Promise.all([...jobs.values()].map(({ job }) => job.stop()))
       await kubectl.close()
       rmSync(root, { recursive: true, force: true })
     },

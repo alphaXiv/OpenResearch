@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { shapeOf } from '../compat.ts'
 import { installScript } from './fake-command.ts'
 import { startDocker } from './fake-docker.ts'
+import { startOpenResearch } from './fake-openresearch.ts'
 import { startHuggingFace, TOKEN } from './fake-huggingface.ts'
 import { startKubernetes } from './fake-kubernetes.ts'
 import { startRay } from './fake-ray.ts'
@@ -19,7 +20,8 @@ export const releaseEnv = { ORX_TELEMETRY_ENV: 'e2e', ORX_NO_UPDATE_CHECK: '1' }
 
 const FAKE_SLURM = path.join(import.meta.dirname, 'fake-slurm.ts')
 
-type Service = { env?: Record<string, string>; seed?: (root: string) => void; close?: () => Promise<unknown> }
+type Leases = Awaited<ReturnType<typeof startOpenResearch>>['leases']
+export type Service = { leases?: Leases; env?: Record<string, string>; seed?: (root: string) => void; close?: () => Promise<unknown> }
 export type Place = {
   name: string
   where: string[]
@@ -103,13 +105,50 @@ export const ray: Place = {
   },
 }
 
+const pythonWith = (sdk: string, root: string, name: string) => {
+  const modules = [sdk, 'fake-sandbox'].map((module) => path.join(import.meta.dirname, module)).join(':')
+  installScript(path.join(root, 'bin', name), `export FAKE_SANDBOXES='${path.join(root, 'sandboxes')}' PYTHONPATH='${modules}' PYTHONDONTWRITEBYTECODE=1\nexec python3 "$@"`)
+}
+
+export const modal: Place = {
+  name: 'Modal',
+  where: ['--backend', 'modal', '--flavor', 'cpu'],
+  start: () => ({
+    env: { ORX_MODAL_PYTHON: 'fake-modal-python', MODAL_TOKEN_ID: 'ak-e2e', MODAL_TOKEN_SECRET: 'as-e2e' },
+    seed: (root) => pythonWith('fake-modal', root, 'fake-modal-python'),
+  }),
+  codeWhenCancelled: 137,
+}
+
 export const vercel: Place = {
   name: 'Vercel',
   where: ['--backend', 'vercel'],
   start: () => ({
     env: { ORX_VERCEL_PYTHON: 'fake-vercel-python', VERCEL_OIDC_TOKEN: 'e2e' },
-    seed: (root) => installScript(path.join(root, 'bin', 'fake-vercel-python'), `export FAKE_VERCEL_SANDBOXES='${path.join(root, 'sandboxes')}' PYTHONPATH='${path.join(import.meta.dirname, 'fake-vercel')}' PYTHONDONTWRITEBYTECODE=1\nexec python3 "$@"`),
+    seed: (root) => pythonWith('fake-vercel', root, 'fake-vercel-python'),
   }),
+}
+
+export const rentedBox: Place = {
+  name: 'a rented box',
+  where: ['--backend', 'openresearch', '--flavor', 'cpu5c'],
+  async start() {
+    const api = await startOpenResearch('rented-box')
+    return {
+      leases: api.leases,
+      seed(root) {
+        installScript(path.join(root, 'remotes', 'bin', 'uv'), 'exit 0')
+        const config = path.join(root, 'home', '.config', 'openresearch')
+        mkdirSync(config, { recursive: true })
+        writeFileSync(path.join(config, 'credentials.json'), JSON.stringify({ apiUrl: api.url, token: 'e2e' }))
+      },
+      close: api.close,
+    }
+  },
+  runDir(orx, id) {
+    const box = readdirSync(path.join(orx.root, 'remotes')).find((host) => existsSync(runDirOn(host)(orx, id)))
+    return runDirOn(box ?? 'no box has this run')(orx, id)
+  },
 }
 
 const kubernetesJob = {
@@ -143,20 +182,20 @@ export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where,
     const created = await orx.cli(['create-experiment', project.id, '--title', title, '--run-command', command])
     const experiment = /id: *(\S+)/.exec(created)![1]
     const id = /Run (\S+) submitted/.exec(await orx.cli(['exp', 'run', experiment, ...where]))![1]
-    const dir = runDir?.(orx, id)
     const log = async () => Buffer.from((await get(`${id}/log?start=0&end=65536`)).data ?? '', 'base64').toString()
     return {
       id,
-      dir: dir!,
+      get dir() {
+        return runDir!(orx, id)
+      },
       cancel: () => orx.cli(['exp', 'cancel', experiment]),
       cleanUp: async () => (await page.request.post(`${orx.url}/api/runs/${id}/cleanup`, { headers: { origin: orx.url } })).json(),
-      shape: async () => shapeOf((await get(id)).run.backend.handle, dir),
+      shape: async () => shapeOf((await get(id)).run.backend.handle, runDir?.(orx, id)),
       async pid() {
         await expect.poll(log, title).toMatch(/^pid \d+$/m)
         return Number(/^pid (\d+)$/m.exec(await log())![1])
       },
       hasHandle: () => expect.poll(async () => (await get(id)).run.backend.handle ?? null, title).not.toBeNull(),
-      hasJob: (job: string) => expect.poll(async () => (await get(id)).run.backend.jobId, title).toBe(job),
       ends: (status: string, exitCode?: number) => expect.poll(async () => {
         const { run } = await get(id)
         return { status: run.status, exitCode: run.exitCode }

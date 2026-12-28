@@ -1,19 +1,15 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
-import { installScript } from '../src/fake-command.ts'
-import { startOpenResearch } from '../src/fake-openresearch.ts'
 import type { Orx } from '../src/orx.ts'
 import { send, test as base } from '../src/test.ts'
 import {
-  alive, BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, type Place, prepareLaunches, ray, readJson, releaseEnv, type Run,
-  slurm, slurmCluster, sshContainer, sshHost, thisBuild, thisComputer, tinker, vercel, writeJson,
+  alive, BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, type Place, prepareLaunches, ray, readJson, releaseEnv,
+  rentedBox, type Run, type Service, slurm, slurmCluster, sshContainer, sshHost, thisBuild, thisComputer, tinker, vercel, writeJson,
 } from '../src/upgrade.ts'
 
-const FAKE_MODAL = path.join(import.meta.dirname, '../src/fake-modal')
-
 type Launch = Awaited<ReturnType<typeof prepareLaunches>>
-type Older = { orx: Orx; launch: Launch; upgrade: (meanwhile?: () => Promise<unknown>) => Promise<void> }
+type Older = Pick<Service, 'leases'> & { orx: Orx; launch: Launch; upgrade: (meanwhile?: () => Promise<unknown>) => Promise<void> }
 
 const test = base.extend<{ startOlder: (binary: string, place: Place) => Promise<Older> }>({
   startOlder: async ({ page, runs, launchOrx }, use) => {
@@ -23,7 +19,7 @@ const test = base.extend<{ startOlder: (binary: string, place: Place) => Promise
       if (service?.close) closing.push(service.close)
       const orx = await launchOrx({ binary, env: { ...releaseEnv, ...service?.env }, seed: service?.seed })
       const launch = await prepareLaunches(page, orx, runs, place)
-      return { orx, launch, upgrade: (meanwhile) => orx.restart('SIGTERM', { ...thisBuild, meanwhile }) }
+      return { leases: service?.leases, orx, launch, upgrade: (meanwhile) => orx.restart('SIGTERM', { ...thisBuild, meanwhile }) }
     })
     for (const close of closing) await close()
   },
@@ -38,16 +34,35 @@ test.describe.configure({ timeout: 120_000 })
 test.skip(process.platform === 'win32', 'runs detach differently on Windows')
 
 const linux = process.platform === 'linux'
-const placesWithRunDirs = [sshHost, slurmCluster, thisComputer, tinker, ...(linux ? [sshContainer] : [])]
-const hostedServices = [huggingFace, kubernetes, ray, vercel]
+const placesWithRunDirs = [sshHost, slurmCluster, thisComputer, tinker, rentedBox, ...(linux ? [sshContainer] : [])]
+const hostedServices = [huggingFace, kubernetes, ray, modal, vercel]
 
 const loss = (step: number, value: number) => ({ orx: { step, m: { loss: value } } })
 const lossLine = (step: number, value: number) => `::orx:: ${JSON.stringify({ step, m: { loss: value } })}\n`
 
 async function storesRunsAsRecorded(run: Run, place: string) {
-  const shape = await run.shape()
-  expect(shape, changed(place, shape)).toEqual(written.shape![place])
+  await expect.poll(run.shape).toEqual(written.shape![place]).catch(async (cause) => {
+    throw new Error(changed(place, await run.shape()), { cause })
+  })
 }
+
+function serverRecordsOf(orx: Orx) {
+  const runtime = `/tmp/orx-${process.getuid!()}`
+  return readdirSync(runtime).filter((name) => name.endsWith('.server.json')).filter((name) => {
+    try {
+      const { pid, port } = JSON.parse(readFileSync(path.join(runtime, name), 'utf8'))
+      return pid === orx.pid() && port === Number(new URL(orx.url).port)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    }
+  })
+}
+
+test('a 0.2.x command is told to update', async ({ page, orx }) => {
+  const answer = await page.request.get(`${orx.url}/api/v2/runs`)
+  expect([answer.status(), (await answer.json()).error]).toEqual([409, expect.stringContaining('orx update')])
+})
 
 for (const { release, shape: recorded } of formats) {
   if (!release || !recorded) continue
@@ -55,7 +70,7 @@ for (const { release, shape: recorded } of formats) {
   const RELEASED = releaseBinary(version)
   const lastRelease = { binary: RELEASED, env: releaseEnv }
   const olderStoredRunsAsRecorded = async (run: Run, place: string) =>
-    expect(await run.shape(), `e2e/older_supported_formats.json does not say what ${version} writes on ${place}`).toEqual(recorded[place])
+    expect.poll(run.shape, `e2e/older_supported_formats.json does not say what ${version} writes on ${place}`).toEqual(recorded[place])
 
   for (const place of [...placesWithRunDirs, ...hostedServices]) {
     test(`a run ${version} left on ${place.name} finishes under this build, and another one stops`, async ({ startOlder, runs }) => {
@@ -141,17 +156,20 @@ for (const { release, shape: recorded } of formats) {
   }
 
   for (const place of [sshHost, slurmCluster, ...(linux ? [sshContainer] : [])]) {
-    test(`this build removes the files of a ${version} run from ${place.name} once three newer runs exist`, async ({ startOlder }) => {
+    test(`this build removes the files of a ${version} run from ${place.name}, and keeps those of the three newest runs`, async ({ startOlder, runs }) => {
       const { orx, launch, upgrade } = await startOlder(RELEASED, place)
-      const old = await launch('Old', [{ log: 'old' }])
-      await old.ends('done', 0)
-      const files = place.filesOnHost!(orx, old.id)
+      const filesOf = (run: Run) => place.filesOnHost!(orx, run.id)
+      const old = await launch('Old', [{ hold: 'old' }])
+      await runs.reached('old')
       await upgrade()
-      expect(files.filter(existsSync)).toEqual(files)
+      runs.release('old')
+      await old.ends('done', 0)
 
-      for (const title of ['Newer', 'Newer still', 'Newest']) await launch(title, 'true')
+      const newest = [await launch('Newer', 'true'), await launch('Newer still', 'true'), await launch('Newest', 'true')]
+      for (const run of newest) await run.ends('done', 0)
 
-      await expect.poll(() => files.filter(existsSync)).toEqual([])
+      await expect.poll(() => filesOf(old).filter(existsSync)).toEqual([])
+      expect(newest.flatMap(filesOf).filter((file) => !existsSync(file))).toEqual([])
     })
   }
 
@@ -205,23 +223,23 @@ for (const { release, shape: recorded } of formats) {
       await hasFile(run, 'cleanup.json')
       expect(await run.cleanUp()).toBe('nothing_lingering')
     })
-
-    test(`this build starts a run that ${version} had only handed to an SSH host`, async ({ startOlder, runs }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, sshHost)
-      const run = await launch('Accepted', [{ hold: 'accepted' }, { log: 'started again' }])
-      await runs.reached('accepted')
-
-      await upgrade(async () => {
-        killSupervisor(run)
-        const handedOver = ['launch.json', 'source.tar']
-        for (const name of readdirSync(run.dir)) if (!handedOver.includes(name)) rmSync(path.join(run.dir, name), { recursive: true })
-      })
-
-      runs.release('accepted')
-      await run.ends('done', 0)
-      await run.logs('started again\n')
-    })
   }
+
+  test(`this build starts a run that ${version} had only handed to an SSH host`, async ({ startOlder, runs }) => {
+    const { launch, upgrade } = await startOlder(RELEASED, sshHost)
+    const run = await launch('Accepted', [{ hold: 'accepted' }, { log: 'started again' }])
+    await runs.reached('accepted')
+
+    await upgrade(async () => {
+      killSupervisor(run)
+      const handedOver = ['launch.json', 'source.tar']
+      for (const name of readdirSync(run.dir)) if (!handedOver.includes(name)) rmSync(path.join(run.dir, name), { recursive: true })
+    })
+
+    runs.release('accepted')
+    await run.ends('done', 0)
+    await run.logs('started again\n')
+  })
 
   test(`a ${version} job still waiting in the Slurm queue starts under this build, and another one is withdrawn`, async ({ startOlder }) => {
     const { orx, launch, upgrade } = await startOlder(RELEASED, slurmCluster)
@@ -254,107 +272,57 @@ for (const { release, shape: recorded } of formats) {
     await run.ends('failed')
   })
 
-  test(`a run ${version} left on a rented box finishes, and its lease is released`, async ({ page, runs, launchOrx }) => {
-    const api = await startOpenResearch('rented-box')
-    try {
-      const orx = await launchOrx({
-        ...lastRelease,
-        seed(root) {
-          installScript(path.join(root, 'remotes', 'bin', 'uv'), 'exit 0')
-          const config = path.join(root, 'home', '.config', 'openresearch')
-          mkdirSync(config, { recursive: true })
-          writeFileSync(path.join(config, 'credentials.json'), JSON.stringify({ apiUrl: api.url, token: 'e2e' }))
-        },
-      })
-      const launch = await prepareLaunches(page, orx, runs, { where: ['--backend', 'openresearch', '--flavor', 'cpu5c'] })
-      const finishing = await launch('Finishing', [{ log: 'before' }, { hold: 'rented finish' }, { log: 'after' }])
-      const stopped = await launch('Stopped', [{ hold: 'rented stop' }])
-      await Promise.all(['rented finish', 'rented stop'].map((name) => runs.reached(name)))
-      await olderStoredRunsAsRecorded(finishing, 'a rented box')
-      await orx.restart('SIGTERM', thisBuild)
+  test(`this build releases the leases of the boxes ${version} rented`, async ({ startOlder, runs }) => {
+    const { leases, launch, upgrade } = await startOlder(RELEASED, rentedBox)
+    const finishing = await launch('Finishing', [{ hold: 'rented finish' }])
+    const stopping = await launch('Stopping', [{ hold: 'rented stop' }])
+    await runs.reached('rented finish')
+    await runs.reached('rented stop')
+    const releasedBy = (sandbox: string) => leases!.filter((lease) => lease.sandbox === sandbox && lease.operation === 'release').map(({ agent }) => agent)
 
-      runs.release('rented finish')
-      await finishing.ends('done', 0)
-      await finishing.logs('before\nafter\n')
-      const released = (sandbox: string) => api.leases.filter((lease) => lease.sandbox === sandbox && lease.operation === 'release')
-      await expect.poll(() => released('box-1').map(({ agent }) => agent), 'the box itself hears that its output was kept').toContain('orx-host')
-      await stopped.cancel()
-      await stopped.ends('cancelled')
-      await expect.poll(() => released('box-2').length).toBeGreaterThan(0)
-      const next = await launch('Launched by this build', [{ log: 'still works' }])
-      await next.ends('done', 0)
-      await storesRunsAsRecorded(next, 'a rented box')
-      for (const { sandbox, token, body } of api.leases) expect({ token, body }).toEqual({ token: `Bearer lease-${sandbox}`, body: '{}' })
-    } finally {
-      await api.close()
-    }
-  })
+    await upgrade()
 
-  test(`runs ${version} left on Modal are followed and stopped by the sandbox they started in`, async ({ page, runs, launchOrx }) => {
-    const orx = await launchOrx({
-      ...lastRelease,
-      env: { ...releaseEnv, ORX_MODAL_PYTHON: 'fake-modal-python', MODAL_TOKEN_ID: 'ak-e2e', MODAL_TOKEN_SECRET: 'as-e2e' },
-      seed(root) {
-        const sandboxes = path.join(root, 'sandboxes')
-        mkdirSync(sandboxes)
-        installScript(path.join(root, 'bin', 'fake-modal-python'), `export FAKE_MODAL_SANDBOXES='${sandboxes}' PYTHONPATH='${FAKE_MODAL}' PYTHONDONTWRITEBYTECODE=1\nexec python3 "$@"`)
-      },
-    })
-    const sandbox = (id: string) => path.join(orx.root, 'sandboxes', id)
-    const launch = await prepareLaunches(page, orx, runs, { where: ['--backend', 'modal', '--flavor', 'cpu'] })
-    const finishing = await launch('Finishing', 'true')
-    await finishing.hasJob('sb-1')
-    const stopped = await launch('Stopped', 'true')
-    await stopped.hasJob('sb-2')
-    await olderStoredRunsAsRecorded(finishing, 'Modal')
-    await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => writeFileSync(sandbox('sb-1'), 'finished') })
-
+    runs.release('rented finish')
     await finishing.ends('done', 0)
-    await finishing.logs('hello\n')
-    await stopped.cancel()
-    await stopped.ends('cancelled', 137)
-    expect(readFileSync(sandbox('sb-2'), 'utf8')).toBe('terminated')
-    const next = await launch('Launched by this build', 'true')
-    await next.hasJob('sb-3')
-    await storesRunsAsRecorded(next, 'Modal')
+    await expect.poll(() => releasedBy('box-1'), 'the box itself hears that its output was kept').toContain('orx-host')
+    await stopping.cancel()
+    await stopping.ends('cancelled')
+    await expect.poll(() => releasedBy('box-2').length).toBeGreaterThan(0)
+    for (const { sandbox, token, body } of leases!) expect({ token, body }).toEqual({ token: `Bearer lease-${sandbox}`, body: '{}' })
   })
 
-  test(`this build and ${version} find each other’s server and share SSH connections`, async ({ page, launchOrx }) => {
-    const registry = { 'gpu-box:e2e': { host: 'gpu-box', native_id: 'e2e', socket_name: 'e2e-socket', queries: [{ args: ['gpu-box'], output: 'hostname gpu-box' }] } }
+  test(`this build and ${version} find each other’s server`, async ({ launchOrx }) => {
+    const orx = await launchOrx(lastRelease)
+    await orx.onboard()
+    const project = await orx.createProject('Shared')
+    const reachesTheOnlyServer = async (executable: string) => {
+      const answer = await orx.cli(['project', 'view', project.id], executable).catch(({ stderr }: { stderr: string }) => stderr)
+      expect(answer).toMatch(/^Shared \(local\)|they must match/m)
+      expect(serverRecordsOf(orx)).toHaveLength(1)
+    }
+    await reachesTheOnlyServer(BUILT)
+    await orx.restart('SIGTERM', thisBuild)
+    await reachesTheOnlyServer(RELEASED)
+  })
+
+  test(`this build shares the SSH connections ${version} recorded`, async ({ launchOrx }) => {
+    const connections = { 'gpu-box:e2e': { host: 'gpu-box', native_id: 'e2e', socket_name: 'e2e-socket', queries: [{ args: ['gpu-box'], output: 'hostname gpu-box' }] } }
     const orx = await launchOrx({
       ...lastRelease,
       seed(root) {
         mkdirSync(path.join(root, 'home', '.ssh'))
-        writeFileSync(path.join(root, 'home', '.ssh', 'openresearch_connections.json'), JSON.stringify(registry))
+        writeFileSync(path.join(root, 'home', '.ssh', 'openresearch_connections.json'), JSON.stringify(connections))
       },
     })
-    const shared = (name: string) => path.join(orx.root, 'home', '.ssh', name)
-    await orx.onboard()
-    const project = await orx.createProject('Shared')
-    const runtime = `/tmp/orx-${process.getuid!()}`
-    const published = () => readdirSync(runtime).filter((name) => name.endsWith('.server.json')).filter((name) => {
-      try {
-        const { pid, port } = JSON.parse(readFileSync(path.join(runtime, name), 'utf8'))
-        return pid === orx.pid() && port === Number(new URL(orx.url).port)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-        throw error
-      }
-    }).length
-    const reaches = async (executable: string) => {
-      const answer = await orx.cli(['project', 'view', project.id], executable).catch(({ stderr }: { stderr: string }) => stderr)
-      expect(answer).toMatch(/^Shared \(local\)|they must match/m)
-      expect(published()).toBe(1)
-    }
-    await reaches(BUILT)
-    await expect.poll(() => existsSync(shared('openresearch_config'))).toBe(true)
-    await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => rmSync(shared('openresearch_config')) })
-    await reaches(RELEASED)
-    const older = await page.request.get(`${orx.url}/api/v2/runs`)
-    expect([older.status(), (await older.json()).error]).toEqual([409, expect.stringContaining('orx update')])
-    await expect.poll(() => existsSync(shared('openresearch_config'))).toBe(true)
-    expect(readFileSync(shared('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C '%n'"$/m)
-    expect(JSON.parse(readFileSync(shared('openresearch_connections.json'), 'utf8'))).toEqual(registry)
+    const inSshDir = (name: string) => path.join(orx.root, 'home', '.ssh', name)
+    const configWritten = () => expect.poll(() => existsSync(inSshDir('openresearch_config'))).toBe(true)
+    await configWritten()
+
+    await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => rmSync(inSshDir('openresearch_config')) })
+
+    await configWritten()
+    expect(readFileSync(inSshDir('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C '%n'"$/m)
+    expect(JSON.parse(readFileSync(inSshDir('openresearch_connections.json'), 'utf8'))).toEqual(connections)
   })
 
   test(`${version} still runs on an SSH host this build already used`, async ({ page, runs, launchOrx }) => {
