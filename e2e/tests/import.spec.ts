@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer, request } from 'node:http'
-import { connect, createServer, type AddressInfo } from 'node:net'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
+import type { ProjectList, SearchPage } from '../../ui/src/api.gen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
 
@@ -38,7 +39,7 @@ function seedLegacyStore(root: string, change = '', version = '0.2.32') {
   const data = dataDir(root)
   const sql = readFileSync(fixture(version), 'utf8').replaceAll('@ROOT@', root).replaceAll('@NODE@', process.execPath).replaceAll('@AGENT@', FAKE_AGENT)
   const db = new DatabaseSync(path.join(data, 'orx.db'))
-  db.exec('PRAGMA journal_mode = WAL;' + sql + change)
+  db.exec(`PRAGMA journal_mode = WAL;${sql}${change}`)
   db.close()
   return digest(path.join(data, 'orx.db'))
 }
@@ -67,15 +68,16 @@ async function answerLikeAHostFromBeforeHandOffs(orx: Orx) {
   const socket = runtimeFile(orx, 'sock')
   const current = `${socket}.current`
   renameSync(socket, current)
-  const older = createServer(async (client) => {
-    const [line] = await once(createInterface(client), 'line')
-    const request = JSON.parse(line)
+  const answer = async (client: Socket) => {
+    const [line] = (await once(createInterface(client), 'line')) as [string]
+    const request = JSON.parse(line) as { op: string }
     if (request.op === 'handOff') return client.destroy()
     const host = connect(current).on('error', () => client.destroy())
     host.write(`${JSON.stringify({ ...request, legacy_fallback: false })}\n`)
-    const [reply] = await once(createInterface(host), 'line')
+    const [reply] = (await once(createInterface(host), 'line')) as [string]
     client.end(`${reply.replace('"appliesStagedUpdates":true', '"appliesStagedUpdates":false')}\n`)
-  })
+  }
+  const older = createServer((client) => void answer(client))
   await new Promise<void>((resolve) => older.listen(socket, resolve))
   return older
 }
@@ -115,7 +117,7 @@ function contents(file: string, without = '') {
   })
   const version = db.prepare('PRAGMA user_version').get()
   db.close()
-  return JSON.stringify([version, schema, tables], (_, value) => (typeof value === 'bigint' ? `${value}` : value))
+  return JSON.stringify([version, schema, tables], (_, value: unknown) => (typeof value === 'bigint' ? `${value}` : value))
 }
 
 function rowsIn(file: string) {
@@ -175,8 +177,8 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await orx.restart()
   await page.goto(`${orx.url}/projects/${project}/tasks/chat_5fea1b94-19f7-4556-be95-35bd67d5a110`)
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
-  const search = await (await page.request.get(`${orx.url}/api/search?q=baseline&scope=all`)).json()
-  expect(search.hits.map((hit: { sessionId: string }) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
+  const search = (await (await page.request.get(`${orx.url}/api/search?q=baseline&scope=all`)).json()) as SearchPage
+  expect(search.hits.map((hit) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
   expect(contents(legacy)).toBe(fenced)
 })
 
@@ -303,7 +305,7 @@ test('a store.db migrated by a newer orx is refused and left alone', async ({ la
   let before = ''
   await expect(
     orx.restart('SIGTERM', {
-      meanwhile: async () => {
+      meanwhile: () => {
         const db = new DatabaseSync(store)
         db.exec("INSERT INTO __diesel_schema_migrations (version) VALUES ('9999')")
         db.close()
@@ -388,7 +390,7 @@ test('a window closed while it takes over from a command’s server leaves that 
   await orx.stop()
   try {
     expect(await runOrx(orx, 'projects').exited).toBe(0)
-    const { port } = JSON.parse(readFileSync(runtimeFile(orx, 'server.json'), 'utf8'))
+    const { port } = JSON.parse(readFileSync(runtimeFile(orx, 'server.json'), 'utf8')) as { port: number }
     const url = `http://127.0.0.1:${port}`
     const route = `${url}/api/settings/ui-state`
     const body = JSON.stringify({ keepResearching: false })
@@ -457,8 +459,8 @@ for (const [first, code] of [['a window closed', 0], ['a server whose log is ful
 
       const next = openWindow(orx)
       await expect.poll(next.output).toContain(`orx up: dashboard on ${orx.url}`)
-      const { projects } = await (await page.request.get(`${orx.url}/api/projects`)).json()
-      const imported = projects.find(({ name }: { name: string }) => name === 'Imported')
+      const { projects } = (await (await page.request.get(`${orx.url}/api/projects`)).json()) as ProjectList
+      const imported = projects.find(({ name }) => name === 'Imported')!
       expect(imported.repoPath).toBe(path.join(orx.data, 'repos', 'imported'))
       expect(existsSync(path.join(imported.repoPath, '.git'))).toBe(true)
       expect(existsSync(cached)).toBe(false)
@@ -722,7 +724,7 @@ test('an orx.db that can no longer be reached does not stop a start once it was 
   const archive = path.join(orx.root, 'archive')
   try {
     await orx.restart('SIGTERM', {
-      meanwhile: async () => {
+      meanwhile: () => {
         mkdirSync(archive)
         renameSync(legacy, path.join(archive, 'orx.db'))
         symlinkSync(path.join(archive, 'orx.db'), legacy)

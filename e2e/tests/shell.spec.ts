@@ -25,7 +25,7 @@ test('a long ! command shows its end, saves the whole output for the next turn, 
   })
 
   const href = (await file.getAttribute('href'))!
-  const saved = path.join(attachments, /\/api\/chat\/attachments\/(.+)$/.exec(href)![1]!)
+  const saved = path.join(attachments, /\/api\/chat\/attachments\/(.+)$/.exec(href)![1])
 
   await test.step('the link serves every byte the command printed', async () => {
     expect(await (await page.request.get(href)).text()).toBe(`${'a'.repeat(100_000)}\nTRACE_42\n`)
@@ -39,7 +39,7 @@ test('a long ! command shows its end, saves the whole output for the next turn, 
   })
 
   await test.step('deleting the chat removes the file', async () => {
-    const id = /\/tasks\/([^/?#]+)/.exec(page.url())![1]!
+    const id = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
     const removed = await page.request.delete(`/api/chat/sessions/${id}`, { headers: { origin: orx.url } })
     expect(removed.ok()).toBe(true)
     expect(existsSync(path.dirname(saved))).toBe(false)

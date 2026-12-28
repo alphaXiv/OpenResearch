@@ -53,7 +53,7 @@ test("the director's chat tracks its own runs and its members' runs once each", 
   agent.script(/\[LAUNCH\] @[\w-]+ launched `member-probe`/, [{ hold: launchPost }, { say: 'The probe is running.' }])
 
   const { swarm } = await api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
-    sourceSessionId: sessions[0]!.id,
+    sourceSessionId: sessions[0].id,
     title: 'Shared baseline',
     goal: 'Watch one run from two lanes.',
     config: { agents: [{ harness: acp.id, model: acp.defaultModel!, count: 2 }], spendLimitUsd: 15 },
@@ -77,7 +77,7 @@ test("the director's chat tracks its own runs and its members' runs once each", 
     shownRuns: { sessionId: string; experimentName: string | null }[]
   }>(`/api/swarms/${swarm.id}`)
   expect(shownRuns.map((item) => item.experimentName)).toEqual(['Member probe'])
-  const prober = members.find((m) => m.sessionId === shownRuns[0]!.sessionId)!
+  const prober = members.find((m) => m.sessionId === shownRuns[0].sessionId)!
 
   await page.reload()
   const tracker = page.getByRole('region', { name: 'Runs in this chat' })
@@ -125,7 +125,7 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
   agent.script(/\[LAUNCH\] @[\w-]+ launched/, [{ say: 'Noted.' }])
 
   await api(`/api/projects/${project.id}/swarms`, {
-    sourceSessionId: sessions[0]!.id,
+    sourceSessionId: sessions[0].id,
     title: 'One slot',
     goal: 'Share one run slot between two lanes.',
     config: {
@@ -230,7 +230,7 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
   await expect(page.getByText('Ready for the Modal swarm.')).toBeVisible()
 
   const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
-  const planningSessionId = sessions[0]!.id
+  const planningSessionId = sessions[0].id
   const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
   const acp = harnesses.find((h) => h.id.startsWith('acp:'))!
 
@@ -357,7 +357,7 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
   }>(`/api/chat/sessions/${planningSessionId}/messages`)
   expect(
     messages.some((m) =>
-      m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state?.output?.includes('DIRECTOR_MODAL_BACKEND_OK')),
+      m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state.output?.includes('DIRECTOR_MODAL_BACKEND_OK')),
     ),
   ).toBe(true)
 })

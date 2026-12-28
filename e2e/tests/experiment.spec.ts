@@ -38,7 +38,7 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
     await expect(page.getByText('Launched the baseline.', { exact: true })).toBeVisible()
   })
 
-  await test.step('the woken agent reads its run and log back with orx runs and orx logs', async () => {
+  await test.step('the woken agent reads its run and log back with orx runs and orx logs', () => {
     expect(readFileSync(orx.agentLog, 'utf8')).toContain('read back through orx up')
   })
 

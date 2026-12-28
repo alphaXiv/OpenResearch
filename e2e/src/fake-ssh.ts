@@ -7,6 +7,28 @@ import { createInterface } from 'node:readline'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
+type Faults = {
+  prompt?: string
+  pauseAt?: 'prompt' | 'reuse'
+  refuse?: true | string
+  forwardOnly?: boolean
+  quiet?: boolean
+  busyForward?: string
+  beforeForward?: string
+  trace?: boolean
+  killShellAt?: string
+  dropAfter?: string
+  before?: { match: string; run: string }
+  hold?: string
+  coalesce?: boolean
+  sentinel?: boolean
+  flushBytes?: number
+  inject?: { after: string; bytes: string }
+  replace?: { from: string; to: string }
+  cut?: { at: string; exit?: number }
+  partial?: boolean
+}
+
 const args = process.argv.slice(2)
 if (args.includes('-G') || args.includes('-V')) {
   const real = spawnSync('/usr/bin/ssh', args, { argv0: 'ssh', stdio: 'inherit' })
@@ -25,16 +47,16 @@ if (separator < 0) {
   process.stderr.write(`fake ssh: no destination in ${args.join(' ')}\n`)
   process.exit(255)
 }
-const [destination, command] = args.slice(isJump ? separator : separator + 1)
+const [destination, command] = args.slice(isJump ? separator : separator + 1) as [string, string | undefined]
 const forward = args.includes('-L') ? args[args.indexOf('-L') + 1] : undefined
 const home = path.join(process.env.ORX_E2E_REMOTES!, destination.split('@').pop()!)
 const file = (name: string) => path.join(home, name)
 const read = (name: string) => existsSync(file(name)) ? readFileSync(file(name), 'utf8').trim() : ''
-const log = (event: string, data: object = {}) => appendFileSync(file('ssh.log'), JSON.stringify({ event, pid: process.pid, ...data }) + '\n')
+const log = (event: string, data: object = {}) => appendFileSync(file('ssh.log'), `${JSON.stringify({ event, pid: process.pid, ...data })}\n`)
 const controlPath = args.includes('-S') ? args[args.indexOf('-S') + 1] : args.find((arg) => arg.startsWith('ControlPath='))?.slice('ControlPath='.length)
 const mux = controlPath && controlPath !== 'none'
 const nonce = command?.match(/N=([0-9a-f]{32});/)?.[1]
-const faults = JSON.parse(read('faults.json') || '{}')
+const faults = JSON.parse(read('faults.json') || '{}') as Faults
 if (faults.forwardOnly && !forward) delete faults.cut
 const matches = (pattern: string | undefined, value: string) => pattern && new RegExp(pattern).test(value)
 mkdirSync(path.join(home, 'tmp'), { recursive: true })
@@ -71,7 +93,7 @@ changes.setMaxListeners(0)
 const sockets = new Set<Socket>()
 
 function readShape() {
-  shape = existsSync(shapeFile) ? JSON.parse(readFileSync(shapeFile, 'utf8')) : {}
+  shape = existsSync(shapeFile) ? (JSON.parse(readFileSync(shapeFile, 'utf8')) as LinkShape) : {}
   if (shape.master && shape.master !== process.pid) shape = {}
   if (shape.drop) for (const socket of sockets) socket.destroy()
   changes.emit('shape')
@@ -161,7 +183,7 @@ const pause = async (at: 'prompt' | 'reuse') => {
 const refusesLogin = nonce && faults.refuse && (!faults.forwardOnly || forward)
 
 const refuseLogin = () => new Promise<never>(() => {
-  const refusal = faults.refuse === true ? `${destination}: Permission denied (publickey).\n${'x'.repeat(20480)}` : faults.refuse
+  const refusal = faults.refuse === true ? `${destination}: Permission denied (publickey).\n${'x'.repeat(20480)}` : faults.refuse ?? ''
   process.stderr.write(faults.quiet ? '' : refusal, () => process.exit(255))
 })
 
@@ -181,7 +203,7 @@ async function signIn() {
       env: { ...process.env, ORX_E2E_SSH_PATIENCE: String(Math.min(patience, Number(setting('connecttimeout')) || Infinity)) },
       stdio: ['pipe', 'pipe', hidesProxy ? 'ignore' : 'inherit'],
     })
-    const [open] = await Promise.race([once(transport.stdout!, 'data'), once(transport, 'exit')])
+    const [open] = (await Promise.race([once(transport.stdout!, 'data'), once(transport, 'exit')])) as unknown[]
     if (!Buffer.isBuffer(open)) {
       process.stderr.write('kex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535\n')
       process.exit(255)
@@ -209,7 +231,8 @@ async function signIn() {
     await pause('prompt')
     log('asked')
     process.stdout.write(faults.prompt)
-    ;[answer] = await once(createInterface({ input: process.stdin }), 'line')
+    const [line] = (await once(createInterface({ input: process.stdin }), 'line')) as [string]
+    answer = line
   }
   if (answer !== 'fixture-answer') {
     log('wrong-answer')
@@ -275,14 +298,14 @@ async function request(operation: string) {
 
 if (isJump) {
   log('connection')
-  if (faults.refuse) process.stderr.write(faults.refuse, () => process.exit(255))
+  if (faults.refuse) await refuseLogin()
   else {
     await signIn()
     process.stdout.write('open\n')
     process.stdin.on('end', () => process.exit(0)).resume()
   }
 } else if (process.send) {
-  const control = createServer({ allowHalfOpen: true }, async (socket) => {
+  const serve = async (socket: Socket) => {
     readShape()
     if (shape.leavingMaster === process.pid) {
       socket.destroy()
@@ -290,7 +313,7 @@ if (isJump) {
     }
     let body = ''
     socket.on('error', () => {})
-    socket.on('data', (chunk) => { body += chunk })
+    socket.on('data', (chunk) => { body += chunk.toString() })
     if (!await once(socket, 'end').catch(() => null)) return
     const [op, spec] = body.split(' ')
     if (op === 'session') {
@@ -324,7 +347,8 @@ if (isJump) {
       return
     }
     socket.end(`ok ${process.pid}`)
-  })
+  }
+  const control = createServer({ allowHalfOpen: true }, (socket) => void serve(socket))
   control.listen(controlPath)
   await once(control, 'listening')
   log('connection')
@@ -372,7 +396,7 @@ if (isJump) {
         stdio: ['ignore', 'ignore', 'ignore', 'ipc', transport?.stdin ?? 'ignore', transport?.stdout ?? 'ignore'],
       })
       master.unref()
-      const [outcome] = await Promise.race([once(master, 'message'), once(master, 'exit')])
+      const [outcome] = (await Promise.race([once(master, 'message'), once(master, 'exit')])) as unknown[]
       if (outcome !== 'ready') process.exit(255)
     }
     if (args.includes('-M')) process.exit(0)
@@ -437,7 +461,7 @@ if (isJump) {
             const line = pending.slice(0, at)
             pending = pending.slice(at + 1)
             if (line.startsWith('X ') && !pending.includes('\n')) {
-              pending = line + '\n' + pending
+              pending = `${line}\n${pending}`
               break
             }
             if (line) log('record', { line })
@@ -447,18 +471,18 @@ if (isJump) {
               process.exit(255)
             }
             if (matches(faults.dropAfter, line)) drop = `${nonce}F${i}\n`
-            if (matches(faults.before?.match, line)) {
+            if (faults.before && matches(faults.before.match, line)) {
               const result = spawnSync('/bin/sh', ['-c', faults.before.run], { cwd: home, env })
               if (result.status) throw new Error(result.stderr.toString())
             }
-            if (matches(faults.hold, line)) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(faults.hold)}`)
+            if (faults.hold && matches(faults.hold, line)) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(faults.hold)}`)
             if (line.startsWith('X ')) {
               attached = true
               const extra = faults.coalesce ? 'ping\n' : faults.sentinel ? 'R touch sentinel\n' : ''
-              child.stdin.write(line + '\n' + pending + extra)
+              child.stdin.write(`${line}\n${pending}${extra}`)
               break
             }
-            child.stdin.write(line + '\n')
+            child.stdin.write(`${line}\n`)
           }
         }
         child.stdin.end()
@@ -481,7 +505,7 @@ if (isJump) {
         let lines = pending.slice(0, n)
         pending = pending.slice(n)
         if (faults.inject) {
-          const key = nonce + faults.inject.after + '\n'
+          const key = `${nonce + faults.inject.after}\n`
           lines = lines.replace(key, key + expand(faults.inject.bytes))
         }
         if (faults.replace) lines = lines.replace(expand(faults.replace.from), expand(faults.replace.to))
@@ -496,7 +520,7 @@ if (isJump) {
       }
       if (pending) await send(Buffer.from(pending))
     } else {
-      for await (const chunk of child.stdout) await send(chunk)
+      for await (const chunk of child.stdout) await send(chunk as Buffer)
     }
     const code = await exit
     while (shape.frozen === true) await once(changes, 'shape')

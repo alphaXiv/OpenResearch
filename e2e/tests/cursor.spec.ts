@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
+import type { ChatSessionList } from '../../ui/src/api.gen.ts'
 import type { Orx } from '../src/orx.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
@@ -9,14 +10,14 @@ function turns(orx: Orx) {
   const lines = readFileSync(orx.agentLog, 'utf8').split('\n')
   return lines.flatMap((line) => {
     const match = /^cursor (\d+) argv (.*)$/.exec(line)
-    const argv = match ? (JSON.parse(match[2]!) as string[]) : []
+    const argv = match ? (JSON.parse(match[2]) as string[]) : []
     if (!argv.includes('stream-json')) return []
     const pid = Number(match![1])
     const emitted = lines.flatMap((other) => {
       const event = new RegExp(`^cursor ${pid} → (.*)$`).exec(other)
-      return event ? [JSON.parse(event[1]!)] : []
+      return event ? [JSON.parse(event[1]) as { session_id: string }] : []
     })
-    return [{ pid, argv, session: emitted[0]?.session_id as string | undefined }]
+    return [{ pid, argv, session: emitted.at(0)?.session_id }]
   })
 }
 
@@ -57,9 +58,9 @@ test('a Cursor turn streams thinking, a command and text, and the next turn resu
   await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
   const [first, second] = turns(orx)
   expect(turns(orx)).toHaveLength(2)
-  expect(first!.argv).toEqual(expect.arrayContaining(['--force', '--trust', '--model', 'cursor-e2e']))
-  expect(first!.argv).not.toContain('--resume')
-  expect(second!.argv).toEqual(expect.arrayContaining(['--resume', first!.session!]))
+  expect(first.argv).toEqual(expect.arrayContaining(['--force', '--trust', '--model', 'cursor-e2e']))
+  expect(first.argv).not.toContain('--resume')
+  expect(second.argv).toEqual(expect.arrayContaining(['--resume', first.session!]))
 
   await page.reload()
   await expect(page.getByText('The ablation plan is ready.')).toHaveCount(1)
@@ -115,7 +116,7 @@ test('Stop ends a Cursor turn and its process', async ({ page, agent, launchOrx 
   await expect(page.getByText('Epoch 1 of 10.')).toBeVisible()
   await expect(page.getByText('Epoch 2 of 10.')).toBeHidden()
   const [turn] = turns(orx)
-  await expect.poll(() => alive(turn!.pid), { message: 'orx stops the Cursor process' }).toBe(false)
+  await expect.poll(() => alive(turn.pid), { message: 'orx stops the Cursor process' }).toBe(false)
 })
 
 test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, launchOrx }) => {
@@ -137,7 +138,7 @@ test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, l
   const db = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true, timeout: 5000 })
   const [stored] = db.prepare("SELECT json_extract(part.value, '$.state.input.command') AS command FROM chat_messages, json_each(parts_json) AS part WHERE command LIKE 'echo epoch-1-done%'").all()
   db.close()
-  expect(stored?.command).toMatch(/^echo epoch-1-done # x+\n… \[output truncated\]x+$/)
+  expect(stored.command).toMatch(/^echo epoch-1-done # x+\n… \[output truncated\]x+$/)
 })
 
 test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
@@ -154,7 +155,7 @@ test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes
   await expect(page.getByText('The checkpoint loaded.')).toBeVisible()
   const [crashed, resumed] = turns(orx)
   expect(turns(orx)).toHaveLength(2)
-  expect(resumed!.argv).toEqual(expect.arrayContaining(['--resume', crashed!.session!]))
+  expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', crashed.session!]))
 })
 
 test('a Cursor turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {
@@ -232,9 +233,9 @@ test('marking a chat done stops its running Cursor turn', async ({ page, agent, 
   await expect(dialog).toBeHidden()
 
   const [turn] = turns(orx)
-  await expect.poll(() => alive(turn!.pid), { message: 'marking the chat done stops Cursor' }).toBe(false)
+  await expect.poll(() => alive(turn.pid), { message: 'marking the chat done stops Cursor' }).toBe(false)
   await expect
-    .poll(async () => (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()).sessions, { message: 'the chat is done' })
+    .poll(async () => ((await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()) as ChatSessionList).sessions, { message: 'the chat is done' })
     .toMatchObject([{ archived: true }])
   await expect(page.getByText('Never sent.')).toBeHidden()
 })

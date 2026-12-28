@@ -2,8 +2,17 @@ import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import type { Delegate, SteerFault, Step } from './agent.ts'
 
-type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
-type Turn = { request: Message; abort: AbortController; replying: boolean; tool?: Promise<void>; onCancel?: 'exit' }
+type Id = number | string
+type Outgoing = { id?: Id; method?: string; params?: object; result?: object; error?: { code: number; message: string } }
+export type Prompt = { id: Id; params: { sessionId: string; prompt: { text?: string }[] } }
+export type Open = { id: Id; params: { cwd: string; mcpServers?: object[]; _meta?: { antigravity: { systemPrompt: { append: string } } } } }
+export type Message = {
+  id?: Id
+  method?: string
+  params?: Partial<Prompt['params'] & Open['params']> & { modelId?: string }
+  result?: { exitCode?: number | null; outcome?: { outcome: string; optionId?: string } }
+}
+type Turn = { request: Prompt; abort: AbortController; replying: boolean; tool?: Promise<void>; onCancel?: 'exit' }
 
 const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
@@ -12,7 +21,7 @@ let nextReverse = 0
 let turn: Turn | undefined
 const oneShots = new Set<string>()
 
-function send(message: Omit<Message, 'jsonrpc'>) {
+function send(message: Outgoing) {
   const line = JSON.stringify({ jsonrpc: '2.0', ...message })
   if (log) appendFileSync(log, `${process.pid} → ${line}\n`)
   process.stdout.write(`${line}\n`)
@@ -39,11 +48,11 @@ async function run(sessionId: string, step: Extract<Step, { run: string } | { sh
   const title = 'run' in step ? step.run : step.shell
   update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'in_progress' })
   const command = 'run' in step ? { command: '/bin/sh', args: ['-c', step.run] } : { command: step.shell }
-  const created = await ask('terminal/create', { sessionId, ...command })
-  const terminalId = created.result.terminalId
+  const created = (await ask('terminal/create', { sessionId, ...command })) as { result: { terminalId: string } }
+  const { terminalId } = created.result
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, content: [{ type: 'terminal', terminalId }] })
   const exit = await ask('terminal/wait_for_exit', { sessionId, terminalId })
-  const output = await ask('terminal/output', { sessionId, terminalId })
+  const output = (await ask('terminal/output', { sessionId, terminalId })) as { result: { output: string } }
   await ask('terminal/release', { sessionId, terminalId })
   const failed = exit.result?.exitCode !== 0
   update(sessionId, {
@@ -71,13 +80,14 @@ async function delegate(sessionId: string, request: Delegate) {
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: response.ok ? 'completed' : 'failed', rawOutput: await response.text() })
 }
 
-async function prompt(request: Message) {
+async function prompt(request: Prompt) {
   const { sessionId, prompt: blocks } = request.params
-  const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
+  const text = blocks.map((block) => block.text ?? '').join('\n')
   if (oneShots.has(sessionId)) {
-    const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+    const reply: { say?: string } = control ? ((await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as { say?: string }) : {}
     if (reply.say) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.say } })
-    return send({ id: request.id, result: { stopReason: 'end_turn' } })
+    send({ id: request.id, result: { stopReason: 'end_turn' } })
+    return
   }
   if (turn) return steer(request, sessionId, text)
   const abort = new AbortController()
@@ -147,12 +157,18 @@ function modelReplied(sessionId: string) {
   update(sessionId, { sessionUpdate: 'usage_update', used: 1200, size: 1048576, _meta: { antigravity: { turnUsage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 } } } })
 }
 
-async function steer(request: Message, sessionId: string, text: string) {
-  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+async function steer(request: Prompt, sessionId: string, text: string) {
+  const fault: SteerFault = control ? ((await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as SteerFault) : {}
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
-  if (fault.reject) return send({ id: request.id, error: { code: -32602, message: fault.reject } })
+  if (fault.reject) {
+    send({ id: request.id, error: { code: -32602, message: fault.reject } })
+    return
+  }
   const running = turn
-  if (!running) return send({ id: request.id, result: { stopReason: 'end_turn' } })
+  if (!running) {
+    send({ id: request.id, result: { stopReason: 'end_turn' } })
+    return
+  }
   send({ id: running.request.id, result: { stopReason: 'end_turn' } })
   running.request = request
   if (running.replying) modelReplied(sessionId)
@@ -166,7 +182,10 @@ async function steer(request: Message, sessionId: string, text: string) {
 
 async function start(request: Message) {
   const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
-  if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
+  if (errorCode) {
+    send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
+    return
+  }
   const sessionId = `e2e-${crypto.randomUUID()}`
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
   else if (control) {
@@ -186,18 +205,20 @@ function handle(message: Message) {
   }
   switch (message.method) {
     case 'initialize':
-      return send({
+      send({
         id: message.id,
         result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: !process.env.ORX_E2E_AGENT_NO_SYSTEM_PROMPT } } } } },
       })
+      return
     case 'session/new':
       return void start(message)
     case 'session/load':
     case 'session/set_model':
     case 'session/set_mode':
-      return send({ id: message.id, result: {} })
+      send({ id: message.id, result: {} })
+      return
     case 'session/prompt':
-      return void prompt(message)
+      return void prompt(message as Prompt)
     case 'session/cancel':
       if (turn?.onCancel === 'exit') process.exit(0)
       return turn?.abort.abort()
@@ -209,6 +230,6 @@ function handle(message: Message) {
 const input = createInterface({ input: process.stdin })
 input.on('line', (line) => {
   if (log) appendFileSync(log, `${process.pid} ← ${line}\n`)
-  handle(JSON.parse(line))
+  handle(JSON.parse(line) as Message)
 })
 input.on('close', () => process.exit(0))

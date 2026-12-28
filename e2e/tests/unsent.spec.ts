@@ -51,7 +51,7 @@ test('a message being typed is still there after a reload, with its note and fil
     await askAboutReply(page, 'Use the baseline.')
     await pasteFile(page, 'seeds.csv')
     await page.keyboard.type('Which seed?')
-    await expect.poll(() => page.evaluate(() => JSON.stringify({ ...sessionStorage })), { message: 'the file finished uploading' }).toContain('uploadedAt')
+    await expect.poll(() => page.evaluate(() => JSON.stringify(sessionStorage)), { message: 'the file finished uploading' }).toContain('uploadedAt')
     await page.reload()
     await expect(composer(page)).toContainText('Which seed?')
     await expect(page.getByRole('button', { name: '1 annotation' })).toBeVisible()
@@ -359,7 +359,7 @@ test('a refused message returns to an empty message box and stays apart from new
   await expect(page.getByText('Not sent', { exact: true })).toBeVisible()
   await expect(composer(page)).toHaveText('Then unfreeze it.')
 
-  const saved = () => page.evaluate(() => JSON.stringify({ ...sessionStorage }))
+  const saved = () => page.evaluate(() => JSON.stringify(sessionStorage))
   const chat = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
   const listening = page.waitForEvent('websocket')
     .then((socket) => socket.waitForEvent('framereceived', ({ payload }) => String(payload).includes('"ready"')))

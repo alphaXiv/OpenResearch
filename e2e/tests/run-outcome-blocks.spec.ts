@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
+import type { ChatShownRun } from '../../ui/src/api.gen.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
@@ -44,8 +45,8 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   await project.open(page)
   await send(page, 'Launch the benchmark.')
   await agent.reached(hold)
-  const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-  const entry = shown.find((item: { experimentName: string }) => item.experimentName === 'Benchmark results')
+  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()) as ChatShownRun[]
+  const entry = shown.find((item) => item.experimentName === 'Benchmark results')!
   const run = entry.run.id
   const exp = entry.run.experimentId
   agent.release(hold)
@@ -65,7 +66,7 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   await expect(citation).toContainText(textPattern)
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  const check = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8'))
+  const check = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8')) as { pending: string[]; seen: { tables: { items: string[] } }; patterns: { matched: number }[] }
   expect(check.pending).toEqual([])
   expect(check.seen.tables.items).toEqual(expect.arrayContaining(['category', 'outcome']))
   expect(check.patterns[0].matched).toBe(72)

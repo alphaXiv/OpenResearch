@@ -9,18 +9,18 @@ const listEntries = (dir: string) => (existsSync(dir) ? readdirSync(dir) : [])
 async function pasteFile(page: Page, name: string, text: string) {
   await composer(page).evaluate((editor, [fileName, body]) => {
     const data = new DataTransfer()
-    data.items.add(new File([body!], fileName!, { type: 'text/markdown' }))
+    data.items.add(new File([body], fileName, { type: 'text/markdown' }))
     editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
   }, [name, text])
 }
 
 async function pasteVideo(page: Page, name = 'demo.webm') {
   await composer(page).evaluate((editor, [fileName, encoded]) => {
-    const binary = atob(encoded!)
+    const binary = atob(encoded)
     const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
     const data = new DataTransfer()
-    data.items.add(new File([bytes], fileName!, { type: 'video/webm' }))
+    data.items.add(new File([bytes], fileName, { type: 'video/webm' }))
     editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
   }, [name, TINY_WEBM_BASE64])
 }
@@ -94,10 +94,10 @@ test('a pasted screenshot is a chip, and the agent reads it at a short path', as
 
   const added = listEntries(attachments).filter((entry) => !before.has(entry))
   const [folder] = added
-  await test.step('the file sits in that folder under its own name', async () => {
+  await test.step('the file sits in that folder under its own name', () => {
     expect(added).toHaveLength(1)
     expect(folder).toMatch(/^[0-9a-f]{12}$/)
-    expect(readdirSync(path.join(attachments, folder!))).toEqual(['image.png'])
+    expect(readdirSync(path.join(attachments, folder))).toEqual(['image.png'])
   })
 
   await test.step('a dashboard from before the folder names still loads it, and no name leaves the folder', async () => {
@@ -226,7 +226,7 @@ test('cutting and pasting a chip preserves its in-flight upload without restarti
   expect(uploadCount).toBe(1)
   const added = listEntries(attachments).filter((entry) => !before.has(entry))
   expect(added).toHaveLength(1)
-  expect(readdirSync(path.join(attachments, added[0]!))).toEqual(['clip.webm'])
+  expect(readdirSync(path.join(attachments, added[0]))).toEqual(['clip.webm'])
 })
 
 test('sending while an upload is pending shows the progress bar and hover tooltip', async ({ page, project, agent, orx }) => {
@@ -286,7 +286,7 @@ test('streaming upload succeeds above the removed 30 MiB ceiling', async ({ page
 
   const added = listEntries(attachments).filter((entry) => !before.has(entry))
   expect(added).toHaveLength(1)
-  expect(statSync(path.join(attachments, added[0]!, 'large.bin')).size).toBe(size)
+  expect(statSync(path.join(attachments, added[0], 'large.bin')).size).toBe(size)
 })
 
 test('an old upload no chat uses is removed, and images sent before and during a reply stay', async ({ page, agent, launchOrx }) => {

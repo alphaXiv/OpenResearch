@@ -1,4 +1,4 @@
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean; worktree?: 'own' }
@@ -38,14 +38,14 @@ export async function startAgentScripts() {
     return entry
   }
 
-  const server = createServer(async (request, response) => {
+  const answer = async (request: IncomingMessage, response: ServerResponse) => {
     let body = ''
     for await (const chunk of request) body += chunk
     if (request.url === '/turn') {
       const { text } = JSON.parse(body) as { text: string }
       const index = scripts.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
       if (index < 0) unclaimed.push(text)
-      const steps = index < 0 ? [{ say: 'No e2e script matched this prompt.' }] : scripts.splice(index, 1)[0]!.steps
+      const steps = index < 0 ? [{ say: 'No e2e script matched this prompt.' }] : scripts.splice(index, 1)[0].steps
       response.setHeader('content-type', 'application/json').end(JSON.stringify(steps))
       return
     }
@@ -65,7 +65,7 @@ export async function startAgentScripts() {
     if (request.url === '/fault') {
       const { method } = JSON.parse(body) as { method: string }
       const index = faults.findIndex((entry) => entry.method === method)
-      response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : faults.splice(index, 1)[0]!.fault))
+      response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : faults.splice(index, 1)[0].fault))
       return
     }
     if (request.url === '/session') {
@@ -76,7 +76,8 @@ export async function startAgentScripts() {
     const entry = hold(name)
     entry.response = response
     entry.reached.resolve()
-  })
+  }
+  const server = createServer((request, response) => void answer(request, response))
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 
   return {

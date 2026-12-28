@@ -30,10 +30,12 @@ type Peer = {
   binary?: string
 }
 
+type SshEvent = { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string; seconds: number }
+
 export function sshLog(home: string) {
   const log = path.join(home, 'ssh.log')
-  const events: { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string; seconds: number }[] =
-    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  const events =
+    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as SshEvent) : []
   return {
     channels: events.filter((e) => e.event === 'channel'),
     connections: events.filter((e) => e.event === 'connection'),
@@ -241,7 +243,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
       spawnSync('pkill', ['-f', `${remotes}/`])
       await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
-    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
+    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => void | Promise<void> } = {}) {
       await stop(signal)
       if (next) binary = next
       await meanwhile?.()
@@ -296,7 +298,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
 fi`,
           'exec "$real" "$@"',
         ]
-        writeFileSync(orx, answers.filter(Boolean).join('\n') + '\n', { mode: 0o755 })
+        writeFileSync(orx, `${answers.filter(Boolean).join('\n')}\n`, { mode: 0o755 })
       }
       return home
     },

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
+import type { AcpDefinition } from '../../ui/src/api.gen.ts'
 import { expect, send, test } from '../src/test.ts'
 
 async function selectApproval(page: Page, name: string) {
@@ -36,7 +37,7 @@ test('ACP approval defaults to asking, changes during a wait, survives restart, 
 
   const launches = await page.request.get(`${own.url}/api/harnesses/acp`)
   expect(launches.ok()).toBe(true)
-  const [launch] = await launches.json()
+  const [launch] = (await launches.json()) as AcpDefinition[]
   const removed = await page.request.delete(`${own.url}/api/harnesses/acp/${encodeURIComponent(launch.id)}`, { headers: { origin: own.url } })
   expect(removed.ok()).toBe(true)
   await page.reload()

@@ -1,21 +1,23 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
+import type { ChatSessionDetail, HarnessList, UsageReport } from '../../ui/src/api.gen.ts'
+import type { Message, Method, Request } from '../src/fake-codex.ts'
 import { chatGptLogin, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
-type Logged = { direction: '→' | '←'; message: { id?: number; method?: string; params?: any; result?: any } }
+type Logged = { direction: '→' | '←'; message: Message }
 
 function codexLog(orx: Orx): Logged[] {
   return readFileSync(orx.agentLog, 'utf8')
     .split('\n')
     .flatMap((line) => {
       const match = /^codex \d+ (→|←) (.*)$/.exec(line)
-      return match ? [{ direction: match[1] as Logged['direction'], message: JSON.parse(match[2]!) }] : []
+      return match ? [{ direction: match[1] as Logged['direction'], message: JSON.parse(match[2]) as Message }] : []
     })
 }
 
-const requests = (orx: Orx, method: string) => codexLog(orx).filter(({ direction, message }) => direction === '←' && message.method === method)
+const requests = <M extends Method>(orx: Orx, method: M) => codexLog(orx).filter((entry): entry is Logged & { message: Request<M> } => entry.direction === '←' && entry.message.method === method)
 
 async function openCodex(orx: Orx, page: Page, name: string) {
   await orx.onboard('', { harness: 'codex' })
@@ -112,15 +114,15 @@ test('a Codex turn streams text, reasoning, a command and a plan, and the next t
   expect(stored).toContain('"type":"reasoning"')
   expect(stored).toContain('Weighing which layers to ablate.')
   await expect
-    .poll(async () => (await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}`)).json()).session.contextUsage, { message: 'the turn reports context usage' })
+    .poll(async () => ((await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}`)).json()) as ChatSessionDetail).session.contextUsage, { message: 'the turn reports context usage' })
     .toMatchObject({ contextWindow: 200000 })
 
   await send(page, 'Start with the decoder.')
   await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
   const started = requests(orx, 'thread/start')
   expect(started).toHaveLength(1)
-  expect(started[0]!.message.params.config?.features?.apps).toBeUndefined()
-  const thread = codexLog(orx).find(({ message }) => message.id === started[0]!.message.id && message.result)?.message.result.thread.id
+  expect(started[0].message.params.config?.features?.apps).toBeUndefined()
+  const thread = codexLog(orx).find(({ message }) => message.id === started[0].message.id && message.result)?.message.result?.thread?.id
   expect(thread).toBeTruthy()
   expect(requests(orx, 'turn/start').map(({ message }) => message.params.threadId)).toEqual([thread, thread])
 
@@ -188,7 +190,7 @@ test('a Codex steer that reaches the agent after its turn completed goes back to
   expect(state.queued).toEqual([])
   const started = requests(orx, 'turn/start')
   expect(started).toHaveLength(2)
-  expect(JSON.stringify(started[1]!.message.params.input)).toContain('Skip rates above 1e-3.')
+  expect(JSON.stringify(started[1].message.params.input)).toContain('Skip rates above 1e-3.')
 })
 
 test('a Codex steer the app-server never confirms is recorded once with a warning and not sent again', async ({ page, agent, launchOrx }) => {
@@ -343,7 +345,7 @@ for (const { title, name, restart } of [
     await expect(page.getByText(/before this turn finished/)).toBeHidden()
     const answers = codexLog(orx).filter(({ direction, message }) => direction === '←' && message.id === request!.message.id && message.result?.decision)
     expect(answers).toHaveLength(1)
-    expect(answers[0]!.message.result.decision).toBe('accept')
+    expect(answers[0].message.result?.decision).toBe('accept')
     expect(requests(orx, 'turn/start')).toHaveLength(1)
     if (restart) {
       await page.reload()
@@ -437,8 +439,8 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
 
   const started = requests(orx, 'thread/start')
   expect(started).toHaveLength(1)
-  expect(started[0]!.message.params.config?.features?.apps).toBeUndefined()
-  const thread = codexLog(orx).find(({ message }) => message.id === started[0]!.message.id && message.result)?.message.result.thread.id
+  expect(started[0].message.params.config?.features?.apps).toBeUndefined()
+  const thread = codexLog(orx).find(({ message }) => message.id === started[0].message.id && message.result)?.message.result?.thread?.id
   expect(thread).toBeTruthy()
   expect(requests(orx, 'thread/compact/start').map(({ message }) => message.params.threadId)).toEqual([thread])
 
@@ -449,7 +451,7 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
   expect(requests(orx, 'thread/start')).toHaveLength(1)
   const turnStarts = requests(orx, 'turn/start')
   expect(turnStarts.map(({ message }) => message.params.threadId)).toEqual([thread, thread])
-  expect(JSON.stringify(turnStarts[1]!.message.params.input)).not.toContain('<orx-compacted-context>')
+  expect(JSON.stringify(turnStarts[1].message.params.input)).not.toContain('<orx-compacted-context>')
 
   await page.reload()
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toHaveCount(1)
@@ -475,7 +477,7 @@ test('Codex enables the video understanding connector on ChatGPT OAuth', async (
 
   const started = requests(orx, 'thread/start')
   expect(started).toHaveLength(1)
-  expect(started[0]!.message.params.config).toMatchObject({
+  expect(started[0].message.params.config).toMatchObject({
     features: { apps: true },
     apps: {
       _default: { enabled: false },
@@ -500,20 +502,22 @@ test('an OpenAI API key entered before choosing its agent signs in a new Codex a
   await dialog.getByRole('button', { name: 'Add OpenAI Codex 2' }).click()
   await expect(dialog).toBeHidden()
 
-  const { harnesses } = await (await page.request.get(`${orx.url}/api/harnesses`)).json()
-  const added = harnesses.find((h: { profile?: { name: string } }) => h.profile?.name === 'OpenAI Codex 2')
+  const { harnesses } = (await (await page.request.get(`${orx.url}/api/harnesses`)).json()) as HarnessList
+  const added = harnesses.find((h) => h.profile?.name === 'OpenAI Codex 2')!
   expect(added.authMethod).toBe('apiKey')
-  const auth = readFileSync(path.join(orx.data, 'agents', 'profiles', added.profile.id, 'auth.json'), 'utf8')
+  const auth = readFileSync(path.join(orx.data, 'agents', 'profiles', added.profile!.id, 'auth.json'), 'utf8')
   expect(JSON.parse(auth)).toEqual({ OPENAI_API_KEY: 'sk-e2e-new-account' })
 })
 
 function codexSubscription(root: string) {
-  writeFileSync(root + '/home/.codex/auth.json', chatGptLogin('researcher'))
+  writeFileSync(`${root}/home/.codex/auth.json`, chatGptLogin('researcher'))
 }
 
+const readUsage = async (page: Page, orx: Orx) => (await (await page.request.get(`${orx.url}/api/usage`)).json()) as UsageReport
+
 async function usageWindows(page: Page, orx: Orx) {
-  const report = await (await page.request.get(orx.url + '/api/usage')).json()
-  return report.plans?.find((plan: { harness: string }) => plan.harness === 'codex')?.windows.length
+  const report = await readUsage(page, orx)
+  return report.plans?.find((plan) => plan.harness === 'codex')?.windows.length
 }
 
 test('an external Codex reset resumes a held thread after restart, while a partial report leaves it held', async ({ page, agent, launchOrx }) => {
@@ -526,7 +530,7 @@ test('an external Codex reset resumes a held thread after restart, while a parti
   await expect(timer).toBeVisible()
   await expect(limitReached).toBeVisible()
   const url = page.url()
-  const thread = requests(orx, 'turn/start')[0]!.message.params.threadId
+  const thread = requests(orx, 'turn/start')[0].message.params.threadId
   await page.goto('about:blank')
   await orx.restart()
   await page.goto(url)
@@ -534,7 +538,7 @@ test('an external Codex reset resumes a held thread after restart, while a parti
   await expect.poll(() => usageWindows(page, orx)).toBe(1)
   await expect(timer).toBeVisible()
   agent.script(/.*/, [{ say: 'The results are ready.' }])
-  writeFileSync(orx.root + '/home/reset', '')
+  writeFileSync(`${orx.root}/home/reset`, '')
   await page.getByRole('button', { name: /^Usage on/ }).click()
   await page.getByRole('button', { name: 'Refresh usage' }).click()
   await page.keyboard.press('Escape')
@@ -552,19 +556,19 @@ test('a Codex refresh cannot clear a newer rejection of the same account', async
   const retry = page.getByRole('button', { name: 'Try again', exact: true })
   await expect(retry).toBeEnabled()
   await expect.poll(() => usageWindows(page, orx)).toBe(1)
-  const report = await (await page.request.get(orx.url + '/api/usage')).json()
-  expect(report.plans.find((plan: { harness: string }) => plan.harness === 'codex').plan).toBe('ChatGPT Pro 200')
+  const report = await readUsage(page, orx)
+  expect(report.plans?.find((plan) => plan.harness === 'codex')?.plan).toBe('ChatGPT Pro 200')
 
   const resetAt = async () => {
-    const report = await (await page.request.get(orx.url + '/api/usage')).json()
-    return report.limits[0]?.resetAt
+    const report = await readUsage(page, orx)
+    return report.limits.at(0)?.resetAt
   }
-  const original = await resetAt()
+  const original = (await resetAt())!
   agent.script(/.*/, [{ hold: 'retry' }, { usageLimit: 'account' }])
   await retry.click()
   await agent.reached('retry')
-  writeFileSync(orx.root + '/home/hold-reset', '')
-  await expect(await page.request.post(orx.url + '/api/usage/refresh', { headers: { origin: orx.url } })).toBeOK()
+  writeFileSync(`${orx.root}/home/hold-reset`, '')
+  await expect(await page.request.post(`${orx.url}/api/usage/refresh`, { headers: { origin: orx.url } })).toBeOK()
   await agent.reached('usage-report')
   agent.release('retry')
   await expect.poll(resetAt).toBeGreaterThan(original)
@@ -584,16 +588,16 @@ test('a weekly-only usage report releases the chat only for the matching reset t
   const timer = page.getByRole('button', { name: 'Stop timer' })
   await expect(timer).toBeVisible()
 
-  const refresh = () => page.request.post(orx.url + '/api/usage/refresh', { headers: { origin: orx.url } })
+  const refresh = () => page.request.post(`${orx.url}/api/usage/refresh`, { headers: { origin: orx.url } })
   await expect(await refresh()).toBeOK()
   await expect.poll(async () => {
-    const report = await (await page.request.get(orx.url + '/api/usage')).json()
-    return report.plans?.find((plan: { harness: string }) => plan.harness === 'codex')?.windows[0]?.minutes
+    const report = await readUsage(page, orx)
+    return report.plans?.find((plan) => plan.harness === 'codex')?.windows.at(0)?.minutes
   }).toBe(10080)
   await expect(timer).toBeVisible()
 
   agent.script(/.*/, [{ say: 'The figures are ready.' }])
-  writeFileSync(orx.root + '/home/reset', '')
+  writeFileSync(`${orx.root}/home/reset`, '')
   await expect(await refresh()).toBeOK()
   await expect(page.getByText('The figures are ready.')).toBeVisible()
   await expect(timer).toHaveCount(0)
@@ -607,7 +611,7 @@ test("a Codex model's own usage limit is recorded against that model, not anothe
   await send(page, 'Compare the runs.')
   await expect(page.getByText(/GPT E2E.*is out of usage/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
-  const limits = async () => (await (await page.request.get(orx.url + '/api/usage')).json()).limits
+  const limits = async () => (await readUsage(page, orx)).limits
   await expect.poll(limits).toEqual([expect.objectContaining({ harness: 'codex', model: 'gpt-e2e' })])
   expect((await limits())[0].resetAt).toBeLessThan(sent + 5400_000)
 })
@@ -713,7 +717,7 @@ test('on Windows, an update leaves the terminal its Codex sign-in, finishes the 
   await agent.reached('sweep')
   expect(readFileSync(orxLogin, 'utf8')).toBe(before)
 
-  await orx.restart('SIGKILL', { meanwhile: async () => { Object.assign(orx.env, { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' }) } })
+  await orx.restart('SIGKILL', { meanwhile: () => { Object.assign(orx.env, { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' }) } })
   await page.reload()
   expect(existsSync(orxLogin)).toBe(false)
   agent.release('sweep')

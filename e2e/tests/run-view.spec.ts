@@ -3,6 +3,7 @@ import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
+import type { ChatShownRun } from '../../ui/src/api.gen.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
@@ -87,8 +88,8 @@ test("an agent's view compares a child with its parent and updates live with new
     await expect(child.locator('svg path[stroke-dasharray]')).toHaveCount(1)
     await expect(child).toContainText(/0\.040⁩? better than parent/)
 
-    const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-    const entry = shown.find((item: { experimentName: string }) => item.experimentName === 'Child')
+    const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()) as ChatShownRun[]
+    const entry = shown.find((item) => item.experimentName === 'Child')!
     childRunId = entry.run.id
     childExpId = entry.run.experimentId
 
@@ -119,15 +120,15 @@ test("an agent's view compares a child with its parent and updates live with new
     await expect(banner).toContainText(/0\.60/)
     await expect(latest.getByRole('heading', { name: /^\W?Eval accuracy\W?$/ })).toBeVisible()
     await expect(latest.getByRole('heading', { name: /^\W?Training loss\W?$/ })).toBeVisible()
-    const monitor = await (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json()
-    expect(monitor.series.acc.map(([x]: [number]) => x)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const monitor = (await (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json()) as { series: { acc: [number, number | null][] } }
+    expect(monitor.series.acc.map(([x]) => x)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   })
 
   await test.step('an ended run without a saved log explains why it keeps previous values', async () => {
     agent.script('finished with status **done**', [{ say: 'Child finished.' }])
     runs.release(half)
     await expect(page.getByText('Child finished.', { exact: true })).toBeVisible()
-    await expect.poll(async () => (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json())
+    await expect.poll(async () => (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json() as Promise<unknown>)
       .toMatchObject({ availability: { state: 'live' }, latest: { acc: 0.7 } })
     const savedLog = path.join(orx.root, 'home/.local/share/openresearch/run-logs', `${childRunId}.ranges.json`)
     await expect.poll(() => stat(savedLog).then(() => true, () => false)).toBe(true)
@@ -184,13 +185,13 @@ test('a missing run report wakes the agent once and its live view can be repaire
   await project.open(page)
   await send(page, 'Launch the reporting smoke test.')
   await agent.reached(warning)
-  const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-  const run = shown.find((entry: { experimentName: string }) => entry.experimentName === 'Reports').run
+  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()) as ChatShownRun[]
+  const { run } = shown.find((entry) => entry.experimentName === 'Reports')!
   expect(run.status).toBe('running')
   writeFileSync(path.join(dir, 'ids'), `${run.id} ${run.experimentId}\n`)
   agent.release(warning)
   await expect(page.getByText('Progress and chart corrected.', { exact: true })).toBeVisible()
-  const checked = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8'))
+  const checked = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8')) as { patterns: { matched: number }[]; pending: string[]; stages: { of: number | null }[] }
   expect(checked.patterns[0].matched).toBe(0)
   expect(checked.pending).toContain('missing')
   expect(checked.stages[0].of).toBeNull()

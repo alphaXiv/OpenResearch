@@ -76,7 +76,7 @@ test('a lost message that arrives late is no longer offered again, and the same 
   await expect(composer(page)).not.toContainText(prompt)
 
   agent.script(prompt, [{ say: 'First result.' }])
-  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })).toBeOK()
+  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() as unknown })).toBeOK()
   await expect(page.getByText('First result.')).toBeVisible()
   await expect(lost).toHaveCount(0)
 
@@ -108,7 +108,7 @@ test('a wide Mermaid reply can be zoomed and switched back to source', async ({ 
     '  D --> E[Generate embeddings] --> F[Train reranker] --> G[Evaluate on held-out queries] --> H[Publish metrics]',
     '  click A "https://example.com/" "View documents"',
   ].join('\n')
-  agent.script('Diagram the pipeline.', [{ say: '```mermaid\n' + source + '\n```' }, { hold: 'diagram' }])
+  agent.script('Diagram the pipeline.', [{ say: `\`\`\`mermaid\n${source}\n\`\`\`` }, { hold: 'diagram' }])
   await project.open(page)
   await send(page, 'Diagram the pipeline.')
 
@@ -330,7 +330,7 @@ test('a drag that starts beside a reply selects from the line it started on', as
   await page.mouse.up()
   const firstLine = await page.evaluate(() => {
     const selection = getSelection()
-    return selection?.rangeCount ? selection.getRangeAt(0).getClientRects()[0]?.toJSON() : undefined
+    return selection?.rangeCount ? selection.getRangeAt(0).getClientRects()[0]?.toJSON() as DOMRect | undefined : undefined
   })
   expect(firstLine?.top).toBeLessThanOrEqual(beside.y)
   expect(firstLine?.bottom).toBeGreaterThanOrEqual(beside.y)

@@ -101,7 +101,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
   }>(`/api/chat/sessions/${planningSessionId}/messages`)
   const verified = messages.some((m) =>
-    m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state?.output?.includes('DIRECTOR_PLAYBOOK_AND_TOOLS_OK')),
+    m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state.output?.includes('DIRECTOR_PLAYBOOK_AND_TOOLS_OK')),
   )
   expect(verified).toBe(true)
 
@@ -185,7 +185,7 @@ test('starting a swarm while the planning reply is still running defers the Dire
           messages: { parts: { tool?: string; state?: { status?: string; input?: { reseeded?: boolean } } }[] }[]
         }>(`/api/chat/sessions/${planningSessionId}/messages`)
         return messages.some((m) =>
-          m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed' && p.state?.input?.reseeded === true),
+          m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed' && p.state.input?.reseeded === true),
         )
       },
       { message: 'Deferred Director compaction completes once planning reply finishes', timeout: 30_000 },

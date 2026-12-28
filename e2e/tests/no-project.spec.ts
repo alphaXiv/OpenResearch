@@ -2,12 +2,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { composer, expect, openChatRow, send, test } from '../src/test.ts'
+import type { ChatSessionList, ProjectList } from '../../ui/src/api.gen.ts'
 
 const commit = 'git -c user.name=E2E -c user.email=e2e@example.com commit -qm'
 
 async function projectsOf(page: Page, orx: { url: string }) {
-  const { projects } = await (await page.request.get(`${orx.url}/api/projects`)).json()
-  return projects as { id: string; name: string }[]
+  const { projects } = (await (await page.request.get(`${orx.url}/api/projects`)).json()) as ProjectList
+  return projects
 }
 
 test('a new project is saved from the button under the composer, with a suggested name', async ({ page, project, agent, orx }) => {
@@ -42,8 +43,8 @@ test('a new project is saved from the button under the composer, with a suggeste
   await test.step('the title model suggests a name, and saving moves the chat into the project', async () => {
     const [{ id: projectId }] = (await projectsOf(page, orx)).filter((candidate) => candidate.name === 'No project')
     await expect.poll(async () => {
-      const { sessions } = await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${projectId}`)).json()
-      return sessions[0]?.suggestedProjectName
+      const { sessions } = (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${projectId}`)).json()) as ChatSessionList
+      return sessions.at(0)?.suggestedProjectName
     }).toBe('Tokenizer Probes')
     await page.getByRole('button', { name: 'Save project' }).click()
     const dialog = page.getByRole('dialog')

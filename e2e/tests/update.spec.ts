@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
+import type { ApiError, PendingWork } from '../../ui/src/api.gen.ts'
+import type { Message } from '../src/fake-agent.ts'
 import { openTerminal } from '../src/terminal.ts'
 import { expect, send, test } from '../src/test.ts'
 
@@ -58,12 +60,12 @@ test('an approval and a terminal in flight carry over to another executable with
     .filter(Boolean)
     .map((line) => {
       const [pid, arrow, ...json] = line.split(' ')
-      return { pid, arrow, message: JSON.parse(json.join(' ')) }
+      return { pid, arrow, message: JSON.parse(json.join(' ')) as Message }
     })
   const asked = log.filter(({ arrow, message }) => arrow === '→' && message.method === 'session/request_permission')
   expect(asked, 'the agent asked once').toHaveLength(1)
-  const answered = log.filter(({ arrow, message }) => arrow === '←' && message.method === undefined && message.id === asked[0]!.message.id)
-  expect(answered, 'and was answered once, by the process that asked').toMatchObject([{ pid: asked[0]!.pid }])
+  const answered = log.filter(({ arrow, message }) => arrow === '←' && message.method === undefined && message.id === asked[0].message.id)
+  expect(answered, 'and was answered once, by the process that asked').toMatchObject([{ pid: asked[0].pid }])
 })
 
 test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) => {
@@ -81,7 +83,7 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
     await new Promise((resolve) => socket.addEventListener('open', resolve))
     return socket
   }
-  const running = async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).sessions
+  const running = async () => ((await (await page.request.get(`${orx.url}/api/pending-work`)).json()) as PendingWork).sessions
   const finished = await startSignIn()
   await expect.poll(running).toHaveLength(1)
   finished.send(new TextEncoder().encode('\r'))
@@ -93,7 +95,7 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
 
   const olderDashboard = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: true } })
   expect(olderDashboard.status(), 'a dashboard that never showed the sign-in cannot stop it').toBe(409)
-  expect((await olderDashboard.json()).error).toBe("OpenResearch can't restart yet: `gh auth login` is still running in Settings. Try again once it finishes.")
+  expect(((await olderDashboard.json()) as ApiError).error).toBe("OpenResearch can't restart yet: `gh auth login` is still running in Settings. Try again once it finishes.")
 
   await project.open(page)
   await page.getByRole('button', { name: 'Apply', exact: true }).click()

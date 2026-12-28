@@ -2,11 +2,12 @@ import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { expect, send, test } from '../src/test.ts'
+import type { ArtifactsListing, LatexCompiled } from '../../ui/src/api.gen.ts'
 
 test('find in an open file follows matches and returns focus to the file', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = (await listing.json()) as ArtifactsListing
   agent.script('Write the notes.', [
     { run: [
       `printf '# Notes\\n\\nRead the\\n**first** result.\\n\\nRead the first result again.\\n\\n    start\\n    ${'x'.repeat(240)} wide  marker\\n\\nEnergy is $E=mc^2$.\\n' > '${dir}/notes.md'`,
@@ -118,7 +119,7 @@ test('saving a TeX edit while finding keeps the source visible', async ({ page, 
   await editor.fill('Revised draft.')
   const compile = page.waitForResponse((response) => response.url().endsWith('/file/latex'))
   await editor.press('ControlOrMeta+f')
-  expect((await (await compile).json()).ok).toBe(true)
+  expect(((await (await compile).json()) as LatexCompiled).ok).toBe(true)
   const find = file.getByRole('searchbox')
   await find.fill('Revised')
   await expect(file.getByRole('search').getByRole('status')).toHaveText('1 / 1')
@@ -130,7 +131,7 @@ test('saving a TeX edit while finding keeps the source visible', async ({ page, 
 test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = (await listing.json()) as ArtifactsListing
   agent.script('Write the results.', [
     { run: [
       'set -e',
@@ -199,7 +200,7 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
   const outside = `http://127.0.0.1:${address.port}`
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = (await listing.json()) as ArtifactsListing
   agent.script('Build the dashboard.', [
     { run: [
       `mkdir -p '${dir}/reports' '${dir}/papers'`,

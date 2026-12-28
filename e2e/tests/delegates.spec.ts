@@ -1,3 +1,4 @@
+import type { ChatSessionList } from '../../ui/src/api.gen.ts'
 import { chatState, expect, send, test } from '../src/test.ts'
 
 test('chats an agent starts at the same time in its own worktree all answer', async ({ page, project, agent, orx }) => {
@@ -13,7 +14,7 @@ test('chats an agent starts at the same time in its own worktree all answer', as
   await expect(page.getByText('Checks started.')).toBeVisible()
   await expect.poll(async () => {
     const response = await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)
-    const { sessions }: { sessions: { id: string; sideParentSessionId: string | null }[] } = await response.json()
+    const { sessions } = (await response.json()) as ChatSessionList
     const sideChats = sessions.filter((session) => session.sideParentSessionId)
     const states = await Promise.all(sideChats.map(({ id }) => chatState(page, id)))
     return states.map(({ messages }) => messages.find(({ role }) => role === 'assistant')?.parts)

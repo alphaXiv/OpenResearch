@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import type { CreatedProject, SessionReply } from '../../ui/src/api.gen.ts'
 import { sshLog } from '../src/orx.ts'
 import { expect, test } from '../src/test.ts'
 
@@ -381,9 +382,9 @@ test('a held turn after the preview refuses stop and leaves the host attached', 
     headers, data: { name: 'Alive', path: path.join(home, 'alive'), createFolder: true, requireNewFolder: true, initializeGit: true },
   })
   await expect(project).toBeOK()
-  const { project: { id } } = await project.json()
+  const { project: { id } } = (await project.json()) as CreatedProject
   const chat = await page.request.post(`${api}/chat/sessions`, { headers, data: { projectId: id } })
-  const { session: { id: chatId } } = await chat.json()
+  const { session: { id: chatId } } = (await chat.json()) as SessionReply
   const { instanceId, ...expectedPreview } = await session.preview()
   agent.script('Hold this turn', [{ hold: 'stop-review' }])
   const turn = await page.request.post(`${api}/chat/sessions/${chatId}/message`, { headers, data: { text: 'Hold this turn' } })

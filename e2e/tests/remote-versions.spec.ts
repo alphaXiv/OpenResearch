@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameS
 import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
+import type { HealthOutput } from '../../ui/src/api.gen.ts'
 import { sshLog } from '../src/orx.ts'
 import { expect, test } from '../src/test.ts'
 
@@ -152,9 +153,9 @@ async function installer(dir: string, outcome: string) {
     else if (outcome === 'cut') {
       response.writeHead(200, { 'Content-Length': 4096, connection: 'close' })
       response.write(script, () => response.destroy())
-    } else if (outcome === 'fail') response.end(script + 'echo broken >&2; exit 3\n')
+    } else if (outcome === 'fail') response.end(`${script}echo broken >&2; exit 3\n`)
     else if (outcome === 'noop') response.end(script)
-    else response.end(script + 'cp "$HOME/installer-source" "$CARGO_HOME/bin/new" && chmod 755 "$CARGO_HOME/bin/new" && mv -f "$CARGO_HOME/bin/new" "$CARGO_HOME/bin/orx"\n')
+    else response.end(`${script}cp "$HOME/installer-source" "$CARGO_HOME/bin/new" && chmod 755 "$CARGO_HOME/bin/new" && mv -f "$CARGO_HOME/bin/new" "$CARGO_HOME/bin/orx"\n`)
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -222,7 +223,7 @@ for (const mode of ['hold', 'refuse', 'manual']) {
     const fixture = await installer(info.outputPath('https'), 'success')
     try {
       const orx = await launchOrx({ env: fixture.env })
-      const { version } = await (await fetch(`${orx.url}/api/health`)).json()
+      const { version } = (await (await fetch(`${orx.url}/api/health`)).json()) as HealthOutput
       const home = orx.addRemote('legacy', {
         legacy: true, reports: '0.1.0', protocol: 10,
         runningAs: { version, build: '0.1.0', protocol: 10 },

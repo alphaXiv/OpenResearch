@@ -2,6 +2,7 @@ import { unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { FAKE_AGENT } from '../src/orx.ts'
 import { composer, expect, test } from '../src/test.ts'
+import type { HarnessList } from '../../ui/src/api.gen.ts'
 
 test('a first run connects an agent, creates a project and streams its first reply', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ prewarm: true })
@@ -41,7 +42,7 @@ test('a first run connects an agent, creates a project and streams its first rep
     await expect(page.getByRole('dialog', { name: 'Welcome to OpenResearch' })).toBeVisible()
     const response = await page.request.get(`${orx.url}/api/runs/demo_nanochat_run_v1/monitor`)
     await expect(response).toBeOK()
-    const monitor = await response.json()
+    const monitor = (await response.json()) as { viewFrom: { isDefault: boolean }; series: { val_bpb: unknown[] } }
     expect(monitor.viewFrom.isDefault).toBe(false)
     expect(monitor.series.val_bpb.length).toBeGreaterThan(1)
   })
@@ -84,13 +85,13 @@ esac
   })
   const failed = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
   expect(failed.ok()).toBe(true)
-  expect((await failed.json()).harnesses).toContainEqual(expect.objectContaining({
+  expect(((await failed.json()) as HarnessList).harnesses).toContainEqual(expect.objectContaining({
     name: 'Kiro CLI', authState: 'unknown', agentReady: false, authCheckFailed: true,
   }))
   writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')
   const signedOut = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
   expect(signedOut.ok()).toBe(true)
-  expect((await signedOut.json()).harnesses).toContainEqual(expect.objectContaining({
+  expect(((await signedOut.json()) as HarnessList).harnesses).toContainEqual(expect.objectContaining({
     name: 'Kiro CLI', authState: 'needsLogin', agentReady: false,
   }))
   await page.goto(orx.url)

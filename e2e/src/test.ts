@@ -41,44 +41,44 @@ const since = (file: string, offset: number) => (size(file) ? readFileSync(file)
 
 export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof startOrx>[0], 'agent' | 'outside'>) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
   agent: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const agent = await startAgentScripts()
-      await use(agent)
+      await provide(agent)
       await agent.close()
     },
     { scope: 'worker' },
   ],
   runs: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const runs = await startRunScripts()
-      await use(runs)
+      await provide(runs)
       await runs.close()
     },
     { scope: 'worker' },
   ],
   outside: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const outside = await startOutside()
-      await use(outside)
+      await provide(outside)
       await outside.close()
     },
     { scope: 'worker' },
   ],
   orx: [
-    async ({ agent, outside }, use) => {
+    async ({ agent, outside }, provide) => {
       const orx = await startOrx({ agent, outside })
       await orx.onboard()
-      await use(orx)
+      await provide(orx)
       await orx.close()
       if (!process.env.ORX_E2E_KEEP) rmSync(orx.root, { recursive: true, force: true })
     },
     { scope: 'worker', timeout: 60_000 },
   ],
-  baseURL: async ({ orx }, use) => use(orx.url),
+  baseURL: async ({ orx }, provide) => provide(orx.url),
 
-  launchOrx: async ({ agent, outside }, use, info) => {
+  launchOrx: async ({ agent, outside }, provide, info) => {
     const launched: Orx[] = []
-    await use(async (options) => {
+    await provide(async (options) => {
       const orx = await startOrx({ agent, outside, ...options })
       launched.push(orx)
       return orx
@@ -91,9 +91,9 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
     }
   },
 
-  project: async ({ orx }, use, info) => use(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
+  project: async ({ orx }, provide, info) => provide(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
 
-  page: async ({ page, context, browser, agent, runs, outside, orx }, use, info) => {
+  page: async ({ page, context, browser, agent, runs, outside, orx }, provide, info) => {
     const offsets = { log: size(orx.log), agent: size(orx.agentLog), outside: outside.requests.length }
     const browserLog: string[] = []
     const pageErrors: string[] = []
@@ -118,7 +118,7 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
     }
 
     try {
-      await use(page)
+      await provide(page)
     } finally {
       browser.newContext = originalNewContext
     }
