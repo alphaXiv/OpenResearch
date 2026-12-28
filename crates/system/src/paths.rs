@@ -320,7 +320,7 @@ pub fn atomic_write_with_mode(
     result
 }
 
-pub fn write_files_and_delete_others(
+pub fn make_folder_contain_only(
     folder: &Path,
     files: &[(&str, &[u8])],
     mode: Option<u32>,
