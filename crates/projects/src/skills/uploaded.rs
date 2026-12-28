@@ -892,7 +892,7 @@ pub fn write_into_session(worktree: &Path, skills_dir_rel: &str) -> Result<()> {
 
 fn write_into_session_in(root: &Path, worktree: &Path, skills_dir_rel: &str) -> Result<()> {
     let base = worktree.join(skills_dir_rel);
-    let previous = recorded_skills(&base.join(MANAGED_MANIFEST))?.unwrap_or_default();
+    let previous = recorded_skills(&base, MANAGED_MANIFEST)?.unwrap_or_default();
     let mut managed: Vec<String> = Vec::new();
     for (name, src) in source_dirs(root, &[]) {
         let src_tally = tally_all(&src);
@@ -924,15 +924,16 @@ fn write_into_session_in(root: &Path, worktree: &Path, skills_dir_rel: &str) -> 
 }
 
 fn previously_managed(base: &Path) -> Option<Vec<String>> {
-    recorded_skills(&base.join(MANAGED_MANIFEST)).ok().flatten()
+    recorded_skills(base, MANAGED_MANIFEST).ok().flatten()
 }
 
-/// The skill names a manifest lists, or `None` when there is no manifest.
+/// The names we wrote last turn, or `None` when there is no manifest to read.
 /// The manifest sits in the agent-writable worktree, so a name from it is
-/// untrusted: `join` on an absolute or `..` path escapes the folder, and these
-/// names are handed to `remove_dir_all`.
-pub(crate) fn recorded_skills(manifest: &Path) -> Result<Option<Vec<String>>> {
-    let recorded = match fs::read_to_string(manifest) {
+/// untrusted: `join` on an absolute or `..` path escapes `base`, and these names
+/// are handed to `remove_dir_all`.
+pub(crate) fn recorded_skills(base: &Path, manifest: &str) -> Result<Option<Vec<String>>> {
+    let manifest = base.join(manifest);
+    let recorded = match fs::read_to_string(&manifest) {
         Ok(recorded) => recorded,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(anyhow!("Could not read {}: {error}", manifest.display())),

@@ -107,7 +107,7 @@ pub fn install(base: &Path) -> Result<()> {
 }
 
 fn remove_skills_no_longer_shipped(base: &Path) -> Result<()> {
-    let written = match super::uploaded::recorded_skills(&base.join(SHIPPED_MANIFEST))? {
+    let written = match super::uploaded::recorded_skills(base, SHIPPED_MANIFEST)? {
         Some(recorded) => recorded,
         None => SKILLS_WRITTEN_BEFORE_MANIFEST
             .iter()
@@ -125,10 +125,14 @@ fn remove_skills_no_longer_shipped(base: &Path) -> Result<()> {
 
 fn record_shipped_skills(base: &Path) -> Result<()> {
     let names: Vec<&str> = BUNDLED.iter().map(|skill| skill.name).collect();
+    let names = names.join("\n");
     let manifest = base.join(SHIPPED_MANIFEST);
+    if std::fs::read_to_string(&manifest).is_ok_and(|recorded| recorded == names) {
+        return Ok(());
+    }
     std::fs::create_dir_all(base)
         .map_err(|e| anyhow!("Could not create {}: {}", base.display(), e))?;
-    std::fs::write(&manifest, names.join("\n"))
+    system::paths::atomic_write_with_mode(&manifest, names.as_bytes(), None)
         .map_err(|e| anyhow!("Could not write {}: {}", manifest.display(), e))
 }
 
