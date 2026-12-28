@@ -279,7 +279,7 @@ for (const { release, shape: old } of formats) {
     const older = await page.request.get(`${orx.url}/api/v2/runs`)
     expect([older.status(), (await older.json()).error]).toEqual([409, expect.stringContaining('orx update')])
     await expect.poll(() => existsSync(shared('openresearch_config'))).toBe(true)
-    expect(readFileSync(shared('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C"$/m)
+    expect(readFileSync(shared('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C '%n'"$/m)
     expect(JSON.parse(readFileSync(shared('openresearch_connections.json'), 'utf8'))).toEqual(registry)
   })
 
