@@ -264,7 +264,7 @@ jobs:
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node
         with:
-          dirs: ui e2e
+          dirs: ${{ hashFiles('package.json') != '' && '. ui e2e' || 'ui e2e' }}
           commit: ${{ env.STICKYDISK_COMMIT }}
       - name: Start building UI and system dependencies
         run: |
