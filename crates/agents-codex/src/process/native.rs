@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use agents_contract::options::{HarnessOptions, OptionChoice, PlanActivation};
-use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness};
+use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness, UnsupportedSkills};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::agent_home::{home_dir, user_env_path, AgentHome};
 use agents_shared::detect::resolve_symlinks;
@@ -21,6 +21,10 @@ pub(crate) static SPEC: AgentSpec = {
         "OpenAI Codex",
         codex_options,
         CODEX_SKILLS_DIR,
+        Some(UnsupportedSkills {
+            names: &["visualize:visualize"],
+            turn_off_config: skills_config_off,
+        }),
     );
     spec.caps = AgentCaps {
         steering: true,
@@ -55,6 +59,13 @@ pub(crate) static SPEC: AgentSpec = {
     spec.failure_kinds = &[("server_overloaded", FailureCause::Overloaded)];
     spec
 };
+
+fn skills_config_off(names: &[&str]) -> Value {
+    names
+        .iter()
+        .map(|name| json!({"name": name, "enabled": false}))
+        .collect()
+}
 
 fn codex_options() -> HarnessOptions {
     HarnessOptions::none()
@@ -95,8 +106,6 @@ pub static COPY: ManagedCopy = ManagedCopy {
     runtime: None,
     install: Some(&crate::install::Installer),
 };
-
-pub(crate) const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];
 
 #[derive(Deserialize)]
 pub(crate) struct CodexConfig {

@@ -78,6 +78,30 @@ test('a Claude turn streams thinking, a command and text, and the next turn reus
   await expect(page.getByText('Starting with the decoder heads.')).toHaveCount(1)
 })
 
+test('Claude starts and resumes with the skills orx cannot show turned off', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-skills-off')
+  agent.script('Load the checkpoint.', [{ say: 'Loading the checkpoint. ' }, { exit: 1 }])
+  await send(page, 'Load the checkpoint.')
+  const feed = page.getByRole('feed', { name: 'Messages' })
+  await expect(feed.getByText(/claude exited mid-turn/)).toBeVisible()
+  agent.script('Load the checkpoint.', [{ say: 'The checkpoint loaded.' }])
+  await feed.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByText('The checkpoint loaded.')).toBeVisible()
+
+  const launches = residents(orx)
+  expect(launches).toHaveLength(2)
+  expect(launches[1]!.argv).toContain('--resume')
+  for (const { argv } of launches) {
+    expect(JSON.parse(argv[argv.indexOf('--settings') + 1]!).skillOverrides).toEqual({
+      'artifact-design': 'off',
+      'artifact-diagramming': 'off',
+      'artifact-capabilities': 'off',
+      'anthropic-skills:morning': 'off',
+    })
+  }
+})
+
 test('a Claude steer reaches the running turn once', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-steer')

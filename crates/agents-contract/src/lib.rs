@@ -86,12 +86,19 @@ impl DeliveryState {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct UnsupportedSkills {
+    pub names: &'static [&'static str],
+    pub turn_off_config: fn(names: &[&str]) -> Value,
+}
+
 pub struct AgentSpec {
     pub id: Harness,
     pub name: Cow<'static, str>,
     pub caps: AgentCaps,
     pub options: fn() -> HarnessOptions,
     pub session_skills_dir: &'static str,
+    pub unsupported_skills: Option<UnsupportedSkills>,
     pub skill_shim: Option<&'static str>,
     pub login: Option<CliCommand>,
     pub update: Option<CliCommand>,
@@ -117,6 +124,7 @@ impl AgentSpec {
         name: &'static str,
         options: fn() -> HarnessOptions,
         session_skills_dir: &'static str,
+        unsupported_skills: Option<UnsupportedSkills>,
     ) -> Self {
         Self {
             id,
@@ -124,6 +132,7 @@ impl AgentSpec {
             caps: AgentCaps::NONE,
             options,
             session_skills_dir,
+            unsupported_skills,
             skill_shim: None,
             login: None,
             update: None,
@@ -263,6 +272,7 @@ pub struct OrxTools {
     pub mcp: Option<OrxMcp>,
     pub alphaxiv_write_tools: Vec<&'static str>,
     pub alphaxiv_read_tools: Vec<&'static str>,
+    pub skills_turned_off: Option<Value>,
 }
 
 pub type ReadonlyCommand = fn(tokens: &[&str], stage: &str) -> bool;

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use agents_contract::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
-use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness, OrxTools};
+use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness, OrxTools, UnsupportedSkills};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::agent_home::{home_dir, user_env, user_env_path, AgentHome};
 use agents_shared::detect::read_json;
@@ -22,6 +22,15 @@ pub(crate) static SPEC: AgentSpec = {
         "Claude Code",
         claude_options,
         CLAUDE_SKILLS_DIR,
+        Some(UnsupportedSkills {
+            names: &[
+                "artifact-design",
+                "artifact-diagramming",
+                "artifact-capabilities",
+                "anthropic-skills:morning",
+            ],
+            turn_off_config: skill_overrides_off,
+        }),
     );
     spec.caps = AgentCaps {
         steering: true,
@@ -61,6 +70,10 @@ pub(crate) static SPEC: AgentSpec = {
     ];
     spec
 };
+
+fn skill_overrides_off(names: &[&str]) -> Value {
+    names.iter().map(|name| (*name, "off")).collect()
+}
 
 fn claude_options() -> HarnessOptions {
     HarnessOptions::none()
@@ -231,13 +244,6 @@ pub fn uses_permission_bridge(mode: Option<PermissionMode>) -> bool {
 
 const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
 
-const UNRENDERED_SKILLS: &[&str] = &[
-    "artifact-design",
-    "artifact-diagramming",
-    "artifact-capabilities",
-    "anthropic-skills:morning",
-];
-
 pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Result<String> {
     let orx = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve orx binary path for native hooks: {e}"))?;
@@ -266,11 +272,9 @@ pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
     let mut settings = launch_settings(profile);
     settings["hooks"] = json!({"PreToolUse": hooks});
     settings["permissions"] = json!({"allow": allow, "ask": ask});
-    settings["skillOverrides"] = UNRENDERED_SKILLS
-        .iter()
-        .map(|name| ((*name).to_owned(), json!("off")))
-        .collect::<serde_json::Map<_, _>>()
-        .into();
+    if let Some(skills) = &tools.skills_turned_off {
+        settings["skillOverrides"] = skills.clone();
+    }
     if cfg!(debug_assertions) {
         if let Ok(checkout) =
             system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))

@@ -24,7 +24,7 @@ use super::process::host::{
     app_server_supported, host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent,
 };
 use super::process::{event_turn_id, record_unowned};
-use crate::process::native::{SPEC, UNRENDERED_SKILLS};
+use crate::process::native::SPEC;
 use agents_contract::options::{PermissionMode, REASONING_DEFAULT_ID};
 use agents_contract::transcript::{SteerMessage, WirePart};
 use agents_contract::TurnResult;
@@ -285,12 +285,11 @@ fn add_orx_servers(
             &codex_config["config"]["mcp_servers"],
             &tools.alphaxiv_write_tools,
         )?,
-        "skills": {"config": UNRENDERED_SKILLS
-            .iter()
-            .map(|name| json!({"name": name, "enabled": false}))
-            .collect::<Vec<_>>()},
     });
     let config = &mut setup["config"];
+    if let Some(skills) = &tools.skills_turned_off {
+        config["skills"] = json!({"config": skills});
+    }
     let mut features = serde_json::Map::new();
     if let Some(server) = &tools.mcp {
         let env: serde_json::Map<String, Value> = server

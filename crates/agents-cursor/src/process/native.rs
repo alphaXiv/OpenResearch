@@ -12,7 +12,13 @@ use system::shell_env::installs;
 const CURSOR_SKILLS_DIR: &str = ".cursor/skills";
 
 pub(crate) static SPEC: AgentSpec = {
-    let mut spec = AgentSpec::base(Harness::Cursor, "Cursor", cursor_options, CURSOR_SKILLS_DIR);
+    let mut spec = AgentSpec::base(
+        Harness::Cursor,
+        "Cursor",
+        cursor_options,
+        CURSOR_SKILLS_DIR,
+        None,
+    );
     spec.caps = AgentCaps {
         resume: true,
         compaction: true,

@@ -8,9 +8,9 @@ use crate::db::TurnsDb;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
-    Commit, CompactInput, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer, PromptAnswers,
-    Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering, TokenCounts, TurnHost,
-    TurnInput, TurnView, UsageEvent, UsageSample, Write,
+    AgentSpec, Commit, CompactInput, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer,
+    PromptAnswers, Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering,
+    TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent, UsageSample, Write,
 };
 use agents::transcript::{PromptAnswer, SteerMessage, WirePart, WirePrompt};
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
@@ -49,7 +49,7 @@ pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResul
         reasoning_level: ctx.reasoning_level.clone(),
         resume: ctx.resume.clone(),
         swarm_answer,
-        tools: orx_tools(&ctx.host, &ctx.session_id),
+        tools: orx_tools(&ctx.host, agent.spec(), &ctx.session_id),
         steering: ctx.steering.take().map(Steering::new),
         readonly_orx: ctx.host.readonly_orx,
         skills_fingerprint: ctx.host.skills_fingerprint,
@@ -84,7 +84,7 @@ pub(crate) async fn compact(
         permission_mode: ctx.permission_mode,
         plan_mode: ctx.plan_mode,
         service_tier: ctx.service_tier.clone(),
-        tools: orx_tools(&ctx.host, &ctx.session_id),
+        tools: orx_tools(&ctx.host, agent.spec(), &ctx.session_id),
         skills_fingerprint: ctx.host.skills_fingerprint,
     };
     let events =
@@ -132,7 +132,12 @@ impl Turns {
         match agent.native_config() {
             Some(native) => {
                 native
-                    .configure(&reference, orx_tools(self, &session.id), option_id, value)
+                    .configure(
+                        &reference,
+                        orx_tools(self, agent.spec(), &session.id),
+                        option_id,
+                        value,
+                    )
                     .await
             }
             None => Err(anyhow!("This agent has no options to change")),
@@ -175,7 +180,7 @@ pub(crate) fn reconcile_interrupted(
     })
 }
 
-fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
+fn orx_tools(host: &Turns, spec: &AgentSpec, session_id: &str) -> OrxTools {
     let mcp = host.env.mcp_server(session_id).ok().map(|server| OrxMcp {
         command: server.command,
         args: server.args.iter().map(ToString::to_string).collect(),
@@ -194,6 +199,9 @@ fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
             .chain(account::alphaxiv::LIBRARY_READ_TOOLS)
             .copied()
             .collect(),
+        skills_turned_off: spec
+            .unsupported_skills
+            .map(|skills| (skills.turn_off_config)(skills.names)),
     }
 }
 

@@ -129,6 +129,28 @@ test('a Codex turn streams text, reasoning, a command and a plan, and the next t
   await expect(page.getByText('Starting with the decoder heads.')).toHaveCount(1)
 })
 
+test('Codex starts and resumes a thread with the skills orx cannot show turned off', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-skills-off')
+  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }])
+  await send(page, 'Plan the ablation.')
+  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const url = page.url()
+  await page.goto('about:blank')
+  await orx.restart()
+  await page.goto(url)
+  agent.script('Start with the decoder.', [{ say: 'Starting with the decoder heads.' }])
+  await send(page, 'Start with the decoder.')
+  await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
+
+  for (const method of ['thread/start', 'thread/resume']) {
+    const sent = requests(orx, method)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.message.params.config.skills).toEqual({ config: [{ name: 'visualize:visualize', enabled: false }] })
+  }
+})
+
 test('a Codex steer reaches the running turn once', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-steer')
