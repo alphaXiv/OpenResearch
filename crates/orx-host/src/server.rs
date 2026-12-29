@@ -21,6 +21,8 @@ struct SchedulerTerminal {
     since: SystemTime,
 }
 
+const FORGOTTEN: &str = "FORGOTTEN";
+
 pub struct Host {
     root: PathBuf,
     binary: PathBuf,
@@ -980,6 +982,12 @@ impl Host {
                 {
                     result
                 }
+                Ok(result)
+                    if String::from_utf8_lossy(&result.stderr)
+                        .contains("Invalid job id specified") =>
+                {
+                    continue
+                }
                 other => {
                     unanswered = Some(match other {
                         Ok(result) => String::from_utf8_lossy(&result.stderr).trim().to_owned(),
@@ -1119,11 +1127,13 @@ impl Host {
                 if terminal.is_none() && unanswered.is_none() && accounting_answered {
                     absent.insert(run.clone());
                 }
-                let fallback = match &terminal {
-                    Some(fact) => {
+                let forgotten = known_jobs.get(&run).filter(|_| unanswered.is_none());
+                let fallback = match (&terminal, forgotten) {
+                    (Some(fact), _) if fact.state != FORGOTTEN => {
                         scheduler_state(&fact.state, fact.since.elapsed().unwrap_or_default())
                     }
-                    None => RunState::Unreconciled {
+                    (_, Some(job)) => scheduler_state(FORGOTTEN, elapsed(&run, job, FORGOTTEN)?),
+                    _ => RunState::Unreconciled {
                         detail: match &unanswered {
                             Some(error) => format!("scheduler unanswered: {error}"),
                             None => "scheduler has no record and no receipt".into(),
@@ -1319,6 +1329,7 @@ fn scheduler_state(state: &str, elapsed: Duration) -> RunState {
             | "BOOT_FAIL"
             | "DEADLINE"
             | "REVOKED"
+            | FORGOTTEN
     ) {
         return RunState::Unreconciled {
             detail: format!("unknown scheduler state: {state}"),
@@ -1346,6 +1357,10 @@ fn scheduler_state(state: &str, elapsed: Duration) -> RunState {
     ) {
         RunState::Failed {
             reason: format!("scheduler {state}; no receipt"),
+        }
+    } else if state == FORGOTTEN {
+        RunState::Lost {
+            reason: "Slurm no longer knows this job, and it left no result".into(),
         }
     } else {
         RunState::Lost {
