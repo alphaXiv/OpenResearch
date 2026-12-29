@@ -1,4 +1,4 @@
-import type { RunMonitor } from "../../src/runMonitor/types";
+import type { RunMonitor } from "@/api/runMonitorTypes";
 
 export const sweep: RunMonitor = {
   "runId": "r-sweep",

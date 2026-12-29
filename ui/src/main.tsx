@@ -1,9 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AppRoot } from "./AppRoot";
-import { getLocale } from "./paraglide/runtime.js";
-import "./chatWidth";
-import "./tailwind.css";
+import { AppRoot } from "@/components/layout/AppRoot";
+import { getLocale } from "@/paraglide/runtime.js";
+import "@/utils/chat/chatWidth";
+import "@/css/tailwind.css";
 
 const locale = getLocale();
 document.documentElement.lang = locale;

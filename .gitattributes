@@ -11,6 +11,6 @@
 *.pt binary
 *.pkl binary
 
-ui/src/api.gen.ts linguist-generated
-ui/src/api.schema.json linguist-generated
+ui/src/api/api.gen.ts linguist-generated
+ui/src/api/api.schema.json linguist-generated
 crates/orx/src/commands/up/frozen.json linguist-generated

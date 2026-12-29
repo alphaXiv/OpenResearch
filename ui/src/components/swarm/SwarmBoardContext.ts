@@ -1,6 +1,6 @@
 import { createContext } from "react";
-import type { ChatMessage, ChatPart, SwarmDetail, SwarmPost } from "../../api";
-import type { OrxSource, SwarmPostMeta } from "../../api.gen";
+import type { ChatMessage, ChatPart, SwarmDetail, SwarmPost } from "@/api/api";
+import type { OrxSource, SwarmPostMeta } from "@/api/api.gen";
 
 export interface SwarmPostJumpTarget {
   postId: number;

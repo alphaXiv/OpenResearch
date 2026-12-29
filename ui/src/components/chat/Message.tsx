@@ -1,37 +1,37 @@
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
-import { useWorkspace } from "../../workspace";
-import { AgentMessageCards } from "../AgentMessageCard";
-import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
-import { m } from "../../paraglide/messages.js";
-import { copyToClipboard } from "../../clipboard";
-import { isImeKey } from "../../imeKey";
-import { fmtBytes } from "../../i18n";
-import { useLocale } from "../../locale";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { AgentMessageCards } from "./AgentMessageCard";
+import { LOCAL_PREFIX, SHELL_TOOL } from "@/queries/chatState";
+import { m } from "@/paraglide/messages.js";
+import { copyToClipboard } from "@/utils/clipboard";
+import { isImeKey } from "@/utils/imeKey";
+import { fmtBytes } from "@/utils/i18n";
+import { useLocale } from "@/utils/locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
-import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
-import type { OrxSource, RespondReq } from "../../api.gen";
+import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "@/api/api";
+import type { OrxSource, RespondReq } from "@/api/api.gen";
 import {
   splitResponseParts,
   splitResponseTurn,
   partIsVisible,
   type QuestionReplies,
   responseText,
-} from "../../chatRendering";
+} from "@/utils/chat/chatRendering";
 import {
   withoutAttachmentTokens,
   type ComposerAnnotation,
-} from "../../composerStash";
-import { inputString } from "../../worklog/activity";
-import type { OpenTranscriptFile, OpenTranscriptTarget } from "../../worklog/ActivityLabel";
-import { messageRef } from "../../agentMessages";
-import { MessageWithChips } from "../SkillChips";
-import { useModelName } from "../pickerAgents";
-import { canonicalSkillName } from "../../composerCommands";
-import type { TabOpenIntent } from "../../tabPreview";
-import type { DelegateRow } from "../../delegates";
-import { Button, IconButton, Tooltip } from "../ui";
+} from "@/utils/chat/composerStash";
+import { inputString } from "@/utils/chat/worklog/activity";
+import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
+import { messageRef } from "@/utils/chat/agentMessages";
+import { MessageWithChips } from "./SkillChips";
+import { useModelName } from "./pickerAgents";
+import { canonicalSkillName } from "@/utils/chat/composerCommands";
+import type { TabOpenIntent } from "@/utils/tabPreview";
+import type { DelegateRow } from "@/utils/chat/delegates";
+import { Button, IconButton, Tooltip } from "@/components/ui";
 import { AnnotationsPopover } from "./Annotations";
-import { hoverStamp, useTodayMs } from "../../chatDates";
+import { hoverStamp, useTodayMs } from "@/utils/chat/chatDates";
 import {
   TOOL_OUTPUT_CLASS_NAME,
   cleanToolError,

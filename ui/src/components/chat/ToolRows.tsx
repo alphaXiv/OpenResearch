@@ -1,36 +1,36 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { harnessDisplayName } from "../../modelSelection";
-import { LOCAL_ERROR_PART_ID } from "../../queries/chatState";
-import { m } from "../../paraglide/messages.js";
-import { autoDir } from "../../i18n";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { harnessDisplayName } from "@/utils/chat/modelSelection";
+import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
+import { m } from "@/paraglide/messages.js";
+import { autoDir } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
-import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "../../api";
-import type { FailureCause } from "../../api.gen";
-import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "../../chatRendering";
-import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "../../chatRecovery";
-import { parseOrxLit } from "../LitSourceLogo";
+import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
+import type { FailureCause } from "@/api/api.gen";
+import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
+import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
+import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {
   activityInProgress,
   inputString,
   plainActivity,
   toolActivity,
   type ToolActivity,
-} from "../../worklog/activity";
+} from "@/utils/chat/worklog/activity";
 import {
   MoreSteps,
   ToolActivityLabel,
   type OpenTranscriptFile,
   type OpenTranscriptTarget,
-} from "../../worklog/ActivityLabel";
-import { ToolActivityIcon } from "../../worklog/glyphs";
-import { baseName } from "../../worklog/steps";
-import { codeSummary, leadActivity, mixedSummary } from "../../worklog/summary";
-import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "../ResearchCards";
-import type { PaperMeta } from "../../researchActivity";
-import { Md } from "../Md";
-import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
-import { Button, Spinner } from "../ui";
+} from "./ActivityLabel";
+import { ToolActivityIcon } from "./glyphs";
+import { baseName } from "@/utils/chat/worklog/steps";
+import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
+import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
+import type { PaperMeta } from "@/utils/chat/researchActivity";
+import { Md } from "@/components/files/Md";
+import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
+import { Button, Spinner } from "@/components/ui";
 import { Disclosure } from "./Disclosure";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";

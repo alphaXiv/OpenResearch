@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Harness, HarnessQuery } from '../../ui/src/api.gen.ts'
+import type { Harness, HarnessQuery } from '../../ui/src/api/api.gen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
 import { array, object, parse, string } from '../src/shape.ts'
 import { composer, expect, send, test } from '../src/test.ts'

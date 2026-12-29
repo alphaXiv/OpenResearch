@@ -2,12 +2,12 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Cpu, HardDrive, MemoryStick } from "lucide-react";
 import { useContext, useEffect, useId, useMemo, useState } from "react";
-import { m } from "../../paraglide/messages.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { usageQuery, useAgentMachines } from "../machines/usage";
-import { Button } from "../ui";
-import { cn } from "../ui/cn";
+import { m } from "@/paraglide/messages.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { usageQuery, useAgentMachines } from "@/utils/usage";
+import { Button } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
 
 const HISTORY_LEN = 60;
 
