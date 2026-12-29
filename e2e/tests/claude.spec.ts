@@ -1,17 +1,16 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page, Route } from '@playwright/test'
 import { output } from '../src/api.ts'
 import { claudeAny, claudeMessage, claudeMessages, type ClaudeMessages } from '../src/messages.ts'
-import type { Orx } from '../src/orx.ts'
+import { completeLines, type Orx } from '../src/orx.ts'
 import { array, checked, parse, present, string } from '../src/shape.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Line = { pid: number; direction: string; body: string }
 
 function claudeLog(orx: Orx): Line[] {
-  return readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
+  return completeLines(orx.agentLog)
     .flatMap((line) => {
       const match = /^claude (\d+) (argv|→|←) (.*)$/.exec(line)
       return match ? [{ pid: Number(match[1]), direction: match[2], body: match[3] }] : []

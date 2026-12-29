@@ -4,15 +4,14 @@ import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import { opencodeBody, type OpencodeBody, serverFrame } from '../src/messages.ts'
-import type { Orx } from '../src/orx.ts'
+import { completeLines, type Orx } from '../src/orx.ts'
 import { array, checked, type Checked, nullish, number, object, parse, present, string } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
 type Request = { pid: number; method: string; route: string; body?: OpencodeBody }
 
 function requests(orx: Orx): Request[] {
-  return readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
+  return completeLines(orx.agentLog)
     .flatMap((line) => {
       const match = /^opencode (\d+) ← (\w+) (\S+) ?(.*)$/.exec(line)
       return match ? [{ pid: Number(match[1]), method: match[2], route: match[3], body: match[4] ? parse(opencodeBody, match[4]) : undefined }] : []

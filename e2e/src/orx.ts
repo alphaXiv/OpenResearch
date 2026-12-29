@@ -34,9 +34,11 @@ type Peer = {
   binary?: string
 }
 
+export const completeLines = (file: string) => readFileSync(file, 'utf8').split('\n').slice(0, -1)
+
 export function sshLog(home: string) {
   const log = path.join(home, 'ssh.log')
-  const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []
+  const lines = existsSync(log) ? completeLines(log) : []
   const events = <T>(name: string, check: Check<T>) => lines.filter((line) => parse(sshEvents.any, line).event === name).map((line) => parse(check, line))
   return {
     channels: events('channel', sshEvents.channel),

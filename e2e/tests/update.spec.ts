@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
 import { agentMessage } from '../src/messages.ts'
+import { completeLines } from '../src/orx.ts'
 import { checked, object, parse, present, string } from '../src/shape.ts'
 import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -61,9 +62,7 @@ test('an approval and a terminal in flight carry over to another executable with
   await expect(page.getByText('Data inspection finished.', { exact: true })).toHaveCount(1)
   await expect(allow(page)).toBeHidden()
 
-  const log = readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
-    .filter(Boolean)
+  const log = completeLines(orx.agentLog)
     .map((line) => {
       const [pid, arrow, ...json] = line.split(' ')
       return { pid, arrow, message: parse(agentMessage, json.join(' ')) }

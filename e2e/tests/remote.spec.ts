@@ -22,7 +22,7 @@ import { call, output } from '../src/api.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import { remotePid, watchMachineRequests } from '../src/machines.ts'
 import { clientFrame, remoteSession as remoteSessionInfo } from '../src/messages.ts'
-import { freePort, sshLog, type Orx } from '../src/orx.ts'
+import { completeLines, freePort, sshLog, type Orx } from '../src/orx.ts'
 import { anything, array, boolean, checked, either, nothing, number, object, optional, parse, present, record, string } from '../src/shape.ts'
 import { chatState, composer, expect, send, test } from '../src/test.ts'
 
@@ -375,7 +375,7 @@ for (const pauseAttach of [false, true]) {
     expect(remotePid(home, 'attach')).toBe(attach)
     const { messages } = await output('chats.messages', await page.request.get(`${chat}/messages`))
     expect(messages.filter((message) => message.role === 'user')).toHaveLength(1)
-    expect(readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('"session/prompt"'))).toHaveLength(1)
+    expect(completeLines(orx.agentLog).filter((line) => line.includes('"session/prompt"'))).toHaveLength(1)
   })
 }
 
