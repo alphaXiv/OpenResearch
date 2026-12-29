@@ -1159,6 +1159,9 @@ fn resolve_swarm_for_reader(
         .get_chat_session(caller_session_id)?
         .ok_or_else(|| anyhow!("Unknown chat session `{caller_session_id}`."))?;
     if let Some(parent_id) = caller.side_parent_session_id.as_deref() {
+        if let Some(swarm) = ChatsDb(store).get_swarm_by_companion_session(parent_id)? {
+            return Ok((swarm, ReaderRole::Observer));
+        }
         if let Some(swarm) = ChatsDb(store).get_swarm_by_session(parent_id)? {
             return Ok((swarm, ReaderRole::Observer));
         }
