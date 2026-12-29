@@ -5,6 +5,7 @@ import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
 import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
 import { mutations } from "./mutations";
+import { emptyProjectWorkspace } from "../workspaceState";
 import { QueryObserver, queryOptions, skipToken } from "@tanstack/react-query";
 import type * as api from "../api";
 import type { CreateProjectReq, LocalExperiment } from "../api.gen";
@@ -32,8 +33,9 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
 
   const getProjectUiStateQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("getProjectUiState", projectId),
-    queryFn: ({ signal }) => api.getProjectUiState(projectId, signal),
-    staleTime: 300_000,
+    queryFn: async ({ signal }) => (await api.getProjectUiState(projectId, signal)) ?? emptyProjectWorkspace(),
+    staleTime: "static",
+    gcTime: Infinity,
   });
 
   const getProjectPathStatusQuery = (path = "") => queryOptions({
