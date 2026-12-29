@@ -1,17 +1,17 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState } from "react";
-import type { ComputeUsage, GpuUsage, MachineUsage, SwarmMember, SwarmShownRun, UsageMachine } from "../../api";
-import { autoDir, fmtBytes, ltr } from "../../i18n";
-import { m } from "../../paraglide/messages.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { BackendLogo, backendName } from "../BackendLogos";
-import { Button, Tooltip } from "../ui";
-import { cn } from "../ui/cn";
-import { backendFamily, usageQuery, useAgentMachines } from "../machines/usage";
+import type { ComputeUsage, GpuUsage, MachineUsage, SwarmMember, SwarmShownRun, UsageMachine } from "@/api/api";
+import { autoDir, fmtBytes, ltr } from "@/utils/i18n";
+import { m } from "@/paraglide/messages.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { BackendLogo, backendName } from "@/components/settings/BackendLogos";
+import { Button, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { backendFamily, usageQuery, useAgentMachines } from "@/utils/usage";
 import { AgentShapeMark } from "./AgentShapeMark";
-import { asAgentShape, memberToneClasses } from "./swarmConfig";
+import { asAgentShape, memberToneClasses } from "@/utils/swarmConfig";
 
 const GPU_POLL_MS = 5_000;
 

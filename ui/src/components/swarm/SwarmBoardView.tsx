@@ -32,23 +32,23 @@ import {
   type SwarmMember,
   type SwarmPost,
   type SwarmQuestion,
-} from "../../api";
-import { autoDir } from "../../i18n";
-import { m } from "../../paraglide/messages.js";
-import { getLocale } from "../../paraglide/runtime.js";
-import type { TabOpenIntent } from "../../tabPreview";
-import { useWorkspace } from "../../workspace";
-import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "../ComposerEditor";
-import type { OpenFile } from "../FileReference";
-import { ModelMark } from "../HarnessLogo";
-import { ChatImageScope, Md, MentionContext } from "../Md";
+} from "@/api/api";
+import { autoDir } from "@/utils/i18n";
+import { m } from "@/paraglide/messages.js";
+import { getLocale } from "@/paraglide/runtime.js";
+import type { TabOpenIntent } from "@/utils/tabPreview";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "@/components/chat/ComposerEditor";
+import type { OpenFile } from "@/components/files/FileReference";
+import { ModelMark } from "@/components/settings/HarnessLogo";
+import { ChatImageScope, Md, MentionContext } from "@/components/files/Md";
 import { memberMentionChip, swarmMention } from "./MentionChip";
-import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "../ui";
-import { cn } from "../ui/cn";
-import { BrandMark } from "../Wordmark";
+import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { BrandMark } from "@/components/layout/Wordmark";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { isBreakthrough, mentionsOperator, type SwarmPostJumpTarget } from "./SwarmBoardContext";
-import { asAgentShape, memberModelName, memberToneClasses } from "./swarmConfig";
+import { asAgentShape, memberModelName, memberToneClasses } from "@/utils/swarmConfig";
 import { SwarmIcon } from "./SwarmIcon";
 import { useYouName, YouAvatar } from "./YouMark";
 

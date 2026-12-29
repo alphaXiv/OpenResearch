@@ -1,7 +1,7 @@
 import { createRootRouteWithContext } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
-import { RuntimeRoot } from "../RemoteRuntime";
-import type { Workspace } from "../workspace";
+import { RuntimeRoot } from "@/components/layout/RemoteRuntime";
+import type { Workspace } from "@/hooks/useWorkspace";
 
 export const Route = createRootRouteWithContext<{
   workspace: Workspace;

@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { RunBanner } from "../src/components/run/RunBanner";
-import { Button } from "../src/components/ui";
-import { overwriteGetLocale } from "../src/paraglide/runtime.js";
-import { WorkspaceContext } from "../src/workspace";
-import { WorkspaceDomContext } from "../src/WorkspaceDom";
+import { RunBanner } from "@/components/runs/RunBanner";
+import { Button } from "@/components/ui";
+import { overwriteGetLocale } from "@/paraglide/runtime.js";
+import { WorkspaceContext } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { sessionId } from "./fixtures/gallery";
 import { galleryWorkspace, groups } from "./backend";
 

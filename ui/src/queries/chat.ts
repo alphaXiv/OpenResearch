@@ -1,18 +1,18 @@
-import type { WorkspaceEvents } from "../workspace";
-import type { AgentSelection, Api, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
-import type { SidebarTotals, RespondReq } from "../api.gen";
-import type { LiveEventHandlers, LiveEvents } from "../events";
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceEvents } from "@/hooks/useWorkspace";
+import type { AgentSelection, Api, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "@/api/api";
+import type { SidebarTotals, RespondReq } from "@/api/api.gen";
+import type { LiveEventHandlers, LiveEvents } from "@/api/events";
+import type { WorkspaceClient } from "@/api/client";
 
 import { promptsChanged, LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
 import { streamsSidebarRows } from "./invalidation";
 import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
 import { mutations } from "./mutations";
-import type { Workspace } from "../workspace";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { CancelledError, InfiniteQueryObserver, QueryObserver, infiniteQueryOptions, noop, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import type * as api from "../api";
-import type { ShownRun } from "../runMonitor/types";
+import type * as api from "@/api/api";
+import type { ShownRun } from "@/api/runMonitorTypes";
 
 export function createChatQueries(
   client: WorkspaceClient,

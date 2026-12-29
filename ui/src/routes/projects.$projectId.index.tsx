@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ResumeProject } from "../routePages";
+import { ResumeProject } from "@/components/layout/routePages";
 
 export const Route = createFileRoute("/projects/$projectId/")({
   component: ProjectIndex,

@@ -1,4 +1,4 @@
-import type { ClientFrame, RemoteSessionInfo, ServerFrame } from '../../ui/src/api.gen.ts'
+import type { ClientFrame, RemoteSessionInfo, ServerFrame } from '../../ui/src/api/api.gen.ts'
 import { anything, array, boolean, type Check, type Checked, either, literal, nothing, nullish, number, object, optional, record, string } from './shape.ts'
 
 const id = either(number, string)

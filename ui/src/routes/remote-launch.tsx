@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Spinner } from "../components/ui";
-import { m } from "../paraglide/messages.js";
+import { Spinner } from "@/components/ui";
+import { m } from "@/paraglide/messages.js";
 
 export const Route = createFileRoute("/remote-launch")({ component: SignInTab });
 
