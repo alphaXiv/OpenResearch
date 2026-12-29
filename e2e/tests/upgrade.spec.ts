@@ -77,9 +77,9 @@ for (const { release, shape } of formats) {
       const stopping = await launch('Stopping', [{ hold: 'stop' }])
       await runs.reached('finish')
       await runs.reached('stop')
-      const payload = await stopping.pid()
 
       await upgrade()
+      const payload = await stopping.pid()
 
       await test.step('the first run finishes with its whole log and chart', async () => {
         runs.release('finish')

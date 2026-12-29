@@ -116,7 +116,7 @@ class Sandbox:
         return Sandbox(id)
 
     def exec(self, command, *args):
-        id, child = self._running().start(command, args, stdin=subprocess.PIPE, text=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        id, child = self._running().start(command, args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdin = types.SimpleNamespace(write=child.stdin.write, drain=lambda: child.stdin.closed or child.stdin.flush(), write_eof=child.stdin.close)
         read = lambda stream: types.SimpleNamespace(read=lambda: stream.read().decode())
         return types.SimpleNamespace(stdin=stdin, stdout=read(child.stdout), stderr=read(child.stderr), poll=lambda: self._box.exit_code(id), wait=lambda: self._box.wait(id))

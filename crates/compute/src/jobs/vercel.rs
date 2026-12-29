@@ -31,6 +31,9 @@ def _status(box):
     s = box.status
     return str(getattr(s, "value", s) or "").lower()
 
+def _text(output):
+    return output.decode("utf-8", "replace") if isinstance(output, bytes) else output
+
 def _emit_exit(code):
     if code == 0:
         out = {"stage": "COMPLETED"}
@@ -90,7 +93,7 @@ def submit():
             sent += len(chunk)
         received, errors = unpack.communicate()
         if unpack.returncode != 0 or int(received) != sent:
-            raise RuntimeError(errors.strip() or "its source did not arrive whole")
+            raise RuntimeError(_text(errors).strip() or "its source did not arrive whole")
         # A script of its own, so even a parse error in it is logged after the pid is written.
         box.fs.write_text(SCRIPT, spec["script"], mode=0o600)
         wrapper = (
@@ -158,13 +161,14 @@ def status(name, pid):
         ["-c", "if [ ! -s %s ]; then echo missing; elif kill -0 \"$(cat %s)\" 2>/dev/null; then echo running; else echo exited; fi" % (PID, PID)],
         capture_output=True,
     )
-    if probe.stdout.strip() == "missing":
+    wrapper = _text(probe.stdout).strip()
+    if wrapper == "missing":
         print(json.dumps({
             "stage": "ERROR",
             "message": "the run never started in sandbox %s: %s is missing" % (name, PID),
         }))
         return
-    if probe.stdout.strip() != "exited":
+    if wrapper != "exited":
         print(json.dumps({"stage": "RUNNING"}))
         return
     code = box.get_process(pid, wait=True).returncode
@@ -193,7 +197,7 @@ def logs(name):
     proc = box.create_process(
         "bash", ["-c", FOLLOW, "bash", LOG, PID], stderr=subprocess.DEVNULL,
     )
-    for line in proc.stdout:
+    for line in map(_text, proc.stdout):
         if line.startswith("ORX_LOG_FOLLOW_ERROR:"):
             if not line.endswith("\n"):
                 line += "\n"
@@ -249,7 +253,7 @@ def probe(name):
         sys.stderr.write("sandbox %s isn't running" % name)
         sys.exit(1)
     script = sys.stdin.read()
-    sys.stdout.write(box.run_process("sh", ["-c", script], capture_output=True).stdout)
+    sys.stdout.write(_text(box.run_process("sh", ["-c", script], capture_output=True).stdout))
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
@@ -341,7 +345,7 @@ pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     name: "vercel",
     label: "Vercel Sandbox",
     min_python: (3, 10),
-    requirement: "vercel>=0.12.1,<0.13",
+    requirement: "vercel>=0.12.1",
     ready_check: "from vercel.sandbox import sync, SandboxResources, SandboxStdinError; \
                   assert hasattr(sync, 'create_sandbox') and hasattr(sync, 'get_sandbox')",
     override_var: Some("ORX_VERCEL_PYTHON"),
