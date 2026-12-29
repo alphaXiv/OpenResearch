@@ -17,6 +17,12 @@ interface CloseRequest {
   minimizes: boolean;
 }
 
+declare global {
+  interface WindowEventMap {
+    "orx:close-request": CustomEvent<CloseRequest>;
+  }
+}
+
 type CloseAnswer = "background" | "quit";
 
 const needsAppReasons: Record<string, () => string> = {
@@ -109,6 +115,7 @@ function sessionName({ kind, detail }: PendingSession, agent: string): string {
     case "share": return m.pending_session_share();
     case "import": return m.pending_session_import();
     case "dataDirectoryMove": return m.pending_session_data_move();
+    default: return kind satisfies never;
   }
 }
 
@@ -152,7 +159,7 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
   const runs = (fate: AfterQuit) => work?.runs.filter((run) => run.afterQuit === fate) ?? [];
   const sessions = work?.sessions ?? [];
   const blocked = runs("needsApp").length > 0 || movingData(work);
-  const finished = work !== undefined && work.agents.length === 0 && work.runs.length === 0 && sessions.length === 0;
+  const finished = work?.agents.length === 0 && work.runs.length === 0 && sessions.length === 0;
   useEffect(() => {
     if (finished) cancel();
   }, [finished, cancel]);
@@ -207,13 +214,12 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
 
 let asking = false;
 
-export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createDialogs>, detail: unknown, { machine, open }: Machine) {
+export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createDialogs>, { work, minimizes }: CloseRequest, { machine, open }: Machine) {
   if (asking) {
     window.ipc?.postMessage("close:asking");
     return;
   }
   asking = true;
-  const { work, minimizes } = detail as CloseRequest;
   const { queryKey } = machine.queries.getPendingWorkQuery();
   machine.setScopedQueryData(queryKey, work);
   showCustomDialog({
@@ -336,7 +342,7 @@ export async function restartOnceAgreed(dialogs: ReturnType<typeof createDialogs
   setRestarting: (restarting: boolean) => void;
 }): Promise<boolean> {
   const { queries, queryClient } = target.machine;
-  const pendingWork = () => queryClient.fetchQuery({ ...queries.getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
+  const pendingWork = () => queryClient.query({ ...queries.getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
 
   let work = await pendingWork();
   let approved: RestartStops = { agents: [], sessions: [] };

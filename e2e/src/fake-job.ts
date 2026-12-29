@@ -1,13 +1,13 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { constants } from 'node:os'
+import { present } from './shape.ts'
 
 export type Job = ReturnType<typeof startJob>
-export type Exit = [code: number | null, signal: NodeJS.Signals | null]
 
 const QUEUED_MS = 500
 
-export const exitCode = ([code, signal]: Exit) => code ?? 128 + constants.signals[signal!]
+export const exitCode = ({ exitCode: code, signalCode }: ChildProcess) => code ?? 128 + constants.signals[present(signalCode, 'a signal')]
 
 export function startJob(command: string[], cwd: string, env: Record<string, string> = {}) {
   const child = spawn('bash', ['-c', 'exec "$@" 2>&1', 'bash', ...command], {
@@ -28,20 +28,20 @@ export function startJob(command: string[], cwd: string, env: Record<string, str
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
     output += chunk
     const texts = (unfinished + chunk).split('\n')
-    unfinished = texts.pop()!
+    unfinished = present(texts.pop())
     addLines(texts)
   })
   const signal = (name: NodeJS.Signals) => {
     try {
-      process.kill(-child.pid!, name)
+      process.kill(-present(child.pid, 'the pid of the job'), name)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
     }
   }
   child.once('exit', () => job.stopped && signal('SIGKILL'))
-  const closed = once(child, 'close').then((exit) => {
+  const closed = once(child, 'close').then(() => {
     if (unfinished) addLines([unfinished])
-    job.exitCode = exitCode(exit as Exit)
+    job.exitCode = exitCode(child)
     job.finishedAt = new Date()
     changes.emit('change')
   })

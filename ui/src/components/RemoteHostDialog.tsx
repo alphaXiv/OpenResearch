@@ -281,7 +281,7 @@ function RemoteHostDialog({
     setStep("use");
   }
 
-  function submitNewHost(event: React.FormEvent<HTMLFormElement>) {
+  function submitNewHost(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = command.trim();
     if (!value || busy) return;

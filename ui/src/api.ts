@@ -1,3 +1,4 @@
+import { fillPath, routePath } from "./apiPath";
 import { LogPageUnavailable } from "./logWindow";
 import {
   commands,
@@ -16,29 +17,24 @@ import {
   type AccountFailureKind,
   type CodeTree as CodeTreeOutput,
   type Commands,
+  type Routes,
   type CreatedProject,
   type CreateProjectReq,
-  type ErrorDetail,
   type FilePresentation,
   type LitSourcesSettings,
   type ProjectFileResponse,
   type ProjectRuns,
+  type ProjectSettings,
   type ProjectView,
-  type ProjectWithGit as ProjectWithGitOutput,
-  type PublishedProject,
   type ReleaseChannel,
   type SearchScope,
-  type SendMessageResult,
   type SidebarTotals,
-  type UnlistedCode,
+  type UploadedAttachment,
   type DataDirValidation,
   type FailureCause,
   type RemoteInstallPathsInfo,
-  type RemoteSessionInfo,
   type RunBannerLevel,
-  type EnvRequestVar,
   type AttachmentRef,
-  type OrxSource,
   type RespondReq,
   type SetEnvVarReq,
   type TextAnnotation,
@@ -66,6 +62,7 @@ import type {
   ApiRun,
   ChangedFile,
   ChangedStatus,
+  CitedMessage,
   ComputeDefault,
   ComputeSettings,
   ComputeTarget,
@@ -83,13 +80,14 @@ import type {
   Instructions,
   Integration,
   MachineUsage,
-  Me,
   ModalSettings,
   ModalTokenSource,
   ModelName,
   ModelVariant,
   OpenCodeFormField,
   OpenResearchSettings,
+  OperationAnswer,
+  OperationResult,
   OptionChoice,
   PendingAgent,
   PendingRun,
@@ -126,6 +124,11 @@ import type {
   UsagePlace,
   Cost,
   Instance as GeneratedInstance,
+  NativeChatView,
+  WireMessage,
+  WirePart,
+  WirePrompt,
+  WireToolState,
 } from "./api.gen";
 export type {
   AcpDefinition,
@@ -137,6 +140,7 @@ export type {
   AlphaXivPage,
   ChangedFile,
   ChangedStatus,
+  CitedMessage,
   ComputeDefault,
   ComputeSettings,
   ComputeTargetId,
@@ -182,6 +186,7 @@ export type {
   UsageRun,
   UsagePlace,
   Cost,
+  UploadedAttachment,
 };
 type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
@@ -218,11 +223,12 @@ export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: Ch
 import { ConnectionLostError, isUnreachable, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
 
-import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
+import { isRecord, type GlobalWorkspace, type ProjectWorkspace } from "./workspaceState";
+import { isFlag, isRunMonitor, toMessage, toPart, toProject, toProjectWorkspace, toRun } from "./wire";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber, ltr } from "./i18n";
-import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
+import type { ChartEdit, ChatShownRun, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
 export type { LitSource };
 
@@ -269,8 +275,8 @@ export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
 
 
-export type RunContact = Exclude<Contact, { type: "live" }>;
 
+export type RunContact = Exclude<Contact, { type: "live" }>;
 
 export class RejectedResponseError extends Error {}
 
@@ -283,7 +289,7 @@ export class LookTooSoonError extends RejectedResponseError {
 }
 
 export class UnlistedError extends RejectedResponseError {
-  constructor(message: string, readonly code: UnlistedCode) {
+  constructor(message: string, readonly code: string) {
     super(message);
   }
 }
@@ -294,6 +300,9 @@ export class FieldErrors extends RejectedResponseError {
   }
 }
 
+
+const isFieldErrors = (value: unknown): value is Record<string, string[]> =>
+  isRecord(value) && Object.values(value).every((errors) => Array.isArray(errors));
 
 export type OnboardingSelection = StoredAgentSelection;
 
@@ -353,7 +362,7 @@ export type FileAction =
 export type OverleafResolution = "keep-local" | "take-overleaf";
 
 
-export type CodeTree = Omit<CodeTreeOutput, "root"> & { root: CheckoutRoot };
+export type CodeTree = CodeTreeOutput;
 
 
 
@@ -404,48 +413,13 @@ export type InstallChannel =
 
 
 
-export type BuildChannel = "production" | "development";
+export type RuntimeInfo = Routes["_orx.runtime"]["output"];
 
-export type RuntimeInfo =
-  | { kind: "local"; version: string; buildChannel: BuildChannel }
-  | { kind: "ssh"; version: string; buildChannel: BuildChannel; session: RemoteSessionInfo };
+export type RemoteStopPreview = Routes["_orx.stop-host"]["output"];
 
-export interface RemoteStopPreview {
-  instanceId: string;
-  activeTurnCount: number;
-  queuedMessageCount: number;
-  pendingPermissionCount: number;
-  activeRunCount: number;
-  attachmentCount: number;
-}
+export type { ProjectSettings };
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-export interface ProjectSettings {
-  compute?: ComputeDefault;
-  agent?: AgentSelection;
-  disabledLitSources?: LitSource[];
-  slurm?: SlurmDefaults;
-  k8sNamespace?: string;
-}
-
-export interface SlurmDefaults {
-  account?: string;
-  partition?: string;
-  qos?: string;
-}
+export type SlurmDefaults = NonNullable<ProjectSettings["slurm"]>;
 
 export type ProjectSettingsEdit = { [Key in Exclude<keyof ProjectSettings, "slurm">]?: ProjectSettings[Key] | null } & { slurm?: SlurmDefaults };
 
@@ -492,14 +466,11 @@ export interface ArtifactFileMetadata {
 }
 
 
-export interface ChatLitSources {
-  disabledLitSources: LitSource[] | null;
-}
 
 
 
 
-type ProjectWithGit = Omit<ProjectWithGitOutput, "project"> & { project: Project };
+
 
 
 
@@ -682,60 +653,28 @@ export function tidyModelName(name: string): string {
 }
 
 
-export interface ChatToolState {
-  status: "running" | "completed" | "error";
-  input?: {
-    command?: string;
-    commandArgv?: string[];
-    outputFiles?: string[];
-    filePath?: string;
-    description?: string;
-    retryOwner?: "native" | "orx";
-    attempt?: number;
-    maximum?: number | null;
-    nextRetryAt?: number | null;
-    turnId?: string;
-    errorKind?: string;
-    cause?: FailureCause | null;
-    harness?: HarnessId;
-    profile?: string | null;
-    recoveryAction?: "retry" | "continue";
-    [k: string]: unknown;
-  };
-  output?: string;
-  error?: string;
-  title?: string;
+export interface ToolInput {
+  outputFiles?: string[];
+  retryOwner?: "native" | "orx";
+  attempt?: number;
+  maximum?: number | null;
+  nextRetryAt?: number | null;
+  turnId?: string;
+  errorKind?: string;
+  cause?: FailureCause | null;
+  harness?: HarnessId;
+  profile?: string | null;
+  recoveryAction?: "retry" | "continue";
+  [k: string]: unknown;
 }
 
-export interface ChatQuestionOption {
-  label: string;
-  description?: string;
-}
+export type ChatToolState = Omit<WireToolState, "input"> & { input?: ToolInput };
 
-export interface ChatPrompt {
-  nativeChoices?: { id: string; label: string; kind: string }[];
-  kind: "plan" | "permission" | "question" | "env" | "instructions" | "swarm_setup";
+export type ChatPrompt = Omit<WirePrompt, "resolved" | "toolInput" | "swarmSetup"> & {
   resolved: boolean;
-  plan?: string;
-  synthesized?: boolean;
-  tool?: string;
   toolInput?: Record<string, unknown>;
-  question?: string;
-  header?: string;
-  options?: ChatQuestionOption[];
-  multiSelect?: boolean;
-  planExit?: boolean;
-  answers?: string[];
-  approved?: boolean;
-  note?: string;
-  annotations?: TextAnnotation[];
-  answeredBy?: string;
-  nativeId?: string;
-  variables?: EnvRequestVar[];
-  instructionsVersion?: string;
-  diff?: string;
   swarmSetup?: SwarmSetupProposal;
-}
+};
 
 export interface SwarmProposedAgent extends SwarmAgentConfig {
   role?: string | null;
@@ -767,38 +706,16 @@ export interface SwarmSetupProposal {
 
 export type { ChatShownRun as SwarmShownRun };
 
-export interface ChatPart {
-  id: string;
-  type: string; // text | reasoning | tool | prompt | image | steer
-  phase?: "commentary" | "final_answer";
-  text?: string;
+export type ChatPart = Omit<WirePart, "state" | "prompt" | "children"> & {
   name?: string;
   mediaType?: string;
-  tool?: string;
-  state?: ChatToolState;
-  prompt?: ChatPrompt;
+  state?: ChatToolState | null;
+  prompt?: ChatPrompt | null;
   children?: ChatPart[];
-  orx?: OrxSource;
-  sentAt?: number | null;
-}
+};
 
+export type ChatMessage = Omit<WireMessage, "parts"> & { parts: ChatPart[]; uploadIds?: number[]; submitted?: boolean };
 
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  parts: ChatPart[];
-  createdAt: number;
-  completedAt?: number | null;
-  parentId?: string | null;
-  uploadIds?: number[];
-  submitted?: boolean;
-}
-
-export interface UploadedAttachment {
-  fileName: string;
-  displayName: string;
-  size: number;
-}
 
 
 
@@ -824,13 +741,7 @@ export interface ChatSessionPatch {
   permissionMode?: string;
 }
 
-export interface NativeChat {
-  harness: HarnessId;
-  nativeId: string;
-  title: string | null;
-  cwd: string | null;
-  updatedAt: number;
-}
+export type NativeChat = NativeChatView & Required<Pick<NativeChatView, "title" | "cwd">>;
 
 export interface ChatSearchParams {
   q: string;
@@ -921,7 +832,7 @@ export interface OpenCodeSignIn {
   instructions: string;
 }
 
-export type CitedMessage = { projectId: string | null; sessionId: string; messageId: string; harness: HarnessId | null; preview: string };
+
 
 
 export interface ShareChoice {
@@ -939,16 +850,7 @@ export interface OpenedSharedProject {
 
 export type SharedSource = File | string | { link: string };
 
-export interface OperationProgress {
-  phase: "downloading" | "unpacking" | "opening" | "preparing" | "uploading";
-  bytes: number;
-  totalBytes: number | null;
-}
-
-interface OperationStatus<T> extends OperationProgress {
-  result: T | null;
-  error: string | null;
-}
+export type OperationProgress = Pick<Commands["operations.get"]["output"], "phase" | "bytes"> & { totalBytes: number | null };
 
 export function createApi(
   client: WorkspaceClient,
@@ -963,35 +865,41 @@ export function createApi(
   } = client;
   const { invalidateWrite, invalidateProject, invalidateProjects, invalidateRemote, removeSession, removeProject } = invalidation;
 
-  async function json<T>(res: Response): Promise<T> {
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      let message = text;
-      try {
-        const parsed: unknown = JSON.parse(text);
-        if (typeof parsed === "object" && parsed !== null && "error" in parsed && typeof parsed.error === "string") {
-          const detail = parsed as ErrorDetail;
-          message = detail.error;
-          if (res.status === 409 && "code" in detail && detail.code === "fileChanged")
-            throw new FileChangedError(message, detail.currentVersion ?? null, detail.exists);
-          if (res.status === 409 && "notBefore" in detail) throw new LookTooSoonError(message, detail.notBefore);
-          if (res.status === 400 && "code" in detail && detail.code !== "fileChanged") throw new UnlistedError(message, detail.code);
-          if (res.status === 400 && "fields" in detail) throw new FieldErrors(message, detail.fields);
-        }
-      } catch (error) {
-        if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
+  async function refuse(res: Response): Promise<never> {
+    const text = await res.text().catch(() => "");
+    let message = text;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed) && typeof parsed.error === "string") {
+        message = parsed.error;
+        if (res.status === 409 && parsed.code === "fileChanged")
+          throw new FileChangedError(message, typeof parsed.currentVersion === "string" ? parsed.currentVersion : null, parsed.exists === true);
+        if (res.status === 409 && typeof parsed.notBefore === "number") throw new LookTooSoonError(message, parsed.notBefore);
+        if (res.status === 400 && typeof parsed.code === "string" && parsed.code !== "fileChanged") throw new UnlistedError(message, parsed.code);
+        if (res.status === 400 && isFieldErrors(parsed.fields)) throw new FieldErrors(message, parsed.fields);
       }
-      const ErrorType = isUnreachable(res) ? ConnectionLostError
-        : res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
-      throw new ErrorType(message || `HTTP ${res.status}`);
+    } catch (error) {
+      if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
     }
-    const data = await (res.json() as Promise<T>);
+    const ErrorType = isUnreachable(res) ? ConnectionLostError
+      : res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
+    throw new ErrorType(message || `HTTP ${res.status}`);
+  }
+
+  async function read(res: Response): Promise<unknown> {
+    if (!res.ok) return refuse(res);
+    const data: unknown = await res.json();
     if (!isCurrentScope(workspaceScope()))
       throw new DOMException("Workspace changed", "AbortError");
     return data;
   }
 
-  const get = <T>(url: string, signal?: AbortSignal) => fetch(url, { signal }).then((r) => json<T>(r));
+  function json<K extends keyof Commands>(res: Response, command: K): Promise<Commands[K]["output"]>;
+  function json<K extends keyof Routes>(res: Response, route: K): Promise<Routes[K]["output"]>;
+  function json(res: Response): Promise<unknown> {
+    return read(res);
+  }
+
   async function write(
     url: string,
     init: RequestInit,
@@ -1003,12 +911,12 @@ export function createApi(
     if (response.ok || response.status === 409) invalidate?.(scope);
     return response;
   }
-  const writeJson = <T>(method: string, url: string, body?: unknown, invalidate?: (scope: ReturnType<typeof workspaceScope>) => void) =>
+  const writeJson = (method: string, url: string, body?: unknown, invalidate?: (scope: ReturnType<typeof workspaceScope>) => void) =>
     write(url, {
       method,
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, invalidate).then((r) => json<T>(r));
+    }, invalidate);
 
   function request<K extends keyof typeof commands>(
     name: K,
@@ -1017,17 +925,11 @@ export function createApi(
     init: { signal?: AbortSignal; keepalive?: boolean } = {},
   ): Promise<Response> {
     const { method, path: template, query: inQuery = false }: { method: string; path: string; query?: boolean } = commands[name];
-    const entries = (value: unknown): [string, unknown][] => (typeof value === "object" && value !== null ? Object.entries(value) : []);
-    const values = new Map(entries(params));
-    const path = template.replace(/\{\*?(\w+)\}/g, (_, key: string) => {
-      const value = values.get(key);
-      if (typeof value !== "string" && typeof value !== "number") throw new Error(`${template} needs ${key}`);
-      return encodeURIComponent(value);
-    });
+    const path = fillPath(template, params);
     const invalidate = (scope: ReturnType<typeof workspaceScope>) => invalidateWrite(name, params, scope);
     if (inQuery || method === "GET" || method === "DELETE") {
       const query = new URLSearchParams();
-      for (const [key, value] of entries(input)) {
+      for (const [key, value] of Object.entries<unknown>(input ?? {})) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") query.set(key, String(value));
       }
       const target = query.size ? `${path}?${query}` : path;
@@ -1049,7 +951,7 @@ export function createApi(
     params: Commands[K]["params"],
     input: Commands[K]["input"],
     signal?: AbortSignal,
-  ) => request(name, params, input, { signal }).then((r) => json<Commands[K]["output"]>(r));
+  ) => request(name, params, input, { signal }).then((r) => json(r, name));
 
   const projectFileUrl = (
     projectId: string,
@@ -1057,24 +959,22 @@ export function createApi(
     opts: CheckoutRef = {},
   ) =>
     url(
-      `/api/projects/${projectId}/file/raw?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
+      `${routePath("projects.file.raw", { id: projectId })}?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
     );
 
   const absoluteFileUrl = (path: string) =>
-    url(`/api/files/abs/raw?path=${encodeURIComponent(path)}`);
-
-  const viewPath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+    url(`${routePath("files.abs.raw", null)}?path=${encodeURIComponent(path)}`);
 
   const projectFileViewUrl = (projectId: string, path: string, opts: CheckoutRef = {}) => {
     const root = opts.ref ? `ref:${opts.ref}` : opts.sessionId ? `session:${opts.sessionId}` : "checkout";
-    return url(`/api/projects/${projectId}/view/${encodeURIComponent(root)}/${viewPath(path)}`);
+    return url(routePath("projects.view.path", { id: projectId, root, path }));
   };
 
   const artifactViewUrl = (projectId: string, path: string) =>
-    url(`/api/projects/${projectId}/view/artifacts/${viewPath(path)}`);
+    url(routePath("projects.view.path", { id: projectId, root: "artifacts", path }));
 
   const absoluteFileViewUrl = (path: string) =>
-    url(`/api/files/abs/view/${viewPath(path)}`);
+    url(routePath("files.abs.view.path", { path }));
 
   const overleafUploadUrl = (
     projectId: string,
@@ -1082,7 +982,7 @@ export function createApi(
     opts: { sessionId?: string } = {},
   ) =>
     url(
-      `/api/projects/${projectId}/file/overleaf/upload?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
+      `${routePath("projects.file.overleaf.upload", { id: projectId })}?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
     );
 
   function trackioRunUrl(trackio: ProjectRuns | undefined, runId: string, embed?: { theme: string }) {
@@ -1099,22 +999,22 @@ export function createApi(
 
   const artifactUrl = (projectId: string, path: string) =>
     url(
-      `/api/projects/${projectId}/files/file?path=${encodeURIComponent(path)}`,
+      `${routePath("projects.files.file", { id: projectId })}?path=${encodeURIComponent(path)}`,
     );
 
   const runImageUrl = (runId: string, path: string, version: string) =>
-    url(`/api/runs/${encodeURIComponent(runId)}/media?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`);
+    url(`${routePath("runs.media", { id: runId })}?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`);
 
   const chatAttachmentUrl = (name: string) =>
-    url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
+    url(routePath("chat.attachments.name", { name }));
 
   type UploadOptions = { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal };
 
   const uploadChatAttachment = async (file: File, opts: UploadOptions = {}) => {
-    const path = `/api/chat/attachments?name=${encodeURIComponent(file.name)}`;
+    const path = `${routePath("chat.attachments", null)}?name=${encodeURIComponent(file.name)}`;
     const headers = { "content-type": file.type || "application/octet-stream" };
     const response = await client.uploadToMachine(path, { method: "POST", headers, signal: opts.signal }, { file, onProgress: opts.onProgress });
-    return response ? json<UploadedAttachment>(response) : postAttachment(path, file, opts);
+    return response ? json(response, "chat.attachments") : postAttachment(path, file, opts);
   };
 
   const postAttachment = (path: string, file: File, opts: UploadOptions) =>
@@ -1140,17 +1040,14 @@ export function createApi(
       xhr.onload = () => {
         cleanup();
         if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            resolve(JSON.parse(xhr.responseText) as UploadedAttachment);
-          } catch {
-            reject(new Error(m.chat_attachment_upload_failed({ name: ltr(file.name) })));
-          }
+          json(new Response(xhr.responseText), "chat.attachments")
+            .then(resolve, () => reject(new Error(m.chat_attachment_upload_failed({ name: ltr(file.name) }))));
           return;
         }
         let message = "";
         try {
-          const parsed = JSON.parse(xhr.responseText) as { error?: string };
-          if (typeof parsed.error === "string") message = parsed.error;
+          const parsed: unknown = JSON.parse(xhr.responseText);
+          if (isRecord(parsed) && typeof parsed.error === "string") message = parsed.error;
         } catch {
           message = xhr.responseText.trim();
         }
@@ -1169,7 +1066,7 @@ export function createApi(
     });
 
   const listProjects = (signal?: AbortSignal) =>
-    call("projects.list", null, null, signal).then((r) => r.projects as Project[]);
+    call("projects.list", null, null, signal).then((r) => r.projects.map(toProject));
 
   const listProjectActivity = (signal?: AbortSignal) =>
     call("projects.activity", null, null, signal).then((r) => r.activity);
@@ -1184,12 +1081,12 @@ export function createApi(
   const dismissAnnouncement = (id: string) => call("announcement.dismiss", null, { id });
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
-    call("projects.uiState.get", { id: projectId }, null, signal).then((r) => r as ProjectWorkspace | null);
+    call("projects.uiState.get", { id: projectId }, null, signal).then((saved) => saved && toProjectWorkspace(saved));
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
-    request("projects.uiState.set", { id: projectId }, state, { keepalive }).then((r) => json<ProjectWorkspace>(r));
+    request("projects.uiState.set", { id: projectId }, state, { keepalive }).then((r) => json(r, "projects.uiState.set")).then(toProjectWorkspace);
   const saveGlobalWorkspace = (workspace: GlobalWorkspace, keepalive = false) =>
-    request("settings.uiState.set", null, { workspace }, { keepalive }).then((r) => json<UiState>(r));
+    request("settings.uiState.set", null, { workspace }, { keepalive }).then((r) => json(r, "settings.uiState.set"));
 
   const updateUiState = (body: {
     workspace?: GlobalWorkspace;
@@ -1212,7 +1109,15 @@ export function createApi(
   }) => call("settings.uiState.set", null, body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>
-    call("onboarding.complete", null, selection).then((r) => r as { project: Project; selection: OnboardingSelection });
+    call("onboarding.complete", null, selection).then((r) => ({
+      project: toProject(r.project),
+      selection: {
+        ...r.selection,
+        model: r.selection.model ?? null,
+        permissionMode: r.selection.permissionMode ?? null,
+        reasoningLevel: r.selection.reasoningLevel ?? null,
+      },
+    }));
 
   const getProjectPathStatus = (path = "", signal?: AbortSignal) =>
     call("projectPath.status", null, { path: path || null }, signal);
@@ -1223,7 +1128,7 @@ export function createApi(
     call("projectPath.pick", null, null).then((result) => result.path ?? null);
 
   const createProject = (body: CreateProjectReq) =>
-    call("projects.create", null, body) as Promise<CreateProjectResult>;
+    call("projects.create", null, body).then((r): CreateProjectResult => ({ ...r, project: toProject(r.project) }));
 
   const searchPapers = (q: string, signal?: AbortSignal) =>
     call("papers.search", null, { q }, signal).then((r) => r.papers);
@@ -1241,16 +1146,16 @@ export function createApi(
     call("papers.resolve", null, { id }, signal).then((r) => r.paper);
 
   const createScratchProject = () =>
-    call("projects.createScratch", null, null).then((r) => r.project as Project);
+    call("projects.createScratch", null, null).then((r) => toProject(r.project));
 
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
-    call("chats.moveToProject", { id: sessionId }, body) as Promise<{ pending: true } | { pending: false; project: Project }>;
+    call("chats.moveToProject", { id: sessionId }, body).then((r) => r.pending ? r : { ...r, project: toProject(r.project) });
 
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
     call("chats.cancelProjectMove", { id: sessionId }, { requestedAt }).then(() => undefined);
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
-    call("projects.update", { id: projectId }, body).then((r) => r.project as Project);
+    call("projects.update", { id: projectId }, body).then((r) => toProject(r.project));
 
   const prewarmStarterPrompts = (body: {
     name: string;
@@ -1280,7 +1185,9 @@ export function createApi(
     call("experiments.list", { id: projectId }, null, signal).then((r) => r.experiments);
 
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.experiments", { id: sessionId }, null, signal).then((r) => r.experiments as SessionExperiment[]);
+    call("chats.experiments", { id: sessionId }, null, signal).then((r) => r.experiments.map((row): SessionExperiment => ({
+      ...row, currentRun: row.currentRun && toRun(row.currentRun),
+    })));
 
   const deleteExperiment = (id: string) =>
     call("experiments.delete", { id }, null);
@@ -1288,10 +1195,10 @@ export function createApi(
     call("experiments.archive", { id }, { direction, archived });
 
   const listRuns = (projectId: string, signal?: AbortSignal) =>
-    call("runs.byProject", { id: projectId }, {}, signal).then((r) => r.runs as Run[]);
+    call("runs.byProject", { id: projectId }, {}, signal).then((r): Run[] => r.runs.map(toRun));
 
   const listInstances = () =>
-    call("instances.list", null, null).then((r) => r.instances as Instance[]);
+    call("instances.list", null, null).then((r): Instance[] => r.instances.map(toRun));
 
   const cancelRun = (runId: string) =>
     call("runs.cancel", { id: runId }, null).then(() => undefined);
@@ -1299,7 +1206,7 @@ export function createApi(
   const cleanupRun = (runId: string) =>
     call("runs.cleanup", { id: runId }, null).then(() => undefined);
 
-  const abandonRun = (runId: string) => call("runs.abandon", { id: runId }, null) as Promise<Run>;
+  const abandonRun = (runId: string) => call("runs.abandon", { id: runId }, null).then((run): Run => toRun(run));
 
   async function fetchLogPage(runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal): Promise<LogPage> {
     const response = await request("runs.log", { id: runId }, { start, end, ident }, { signal });
@@ -1310,7 +1217,7 @@ export function createApi(
         throw new LogPageUnavailable(host, body.since, body.contact);
       }
     }
-    return json<LogPage>(response);
+    return json(response, "runs.log");
   }
 
   const listEngineHosts = (signal?: AbortSignal) => call("compute.hosts", null, null, signal);
@@ -1323,10 +1230,14 @@ export function createApi(
     call("experiments.diff", { id: experimentId }, null, signal);
 
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    call("files.get", { id: projectId }, { path, ...checkout(opts) }, signal) as Promise<ProjectFile>;
+    call("files.get", { id: projectId }, { path, ...checkout(opts) }, signal).then((file): ProjectFile => {
+      const { root } = file;
+      if (root === "abs") throw new Error(`${path} was answered from outside the project`);
+      return { ...file, root };
+    });
 
   const getAbsoluteFile = (path: string, signal?: AbortSignal) =>
-    call("files.absolute", null, { path }, signal) as Promise<AbsoluteFile>;
+    call("files.absolute", null, { path }, signal);
 
   const saveProjectFile = (
     projectId: string,
@@ -1451,7 +1362,7 @@ export function createApi(
   const getUpdateStatus = (signal?: AbortSignal) => call("update.status", null, null, signal);
 
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
-    request("usage.get", null, { chat }, { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
+    request("usage.get", null, { chat }, { signal }).then((r) => r.status === 404 ? null : json(r, "usage.get"));
 
   const refreshUsage = () => call("usage.refresh", null, {}).then(() => undefined);
 
@@ -1536,7 +1447,7 @@ export function createApi(
   const getSshMasterStatus = (host: string, signal?: AbortSignal) =>
     call("settings.sshMaster", null, { host }, signal);
 
-  const getRuntime = (signal?: AbortSignal) => get<RuntimeInfo>("/_orx/runtime", signal);
+  const getRuntime = (signal?: AbortSignal) => fetch(routePath("_orx.runtime", null), { signal }).then((r) => json(r, "_orx.runtime"));
 
   const listRemoteSessions = (signal?: AbortSignal) =>
     call("remote.sessions", null, null, signal).then((r) => r.sessions);
@@ -1550,21 +1461,23 @@ export function createApi(
 
   const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
 
-  const installRemoteSession = (paths: RemoteInstallPathsInfo) =>
-    writeJson<RemoteSessionInfo>("POST", "/_orx/install", paths, invalidateRemote);
+  const changeRemote = <K extends "_orx.install" | "_orx.reconnect" | "_orx.update" | "_orx.disconnect" | "_orx.start-host">(route: K, body?: unknown) =>
+    writeJson("POST", routePath(route, null), body, invalidateRemote).then((r) => json(r, route));
 
-  const reconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/reconnect", undefined, invalidateRemote);
+  const installRemoteSession = (paths: RemoteInstallPathsInfo) => changeRemote("_orx.install", paths);
 
-  const updateCurrentRemote = (stop: RestartReq) => writeJson<RemoteSessionInfo>("POST", "/_orx/update", stop, invalidateRemote);
+  const reconnectCurrentRemote = () => changeRemote("_orx.reconnect");
 
-  const disconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/disconnect", undefined, invalidateRemote);
+  const updateCurrentRemote = (stop: RestartReq) => changeRemote("_orx.update", stop);
 
-  const startCurrentRemoteHost = () => writeJson<RemoteSessionInfo>("POST", "/_orx/start-host", undefined, invalidateRemote);
+  const disconnectCurrentRemote = () => changeRemote("_orx.disconnect");
 
-  const getRemoteStopPreview = () => get<RemoteStopPreview>("/_orx/stop-host");
+  const startCurrentRemoteHost = () => changeRemote("_orx.start-host");
+
+  const getRemoteStopPreview = () => fetch(routePath("_orx.stop-host", null)).then((r) => json(r, "_orx.stop-host"));
 
   const stopCurrentRemoteHost = (preview: RemoteStopPreview) =>
-    writeJson<{ accepted: boolean }>("POST", "/_orx/stop-host", {
+    writeJson("POST", routePath("_orx.stop-host", null), {
       expectedInstanceId: preview.instanceId,
       expectedPreview: {
         activeTurnCount: preview.activeTurnCount,
@@ -1573,7 +1486,7 @@ export function createApi(
         activeRunCount: preview.activeRunCount,
         attachmentCount: preview.attachmentCount,
       },
-    }, invalidateRemote);
+    }, invalidateRemote).then(read);
 
   const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal);
 
@@ -1604,10 +1517,10 @@ export function createApi(
   }) => call("settings.setComputeDefault", null, body);
 
   const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
-    call("projects.settings", { id: projectId }, null, signal) as Promise<ProjectSettings>;
+    call("projects.settings", { id: projectId }, null, signal);
 
   const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
-    call("projects.updateSettings", { id: projectId }, edit) as Promise<ProjectSettings>;
+    call("projects.updateSettings", { id: projectId }, edit);
 
   const getPublicNetwork = (signal?: AbortSignal) => call("settings.network", null, null, signal);
 
@@ -1619,15 +1532,15 @@ export function createApi(
     return result;
   };
 
-  async function alphaXiv<T>(pending: Promise<Response>): Promise<T> {
-    const response = await pending;
+  async function alphaXiv<K extends "alphaxiv.me" | "alphaxiv.folders" | "alphaxiv.papers">(name: K, input: Commands[K]["input"], signal?: AbortSignal) {
+    const response = await request(name, null, input, { signal });
     if (response.status === 401) throw new AlphaXivNotConnectedError();
-    return json<T>(response);
+    return json(response, name);
   }
-  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv<Me>(request("alphaxiv.me", null, null, { signal }));
-  const getAlphaXivFolders = (signal?: AbortSignal) => alphaXiv<AlphaXivFolder[]>(request("alphaxiv.folders", null, null, { signal }));
+  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv("alphaxiv.me", null, signal);
+  const getAlphaXivFolders = (signal?: AbortSignal) => alphaXiv("alphaxiv.folders", null, signal);
   const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) =>
-    alphaXiv<AlphaXivPage>(request("alphaxiv.papers", null, { folder: folder || null, cursor: cursor || null, search: search || null }, { signal }));
+    alphaXiv("alphaxiv.papers", { folder: folder || null, cursor: cursor || null, search: search || null }, signal);
 
   const logoutOpenResearch = () => call("account.openresearch.logout", null, null);
   const addOpenResearchSshKey = () => call("settings.addOpenresearchSshKey", null, null);
@@ -1701,10 +1614,10 @@ export function createApi(
   const setLitSources = (body: LitSourcesSettings) => call("settings.litSources.set", null, body);
 
   const getChatLitSources = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.litSources.get", { id: sessionId }, null, signal) as Promise<ChatLitSources>;
+    call("chats.litSources.get", { id: sessionId }, null, signal);
 
-  const setChatLitSources = (sessionId: string, disabledLitSources: LitSource[] | null) =>
-    call("chats.litSources.set", { id: sessionId }, { disabledLitSources }) as Promise<ChatLitSources>;
+  const setChatLitSources = (sessionId: string, disabledLitSources: string[] | null) =>
+    call("chats.litSources.set", { id: sessionId }, { disabledLitSources });
 
   const getProjectDefaults = (signal?: AbortSignal) => call("settings.projects.get", null, null, signal);
 
@@ -1727,13 +1640,13 @@ export function createApi(
     call("projects.initGit", { id: projectId }, null);
 
   const enableProjectGithub = (projectId: string, organization?: string) =>
-    call("projects.github.enable", { id: projectId }, organization ? { organization } : {}) as Promise<ProjectWithGit>;
+    call("projects.github.enable", { id: projectId }, organization ? { organization } : {}).then((r) => ({ ...r, project: toProject(r.project) }));
 
   const disableProjectGithub = (projectId: string) =>
-    call("projects.github.disable", { id: projectId }, null) as Promise<ProjectWithGit>;
+    call("projects.github.disable", { id: projectId }, null).then((r) => ({ ...r, project: toProject(r.project) }));
 
   const pushProjectGithub = (projectId: string) =>
-    call("projects.github.push", { id: projectId }, null) as Promise<ProjectWithGit>;
+    call("projects.github.push", { id: projectId }, null).then((r) => ({ ...r, project: toProject(r.project) }));
 
   async function shareProject(projectId: string, options: ShareChoice) {
     const init = {
@@ -1741,8 +1654,8 @@ export function createApi(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(options),
     };
-    return client.download(`/api/projects/${encodeURIComponent(projectId)}/share`, init, async (res) => {
-      if (!res.ok) return json<never>(res);
+    return client.download(routePath("projects.share", { id: projectId }), init, async (res) => {
+      if (!res.ok) return refuse(res);
       const header = res.headers.get("x-orx-share");
       const summary: unknown = header ? JSON.parse(decodeURIComponent(header)) : null;
       const skipped = typeof summary === "object" && summary !== null && "skipped" in summary && Array.isArray(summary.skipped)
@@ -1756,14 +1669,14 @@ export function createApi(
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
     call("projects.link", { id: projectId }, null, signal);
 
-  async function followOperation<T extends object>(started: T | { operationId: string }, invalidate: (scope: ReturnType<typeof workspaceScope>) => void, onProgress?: (progress: OperationProgress) => void): Promise<T> {
+  async function followOperation(started: OperationAnswer, invalidate: (scope: ReturnType<typeof workspaceScope>) => void, onProgress?: (progress: OperationProgress) => void): Promise<OperationResult> {
     if (!("operationId" in started)) return started;
     const scope = workspaceScope();
     let missed = 0;
     for (;;) {
-      let status: OperationStatus<T>;
+      let status: Commands["operations.get"]["output"];
       try {
-        status = await (call("operations.get", { id: started.operationId }, null) as Promise<OperationStatus<T>>);
+        status = await call("operations.get", { id: started.operationId }, null);
         missed = 0;
       } catch (error) {
         if (!(error instanceof ConnectionLostError || error instanceof TypeError)) throw error;
@@ -1771,39 +1684,42 @@ export function createApi(
         await new Promise((resolve) => setTimeout(resolve, 1000 * missed));
         continue;
       }
-      if (status.error !== null) throw new Error(status.error);
-      if (status.result !== null) {
+      if (typeof status.error === "string") throw new Error(status.error);
+      if (status.result) {
         if (isCurrentScope(scope)) invalidate(scope);
         return status.result;
       }
-      onProgress?.(status);
+      onProgress?.({ ...status, totalBytes: status.totalBytes ?? null });
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
 
   const publishProject = async (projectId: string, options: ShareChoice, onProgress?: (progress: OperationProgress) => void) => {
-    type Published = { sharedProject: PublishedProject; skipped: string[] };
     const invalidate = (scope: ReturnType<typeof workspaceScope>) => invalidateProject(projectId, scope);
-    const started = await writeJson<Published | { operationId: string }>("POST", `/api/projects/${encodeURIComponent(projectId)}/publish?background=true`, options, invalidate);
-    return followOperation(started, invalidate, onProgress);
+    const started = await writeJson("POST", `${routePath("projects.publish", { id: projectId })}?background=true`, options, invalidate)
+      .then((r) => json(r, "projects.publish"));
+    const result = await followOperation(started, invalidate, onProgress);
+    if (!("sharedProject" in result)) throw new Error("The publish operation answered with an opened project");
+    return result;
   };
 
   const getPublicProject = (slug: string, signal?: AbortSignal) =>
     call("sharedProjects.get", { slug }, null, signal);
 
   const importSharedProject = async (path: string, source: SharedSource, onProgress?: (progress: OperationProgress) => void) => {
-    const url = `/api/projects/import?path=${encodeURIComponent(path)}&background=true`;
-    type Started = OpenedSharedProject | { operationId: string };
+    const url = `${routePath("projects.import", null)}?path=${encodeURIComponent(path)}&background=true`;
     const start = () => {
-      if (typeof source === "string") return writeJson<Started>("POST", `${url}&file=${encodeURIComponent(source)}`, undefined, invalidateProjects);
-      if (!(source instanceof File)) return writeJson<Started>("POST", `${url}&shared=${encodeURIComponent(source.link)}`, undefined, invalidateProjects);
+      if (typeof source === "string") return writeJson("POST", `${url}&file=${encodeURIComponent(source)}`, undefined, invalidateProjects);
+      if (!(source instanceof File)) return writeJson("POST", `${url}&shared=${encodeURIComponent(source.link)}`, undefined, invalidateProjects);
       return write(url, {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
         body: source,
-      }, invalidateProjects).then((r) => json<Started>(r));
+      }, invalidateProjects);
     };
-    return followOperation(await start(), invalidateProjects, onProgress);
+    const result = await followOperation(await json(await start(), "projects.import"), invalidateProjects, onProgress);
+    if (!("missingBranches" in result)) throw new Error("The import operation answered with a published project");
+    return { ...result, project: toProject(result.project) };
   };
 
   const getTelemetry = (signal?: AbortSignal) => call("settings.telemetry.get", null, null, signal);
@@ -1839,7 +1755,7 @@ export function createApi(
   const removeAcpHarness = (id: string) => call("harnesses.acp.delete", { id }, null);
   const saveAcpKey = (id: string, apiKey: string) => call("harnesses.acp.saveKey", { id }, { apiKey });
   const removeHarnessInstall = (id: HarnessId) => request("harnesses.install.remove", { id }, null).then(async (response) => {
-    if (!response.ok) await json(response);
+    if (!response.ok) await refuse(response);
   });
   const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
     call("harnesses.acp.test", null, definition);
@@ -1882,10 +1798,10 @@ export function createApi(
     call("userSkills.update", { name }, { content }).then((r) => r.skill);
 
   const listChatSessions = (projectId: string, signal?: AbortSignal) =>
-    call("chats.list", null, { projectId }, signal).then((r) => r.sessions as ChatSession[]);
+    call("chats.list", null, { projectId }, signal).then((r) => r.sessions);
 
   const listNativeChats = (signal?: AbortSignal) =>
-    call("chats.native.list", null, null, signal).then((r) => r.chats as NativeChat[]);
+    call("chats.native.list", null, null, signal).then((r): NativeChat[] => r.chats.map(({ title = null, cwd = null, ...chat }) => ({ ...chat, title, cwd })));
 
   const importNativeChat = (projectId: string, chat: NativeChat) =>
     call("chats.native.import", null, {
@@ -1896,26 +1812,26 @@ export function createApi(
     }).then((r) => r.session);
 
   const listAllChatSessions = (signal?: AbortSignal) =>
-    call("chats.list", null, { scope: "all" }, signal).then((r) => r.sessions as ChatSession[]);
+    call("chats.list", null, { scope: "all" }, signal).then((r) => r.sessions);
 
   const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) => {
     return call("search", null, { q: query.q, scope: query.scope, sessionId: query.sessionId || null, projectId: query.projectId || null, cursor: cursor || null }, signal);
   };
 
-  const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal) => {
+  const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal): Promise<SidebarChatPage> => {
     const query = {
       scope: "sidebar",
       archived: filter === "all" ? null : filter === "archived",
       beforeUpdatedAt: before?.updatedAt ?? null,
       beforeId: before?.id ?? null,
     };
-    return call("chats.list", null, query, signal) as Promise<SidebarChatPage>;
+    return call("chats.list", null, query, signal).then((page) => "next" in page ? page : { ...page, next: null });
   };
 
   const createChatSession = (
     projectId: string,
     harness: HarnessId,
-    opts: TurnOptions & { profile?: string | null; disabledLitSources?: LitSource[] } = {},
+    opts: TurnOptions & { profile?: string | null; disabledLitSources?: string[] } = {},
   ) =>
     call("chats.create", null, { projectId, harness, ...opts }).then((r) => r.session);
 
@@ -1930,14 +1846,14 @@ export function createApi(
   const patchChatSession = (sessionId: string, changes: ChatSessionPatch) =>
     call("chats.update", { id: sessionId }, changes).then((r) => r.session);
 
-  const citedMessage = (cited: string) => call("chats.citedMessage", { cited }, null) as Promise<CitedMessage>;
+  const citedMessage = (cited: string) => call("chats.citedMessage", { cited }, null);
 
   const openSideChat = (sessionId: string, agent?: AgentSelection) =>
     call("chats.openSide", { id: sessionId }, { agent }).then((r) => r.session);
 
   const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
     call("chats.messages", { id: sessionId }, null, signal).then((r) => ({
-      messages: r.messages as ChatMessage[],
+      messages: r.messages.map(toMessage),
       queued: r.queued,
       activeLeafId: r.activeLeafId ?? null,
     }));
@@ -1994,19 +1910,20 @@ export function createApi(
     let delay = 500;
     while (active()) {
       const accepted = await getChatSubmission(sessionId, clientTurnId);
-      if (!active()) return;
+      if (!active()) return undefined;
       if (accepted !== undefined) return accepted;
 
       await new Promise((resolve) => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 5_000);
     }
+    return undefined;
   };
 
   const compactChatSession = (sessionId: string) =>
-    call("chats.compact", { id: sessionId }, null) as Promise<{ message: ChatMessage }>;
+    call("chats.compact", { id: sessionId }, null).then((r) => ({ message: toMessage(r.message) }));
 
   const runShellCommand = (sessionId: string, command: string) =>
-    call("chats.shell", { id: sessionId }, { command }) as Promise<{ message: ChatMessage }>;
+    call("chats.shell", { id: sessionId }, { command }).then((r) => ({ message: toMessage(r.message) }));
 
   const recoverChatTurn = (
     sessionId: string,
@@ -2014,7 +1931,10 @@ export function createApi(
     action: "retry" | "continue",
     opts: TurnOptions = {},
   ) =>
-    call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }) as Promise<{ ok: boolean; turn: SendMessageResult }>;
+    call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }).then((r) => {
+      if (!("turn" in r)) throw new Error("Recovering the turn answered without one");
+      return r;
+    });
 
   const resumeChat = (sessionId: string, opts: TurnOptions = {}) =>
     call("chats.resume", { id: sessionId }, opts);
@@ -2069,27 +1989,34 @@ export function createApi(
   const sendOpenCodeSignInCode = (attempt: string, code: string) => call("opencode.signIn.code", { attempt }, { code });
   const cancelOpenCodeSignIn = (attempt: string) => call("opencode.signIn.cancel", { attempt }, null);
 
+  const withRun = <T extends { run: ApiRun }>(item: T) => ({ ...item, run: toRun(item.run) });
+
   const listChatActiveRuns = (signal?: AbortSignal) =>
-    call("chats.activeRuns", null, null, signal) as Promise<ChatActiveRun[]>;
+    call("chats.activeRuns", null, null, signal).then((runs) => runs.map(withRun));
 
   const listChatShownRuns = async (signal?: AbortSignal) => {
     const response = await request("chats.shownRuns", null, { includeFailures: true }, { signal });
     if (response.status === 404) return null;
-    const data = await json<ChatShownRun[] | { runs: ChatShownRun[]; failedSessions: string[] }>(response);
-    return Array.isArray(data) ? { runs: data } : data;
+    const data = await json(response, "chats.shownRuns");
+    return Array.isArray(data) ? { runs: data.map(withRun) } : { ...data, runs: data.runs.map(withRun) };
+  };
+
+  const toRunMonitor = (monitor: unknown): RunMonitor => {
+    if (!isRunMonitor(monitor)) throw new Error("OpenResearch sent a run monitor this page can't read");
+    return monitor;
   };
 
   const getRunMonitor = async (runId: string, held?: RunMonitor, signal?: AbortSignal) => {
     const headers = held && { "if-none-match": `"${held.generation}:${held.rev}"` };
-    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/monitor`, { headers, signal });
-    return held && response.status === 304 ? held : json<RunMonitor>(response);
+    const response = await fetch(routePath("runs.monitor", { id: runId }), { headers, signal });
+    return held && response.status === 304 ? held : toRunMonitor(await json(response, "runs.monitor"));
   };
 
   const editRunChart = ({ runId, viewFrom }: Pick<RunMonitor, "runId" | "viewFrom">, block: number, edit: ChartEdit) => {
     const scope = workspaceScope();
-    return writeJson<unknown>("PATCH", `/api/runs/${encodeURIComponent(runId)}/view/chart`, {
+    return writeJson("PATCH", routePath("runs.view.chart", { id: runId }), {
       markup: viewFrom.markup, isDefault: viewFrom.isDefault, block, edit,
-    }).finally(() => {
+    }).then(read).finally(() => {
       if (!isCurrentScope(scope)) return;
       const { queryClient } = client;
       for (const [queryKey, data] of queryClient.getQueriesData<RunMonitor>({ queryKey: [...scope, "getRunMonitor"] })) {
@@ -2101,7 +2028,10 @@ export function createApi(
   };
 
   const chooseRunFlag = (runId: string, choice: { flagId: string; choice: "stop" | "keep" | "ask"; requestId: string }) =>
-    call("runs.flag", { id: runId }, choice) as Promise<{ flag: Flag; run: Run }>;
+    call("runs.flag", { id: runId }, choice).then(({ flag, run }) => {
+      if (!isFlag(flag)) throw new Error("The answered flag can't be read");
+      return { flag, run: toRun(run) };
+    });
 
   const lookNow = (runId: string) =>
     call("runs.look", { id: runId }, null);
@@ -2110,22 +2040,24 @@ export function createApi(
     call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);
 
   const getSubagentTranscript = (sessionId: string, partId: string, signal?: AbortSignal) =>
-    call("chats.subagent", { id: sessionId }, { partId }, signal) as Promise<ChatPart | null>;
+    call("chats.subagent", { id: sessionId }, { partId }, signal).then((part) => part && toPart(part));
 
   const listProjectSwarms = (projectId: string, signal?: AbortSignal) =>
     call("swarms.list", { id: projectId }, null, signal).then((r) => r.swarms);
 
+  const toSwarmDetail = (detail: GeneratedSwarmDetail): SwarmDetail => ({ ...detail, shownRuns: detail.shownRuns.map(withRun) });
+
   const createSwarm = (
     projectId: string,
     body: { sessionId?: string; sourceSessionId?: string; title?: string; goal: string; config: SwarmConfig },
-  ) => call("swarms.create", { id: projectId }, body) as Promise<SwarmDetail>;
+  ) => call("swarms.create", { id: projectId }, body).then(toSwarmDetail);
 
   const getSwarm = (swarmId: string, signal?: AbortSignal) =>
-    call("swarms.get", { id: swarmId }, null, signal) as Promise<SwarmDetail>;
+    call("swarms.get", { id: swarmId }, null, signal).then(toSwarmDetail);
 
   const getSessionSwarm = (sessionId: string, signal?: AbortSignal) =>
-    (call("chats.swarm", { id: sessionId }, null, signal) as Promise<SwarmDetail | { swarm: null }>).then(
-      (r) => (r.swarm ? r : null),
+    (call("chats.swarm", { id: sessionId }, null, signal)).then(
+      (r) => (r.swarm ? toSwarmDetail(r) : null),
     );
 
   const postSwarmMessage = (swarmId: string, body: { body: string; replyTo?: number | null }) =>
@@ -2139,10 +2071,10 @@ export function createApi(
     action: "pause" | "resume" | "stop" | "limits",
     options?: Omit<ControlSwarmBody, "action">,
   ) =>
-    call("swarms.control", { id: swarmId }, { action, ...options }) as Promise<SwarmDetail>;
+    call("swarms.control", { id: swarmId }, { action, ...options }).then(toSwarmDetail);
 
   const switchSwarmMemberAgent = (swarmId: string, memberId: string, agent: AgentSelection) =>
-    call("swarms.switchMemberAgent", { id: swarmId, member_id: memberId }, { agent }) as Promise<SwarmDetail>;
+    call("swarms.switchMemberAgent", { id: swarmId, member_id: memberId }, { agent }).then(toSwarmDetail);
 
   const controlSwarmCheckin = (
     swarmId: string,
@@ -2152,7 +2084,7 @@ export function createApi(
     call("swarms.checkin", { id: swarmId }, {
       action,
       ...(intervalMs !== undefined ? { intervalMs } : {}),
-    }) as Promise<SwarmDetail>;
+    }).then(toSwarmDetail);
 
   const answerSwarmQuestion = (
     swarmId: string,
@@ -2166,7 +2098,7 @@ export function createApi(
 
   const getComputeUsage = (signal?: AbortSignal, backend?: string) =>
     request("compute.usage", null, { backend }, { signal })
-      .then((r) => r.status === 404 ? null : json<Commands["compute.usage"]["output"]>(r));
+      .then((r) => r.status === 404 ? null : json(r, "compute.usage"));
 
   return {
     projectFileUrl,

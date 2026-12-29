@@ -34,7 +34,7 @@ pub struct HostDescriptor {
     pub applies_staged_updates: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StopPreview {
     pub active_turn_count: usize,

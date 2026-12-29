@@ -909,7 +909,7 @@ function collectFormatting(
       const delimited = DELIMITED[name];
       if (delimited) {
         decorateDelimited(state, nodeRef.node, delimited.mark, delimited.className, ranges);
-        return;
+        return undefined;
       }
       if (name === "Escape") {
         // Backslashes inside math, including \( \) \[ \] delimiters, belong to the TeX source.
@@ -920,7 +920,7 @@ function collectFormatting(
             ranges.push(Decoration.replace({}).range(nodeRef.from, nodeRef.from + 1));
           }
         }
-        return;
+        return undefined;
       }
       if (name === "Paragraph" && config.documentMode && state.readOnly) {
         const last = doc.lineAt(nodeRef.to).number;
@@ -936,11 +936,11 @@ function collectFormatting(
           const to = next.from + next.text.length - next.text.trimStart().length;
           softBreaks.push({ from, to });
         }
-        return;
+        return undefined;
       }
       if (name === "Image" && config.documentMode) {
         const urlNode = nodeRef.node.getChild("URL");
-        if (!urlNode) return;
+        if (!urlNode) return undefined;
         const linkMarks = nodeRef.node.getChildren("LinkMark");
         const openBracket = linkMarks.at(0);
         const closeBracket = linkMarks.at(1);
@@ -956,7 +956,7 @@ function collectFormatting(
             ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(mark.from, mark.to));
           }
           ranges.push(Decoration.mark({ class: "cm-lp-url" }).range(urlNode.from, urlNode.to));
-          return;
+          return undefined;
         }
         if (isNetworkImage(rawSrc)) {
           ranges.push(
@@ -966,7 +966,7 @@ function collectFormatting(
           return false;
         }
         const image = config.resolveImage?.(rawSrc) ?? null;
-        if (!image || !config.slots) return;
+        if (!image || !config.slots) return undefined;
         if (standalone) {
           const to = line.to < doc.length ? line.to + 1 : doc.length;
           ranges.push(
@@ -989,11 +989,11 @@ function collectFormatting(
       }
       if (name === "Link") {
         const urlNode = nodeRef.node.getChild("URL");
-        if (!urlNode) return;
+        if (!urlNode) return undefined;
         const linkMarks = nodeRef.node.getChildren("LinkMark");
         const openBracket = linkMarks.at(0);
         const closeBracket = linkMarks.at(1);
-        if (!openBracket || !closeBracket) return;
+        if (!openBracket || !closeBracket) return undefined;
         const textFrom = openBracket.to;
         const textTo = closeBracket.from;
         const href = doc.sliceString(urlNode.from, urlNode.to).replace(/^<|>$/g, "");
@@ -1012,15 +1012,15 @@ function collectFormatting(
           }
           ranges.push(Decoration.mark({ class: "cm-lp-url" }).range(urlNode.from, urlNode.to));
           if (titleNode) ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(titleNode.from, titleNode.to));
-          return;
+          return undefined;
         }
         if (textFrom > nodeRef.from) ranges.push(Decoration.replace({}).range(nodeRef.from, textFrom));
         if (nodeRef.to > textTo) ranges.push(Decoration.replace({}).range(textTo, nodeRef.to));
-        return;
+        return undefined;
       }
       if (name === "Autolink") {
         const urlNode = nodeRef.node.getChild("URL");
-        if (!urlNode) return;
+        if (!urlNode) return undefined;
         const href = doc.sliceString(urlNode.from, urlNode.to);
         ranges.push(linkMark(state, href, href).range(urlNode.from, urlNode.to));
         const marks = nodeRef.node.getChildren("LinkMark");
@@ -1034,17 +1034,17 @@ function collectFormatting(
       }
       if (name === "URL") {
         const parentName = nodeRef.node.parent?.name;
-        if (parentName === "Link" || parentName === "Image" || parentName === "Autolink") return;
+        if (parentName === "Link" || parentName === "Image" || parentName === "Autolink") return undefined;
         const href = doc.sliceString(nodeRef.from, nodeRef.to);
         ranges.push(linkMark(state, href, href).range(nodeRef.from, nodeRef.to));
-        return;
+        return undefined;
       }
       if (name.startsWith("ATXHeading")) {
         const level = name.slice("ATXHeading".length);
         ranges.push(Decoration.line({ class: `cm-lp-h${level}` }).range(doc.lineAt(nodeRef.from).from));
         const marks = nodeRef.node.getChildren("HeaderMark");
         const mark = marks.at(0);
-        if (!mark) return;
+        if (!mark) return undefined;
         const end = doc.sliceString(mark.to, mark.to + 1) === " " ? mark.to + 1 : mark.to;
         // Collapsed rather than replaced: a replace widget measures on a different
         // baseline, so toggling it would shift the heading vertically.
@@ -1059,7 +1059,7 @@ function collectFormatting(
             Decoration.mark({ class: revealed ? "cm-lp-headermark" : "cm-lp-headermark-hidden" }).range(trailingStart, trailing.to),
           );
         }
-        return;
+        return undefined;
       }
       if (name === "SetextHeading1" || name === "SetextHeading2") {
         const level = name.slice("SetextHeading".length);
@@ -1078,7 +1078,7 @@ function collectFormatting(
             ranges.push(Decoration.mark({ class: "cm-lp-headermark-hidden" }).range(mark.from, mark.to));
           }
         }
-        return;
+        return undefined;
       }
       if (name === "HorizontalRule") {
         if (revealedLines(state, nodeRef.from, nodeRef.to)) {
@@ -1097,10 +1097,10 @@ function collectFormatting(
           for (let n = startLine.number; n <= lastLine.number; n++) {
             ranges.push(Decoration.line({ class: "cm-lp-table-source" }).range(doc.line(n).from));
           }
-          return;
+          return undefined;
         }
         const tableData = parseTableData(state, nodeRef.from, nodeRef.to);
-        if (!tableData) return;
+        if (!tableData) return undefined;
         const to = lastLine.to < doc.length ? lastLine.to + 1 : doc.length;
         ranges.push(
           Decoration.replace({ widget: new TableWidget(tableData, state.readOnly), block: true }).range(startLine.from, to),
@@ -1110,7 +1110,7 @@ function collectFormatting(
       }
       if (name === "TableDelimiter") {
         ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
-        return;
+        return undefined;
       }
       if (name === "Blockquote") {
         const first = doc.lineAt(nodeRef.from).number;
@@ -1118,7 +1118,7 @@ function collectFormatting(
         for (let n = first; n <= last; n++) {
           quoteDepthByLine.set(n, (quoteDepthByLine.get(n) ?? 0) + 1);
         }
-        return;
+        return undefined;
       }
       if (name === "QuoteMark") {
         if (revealedLines(state, nodeRef.from, nodeRef.to)) {
@@ -1127,12 +1127,12 @@ function collectFormatting(
           const after = doc.sliceString(nodeRef.to, nodeRef.to + 1) === " " ? nodeRef.to + 1 : nodeRef.to;
           ranges.push(Decoration.replace({}).range(nodeRef.from, after));
         }
-        return;
+        return undefined;
       }
       if (name === "ListMark") {
         const mark = doc.sliceString(nodeRef.from, nodeRef.to);
         const unordered = /^[-*+]$/.test(mark);
-        if (unordered && !/^[ \t]$/.test(doc.sliceString(nodeRef.to, nodeRef.to + 1))) return;
+        if (unordered && !/^[ \t]$/.test(doc.sliceString(nodeRef.to, nodeRef.to + 1))) return undefined;
         const taskNode = nodeRef.node.parent?.name === "ListItem" ? nodeRef.node.parent.getChild("Task") : null;
         if (unordered && taskNode) {
           const taskMarker = taskNode.getChild("TaskMarker");
@@ -1142,14 +1142,14 @@ function collectFormatting(
           } else {
             ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
           }
-          return;
+          return undefined;
         }
         ranges.push(
           unordered
             ? Decoration.replace({ widget: bulletWidget }).range(nodeRef.from, nodeRef.to)
             : Decoration.mark({ class: "cm-lp-listmark" }).range(nodeRef.from, nodeRef.to),
         );
-        return;
+        return undefined;
       }
       if (name === "TaskMarker") {
         const raw = doc.sliceString(nodeRef.from, nodeRef.to);
@@ -1161,7 +1161,7 @@ function collectFormatting(
             Decoration.replace({ widget: new TaskCheckboxWidget(checked, state.readOnly) }).range(nodeRef.from, nodeRef.to),
           );
         }
-        return;
+        return undefined;
       }
       if (name === "FencedCode" || name === "CodeBlock") {
         const first = doc.lineAt(nodeRef.from).number;
@@ -1233,7 +1233,7 @@ const TEX_TOKEN = /\\[a-zA-Z]+|\\.|[{}]|\$\$?/g;
 function highlightTex(source: string, offset: number, ranges: Range<Decoration>[]): void {
   for (const match of source.matchAll(TEX_TOKEN)) {
     const start = offset + match.index;
-    const className = match[0][0] === "$" ? "cm-tex-dollar" : match[0][0] === "\\" ? "cm-tex-cmd" : "cm-tex-brace";
+    const className = match[0].startsWith("$") ? "cm-tex-dollar" : match[0].startsWith("\\") ? "cm-tex-cmd" : "cm-tex-brace";
     ranges.push(Decoration.mark({ class: className }).range(start, start + match[0].length));
   }
 }
@@ -1576,7 +1576,7 @@ function autoCloseFence(view: EditorView): boolean {
   const cursor = state.selection.main;
   if (!cursor.empty) return false;
   const node = enclosingCodeBlock(state, cursor.head);
-  if (!node || node.name !== "FencedCode") return false;
+  if (node?.name !== "FencedCode") return false;
   const pos = cursor.head;
   const onOpenLine = state.doc.lineAt(pos).number === state.doc.lineAt(node.from).number;
   const closed = node.getChildren("CodeMark").length > 1;

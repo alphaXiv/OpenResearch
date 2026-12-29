@@ -148,14 +148,14 @@ export function useOverleafSync({
   refusedRef.current = live?.state === "stopped" && live.error != null;
   const retryRef = useRef(false);
   useEffect(() => {
-    if (!liveReady) return;
+    if (!liveReady) return undefined;
     let cancelled = false;
     const ask = () => {
       const retry = retryRef.current;
       retryRef.current = false;
       if (!retry && refusedRef.current) return;
       settling.current = settling.current.then(() => {
-        if (cancelled) return;
+        if (cancelled) return undefined;
         return startOverleafLive(projectId, filePath, { sessionId, retry })
           .then((result) => {
             if (cancelled) return;
@@ -218,7 +218,7 @@ export function useOverleafSync({
   const statusError = link && !syncing ? statusQuery.error?.message : null;
 
   useEffect(() => {
-    if (!enabled || !autoRun || !loaded || !hasToken || !link || !liveActive) return;
+    if (!enabled || !autoRun || !loaded || !hasToken || !link || !liveActive) return undefined;
     const timer = setInterval(sync, LIVE_FILE_SYNC_MS);
     return () => clearInterval(timer);
   }, [enabled, autoRun, loaded, hasToken, link, liveActive, sync]);

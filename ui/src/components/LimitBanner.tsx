@@ -24,7 +24,7 @@ export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan, 
   const workspace = useWorkspace();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (resetAt === null) return;
+    if (resetAt === null) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [resetAt]);

@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { serveCommand } from './fake-command.ts'
-import { exitCode, type Exit } from './fake-job.ts'
+import { exitCode } from './fake-job.ts'
+import { anything, checked, present, record } from './shape.ts'
 
 const container = {
   Id: 'c0ffee'.repeat(11).slice(0, 64),
@@ -13,8 +14,8 @@ const listed = { ID: container.Id, Names: 'trainer' }
 
 const render = (template: string, value: object) =>
   template.replace(/{{(json )?\.([\w.]+)}}/g, (_, json, at: string) => {
-    const field = at.split('.').reduce((from: unknown, key) => (from as Record<string, unknown>)[key], value)
-    return json ? JSON.stringify(field) : field as string
+    const field = at.split('.').reduce((from: unknown, key) => checked(record(anything), from)[key], value)
+    return json ? JSON.stringify(field) : String(field)
   })
 
 const names = (reference: string) => reference === 'trainer' || container.Id.startsWith(reference)
@@ -38,7 +39,7 @@ export async function startDocker() {
     }
     if (command === 'ls') {
       const wanted = option('--filter')?.replace(/^id=/, '') ?? ''
-      if (container.Id.startsWith(wanted)) reply.out(`${args.includes('--quiet') ? container.Id : render(option('--format')!, listed)}\n`)
+      if (container.Id.startsWith(wanted)) reply.out(`${args.includes('--quiet') ? container.Id : render(present(option('--format'), '--format'), listed)}\n`)
       return 0
     }
     if (command === 'exec') {
@@ -53,7 +54,8 @@ export async function startDocker() {
       } else child.stdin.end()
       child.stdout.on('data', reply.out)
       child.stderr.on('data', reply.err)
-      return exitCode(await once(child, 'close') as Exit)
+      await once(child, 'close')
+      return exitCode(child)
     }
     reply.err(`fake docker: ${args.join(' ')} is not faked\n`)
     return 125

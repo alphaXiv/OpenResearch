@@ -154,7 +154,7 @@ export function QuestionDock({
     const pane = dock?.closest(".chat-pane");
     const composer = dock?.closest<HTMLElement>(".composer");
     const question = questionBox.current;
-    if (!dock || !pane || !composer || !question) return;
+    if (!dock || !pane || !composer || !question) return undefined;
     const measure = () => {
       // The panel grows upward from the composer, so its room is what is left
       // between its bottom edge and the chat header, less anything the composer
@@ -192,7 +192,7 @@ export function QuestionDock({
   const latest = useRef({ options, onPick });
   latest.current = { options, onPick };
   useEffect(() => {
-    if (!hotkeys || disabled) return;
+    if (!hotkeys || disabled) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const { target } = event;

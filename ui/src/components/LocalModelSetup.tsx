@@ -76,7 +76,7 @@ export function useLocalServers() {
           const code = unlisted(error);
           if (code === "unreachable") return null;
           if (!code) throw error;
-          return { server: serverAt(url)!, models: [], ownedBy: null, needsKey: code === "needsKey" };
+          return { server: serverAt(url) ?? { ...CUSTOM, url }, models: [], ownedBy: null, needsKey: code === "needsKey" };
         }
       }));
       return answers.filter((answer) => answer !== null);

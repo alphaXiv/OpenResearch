@@ -27,7 +27,8 @@ export function EnvRequestDock({
   projectId?: string;
   onRespond: (answer: RespondReq) => Promise<boolean>;
 }) {
-  const { question: reason, variables = [] } = part.prompt!;
+  if (!part.prompt) throw new Error("An environment request needs its prompt");
+  const { question: reason, variables = [] } = part.prompt;
   const { portalContainer } = useContext(WorkspaceDomContext);
   const saved = useQuery(useWorkspace().queries.getEnvVarsQuery(projectId)).data;
   const headingId = useId();
@@ -39,18 +40,18 @@ export function EnvRequestDock({
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    if (done) return;
+    if (done) return undefined;
     const fields = variables.flatMap(({ name, pattern }) => {
       const value = values.get(name)?.trim();
       return pattern && value ? [{ name, pattern, value }] : [];
     });
-    if (!fields.length) return;
+    if (!fields.length) return undefined;
 
     let worker: Worker;
     try {
       worker = new Worker(new URL("../envPattern.worker.ts", import.meta.url), { type: "module" });
     } catch {
-      return;
+      return undefined;
     }
     const timeout = window.setTimeout(() => stop(), 1000);
     function stop() {

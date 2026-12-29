@@ -142,7 +142,7 @@ export function Rail({ placed, height, path, selectedId }: {
     }
     const node = rowHead(item.row);
     const parent = node.parent ? byId.get(node.parent.id) : undefined;
-    if (parent) edges.push({ d: edgePath(parent, item), hot: path.has(node.id) && path.has(node.parent!.id), dotted: false });
+    if (node.parent && parent) edges.push({ d: edgePath(parent, item), hot: path.has(node.id) && path.has(node.parent.id), dotted: false });
   }
   const width = RAIL_PAD + LANE * laneCount(placed.map((item) => item.row)) + 8;
   const line = (edge: (typeof edges)[number], key: number) => (

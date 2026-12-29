@@ -29,7 +29,7 @@ function detectPaperSource(id: string): LitSource {
     lower.includes("ncbi.nlm.nih.gov/pubmed") ||
     lower.startsWith("pmid:")
   ) return "pubmed";
-  const doi = value.match(/10\.\d+\/\S+/);
+  const doi = /10\.\d+\/\S+/.exec(value);
   if (doi) return doi[0].startsWith("10.1101/") ? "biorxiv" : "openalex";
   const last = value.split("/").pop() ?? "";
   if (/^W\d+$/i.test(last)) return "openalex";

@@ -26,6 +26,7 @@ export function paneTab(pane: Pane): RightTab {
     case "plan": return { kind: "plan", sessionId: pane.sessionId, promptId: pane.promptId, plan: "" };
     case "subagent": return { kind: "subagent", sessionId: pane.sessionId, spawnPartId: pane.spawnPartId };
     case "side": return { kind: "side", sessionId: pane.sessionId };
+    default: return pane satisfies never;
   }
 }
 

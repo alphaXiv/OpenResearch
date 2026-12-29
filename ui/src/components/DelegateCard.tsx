@@ -21,6 +21,8 @@ function delegateStatusLabel(status: DelegateStatus): string {
       return m.status_failed();
     case "stopped":
       return m.subagent_status_stopped();
+    default:
+      return status satisfies never;
   }
 }
 

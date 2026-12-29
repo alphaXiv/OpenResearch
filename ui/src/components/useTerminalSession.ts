@@ -14,7 +14,7 @@ export function useTerminalSession(
 
   useEffect(() => {
     const wrap = element.current;
-    if (!wrap) return;
+    if (!wrap) return undefined;
     if (session.current?.identity !== identity) {
       session.current?.mounted.dispose();
       session.current = { identity, mounted: create(wrap) };

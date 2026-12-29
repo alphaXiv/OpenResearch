@@ -1,5 +1,6 @@
 import { QueryClient, type QueryFilters, type QueryKey, type DataTag } from "@tanstack/react-query";
 
+import { apiPrefix } from "../api.gen";
 import { requestOverSocket, type SocketUpload } from "../eventSocket";
 import { m } from "../paraglide/messages.js";
 
@@ -42,7 +43,7 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
       if (basePath && path.startsWith(`${basePath}/`)) return path;
       throw new Error("Resource belongs to another workspace");
     }
-    return path.startsWith("/api/") || path.startsWith("/_orx/")
+    return path.startsWith(apiPrefix) || path.startsWith("/_orx/")
       ? `${basePath}${path}`
       : path;
   }
@@ -99,7 +100,7 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
   }
 
   function setScopedQueryData<T>(key: DataTag<QueryKey, T, unknown>, updater: T | undefined | ((previous: T | undefined) => T | undefined)) {
-    if (isCurrentScope(key)) return queryClient.setQueryData<T, typeof key, T>(key, updater);
+    return isCurrentScope(key) ? queryClient.setQueryData<T, typeof key, T>(key, updater) : undefined;
   }
 
   function replaceWorkspace() {
@@ -117,7 +118,7 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
   return {
     identity,
     basePath,
-    storageScope: url("/api/"),
+    storageScope: url(apiPrefix),
     queryClient,
     workspaceScope,
     workspaceKey,

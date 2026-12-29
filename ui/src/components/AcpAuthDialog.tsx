@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { useWorkspace } from "../workspace";
 import type { DialogContentProps } from "../dialog";
 import { useEffect, useRef, useState } from "react";
@@ -100,7 +101,7 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
         {harness.logo === "zcode-acp-server" && <a href="https://zcode.z.ai/en/docs/configuration" target="_blank" rel="noreferrer" className="self-center text-sm text-accent-blue-strong underline">{m.acp_other_provider_help()}</a>}
         {!commands.length && harness.setupUrl && <a href={harness.setupUrl} target="_blank" rel="noreferrer" className="text-sm text-accent-blue-strong underline">{m.acp_setup_docs()}</a>}
       </div>
-      {command && <CommandTerminal key={`${command}:${attempt}`} path={`/api/settings/commands/run?${new URLSearchParams({ command })}`} label={command} command={command} shellAfter heightClass="h-64"
+      {command && <CommandTerminal key={`${command}:${attempt}`} path={`${routePath("settings.commands.run", null)}?${new URLSearchParams({ command })}`} label={command} command={command} shellAfter heightClass="h-64"
         onComplete={(message) => { if (typeof message === "object" && message !== null && "type" in message && message.type === "complete") { void verify(); return true; } return false; }}
         onError={(message) => setError(message)} />}
       <DialogActions className="flex justify-end gap-2 mt-4">

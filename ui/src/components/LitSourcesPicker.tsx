@@ -14,10 +14,10 @@ export const LIT_SOURCES: LitSource[] = ["alphaxiv", "openalex", "biorxiv", "pub
 
 const showError = (error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error");
 
-const sameSources = (a: readonly LitSource[], b: readonly LitSource[]) =>
+const sameSources = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((source) => b.includes(source));
 
-const toggled = (disabled: readonly LitSource[], source: LitSource) =>
+const toggled = (disabled: readonly string[], source: LitSource) =>
   disabled.includes(source) ? disabled.filter((off) => off !== source) : [...disabled, source];
 
 export function useProjectLitSources(projectId: string) {
@@ -27,7 +27,7 @@ export function useProjectLitSources(projectId: string) {
   const project = useQuery(getProjectSettingsQuery(projectId));
   if (!machine.data || !project.data) return { error: machine.error ?? project.error ?? null, sources: null };
 
-  const machineOff = LIT_SOURCES.filter((source) => !machine.data[source]);
+  const machineOff: string[] = LIT_SOURCES.filter((source) => !machine.data[source]);
   const own = project.data.disabledLitSources ?? null;
   return { error: null, sources: { disabled: own ?? machineOff, own: own !== null, machineOff } };
 }
@@ -36,8 +36,8 @@ export function useChatLitSources(
   projectId: string,
   sessionId: string | null,
   parentSessionId: string | null,
-  draft: LitSource[] | null,
-  setDraft: (disabled: LitSource[] | null) => void,
+  draft: string[] | null,
+  setDraft: (disabled: string[] | null) => void,
 ) {
   const workspace = useWorkspace();
   const { getChatLitSourcesQuery } = workspace.queries;
@@ -51,7 +51,7 @@ export function useChatLitSources(
   }
 
   const inherited = parent.data?.disabledLitSources ?? project.sources.disabled;
-  const setOwn = (disabled: LitSource[] | null) => {
+  const setOwn = (disabled: string[] | null) => {
     if (sessionId) mutSetChatLitSources.run(workspace, sessionId, disabled);
     else setDraft(disabled);
   };
@@ -70,7 +70,8 @@ export function useChatLitSources(
         .then(() => setOwn(null), showError),
       saveForAll: () => {
         const disabled = own ?? inherited;
-        const sources = Object.fromEntries(LIT_SOURCES.map((source) => [source, !disabled.includes(source)])) as Record<LitSource, boolean>;
+        const enabled = (source: LitSource) => !disabled.includes(source);
+        const sources = { alphaxiv: enabled("alphaxiv"), openalex: enabled("openalex"), biorxiv: enabled("biorxiv"), pubmed: enabled("pubmed") };
         void mutSetLitSources.runAsHeadlessPromise(workspace, sources, {})
           .then(() => project.sources.own ? mutUpdateProjectSettings.runAsHeadlessPromise(workspace, projectId, { disabledLitSources: null }, {}) : undefined)
           .then(() => setOwn(null), showError);
@@ -79,7 +80,7 @@ export function useChatLitSources(
   };
 }
 
-export function LitSourcesList({ disabled, onToggle }: { disabled: readonly LitSource[]; onToggle: (source: LitSource) => void }) {
+export function LitSourcesList({ disabled, onToggle }: { disabled: readonly string[]; onToggle: (source: LitSource) => void }) {
   return (
     <div className="flex flex-col">
       {LIT_SOURCES.map((key) => {

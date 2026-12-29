@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const listEntries = (dir: string) => (existsSync(dir) ? readdirSync(dir) : [])
@@ -24,8 +25,8 @@ test('a long ! command shows its end, saves the whole output for the next turn, 
     await expect(file).toHaveAttribute('href', /\/api\/chat\/attachments\/[0-9a-f]{12}\/stdout\.txt$/)
   })
 
-  const href = (await file.getAttribute('href'))!
-  const saved = path.join(attachments, /\/api\/chat\/attachments\/(.+)$/.exec(href)![1]!)
+  const href = present(await file.getAttribute('href'), 'a link to the saved output')
+  const saved = path.join(attachments, present(/\/api\/chat\/attachments\/(.+)$/.exec(href)?.[1], 'an attachment path'))
 
   await test.step('the link serves every byte the command printed', async () => {
     expect(await (await page.request.get(href)).text()).toBe(`${'a'.repeat(100_000)}\nTRACE_42\n`)
@@ -39,7 +40,7 @@ test('a long ! command shows its end, saves the whole output for the next turn, 
   })
 
   await test.step('deleting the chat removes the file', async () => {
-    const id = /\/tasks\/([^/?#]+)/.exec(page.url())![1]!
+    const id = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
     const removed = await page.request.delete(`/api/chat/sessions/${id}`, { headers: { origin: orx.url } })
     expect(removed.ok()).toBe(true)
     expect(existsSync(path.dirname(saved))).toBe(false)
@@ -54,7 +55,7 @@ test("an agent and a ! command sign commits with a locked key the desktop's SSH 
         const socket = path.join(root, 'desktop-agent')
         const key = path.join(root, 'home', '.ssh', 'id_ed25519')
         mkdirSync(path.dirname(key), { mode: 0o700 })
-        agentPid = /SSH_AGENT_PID=(\d+)/.exec(execFileSync('ssh-agent', ['-s', '-a', socket], { encoding: 'utf8' }))![1]!
+        agentPid = present(/SSH_AGENT_PID=(\d+)/.exec(execFileSync('ssh-agent', ['-s', '-a', socket], { encoding: 'utf8' }))?.[1], 'the ssh-agent pid')
         execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
         execFileSync('ssh-add', ['-q', key], { env: { ...process.env, SSH_AUTH_SOCK: socket } })
         execFileSync('ssh-keygen', ['-q', '-p', '-P', '', '-N', 'locked passphrase', '-f', key])

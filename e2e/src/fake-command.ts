@@ -1,11 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { createServer, request } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer, type IncomingMessage, request, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
+import { listen } from './listen.ts'
+import { array, type Checked, number, object, optional, parse, string } from './shape.ts'
 
-type Frame = { out?: string; err?: string; exit?: number }
+const frame = object({ out: optional(string), err: optional(string), exit: optional(number) })
+type Frame = Checked<typeof frame>
 type Reply = { out: (text: string | Buffer) => void; err: (text: string | Buffer) => void }
 type Answer = (args: string[], stdin: Readable, reply: Reply, hungUp: AbortSignal) => Promise<number>
 
@@ -15,11 +17,11 @@ export function installScript(file: string, script: string) {
 }
 
 export async function serveCommand(answer: Answer) {
-  const server = createServer(async (incoming, response) => {
-    const send = (frame: Frame) => response.write(`${JSON.stringify(frame)}\n`)
+  const handle = async (incoming: IncomingMessage, response: ServerResponse) => {
+    const send = (sent: Frame) => response.write(`${JSON.stringify(sent)}\n`)
     const hungUp = new AbortController()
     response.once('close', () => hungUp.abort())
-    const args = JSON.parse(Buffer.from(String(incoming.headers['x-args']), 'base64').toString())
+    const args = parse(array(string), Buffer.from(String(incoming.headers['x-args']), 'base64').toString())
     const reply = {
       out: (text: string | Buffer) => send({ out: Buffer.from(text).toString('base64') }),
       err: (text: string | Buffer) => send({ err: Buffer.from(text).toString('base64') }),
@@ -27,13 +29,13 @@ export async function serveCommand(answer: Answer) {
     try {
       send({ exit: await answer(args, incoming, reply, hungUp.signal) })
     } catch (error) {
-      reply.err(`${error}\n`)
+      reply.err(`${String(error)}\n`)
       send({ exit: 125 })
     }
     response.end()
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+  const server = createServer((incoming, response) => void handle(incoming, response))
+  const url = await listen(server)
   return {
     install: (file: string) => installScript(file, `exec '${process.execPath}' '${import.meta.filename}' ${url} "$@"`),
     close() {
@@ -49,7 +51,7 @@ if (import.meta.main) {
     let code = 1
     const lines = createInterface({ input: response })
     lines.on('line', (line) => {
-      const { out, err, exit } = JSON.parse(line) as Frame
+      const { out, err, exit } = parse(frame, line)
       if (out) process.stdout.write(Buffer.from(out, 'base64'))
       if (err) process.stderr.write(Buffer.from(err, 'base64'))
       if (exit !== undefined) code = exit

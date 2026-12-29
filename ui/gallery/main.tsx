@@ -7,4 +7,6 @@ import "./gallery.css";
 
 globalThis.fetch = galleryFetch;
 overwriteGetLocale(() => "en");
-createRoot(document.getElementById("root")!).render(<Gallery />);
+const root = document.getElementById("root");
+if (!root) throw new Error("gallery.html has no #root");
+createRoot(root).render(<Gallery />);

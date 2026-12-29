@@ -66,14 +66,10 @@ export function SectionMark({ id, size }: { id: string; size: number }) {
 }
 
 export function bySection(lines: PickerLine[], order: readonly string[]) {
-  const ranks = new Map(lines.map((line, index) => {
+  return lines.map((line) => {
     const words = line.family.split(" ");
-    return [line, [sectionRank(lineSection(line), order), CLAUDE_TIERS.findIndex((tier) => words.includes(tier)), index]];
-  }));
-  return [...lines].sort((a, b) => {
-    const [x, y] = [ranks.get(a)!, ranks.get(b)!];
-    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
-  });
+    return { line, section: sectionRank(lineSection(line), order), tier: CLAUDE_TIERS.findIndex((tier) => words.includes(tier)) };
+  }).sort((a, b) => a.section - b.section || a.tier - b.tier).map(({ line }) => line);
 }
 
 function autoAgent(line: PickerLine, agents: PickerAgent[], current: PickerAgent | undefined) {
@@ -159,7 +155,7 @@ export function ModelList({
   const featuredLines = [...new Set(featured.flatMap((id) => feedLine(lines, id) ?? []))];
   const listed = (line: PickerLine) =>
     line === selectedLine || favorites.has(line.family) || fresh.has(line) || featuredLines.includes(line)
-    || lineAgents(line, agents).some((agent) => counts.get(agent)! <= CATALOG_LINES);
+    || lineAgents(line, agents).some((agent) => (counts.get(agent) ?? Infinity) <= CATALOG_LINES);
 
   const ordered = bySection(lines, order);
   const current = ordered.filter((line) => (!line.older || line === selectedLine) && listed(line));
@@ -239,11 +235,12 @@ export function ModelList({
 
   const railKeys = (event: KeyboardEvent<HTMLElement>) => {
     const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-rail]")];
-    const index = buttons.indexOf(event.target as HTMLElement);
+    const index = buttons.findIndex((button) => button === event.target);
     const vertical = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (vertical) buttons[(index + vertical + buttons.length) % buttons.length].focus();
     else if (inlineStep(event) > 0) {
-      const section = listRef.current?.querySelector(`[data-section="${(event.target as HTMLElement).dataset.rail}"]`);
+      const rail = event.target instanceof HTMLElement ? event.target.dataset.rail : undefined;
+      const section = listRef.current?.querySelector(`[data-section="${rail}"]`);
       (section ?? listRef.current)?.querySelector<HTMLElement>("[data-nav]")?.focus();
     } else return;
     event.preventDefault();
@@ -413,7 +410,7 @@ function ModelRow({ line, agents, selected, entry, onLeave, currentAgent, select
   const along = (event: KeyboardEvent<HTMLElement>) => {
     const step = inlineStep(event);
     if (!step) return;
-    const stops: (HTMLElement | undefined)[] = [...event.currentTarget.closest("[data-row]")!.querySelectorAll<HTMLElement>("[data-nav], [data-agent]")];
+    const stops: (HTMLElement | undefined)[] = [...event.currentTarget.closest("[data-row]")?.querySelectorAll<HTMLElement>("[data-nav], [data-agent]") ?? []];
     const next = stops[stops.indexOf(event.currentTarget) + step];
     if (!next && !(step < 0 && onLeave(event.currentTarget))) return;
     event.preventDefault();
