@@ -71,6 +71,8 @@ export function runNoticeCopy(notice: RunNotice, nextRetryMs: number | null, pro
         detail: null,
         tone: "quiet",
       };
+    default:
+      return notice satisfies never;
   }
 }
 

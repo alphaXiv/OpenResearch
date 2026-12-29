@@ -74,6 +74,7 @@ import {
 import { m } from "../paraglide/messages.js";
 import { matchesKeyboardEvent, useHotkey } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
+import { isImeKey } from "../imeKey";
 import { copyToClipboard } from "../clipboard";
 import { readClipboardImage } from "../clipboardImage";
 import { autoDir, fmtClock, ltr } from "../i18n";
@@ -157,7 +158,6 @@ import {
 import type { OpenTranscriptTarget } from "../worklog/ActivityLabel";
 import { pluralMessage } from "./ResearchCards";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
-import type { LitSource } from "./LitSourceLogo";
 import { ChatImageScope } from "./Md";
 import { SteerUserBubble } from "./chat/MessageAttachments";
 import { UnconfirmedSend } from "./chat/UnconfirmedSend";
@@ -372,7 +372,7 @@ function ChatTitleField({ title, label, revealing, onRename, onDone }: {
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") event.stopPropagation();
-          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (isImeKey(event.nativeEvent)) return;
           if (event.key === "Escape") flushSync(() => setDraft(null));
           else if (event.key !== "Enter") return;
           event.preventDefault();
@@ -703,7 +703,8 @@ export function ChatPanel({
     return () => { unmounting.current = true; };
   }, []);
   useLayoutEffect(() => {
-    if (findOpen) return () => { if (!unmounting.current || handedOffSearchNonce !== openedSearchNonce) onClearSearch(); };
+    if (!findOpen) return undefined;
+    return () => { if (!unmounting.current || handedOffSearchNonce !== openedSearchNonce) onClearSearch(); };
   }, [findOpen, onClearSearch]);
   const threadInnerRef = useRef<HTMLDivElement>(null);
   const scrollToEndRef = useRef<(() => void) | null>(null);
@@ -723,7 +724,7 @@ export function ChatPanel({
   const connection = useRemoteConnection();
   const resumeCancelRef = useRef<(() => void) | null>(null);
   const dataSources = usePopover();
-  const [litDraft, setLitDraft] = useState<{ projectId: string; disabled: LitSource[] | null }>({ projectId, disabled: null });
+  const [litDraft, setLitDraft] = useState<{ projectId: string; disabled: string[] | null }>({ projectId, disabled: null });
   const draftLitSources = litDraft.projectId === projectId ? litDraft.disabled : null;
   const litSources = useChatLitSources(projectId, activeId, sideParentSessionId ?? null, draftLitSources, (disabled) => setLitDraft({ projectId, disabled }));
   const sourcesLabel = litSources.sources?.differs ? m.lit_sources_changed_label() : m.chat_panel_data_sources();
@@ -955,7 +956,13 @@ export function ChatPanel({
   const { planMode: pickedPlanMode, pickedFor: _agent, ...sessionOverride }: ComposerSettings = picks() ?? {};
   const pendingAgent = openSession && sessionOverride.harness !== undefined
     && (sessionOverride.harness !== openSession.harness || (sessionOverride.profile ?? null) !== (openSession.profile ?? null))
-    ? sessionOverride as ModelSelection
+    ? {
+      ...sessionOverride,
+      harness: sessionOverride.harness,
+      model: sessionOverride.model ?? null,
+      permissionMode: sessionOverride.permissionMode ?? null,
+      reasoningLevel: sessionOverride.reasoningLevel ?? null,
+    }
     : null;
   const rawSelection: ModelSelection | null = pendingAgent ?? (openSession
     ? {
@@ -1312,6 +1319,8 @@ export function ChatPanel({
         else showAlert(m.chat_nothing_to_export(), "info");
         return false;
       }
+      default:
+        return name satisfies never;
     }
   }
 
@@ -1406,7 +1415,7 @@ export function ChatPanel({
     async (sessionId: string) => {
       if (projectVisitRef.current.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return;
       await Promise.all([
-        queryClient.fetchQuery({ ...getChatMessagesQuery(sessionId), staleTime: 0 }),
+        queryClient.query({ ...getChatMessagesQuery(sessionId), staleTime: 0 }),
         syncChatSessions(workspace, projectId, true),
       ]).catch(() => {});
     },
@@ -1440,7 +1449,7 @@ export function ChatPanel({
 
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
-    if (embedded) return;
+    if (embedded) return undefined;
     workspace.unread.view(viewedSessionId);
     return () => workspace.unread.view(null);
   }, [embedded, viewedSessionId, workspace.unread]);
@@ -1454,7 +1463,7 @@ export function ChatPanel({
   useEffect(() => {
     const wait = cacheWarmUntil === null ? null : cacheWarmUntil - Date.now();
     setCacheCold(wait !== null && wait <= 0);
-    if (wait === null || wait <= 0) return;
+    if (wait === null || wait <= 0) return undefined;
     const timer = window.setTimeout(() => setCacheCold(true), wait);
     return () => window.clearTimeout(timer);
   }, [cacheWarmUntil]);
@@ -1471,9 +1480,9 @@ export function ChatPanel({
   }, null);
   const [queueClock, setQueueClock] = useState(() => Date.now());
   useEffect(() => {
-    if (!hasRetryingQueue || nextQueueRetryAt === null) return;
+    if (!hasRetryingQueue || nextQueueRetryAt === null) return undefined;
     setQueueClock(Date.now());
-    if (nextQueueRetryAt <= Date.now()) return;
+    if (nextQueueRetryAt <= Date.now()) return undefined;
     const timer = window.setInterval(() => {
       const current = Date.now();
       setQueueClock(current);
@@ -1554,7 +1563,7 @@ export function ChatPanel({
     if (bashMode) return false;
     const resolved = resolveComposerCommand(name);
     const command = commands.find((candidate) => candidate.name === canonicalSkillName(resolved ?? name));
-    if (!command || command.source !== "command") return !!command;
+    if (command?.source !== "command") return !!command;
     if (resolved && takesArgument(resolved)) {
       return resolved === "plan" || draft.trim().toLowerCase().startsWith(`/${name}`);
     }
@@ -1586,7 +1595,7 @@ export function ChatPanel({
     [commands],
   );
   const [revising, setRevising] = useState<{ sessionId: string; promptId: string } | null>(null);
-  const revisingPlan = revising && revising.sessionId === activeId ? revising : null;
+  const revisingPlan = revising?.sessionId === activeId ? revising : null;
   useEffect(() => {
     if (!revising) return;
     const stillBusy = state.busySessions.has(revising.sessionId);
@@ -1704,7 +1713,7 @@ export function ChatPanel({
     composerRef.current?.setText(prompt, prompt.length, { resetHeight: true });
   };
   useEffect(() => {
-    if (!composerPrefill) return;
+    if (!composerPrefill) return undefined;
     if (!composers.stashOf(stashKey).draft) composers.edit(stashKey, { draft: composerPrefill });
     setSkillMenuDismissed(false);
     setComposerCursor(composerPrefill.length);
@@ -1721,7 +1730,7 @@ export function ChatPanel({
     activeId,
   );
   useEffect(() => {
-    if (embedded) return;
+    if (embedded) return undefined;
     const { newChat } = workspace.requests;
     const take = () => {
       const request = newChat.peek();
@@ -1763,7 +1772,7 @@ export function ChatPanel({
   useEffect(() => {
     const el = threadRef.current;
     const inner = threadInnerRef.current;
-    if (!el || !inner) return;
+    if (!el || !inner) return undefined;
     const sync = () => {
       if (stickToBottom.current) scrollToEndRef.current?.();
       else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < bottomThreshold);
@@ -2174,7 +2183,8 @@ export function ChatPanel({
           pickedPlanMode,
           planModeOverrideRef.current,
         );
-        sid = (await openNewSession(composerSelection!, planMode)).id;
+        if (!composerSelection) throw new Error(m.chat_selected_harness_unavailable());
+        sid = (await openNewSession(composerSelection, planMode)).id;
         composers.update(attemptId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid, stash });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
@@ -2282,7 +2292,7 @@ export function ChatPanel({
 
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
-  const sentBehindCompaction = compacting && queued[0] && queued[0].dispatchState === "queued" ? queued[0] : null;
+  const sentBehindCompaction = compacting && queued[0]?.dispatchState === "queued" ? queued[0] : null;
   const parked = sentBehindCompaction ? queued.slice(1) : queued;
   const pendingSent = sentBehindCompaction ? [sentBehindCompaction, ...unreadSteers] : unreadSteers;
   const firstBlockedQueueIndex = parked.findIndex((item) => item.dispatchState === "blocked");
@@ -2366,7 +2376,7 @@ export function ChatPanel({
     setBranchReturn(null);
   }, [branchReturn, activeId, selectBranch]);
   const searchedPart = useMemo(() => {
-    if (focusedMessage?.sessionId !== activeId || !focusedMessage.partId) return;
+    if (focusedMessage?.sessionId !== activeId || !focusedMessage.partId) return undefined;
     const message = allMessages.find((message) => message.id === focusedMessage.messageId);
     return message && findPartById(message.parts, focusedMessage.partId);
   }, [focusedMessage, activeId, allMessages]);
@@ -2536,9 +2546,9 @@ export function ChatPanel({
     else if (part?.prompt?.kind === "plan") openPlan?.(part.prompt.plan ?? "", part.id, "preview");
   }, [contentLoading, historyLoading, focusedMessage, activeId, messages, openSubagent, openPlan]);
   useLayoutEffect(() => {
-    if (!focusedMessage?.query || !focusedMessage.partId || focusedMessage.sessionId !== activeId) return;
+    if (!focusedMessage?.query || !focusedMessage.partId || focusedMessage.sessionId !== activeId) return undefined;
     const root = threadRef.current?.closest(".chat-pane")?.querySelector<HTMLElement>(`.chat-prompt-questions [data-part-id="${CSS.escape(focusedMessage.partId)}"]`);
-    if (!root || !("highlights" in CSS) || typeof Highlight === "undefined") return;
+    if (!root || !("highlights" in CSS) || typeof Highlight === "undefined") return undefined;
     const name = embedded ? "side-chat-search-prompt" : "chat-search-prompt";
     const highlight = new Highlight(...chatSearchRanges(root, focusedMessage.query));
     CSS.highlights.set(name, highlight);
@@ -3119,7 +3129,7 @@ export function ChatPanel({
                         onChange={(event) => setEditingQueued({ ...editing, text: event.target.value })}
                         onBlur={commitQueuedEdit}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                          if (event.key === "Enter" && !event.shiftKey && !isImeKey(event.nativeEvent)) {
                             event.preventDefault();
                             event.currentTarget.blur();
                           }

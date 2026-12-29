@@ -36,7 +36,7 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   seekRef.current = seek;
   useEffect(() => {
     const wrap = wrapRef.current;
-    if (!wrap) return;
+    if (!wrap) return undefined;
     const mounted = mountTerminal(wrap, true);
     const term = mounted.terminal;
     const log = createLogFollower({

@@ -819,28 +819,76 @@ commands![
     chats::commands::tools::ProposeInstructions,
 ];
 
-fn schema() -> serde_json::Value {
+fn describe_routes(
+    generator: &mut SchemaGenerator,
+) -> system::error::Result<Vec<serde_json::Value>> {
+    let operation = generator.subschema_for::<super::publish::OperationAnswer>();
+    let session = generator.subschema_for::<remote::gateway::RemoteSessionInfo>();
+    let mut outputs = std::collections::BTreeMap::from([
+        (
+            "/api/chat/attachments",
+            generator.subschema_for::<chats::wire::UploadedAttachment>(),
+        ),
+        ("/api/projects/import", operation.clone()),
+        ("/api/projects/{id}/publish", operation),
+    ]);
+    let gateway = [
+        (
+            "/_orx/runtime",
+            generator.subschema_for::<remote::gateway::RuntimeInfo>(),
+        ),
+        ("/_orx/install", session.clone()),
+        ("/_orx/update", session.clone()),
+        ("/_orx/reconnect", session.clone()),
+        ("/_orx/start-host", session.clone()),
+        ("/_orx/disconnect", session),
+        (
+            "/_orx/stop-host",
+            generator.subschema_for::<remote::gateway::StopHostPreview>(),
+        ),
+    ];
+    let gateway = gateway
+        .into_iter()
+        .map(|(path, output)| serde_json::json!({ "path": path, "output": output }));
+    let routes = super::frozen::dashboard_route_paths()?
+        .into_iter()
+        .map(|path| match outputs.remove(path.as_str()) {
+            Some(output) => serde_json::json!({ "path": path, "output": output }),
+            None => serde_json::json!({ "path": path }),
+        })
+        .chain(gateway)
+        .collect();
+    if let Some(path) = outputs.keys().next() {
+        system::error::bail!("{path} has a described response but no router mounts it");
+    }
+    Ok(routes)
+}
+
+fn schema() -> system::error::Result<serde_json::Value> {
     let mut generator = SchemaGenerator::default();
     let commands = describe(&mut generator);
     let errors = generator.subschema_for::<ErrorDetail>();
     let events = generator.subschema_for::<crate::ui_event::UiEvent>();
     let client_frames = generator.subschema_for::<ClientFrame>();
     let server_frames = generator.subschema_for::<ServerFrame>();
+    let routes = describe_routes(&mut generator)?;
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
-    serde_json::json!({
+    Ok(serde_json::json!({
         "protocol": remote::gateway::DASHBOARD_PROTOCOL,
         "restartRefused": remote::host::RESTART_REFUSED,
+        "apiPrefix": super::frozen::API_PREFIX,
+        "routes": routes,
         "commands": commands,
         "errors": errors,
         "events": events,
         "clientFrames": client_frames,
         "serverFrames": server_frames,
         "$defs": definitions,
-    })
+    }))
 }
 
 pub(crate) fn print_schema() -> system::error::Result<()> {
-    println!("{}", serde_json::to_string_pretty(&schema())?);
+    println!("{}", serde_json::to_string_pretty(&schema()?)?);
     Ok(())
 }

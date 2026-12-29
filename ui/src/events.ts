@@ -1,16 +1,15 @@
-import type { ChatMessage, ChatSession, Project, Run, SidebarCard } from "./api";
-import type { SidebarTotals, UiEventMap } from "./api.gen";
+import type { ChatMessage, Project, Run } from "./api";
+import type { UiEventMap } from "./api.gen";
 import { openEventFeed } from "./eventSocket";
 import type { WorkspaceClient } from "./queries/client";
 import type { RunMonitorEvent } from "./runMonitor/types";
+import { toMessage, toProject, toRun, toRunMonitorEvent } from "./wire";
 
 interface NarrowedEvents {
   "run.updated": { run: Run };
   "run.monitor": RunMonitorEvent;
   "project.updated": { project: Project };
-  "chat.session": { session: ChatSession };
   "chat.message": { sessionId: string; message: ChatMessage };
-  "chat.sidebar": { cards: SidebarCard[]; totals: SidebarTotals };
 }
 
 export type LiveEvents = Omit<UiEventMap, keyof NarrowedEvents | "resync.required"> & NarrowedEvents & {
@@ -70,9 +69,28 @@ export function createEvents({ url, isCurrentScope, workspaceScope }: WorkspaceC
         emit("resync", { cause });
         cause = "interrupted";
       },
-      onEvent(name, data) {
-        if (name === "resync.required") emit("resync", { cause: "lagged" });
-        else emit(name, data as LiveEvents[typeof name]);
+      onEvent({ name, data }) {
+        switch (name) {
+          case "resync.required":
+            emit("resync", { cause: "lagged" });
+            break;
+          case "run.updated":
+            emit(name, { run: toRun(data.run) });
+            break;
+          case "run.monitor": {
+            const event = toRunMonitorEvent(data);
+            if (event?.runId) emit(name, event);
+            break;
+          }
+          case "project.updated":
+            emit(name, { project: toProject(data.project) });
+            break;
+          case "chat.message":
+            emit(name, { ...data, message: toMessage(data.message) });
+            break;
+          default:
+            emit(name, data);
+        }
       },
     });
     return () => {

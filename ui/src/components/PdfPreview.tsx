@@ -73,7 +73,7 @@ export default function PdfPreview({
   useEffect(() => {
     const pane = paneRef.current;
     const container = containerRef.current;
-    if (!pane || !container) return;
+    if (!pane || !container) return undefined;
     const eventBus = new EventBus();
     const linkService = new PDFLinkService({
       eventBus,

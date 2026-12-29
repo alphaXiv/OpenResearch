@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import { present } from '../src/shape.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 const MESSAGE = '**/api/chat/sessions/*/message'
@@ -24,7 +25,7 @@ async function openChat(page: Page, project: { open: (page: Page) => Promise<voi
 }
 
 async function askAboutReply(page: Page, reply: string) {
-  await page.getByText(reply).evaluate((element) => getSelection()!.selectAllChildren(element))
+  await page.getByText(reply).evaluate((element) => getSelection()?.selectAllChildren(element))
   await page.getByRole('button', { name: 'Ask about this' }).click()
 }
 
@@ -51,7 +52,7 @@ test('a message being typed is still there after a reload, with its note and fil
     await askAboutReply(page, 'Use the baseline.')
     await pasteFile(page, 'seeds.csv')
     await page.keyboard.type('Which seed?')
-    await expect.poll(() => page.evaluate(() => JSON.stringify({ ...sessionStorage })), { message: 'the file finished uploading' }).toContain('uploadedAt')
+    await expect.poll(() => page.evaluate(() => JSON.stringify(sessionStorage)), { message: 'the file finished uploading' }).toContain('uploadedAt')
     await page.reload()
     await expect(composer(page)).toContainText('Which seed?')
     await expect(page.getByRole('button', { name: '1 annotation' })).toBeVisible()
@@ -359,8 +360,8 @@ test('a refused message returns to an empty message box and stays apart from new
   await expect(page.getByText('Not sent', { exact: true })).toBeVisible()
   await expect(composer(page)).toHaveText('Then unfreeze it.')
 
-  const saved = () => page.evaluate(() => JSON.stringify({ ...sessionStorage }))
-  const chat = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
+  const saved = () => page.evaluate(() => JSON.stringify(sessionStorage))
+  const chat = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
   const listening = page.waitForEvent('websocket')
     .then((socket) => socket.waitForEvent('framereceived', ({ payload }) => String(payload).includes('"ready"')))
   await page.goto('/projects')
@@ -393,8 +394,8 @@ test('a model picked while a takeover is still uploading replaces the takeoverâ€
   const picker = modelPicker(page)
   await pickModel(page, 'GPT E2E')
   await expect(picker).toHaveAccessibleName(/GPT E2E/)
-  const uploading = Promise.withResolvers<void>()
-  await page.route('**/api/chat/attachments*', () => uploading.resolve(), { times: 1 })
+  const uploading = Promise.withResolvers<undefined>()
+  await page.route('**/api/chat/attachments*', () => uploading.resolve(undefined), { times: 1 })
   await composer(page).click()
   await pasteFile(page, 'seeds.csv')
   await uploading.promise
@@ -416,8 +417,8 @@ test('a second message sent while the first is still uploading keeps the model p
   await agent.reached('sizing')
 
   await pickModel(page, 'Sonnet 4.6')
-  const uploading = Promise.withResolvers<void>()
-  await page.route('**/api/chat/attachments*', () => uploading.resolve(), { times: 1 })
+  const uploading = Promise.withResolvers<undefined>()
+  await page.route('**/api/chat/attachments*', () => uploading.resolve(undefined), { times: 1 })
   await composer(page).click()
   await pasteFile(page, 'seeds.csv')
   await uploading.promise
@@ -478,7 +479,7 @@ test('a message stays in its chat while its file uploads and another window send
     await expect(other.getByText('Call it warmup.')).toBeVisible()
     await expect(page.getByText('Name the sweep.')).toHaveCount(0)
     events.deaf = false
-    await events.sockets.at(-1)!.close()
+    await present(events.sockets.at(-1), 'an open socket').close()
     await expect(page.getByText('Call it warmup.')).toBeVisible()
     await expect(sent).toHaveCount(1)
     await expect(progress).toBeVisible()
@@ -521,7 +522,7 @@ test('a file sent while the agent works shows once when the page reconnects befo
   await upload.continue()
   const answer = await answering.promise
   events.deaf = false
-  await events.sockets.at(-1)!.close()
+  await present(events.sockets.at(-1), 'an open socket').close()
   await expect(page.getByText('Three seeds.')).toBeVisible()
   await expect(sent).toHaveCount(1)
   await answer.abort('connectionfailed')

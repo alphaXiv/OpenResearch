@@ -5,6 +5,7 @@ import type { WorkspaceEvents } from "./workspace";
 import { showAlert } from "./components/ui/Toast";
 import { ltr } from "./i18n";
 import { m } from "./paraglide/messages.js";
+import { isRecord } from "./workspaceState";
 
 export interface ComposerAttachment {
   id: number;
@@ -242,7 +243,8 @@ function createAttachmentUploads(isProtected: (id: number) => boolean, onAvailab
 
   function finished(id: number): FinishedUpload | undefined {
     const record = records.get(id);
-    if (record?.state.uploaded && isFresh(record)) return { uploaded: record.state.uploaded, uploadedAt: record.uploadedAt };
+    if (!record?.state.uploaded || !isFresh(record)) return undefined;
+    return { uploaded: record.state.uploaded, uploadedAt: record.uploadedAt };
   }
 
   function needsUpload(ids: readonly number[]): boolean {
@@ -350,7 +352,40 @@ export interface SendAttempt {
 
 type SavedAttachment = Omit<ComposerAttachment, "file" | "previewUrl"> & { upload?: FinishedUpload };
 type SavedStash = Omit<ComposerStash, "attachments"> & { attachments: SavedAttachment[] };
-type SavedAttempt = Omit<SendAttempt, "stash"> & { stash: SavedStash };
+type SavedAttempt = Omit<SendAttempt, "stash" | "status"> & { stash: Partial<SavedStash>; status: string };
+
+const isText = (value: unknown) => typeof value === "string";
+const isTextOrNull = (value: unknown) => value === null || isText(value);
+const isNumber = (value: unknown) => typeof value === "number";
+const isFlag = (value: unknown) => typeof value === "boolean";
+const optional = (value: unknown, check: (value: unknown) => boolean) => value === undefined || check(value);
+const isListOf = (value: unknown, check: (item: unknown) => boolean) => Array.isArray(value) && value.every(check);
+
+const isFinishedUpload = (value: unknown): value is FinishedUpload =>
+  isRecord(value) && isNumber(value.uploadedAt) && isRecord(value.uploaded)
+  && isText(value.uploaded.fileName) && isText(value.uploaded.displayName) && isNumber(value.uploaded.size);
+
+const isSavedAttachment = (value: unknown): value is SavedAttachment =>
+  isRecord(value) && isNumber(value.id) && isText(value.mediaType) && isNumber(value.size)
+  && optional(value.name, isText) && optional(value.upload, isFinishedUpload);
+
+const isSavedAnnotation = (value: unknown): value is ComposerAnnotation =>
+  isRecord(value) && isText(value.id) && isText(value.text);
+
+const isComposerSettings = (value: unknown): value is ComposerSettings =>
+  isRecord(value) && optional(value.harness, isText) && optional(value.pickedFor, isText) && optional(value.planMode, isFlag)
+  && [value.profile, value.model, value.serviceTier, value.permissionMode, value.reasoningLevel].every((field) => optional(field, isTextOrNull));
+
+const isSavedStash = (value: unknown): value is Partial<SavedStash> =>
+  isRecord(value) && optional(value.draft, isText) && optional(value.goal, isFlag) && optional(value.newProject, isTextOrNull)
+  && optional(value.attachments, (list) => isListOf(list, isSavedAttachment))
+  && optional(value.annotations, (list) => isListOf(list, isSavedAnnotation))
+  && [value.picked, value.missing].every((list) => optional(list, (names) => isListOf(names, isText)))
+  && optional(value.settings, isComposerSettings);
+
+const isSavedAttempt = (value: unknown): value is SavedAttempt =>
+  isRecord(value) && isText(value.id) && isText(value.key) && isTextOrNull(value.sessionId)
+  && isText(value.status) && optional(value.reason, isText) && isSavedStash(value.stash);
 
 const RECHECK_MS = 5_000;
 
@@ -430,14 +465,24 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
 
   for (const name of readable(() => Object.keys(sessionStorage))) {
     if (!name.startsWith(draftStorage)) continue;
-    for (const stash of readable(() => [unpack(JSON.parse(sessionStorage.getItem(name)!) as Partial<SavedStash>)])) {
+    for (const stash of readable(() => {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(name) ?? "null");
+      if (!isSavedStash(saved)) throw new Error(`${name} is not a saved draft`);
+      return [unpack(saved)];
+    })) {
       drafts.set(name.slice(draftStorage.length), stash);
     }
   }
-  attempts = readable(() => (JSON.parse(sessionStorage.getItem(attemptStorage) ?? "[]") as SavedAttempt[]).flatMap((saved) => readable(() => {
+  const savedAttempts = readable((): unknown[] => {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(attemptStorage) ?? "[]");
+    if (!Array.isArray(saved)) throw new Error(`${attemptStorage} is not a list`);
+    return saved;
+  });
+  attempts = savedAttempts.flatMap((saved) => readable(() => {
+    if (!isSavedAttempt(saved)) throw new Error(`${attemptStorage} holds an unreadable message`);
     const attempt: SendAttempt = { ...saved, stash: unpack(saved.stash), status: saved.status === "refused" ? "refused" : "unconfirmed" };
     return [checkable(attempt) ? { ...attempt, status: "unchecked" } : attempt];
-  })));
+  }));
 
   const save = (name: string, value: SavedStash | SavedAttempt[] | undefined) => {
     if (disposed) return;
@@ -524,10 +569,10 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
     if (checking) return;
     checking = true;
     while (due.size && !disposed) {
-      const round = attempts.filter((attempt) => due.has(attempt.id));
+      const round = attempts.flatMap(({ id, sessionId, status }) => due.has(id) && sessionId !== null ? [{ id, sessionId, status }] : []);
       due.clear();
       await Promise.all(round.map(async ({ id, sessionId, status }) => {
-        const accepted = await api.getChatSubmission(sessionId!, id);
+        const accepted = await api.getChatSubmission(sessionId, id);
         if (accepted === undefined) due.add(id);
         if (accepted) settle(id);
         else if (status === "unchecked") update(id, { status: "unconfirmed" });

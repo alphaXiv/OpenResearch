@@ -16,6 +16,7 @@ import { useRuntime } from "../RemoteRuntime";
 import { mutApplyUpdate } from "../queries/settings";
 import { setQueryDevtoolsOpen, useQueryDevtoolsOpen } from "./QueryDevtools";
 import { BuildNotes, describeChanges, holdUpdateBanner, releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
+import { isRecord } from "../workspaceState";
 import { BrandMark } from "./Wordmark";
 import { Badge, Button, IconButton, Switch, Tooltip } from "./ui";
 
@@ -58,7 +59,7 @@ function Brand() {
   const badge = canary ? m.settings_update_channel_canary() : dev ? m.header_dev_badge() : null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     holdUpdateBanner(true);
     return () => holdUpdateBanner(false);
   }, [open]);
@@ -147,15 +148,15 @@ function ReportBug({ version, onCapturing, onReported }: { version: string; onCa
     setError(null);
     setBusy(true);
     const failure = (e: unknown) => e instanceof Error ? e : new Error(String(e));
-    const settings = await queryClient.fetchQuery({ ...workspace.queries.getBugReportsQuery(), staleTime: 0 }).catch(failure);
+    const settings = await queryClient.query({ ...workspace.queries.getBugReportsQuery(), staleTime: 0 }).catch(failure);
     if (settings instanceof Error) {
       setBusy(false);
       setError(settings.message);
       return;
     }
     const [machine, checkout] = await Promise.all([
-      queryClient.fetchQuery(workspace.queries.getLocalMachineQuery()).catch(failure),
-      import.meta.env.DEV ? queryClient.fetchQuery(devCheckoutQuery).catch(failure) : null,
+      queryClient.query(workspace.queries.getLocalMachineQuery()).catch(failure),
+      import.meta.env.DEV ? queryClient.query(devCheckoutQuery).catch(failure) : null,
     ]);
 
     const macWindow = window.ipc && navigator.platform.startsWith("Mac") ? window.ipc : null;
@@ -213,13 +214,17 @@ function DevtoolsSwitch() {
 
 type Commit = { id: string; ref: string; description: string };
 
+const isCommit = (value: unknown): value is Commit =>
+  isRecord(value) && typeof value.id === "string" && typeof value.ref === "string" && typeof value.description === "string";
+
 function DevCommit() {
   const commit = useQuery({
     queryKey: ["dev-commit"],
     queryFn: async (): Promise<Commit> => {
       const res = await fetch("/__dev/commit", { headers: { accept: "application/json" } });
-      const body = (await res.json()) as Commit & { error?: string };
-      if (!res.ok) throw new Error(body.error);
+      const body: unknown = await res.json();
+      if (!res.ok) throw new Error(isRecord(body) && typeof body.error === "string" ? body.error : undefined);
+      if (!isCommit(body)) throw new Error("/__dev/commit sent something other than a commit");
       return body;
     },
   });

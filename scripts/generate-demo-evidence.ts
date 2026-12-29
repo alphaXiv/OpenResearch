@@ -7,17 +7,26 @@ const log = readFileSync(join(root, "crates/orx/demo/nanochat/run-output.txt"), 
 const output = join(root, "crates/orx/demo/nanochat/evidence");
 mkdirSync(output, { recursive: true });
 
-const rows = new Map();
-let phase = "base";
-let trainBpb;
-let validationBpb;
-const core = [];
+interface Row {
+  phase: string;
+  step: number;
+  loss: string;
+  validationBpb: string;
+  tokensPerSecond: string;
+  totalMinutes: string;
+}
 
-function rowFor(currentPhase, step) {
+const rows = new Map<string, Row>();
+let phase = "base";
+let trainBpb: number | undefined;
+let validationBpb: number | undefined;
+const core: { task: string; accuracy: number; centered: number; seconds: number }[] = [];
+
+function rowFor(currentPhase: string, step: number) {
   const key = `${currentPhase}:${step}`;
   const existing = rows.get(key);
   if (existing) return existing;
-  const row = {
+  const row: Row = {
     phase: currentPhase,
     step,
     loss: "",
@@ -32,9 +41,8 @@ function rowFor(currentPhase, step) {
 for (const line of log.split("\n")) {
   if (line === "=== Supervised fine-tuning ===") phase = "sft";
 
-  const training = line.match(
-    /^step (\d+)(?:\/\d+)? .*?\| loss: ([\d.]+).*?\| tok\/sec: ([\d,]+).*?\| total time: ([\d.]+)m/,
-  );
+  const training =
+    /^step (\d+)(?:\/\d+)? .*?\| loss: ([\d.]+).*?\| tok\/sec: ([\d,]+).*?\| total time: ([\d.]+)m/.exec(line);
   if (training) {
     const row = rowFor(phase, Number(training[1]));
     row.loss = training[2];
@@ -42,17 +50,16 @@ for (const line of log.split("\n")) {
     row.totalMinutes = training[4];
   }
 
-  const validation = line.match(/^Step (\d+) \| Validation bpb: ([\d.]+)/);
+  const validation = /^Step (\d+) \| Validation bpb: ([\d.]+)/.exec(line);
   if (validation) rowFor(phase, Number(validation[1])).validationBpb = validation[2];
 
   if (phase === "base") {
-    const train = line.match(/^train bpb: ([\d.]+)/);
+    const train = /^train bpb: ([\d.]+)/.exec(line);
     if (train) trainBpb = Number(train[1]);
-    const val = line.match(/^val bpb: ([\d.]+)/);
+    const val = /^val bpb: ([\d.]+)/.exec(line);
     if (val) validationBpb = Number(val[1]);
-    const evaluation = line.match(
-      /^Evaluating: ([^ ]+).*?accuracy: ([\d.]+) \| centered: ([\d.]+) \| time: ([\d.]+)s/,
-    );
+    const evaluation =
+      /^Evaluating: ([^ ]+).*?accuracy: ([\d.]+) \| centered: ([\d.]+) \| time: ([\d.]+)s/.exec(line);
     if (evaluation) {
       core.push({
         task: evaluation[1],
@@ -68,12 +75,13 @@ const orderedRows = [...rows.values()].sort((left, right) => {
   if (left.phase !== right.phase) return left.phase === "base" ? -1 : 1;
   return left.step - right.step;
 });
-const finalValidationBpb = (currentPhase) =>
-  Number(
-    orderedRows.findLast(
-      (row) => row.phase === currentPhase && row.validationBpb !== "",
-    ).validationBpb,
+function finalValidationBpb(currentPhase: string) {
+  const row = orderedRows.findLast(
+    ({ phase, validationBpb }) => phase === currentPhase && validationBpb !== "",
   );
+  if (!row) throw new Error(`The run log has no validation bpb for the ${currentPhase} phase`);
+  return Number(row.validationBpb);
+}
 const csv = [
   "phase,step,loss,validation_bpb,tokens_per_second,total_minutes",
   ...orderedRows.map((row) =>

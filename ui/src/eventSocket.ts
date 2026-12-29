@@ -1,15 +1,19 @@
 import { uiEventNames, type ClientFrame, type ServerFrame, type UiEventMap } from "./api.gen";
+import { routePath } from "./apiPath";
+import { isRecord } from "./workspaceState";
 
 const REOPEN_AFTER_MS = 3_000;
 const HELLO_WITHIN_MS = 10_000;
 const PROBE_AFTER_MS = 30_000;
+
+type UiEvent = { [K in keyof UiEventMap]: { name: K; data: UiEventMap[K] } }[keyof UiEventMap];
 
 export interface EventFeed {
   machine: string;
   url: (path: string) => string;
   onOpen: () => void;
   onError: () => void;
-  onEvent: (name: keyof UiEventMap, data: unknown) => void;
+  onEvent: (event: UiEvent) => void;
 }
 
 type Outcome = Response | "down" | "closed" | "aborted";
@@ -67,10 +71,11 @@ async function ask(request: Omit<Extract<ClientFrame, { type: "request" }>, "typ
   const settled = new Promise<Outcome>((resolve) => { answer.settle = resolve; });
   const cancel = () => answer.settle("aborted");
   const handover = new AbortController();
-  if (upload) {
+  const { upload: token } = request;
+  if (upload && token) {
     const { file, onProgress } = upload;
     answer.onReady = () => {
-      fetch(`/api/uploads/${request.upload}`, { method: "POST", body: file, redirect: "error", signal: handover.signal })
+      fetch(routePath("uploads.token", { token }), { method: "POST", body: file, redirect: "error", signal: handover.signal })
         .then(async (received) => {
           if (received.status === 204) return;
           if (received.ok) throw new TypeError("A page answered the upload");
@@ -105,7 +110,7 @@ function nextAttempt() {
 function connect() {
   if (socket) return;
   window.clearTimeout(retryTimer);
-  const attempt = new WebSocket(`${location.origin.replace("http", "ws")}/api/events/ws`);
+  const attempt = new WebSocket(`${location.origin.replace("http", "ws")}${routePath("events.ws", null)}`);
   attempt.binaryType = "arraybuffer";
   socket = attempt;
   let opened = false;
@@ -140,8 +145,8 @@ function connect() {
       answer?.settle(new Response(data.byteLength > 8 ? new Uint8Array(data, 8) : null, answer.head));
       return;
     }
-    const frame = parse<ServerFrame>(data);
-    if (!frame) return;
+    const frame = parse(data);
+    if (!isServerFrame(frame)) return;
 
     if (frame.type === "hello") {
       opened = true;
@@ -206,7 +211,7 @@ function countFailure() {
 }
 
 function checkStream() {
-  const source = new EventSource("/api/events");
+  const source = new EventSource(routePath("events", null));
   const check: NonNullable<typeof streamCheck> = { source };
   streamCheck = check;
 
@@ -224,7 +229,7 @@ function openSource(feed: EventFeed): () => void {
   let failed = false;
 
   const open = () => {
-    const es = new EventSource(feed.url("/api/events"));
+    const es = new EventSource(feed.url(routePath("events", null)));
     source = es;
     es.onerror = () => {
       failed = true;
@@ -257,15 +262,25 @@ function leaveSources() {
   for (const feed of feeds.keys()) subscribe(feed);
 }
 
+const isServerFrame = (frame: unknown): frame is ServerFrame =>
+  isRecord(frame) && typeof frame.type === "string" && (frame.type === "hello" || typeof frame.id === "number");
+
+const eventNames = new Set<string>(uiEventNames);
+
+const isUiEvent = (event: { name: string; data: unknown }): event is UiEvent =>
+  event.data !== undefined && eventNames.has(event.name);
+
 function deliver(feed: EventFeed, name: string, data: unknown) {
-  if (data !== undefined) feed.onEvent(name as keyof UiEventMap, data);
+  const event = { name, data };
+  if (isUiEvent(event)) feed.onEvent(event);
 }
 
-function parse<T>(text: string): T | undefined {
+function parse(text: string): unknown {
   try {
-    return JSON.parse(text) as T;
+    return JSON.parse(text);
   } catch (error) {
     console.error("Ignored an unreadable event", error);
+    return undefined;
   }
 }
 

@@ -408,7 +408,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const backedByOpenCodeRef = useRef(backedByOpenCode);
   backedByOpenCodeRef.current = backedByOpenCode;
   useLayoutEffect(() => {
-    if (step !== "name" || !backedByOpenCodeRef.current || !opencodeReady) return;
+    if (step !== "name" || !backedByOpenCodeRef.current || !opencodeReady) return undefined;
     let current = true;
     setChecking(true);
     void refreshHarness("opencode").catch(() => {}).finally(() => { if (current) setChecking(false); });
@@ -959,11 +959,12 @@ export function useDatacenterWarning(host: string | undefined) {
     const warned = warnedHosts.get(queryClient) ?? new Set<string>();
     warnedHosts.set(queryClient, warned);
     if (!host || warned.has(host)) return proceed();
-    const network = await queryClient.fetchQuery(queries.getPublicNetworkQuery()).catch(() => null);
-    if (!mounted.current) return;
+    const network = await queryClient.query(queries.getPublicNetworkQuery()).catch(() => null);
+    if (!mounted.current) return undefined;
     warned.add(host);
     if (!network?.isDatacenter) return proceed();
     dialogs.showCustomDialog({ component: ClaudeDatacenterWarning, props: { host, ip: network.ip }, onConfirm: async () => { await proceed(); }, onCancel: back });
+    return undefined;
   };
 }
 
@@ -1134,7 +1135,7 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   completeRef.current = onComplete;
 
   useEffect(() => {
-    if (status.status !== "pending") return;
+    if (status.status !== "pending") return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       void getOpenCodeSignIn(signIn.attempt, controller.signal).then((next) => {

@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
@@ -133,7 +134,7 @@ export function Onboarding(props: OnboardingProps) {
     const fresh = () => seq === loadSeq.current;
     void Promise.allSettled([
       refreshHarnesses(refresh, retryRejected),
-      remote ? Promise.resolve() : queryClient.fetchQuery({ ...getProjectPathStatusQuery(), staleTime: refresh ? 0 : 30_000 }),
+      remote ? Promise.resolve() : queryClient.query({ ...getProjectPathStatusQuery(), staleTime: refresh ? 0 : 30_000 }),
     ])
       .then(([, gitStatus]) => {
         if (fresh() && gitStatus.status === "rejected") setGitError(true);
@@ -167,7 +168,7 @@ export function Onboarding(props: OnboardingProps) {
     setFinishError(null);
     const task = (async () => {
       await new Promise<void>((resolve, reject) => {
-        const socket = new WebSocket(socketUrl("/api/harnesses/setup?harness=opencode&action=install&trigger=automatic"));
+        const socket = new WebSocket(socketUrl(`${routePath("harnesses.setup", null)}?harness=opencode&action=install&trigger=automatic`));
         socket.binaryType = "arraybuffer";
         const decoder = new TextDecoder();
         const terminal = new Xterm();

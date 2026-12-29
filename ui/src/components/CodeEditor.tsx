@@ -53,7 +53,7 @@ export function CodeEditor({
   useLayoutEffect(() => {
     const ta = taRef.current;
     const overlay = overlayRef.current;
-    if (!ta || !overlay) return;
+    if (!ta || !overlay) return undefined;
     const measure = () => {
       overlay.style.insetInlineEnd = `${ta.offsetWidth - ta.clientWidth}px`;
       overlay.scrollTop = ta.scrollTop;

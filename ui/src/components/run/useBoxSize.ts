@@ -5,7 +5,7 @@ export function useBoxSize<T extends HTMLElement>() {
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!box) return;
+    if (!box) return undefined;
     const measure = () => setSize({ width: box.clientWidth, height: box.clientHeight });
     const observer = new ResizeObserver(measure);
     observer.observe(box);

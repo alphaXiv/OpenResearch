@@ -140,11 +140,11 @@ export function useMeasure() {
   const [offsetHeight, setHeight] = useState(0);
 
   const ref = useCallback((element: HTMLElement | null) => {
-    if (!element) return;
-    function cb() {
-      setWidth(element!.offsetWidth);
-      setHeight(element!.offsetHeight);
-    }
+    if (!element) return undefined;
+    const cb = () => {
+      setWidth(element.offsetWidth);
+      setHeight(element.offsetHeight);
+    };
 
     const resizeObserver = new ResizeObserver(cb);
     const mutationObserver = new MutationObserver(cb);

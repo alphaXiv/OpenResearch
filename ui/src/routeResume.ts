@@ -19,7 +19,7 @@ export async function globalResumeLocation(workspace: Workspace, kind: RuntimeIn
   const { queryClient: client } = workspace;
   const { getUiStateQuery, listProjectsQuery, listChatSessionsQuery } = workspace.queries;
   const { getRememberedGlobalWorkspace } = workspace.persistence;
-  const [state, projects] = await Promise.all([client.fetchQuery(getUiStateQuery()), client.fetchQuery(listProjectsQuery())]);
+  const [state, projects] = await Promise.all([client.query(getUiStateQuery()), client.query(listProjectsQuery())]);
   if (kind === "local" && needsOnboarding(state, projects)) return "/projects";
   const location = safeLocation((getRememberedGlobalWorkspace() ?? state.workspace)?.lastLocation);
   const fallback = () => projects[0] ? projectResumeLocation(projects[0].id, workspace) : Promise.resolve("/projects");
@@ -27,7 +27,7 @@ export async function globalResumeLocation(workspace: Workspace, kind: RuntimeIn
   const destination = parseDestination(location.split("?")[0]);
   if (!destination?.projectId) return fallback();
   if (!projects.some((project) => project.id === destination.projectId)) return fallback();
-  if (destination.sessionId && !validSessionLocation(location, await client.fetchQuery(listChatSessionsQuery(destination.projectId))))
+  if (destination.sessionId && !validSessionLocation(location, await client.query(listChatSessionsQuery(destination.projectId))))
     return fallback();
   return location;
 }
@@ -36,13 +36,13 @@ export async function projectResumeLocation(projectId: string, workspace: Worksp
   const { queryClient: client } = workspace;
   const { getProjectUiStateQuery, listChatSessionsQuery, getUiStateQuery } = workspace.queries;
   const { getCachedProjectWorkspace } = workspace.projects;
-  const [loaded, sessions] = await Promise.all([client.fetchQuery(getProjectUiStateQuery(projectId)), client.fetchQuery(listChatSessionsQuery(projectId))]);
+  const [loaded, sessions] = await Promise.all([client.query(getProjectUiStateQuery(projectId)), client.query(listChatSessionsQuery(projectId))]);
   const state = getCachedProjectWorkspace(projectId) ?? loaded;
   const location = safeLocation(state?.lastLocation);
   if (location && parseDestination(location.split("?")[0])?.projectId === projectId
     && validSessionLocation(location, sessions)) return location;
   const newest = sessions.find((session) => !session.archived && !session.sideParentSessionId && !session.delegate && !session.swarmId);
-  const defaults = isDemoProjectId(projectId) ? defaultTaskWorkspace(newest?.id, !(await client.fetchQuery(getUiStateQuery())).tourCompleted) : undefined;
+  const defaults = isDemoProjectId(projectId) ? defaultTaskWorkspace(newest?.id, !(await client.query(getUiStateQuery())).tourCompleted) : undefined;
   const task = getTaskWorkspace(state, newest?.id ?? "new");
   const rememberedPane = task ? task.active : defaults?.active;
   return taskLocation(projectId, newest?.id ?? null, rememberedPane);

@@ -352,7 +352,7 @@ function SkillsCard() {
   useLayoutEffect(() => {
     updateScrollFade();
     const list = listRef.current;
-    if (!list) return;
+    if (!list) return undefined;
     const observer = new ResizeObserver(updateScrollFade);
     observer.observe(list);
     return () => observer.disconnect();

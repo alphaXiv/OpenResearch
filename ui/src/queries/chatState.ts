@@ -98,7 +98,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
       if (known && action.onlyIfMissing) return state;
       const leaf = state.activeLeafBySession[action.sessionId] ?? null;
       const replacesOptimistic =
-        action.message.role === "user" && leaf !== null && leaf.startsWith(LOCAL_PREFIX);
+        action.message.role === "user" && leaf?.startsWith(LOCAL_PREFIX);
       const extendsBranch = action.message.parentId != null && action.message.parentId === leaf;
       const leafBelow = !known && descendsFrom(list, leaf, action.message.id);
       return {
@@ -208,5 +208,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
         queuedBySession: { ...state.queuedBySession, [action.sessionId]: action.items },
       };
     }
+    default:
+      return action satisfies never;
   }
 }

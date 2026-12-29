@@ -404,9 +404,9 @@ function formatVideoTimestamp(seconds: number): string {
 
 function videoToolActivity(name: string, input: Record<string, unknown>): ToolActivity | null {
   if (!name.startsWith("video_understanding.")) return null;
-  const args = (typeof input.arguments === "object" && input.arguments !== null
-    ? input.arguments
-    : input) as Record<string, unknown>;
+  const args: Record<string, unknown> = typeof input.arguments === "object" && input.arguments !== null
+    ? { ...input.arguments }
+    : input;
   let detail = "";
   if (name === "video_understanding.get_metadata") {
     const rawPath = typeof args.path === "string" ? args.path : "";
@@ -696,6 +696,8 @@ export function alphaxivApprovalLabel(
       if (!name) return m.activity_alphaxiv_create_a_folder();
       return parent ? m.activity_alphaxiv_create_folder_in({ name, parent }) : m.activity_alphaxiv_create_folder({ name });
     }
+    default:
+      return undefined;
   }
 }
 

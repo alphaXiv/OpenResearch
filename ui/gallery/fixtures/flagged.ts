@@ -1,12 +1,13 @@
-{
+import type { RunMonitor } from "../../src/runMonitor/types";
+
+export const flagged: RunMonitor = {
   "runId": "r1",
-  "rev": 42,
+  "rev": 43,
   "generation": "g1",
-  "asOf": 1794446100000,
+  "asOf": 1794446160000,
   "availability": {
     "state": "live",
-    "reason": null,
-    "omitted": {}
+    "reason": null
   },
   "view": {
     "signals": {
@@ -46,16 +47,15 @@
   ],
   "progress": {
     "phase": 0,
-    "done": 1240,
+    "done": 1250,
     "segments": [
       {
-        "name": "train",
         "weight": 1,
-        "fill": 0.248
+        "fill": 0.25
       }
     ],
-    "whole": 0.248,
-    "lastAt": 1794446100000,
+    "whole": 0.25,
+    "lastAt": 1794446160000,
     "stallMs": 0
   },
   "x": {
@@ -63,7 +63,7 @@
     "max": 5000
   },
   "latest": {
-    "loss": 2.31
+    "loss": "NaN"
   },
   "series": {
     "loss": [
@@ -74,10 +74,14 @@
       [
         1240,
         2.31
+      ],
+      [
+        1250,
+        null
       ]
     ]
   },
-  "seriesRev": 42,
+  "seriesRev": 43,
   "parent": null,
   "rows": {},
   "groups": {},
@@ -89,7 +93,8 @@
     "hiMs": 6000000,
     "at": 1794446100000,
     "pending": false,
-    "pastLimitMs": null
+    "pastLimitMs": null,
+    "floor": false
   },
   "limit": null,
   "cost": null,
@@ -110,25 +115,64 @@
         "stage": null,
         "withheld": [],
         "why": "Loss: new output since the last look"
+      },
+      {
+        "id": "l2",
+        "at": 1794446160000,
+        "whole": 0.25,
+        "said": "flag",
+        "text": "Loss is **NaN**.",
+        "template": "Loss is **{loss}**.",
+        "kind": "change",
+        "bindings": { "loss": "NaN" },
+        "with": [],
+        "stage": null,
+        "withheld": [],
+        "why": "Loss: Loss is no longer a number at 1400"
       }
     ],
     "spentUsd": null,
     "error": null
   },
   "sentence": {
-    "template": "Loss **{loss}**, falling steadily.",
-    "t": 1794445500000
+    "template": "Loss is **{loss}**.",
+    "t": 1794446160000
   },
-  "flagId": null,
-  "flags": [],
+  "flagId": "f1",
+  "flags": [
+    {
+      "id": "f1",
+      "at": 1794446160000,
+      "whole": 0.25,
+      "template": "Loss is **{loss}**.",
+      "text": "Loss is **NaN**.",
+      "bindings": { "loss": "NaN" },
+      "detail": "A non-finite loss was reported.",
+      "evidence": {
+        "lines": [
+          "::orx:: {\"step\":1250,\"m\":{\"loss\":NaN}}"
+        ],
+        "from": 91,
+        "to": 91,
+        "ident": "1-100",
+        "byteFrom": 7800,
+        "byteTo": 7839
+      },
+      "state": "waiting",
+      "source": "look",
+      "lookId": "l2"
+    }
+  ],
   "revising": false,
   "brief": [],
   "rules": [],
-  "statusText": "e1  running  25%  train \u00b7 step 1,240 of 5,000\neta      1h 30m left (1h 20m to 1h 40m)\nsignals  loss 2.31\nwatch    Loss 2.31, falling steadily. (10m ago)",
+  "statusText": "e1  running  25%  train \u00b7 step 1,250 of 5,000\neta      1h 29m left (1h 19m to 1h 39m)\nsignals  loss NaN\nwatch    Loss is NaN.\nflag     A non-finite loss was reported. [log line 91]",
   "headline": "loss",
   "versus": {
     "step": {},
     "final": {}
   },
-  "stageOrder": {"index": 0, "count": 1, "first": 0}
-}
+  "stageOrder": {"index": 0, "count": 1, "first": 0},
+  "logError": null,
+  "setup": null
+};

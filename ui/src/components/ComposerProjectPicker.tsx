@@ -8,6 +8,7 @@ import type { Project } from "../api";
 import type { ProjectActivity, RemoteSessionInfo } from "../api.gen";
 import { m } from "../paraglide/messages.js";
 import type { Workspace } from "../workspace";
+import { isImeKey } from "../imeKey";
 import { useMachines } from "../machineSelection";
 import { ProjectIconTile } from "./ProjectIcon";
 import { machineStatus } from "./MachineStatus";
@@ -76,10 +77,11 @@ export function ComposerProjectPicker({
   const [filter, setFilter] = useState("");
   const [connectingHost, setConnectingHost] = useState<string | null>(null);
 
-  const multiMachine = (machineGroups?.length ?? 0) > 1;
+  const groups = machineGroups && machineGroups.length > 1 ? machineGroups : null;
+  const multiMachine = groups !== null;
   const activeMachineId = currentMachineId ?? "local";
-  const currentGroup = multiMachine
-    ? machineGroups!.find((group) => group.id === activeMachineId) ?? machineGroups![0]
+  const currentGroup = groups
+    ? groups.find((group) => group.id === activeMachineId) ?? groups[0]
     : null;
 
   const recency = (groupActivity: ProjectActivity[]) => {
@@ -99,8 +101,8 @@ export function ComposerProjectPicker({
   const drafting = draftName !== undefined;
   const query = filter.trim().toLowerCase();
 
-  const groupedMatches = multiMachine
-    ? [...machineGroups!].sort((a, b) => groupRecency(b) - groupRecency(a)).map((group) => {
+  const groupedMatches = groups
+    ? [...groups].sort((a, b) => groupRecency(b) - groupRecency(a)).map((group) => {
         const isCurrent = group.id === activeMachineId;
         const sorted = group.connected ? sortGroupProjects(group.projects, group.activity) : [];
         const matched = query
@@ -117,14 +119,14 @@ export function ComposerProjectPicker({
       })()
     : [];
 
-  const firstMatch = multiMachine
-    ? groupedMatches!.flatMap(({ group, matched }) => matched.map((project) => ({ groupId: group.id, projectId: project.id })))[0] ?? null
+  const firstMatch = groupedMatches
+    ? groupedMatches.flatMap(({ group, matched }) => matched.map((project) => ({ groupId: group.id, projectId: project.id })))[0] ?? null
     : singleMatches[0]
       ? { groupId: activeMachineId, projectId: singleMatches[0].id }
       : null;
 
-  const anyMatches = multiMachine
-    ? groupedMatches!.some(({ group, matched }) => matched.length > 0 || (!group.connected && (!query || group.label.toLowerCase().includes(query))))
+  const anyMatches = groupedMatches
+    ? groupedMatches.some(({ group, matched }) => matched.length > 0 || (!group.connected && (!query || group.label.toLowerCase().includes(query))))
     : singleMatches.length > 0;
 
   const choose = (action: () => void) => {
@@ -165,7 +167,7 @@ export function ComposerProjectPicker({
     event.preventDefault();
     const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, [data-nav]"));
     const step = event.key === "ArrowDown" ? 1 : -1;
-    stops[(stops.indexOf(document.activeElement as HTMLElement) + step + stops.length) % stops.length]?.focus();
+    stops[(stops.findIndex((stop) => stop === document.activeElement) + step + stops.length) % stops.length]?.focus();
   };
 
   const renderProjectRow = (project: Project, groupId: string, isCurrentMachine: boolean) => {
@@ -230,16 +232,16 @@ export function ComposerProjectPicker({
                   className="min-w-0 flex-1 border-0 bg-transparent px-0 py-2.5 text-sm outline-none placeholder:text-muted"
                   onChange={(event) => setFilter(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229 || !firstMatch) return;
+                    if (event.key !== "Enter" || isImeKey(event.nativeEvent) || !firstMatch) return;
                     event.preventDefault();
                     choose(() => selectProject(firstMatch.groupId, firstMatch.projectId));
                   }}
                 />
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-1">
-                {multiMachine ? (
+                {groupedMatches ? (
                   <>
-                    {groupedMatches!.map(({ group, isCurrent, matched }) => {
+                    {groupedMatches.map(({ group, isCurrent, matched }) => {
                       const showDisconnected = !group.connected && (!query || group.label.toLowerCase().includes(query));
                       if (matched.length === 0 && !showDisconnected) return null;
                       const status = machineStatus(group.session);
@@ -292,10 +294,10 @@ export function ComposerProjectPicker({
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
-      {drafting && multiMachine && currentGroup && onSelectMachineForNewProject && (
+      {drafting && groups && currentGroup && onSelectMachineForNewProject && (
         <DraftMachinePicker
           portalContainer={portalContainer}
-          groups={machineGroups!}
+          groups={groups}
           current={currentGroup}
           onSelect={onSelectMachineForNewProject}
         />

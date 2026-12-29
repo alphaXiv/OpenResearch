@@ -45,7 +45,7 @@ export function TabStrip({ activeKey, children }: { activeKey: string; children:
   useEffect(() => {
     const strip = stripRef.current;
     const content = strip?.firstElementChild;
-    if (!strip || !content) return;
+    if (!strip || !content) return undefined;
     const stripObserver = new ResizeObserver(measure);
     const contentObserver = new ResizeObserver(() => {
       if (followActive.current) revealActiveTab();

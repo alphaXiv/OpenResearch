@@ -54,7 +54,7 @@ export function AttachmentModal({
   useEffect(() => {
     if (!attachment || mediaKind !== null) {
       setTextState({ loading: false, text: null, truncated: false });
-      return;
+      return undefined;
     }
     let cancelled = false;
     setTextState({ loading: true, text: null, truncated: false });

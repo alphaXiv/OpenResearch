@@ -154,7 +154,7 @@ function abbreviates(short: string, long: string) {
     at = long.indexOf(char, at) + 1;
     if (at === 0) return false;
   }
-  return short[0] === long[0];
+  return short !== "" && long.startsWith(short[0]);
 }
 
 function titleCase(id: string) {
@@ -165,7 +165,7 @@ export function foundProviderLook(provider: FoundProvider, known?: { name: strin
   const label = provider.label ?? {};
   const pinned = logoMark(label.logo);
   const hostname = host(provider.baseUrl);
-  const server = hostname && isLoopback(hostname) ? endpointServer({ name: provider.name ?? "", baseUrl: provider.baseUrl! }) : undefined;
+  const server = provider.baseUrl && hostname && isLoopback(hostname) ? endpointServer({ name: provider.name ?? "", baseUrl: provider.baseUrl }) : undefined;
   const slug = guessLogo(provider.id)
     ?? hostLogo(provider.baseUrl)
     ?? (provider.baseUrl ? undefined : PACKAGES.find(([pattern]) => pattern.test(provider.npm ?? ""))?.[1])

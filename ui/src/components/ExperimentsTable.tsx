@@ -57,7 +57,7 @@ export function ExperimentsTable({
 
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!list) return;
+    if (!list) return undefined;
     const elements = [...list.children].filter((child) => child instanceof HTMLDivElement);
     const measure = () => {
       setPlaced(rows.flatMap((row, index) => {
@@ -104,6 +104,7 @@ export function ExperimentsTable({
           const latestRun = experimentRuns.at(0) ?? null;
           const liveRun = experimentRuns.find((run) => runActive(run.status));
           const logsRun = liveRun ?? latestRun;
+          const archive = archiveActions.get(experiment.id);
           const display = logsRun ? runDisplay(logsRun) : { status: "idle" };
 
           return (
@@ -189,16 +190,18 @@ export function ExperimentsTable({
                     </IconButton>
                   </Tooltip>
                 )}
-                <Tooltip interactive content={m.tree_archive_manage()}>
-                  <ArchiveMenu
-                    compact
-                    id={experiment.id}
-                    name={experiment.title || experiment.slug}
-                    actions={archiveActions.get(experiment.id)!}
-                    onArchive={onArchive}
-                    onDelete={onDelete}
-                  />
-                </Tooltip>
+                {archive && (
+                  <Tooltip interactive content={m.tree_archive_manage()}>
+                    <ArchiveMenu
+                      compact
+                      id={experiment.id}
+                      name={experiment.title || experiment.slug}
+                      actions={archive}
+                      onArchive={onArchive}
+                      onDelete={onDelete}
+                    />
+                  </Tooltip>
+                )}
               </div>
             </div>
           );

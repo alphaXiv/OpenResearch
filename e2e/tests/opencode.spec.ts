@@ -2,23 +2,25 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
-import type { WireMessage } from '../../ui/src/api.gen.ts'
+import type { Agent } from '../src/agent.ts'
+import { opencodeBody, type OpencodeBody, serverFrame } from '../src/messages.ts'
 import type { Orx } from '../src/orx.ts'
+import { array, checked, type Checked, nullish, number, object, parse, present, string } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
-type Request = { pid: number; method: string; route: string; body: any }
+type Request = { pid: number; method: string; route: string; body?: OpencodeBody }
 
 function requests(orx: Orx): Request[] {
   return readFileSync(orx.agentLog, 'utf8')
     .split('\n')
     .flatMap((line) => {
       const match = /^opencode (\d+) ← (\w+) (\S+) ?(.*)$/.exec(line)
-      return match ? [{ pid: Number(match[1]), method: match[2]!, route: match[3]!, body: match[4] ? JSON.parse(match[4]) : undefined }] : []
+      return match ? [{ pid: Number(match[1]), method: match[2], route: match[3], body: match[4] ? parse(opencodeBody, match[4]) : undefined }] : []
     })
 }
 
 const prompts = (orx: Orx) => requests(orx).filter(({ method, route }) => method === 'POST' && /^\/api\/session\/[^/]+\/prompt$/.test(route))
-const promptsWith = (orx: Orx, text: string) => prompts(orx).filter(({ body }) => String(body.text).includes(text))
+const promptsWith = (orx: Orx, text: string) => prompts(orx).filter(({ body }) => String(body?.text).includes(text))
 const sessionsCreated = (orx: Orx) => requests(orx).filter(({ method, route }) => method === 'POST' && route === '/api/session')
 
 async function openOpenCode(orx: Orx, page: Page, name: string) {
@@ -43,12 +45,12 @@ test('an OpenCode turn streams text, and the next turn reuses its server and ses
   await expect(stop(page)).toBeHidden()
   expect(sessionsCreated(orx)).toHaveLength(1)
   expect(new Set(prompts(orx).map(({ pid }) => pid)).size).toBe(1)
-  expect(prompts(orx).map(({ body }) => body.text)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
+  expect(prompts(orx).map(({ body }) => body?.text)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
   await page.reload()
   await expect(page.getByText('The ablation plan is ready.')).toHaveCount(1)
 })
 
-async function steerWhileRunning(page: Page, agent: { script: (match: string, steps: any[]) => void; reached: (name: string) => Promise<void> }) {
+async function steerWhileRunning(page: Page, agent: Agent) {
   agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
   await send(page, 'Tune the learning rate.')
   await agent.reached('sweeping')
@@ -181,13 +183,15 @@ test('an OpenCode permission prompt is answered during the turn', async ({ page,
   expect(replies(orx).map(({ body }) => body)).toEqual([{ decision: 'once' }])
 })
 
+const streamed = object({ message: object({ id: string, completedAt: nullish(number), parts: array(object({ text: nullish(string), prompt: nullish(object({})) })) }) })
+
 function liveMessages(page: Page) {
-  const revisions: WireMessage[] = []
+  const revisions: Checked<typeof streamed>['message'][] = []
   page.on('websocket', (socket) => {
     if (new URL(socket.url()).pathname !== '/api/events/ws') return
     socket.on('framereceived', ({ payload }) => {
-      const frame = JSON.parse(payload.toString())
-      if (frame.type === 'event' && frame.event === 'chat.message') revisions.push(frame.data.message)
+      const frame = parse(serverFrame, payload.toString())
+      if (frame.type === 'event' && frame.event === 'chat.message') revisions.push(checked(streamed, frame.data).message)
     })
   })
   return revisions
@@ -204,13 +208,13 @@ test('the page never sees an OpenCode reply marked complete when Stop rolls back
   await allow.click()
   await agent.reached('approved')
   await expect(allow).toBeHidden()
-  const id = live.find((message) => message.parts.some((part) => part.prompt))!.id
+  const { id } = present(live.find((message) => message.parts.some((part) => part.prompt)), 'the message that asks')
   const revisions = () => live.filter((message) => message.id === id)
   agent.release('approved')
   await agent.reached('removed')
   await expect(page.getByText('Removed the cache.')).toBeVisible()
   await expect(allow).toBeHidden()
-  const parts = revisions().at(-1)!.parts
+  const { parts } = present(revisions().at(-1), 'a revision')
   expect(parts.find((part) => part.prompt)?.prompt).toMatchObject({ resolved: true, approved: true })
   expect(parts.map((part) => part.text)).toContain('Removed the cache.')
 
@@ -251,18 +255,18 @@ test('a held OpenCode writer publishes the stored completion when its older repl
   const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
   try {
     db.exec('BEGIN IMMEDIATE')
-    const sealed = db.prepare(`
+    const sealed = present(db.prepare(`
       UPDATE chat_messages SET completed_at = created_at + 1 WHERE id = ?
       RETURNING id, parent_id AS parentId, completed_at AS completedAt
-    `).get(live.at(-1)!.id)!
+    `).get(present(live.at(-1), 'a message').id), 'the sealed message')
     agent.release('reading')
     await agent.reached('found')
     db.exec('COMMIT')
     await expect(page.getByText('Found two scores.')).toBeVisible()
-    const stored = db.prepare(`
+    const stored = present(db.prepare(`
       SELECT id, parent_id AS parentId, completed_at AS completedAt, json(parts_json) AS parts
       FROM chat_messages WHERE id = ?
-    `).get(sealed.id)!
+    `).get(sealed.id), 'the stored message')
     expect(stored).toMatchObject(sealed)
     expect(live.at(-1)).toMatchObject({ ...stored, parts: JSON.parse(String(stored.parts)) })
   } finally {
@@ -308,7 +312,7 @@ test('a read OpenCode steer commits with its receipt and is never sent again aft
   await agent.reached('inbox')
   const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
   try {
-    const row = db.prepare('SELECT session_id, client_turn_id FROM chat_queued_messages').get()!
+    const row = present(db.prepare('SELECT session_id, client_turn_id FROM chat_queued_messages').get(), 'a queued message')
     db.exec(`
       CREATE TABLE required_receipt (
         session_id TEXT, client_turn_id TEXT,
@@ -371,7 +375,7 @@ test('an OpenCode turn and a steer in its inbox survive orx up crashing, and the
   expect(sessionsCreated(orx)).toHaveLength(1)
 })
 
-async function resumeAfterStop(page: Page, agent: { script: (match: string, steps: any[]) => void }) {
+async function resumeAfterStop(page: Page, agent: Agent) {
   const resume = page.getByRole('button', { name: 'Resume', exact: true })
   await expect(resume).toBeVisible()
   agent.script('The user paused this turn', [{ say: 'Resumed the sweep.' }])

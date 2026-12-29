@@ -17,7 +17,8 @@ export function InstructionsProposalCard({
   done: boolean;
   respond: (answer: Omit<RespondReq, "promptId">) => Promise<unknown>;
 }) {
-  const prompt = part.prompt!;
+  const { prompt } = part;
+  if (!prompt) throw new Error("An instructions card needs its prompt");
   const headingId = useId();
   const saved = useQuery({ ...useWorkspace().queries.getInstructionsQuery(), enabled: !prompt.resolved }).data;
   if (prompt.resolved) {

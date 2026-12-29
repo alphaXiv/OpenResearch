@@ -97,6 +97,8 @@ export function questionReplies(messages: ChatMessage[]): QuestionReplies {
     }
     for (const part of message.parts) {
       const { prompt } = part;
+      const replyTo = part.type === "steer" ? part.orx?.from : undefined;
+      const answered = replyTo ? answeredBy.get(replyTo) : undefined;
       if (prompt?.kind === "question" && prompt.question) {
         questionById.set(part.id, originalQuestions.get(prompt.question) ?? prompt.question);
       }
@@ -105,9 +107,9 @@ export function questionReplies(messages: ChatMessage[]): QuestionReplies {
       } else if (part.type === "prompt" && prompt?.kind === "question" && prompt.resolved && !prompt.nativeId && prompt.question) {
         const answer = [(prompt.answers ?? []).join(", "), prompt.note].filter(Boolean).join("\n\n");
         if (answer) pending.set(`In response to: ${prompt.question}\n\n${answer}`, { id: part.id, answer, question: prompt.question });
-      } else if (part.type === "steer" && part.orx?.from && answeredBy.has(part.orx.from)) {
-        prompts.add(answeredBy.get(part.orx.from)!);
-        answeredBy.delete(part.orx.from);
+      } else if (replyTo && answered !== undefined) {
+        prompts.add(answered);
+        answeredBy.delete(replyTo);
       } else if (part.type === "steer" && part.text) {
         matchReply(part.id, part.text);
       }
@@ -161,7 +163,7 @@ export function partIsVisible(part: ChatPart, activePermissionId?: string | null
   if (part.type === "tool" && part.tool?.toLowerCase() === "interrupted") return false;
   if (part.type === "prompt") {
     if (!part.prompt) return false;
-    if (part.prompt.kind === "env") return Boolean(part.prompt.resolved);
+    if (part.prompt.kind === "env") return part.prompt.resolved;
     if (part.prompt.kind === "permission") {
       if (part.prompt.resolved) return false;
       if (activePermissionId !== undefined) return part.id === activePermissionId;

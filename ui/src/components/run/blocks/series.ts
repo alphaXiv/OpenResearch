@@ -66,8 +66,12 @@ const pairsOf = (shape: Shape, rows: Row[], by: string | undefined): [SignalValu
 
 function categoriesOf(lines: Line[], monitor: RunMonitor) {
   const values = lines.flatMap((line) => line.pairs.map(([x]) => x)).filter((x) => x !== null);
-  const unique = [...new Map(values.map((x) => [String(x), x])).values()];
-  if (unique.every((x) => numberOf(x) !== null)) unique.sort((a, b) => numberOf(a)! - numberOf(b)!);
+  const seen = [...new Map(values.map((x) => [String(x), x])).values()];
+  const numbered = seen.flatMap((x) => {
+    const number = numberOf(x);
+    return number === null ? [] : [{ x, number }];
+  });
+  const unique = numbered.length === seen.length ? numbered.sort((a, b) => a.number - b.number).map(({ x }) => x) : seen;
   const spec = monitor.view.signals[lines.find((line) => !line.ghost)?.x ?? ""];
   return { keys: unique.map(String), words: unique.map((value) => fmtSignal(spec, value)) };
 }

@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import type { RunStep } from './run.ts'
+import { runSteps } from './messages.ts'
+import { parse } from './shape.ts'
 
 const [control, id] = process.argv.slice(2)
 if (!control || !id) {
@@ -28,7 +29,7 @@ if (status !== 200) {
   process.exit(2)
 }
 
-const steps = JSON.parse(body) as RunStep[]
+const steps = parse(runSteps, body)
 for (const step of steps) {
   if ('out' in step) process.stdout.write(step.out)
   else if ('log' in step) process.stdout.write(`${step.log}\n`)
