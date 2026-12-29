@@ -533,7 +533,6 @@ commands![
     projects::routes::latex::CompileProjectLatex,
     super::onboarding::CompleteOnboarding,
     runs::commands::engine::Compute,
-    compute::commands::ComputeBackends,
     compute::commands::ConfigureBackend,
     agents::commands::models::ConnectLocalModel,
     chats::commands::swarm::ControlSwarm,

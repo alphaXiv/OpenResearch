@@ -95,10 +95,8 @@ for (const { release, shape } of formats) {
       })
       await test.step('a new run is stored as older_supported_formats.json says', async () => {
         const after = await launch('From this build', 'echo after')
-        if (place.runDir) {
-          await after.ends('done', 0)
-          await after.logs('after\n')
-        }
+        await after.ends('done', 0)
+        await after.logs('after\n')
         await storesRunsAsRecorded(after, place.name)
       })
     })

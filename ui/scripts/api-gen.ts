@@ -80,6 +80,7 @@ const deprecations: Partial<Record<string, string[]>> = {
     "chats.report.refresh",
     "chats.report.setEnabled",
     "chats.report.setModel",
+    "compute.backends",
     "remote.update",
     "settings.uiState.get output.statusForNewChats",
     "settings.uiState.set input.statusForNewChats",

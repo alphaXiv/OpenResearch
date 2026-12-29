@@ -40,8 +40,9 @@ impl Account for VercelAccount {
         spec.tags.insert("or_run".into(), intent.run.id.clone());
         spec.env.extend(crate::launch_env(intent).map_err(hosted::rejected)?);
         vercel::strip_credentials(&mut spec.env);
+        let source = (intent.env.source)(&intent.run).map_err(hosted::rejected)?;
         vercel::ensure_env().await.map_err(hosted::rejected)?;
-        let submitted = vercel::run_job(&spec, Some(fence)).await.map_err(hosted::launch_error)?;
+        let submitted = vercel::run_job(&spec, &intent.run.command, &source, Some(fence)).await.map_err(hosted::launch_error)?;
         Ok(hosted::handle(intent, vec![submitted.sandbox_name, submitted.process_id]))
     }
 

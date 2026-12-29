@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 mod awake;
+mod delivery;
 mod exec;
 mod legacy;
 mod log;

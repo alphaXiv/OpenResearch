@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { text } from 'node:stream/consumers'
@@ -24,12 +25,12 @@ const second = (time: Date) => `${time.toISOString().slice(0, 19)}Z`
 export async function startKubernetes() {
   const root = mkdtempSync(path.join(tmpdir(), 'fake-kubernetes-'))
   const jobs = new Map<string, Running>()
-  const inPod = (value: string, { files }: { files: string }) => value.replaceAll(SOURCE, files)
+  const inPod = (value: string, { files }: { files: string }) => value.replaceAll(SOURCE, `${files}/orx-source`).replaceAll('cd /tmp;', `cd ${files};`)
 
   function create(manifest: Manifest) {
     const { name } = manifest.metadata
     const files = path.join(root, name)
-    mkdirSync(files)
+    mkdirSync(path.join(files, 'orx-source'), { recursive: true })
     const [{ command, env: variables }] = manifest.spec.template.spec.containers
     const env: Record<string, string> = {}
     const expand = (value: string) => value.replace(/\$(\$|\((\w+)\))/g, (reference: string, escaped: string, name: string) => escaped === '$' ? '$' : (env[name] ?? reference))
@@ -147,9 +148,14 @@ export async function startKubernetes() {
       if (!running) return missing('pods', pod)
       if (running.job.queued()) return waiting(running)
       const [program, ...rest] = args.slice(separator + 1).map((arg) => inPod(arg, running))
-      const { status, stderr } = spawnSync(program, rest, { encoding: 'utf8' })
-      if (status) reply.err(`${stderr}command terminated with exit code ${status}\n`)
-      return status ?? 137
+      const child = spawn(program, rest)
+      stdin.pipe(child.stdin)
+      child.stdin.on('error', () => {})
+      child.stdout.on('data', reply.out)
+      child.stderr.on('data', reply.err)
+      await once(child, 'close')
+      if (child.exitCode) reply.err(`command terminated with exit code ${child.exitCode}\n`)
+      return child.exitCode ?? 137
     }
     if (verb === 'logs') {
       const pod = present(args.find((arg) => arg.startsWith('pod/')), 'a pod').slice('pod/'.length)
