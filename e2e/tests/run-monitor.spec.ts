@@ -23,6 +23,7 @@ const watchDigest = object({
     brief: optional(string),
     stages: optional(array(object({ name: string, state: string }))),
     keptGoingAfter: anything,
+    previous: optional(array(object({ line: string }))),
     log: object({ sinceLastLook: array(object({ from: number, to: number, text: string })) }),
   })),
 })
@@ -547,10 +548,10 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
     for (const run of looked) {
       for (const stage of run.stages ?? []) if (stage.state === 'now') running.add(stage.name)
     }
-    return JSON.stringify({ runs: Object.fromEntries(looked.map((run) => {
+    return JSON.stringify({ runs: Object.fromEntries<object>(looked.map((run) => {
       const { lines: { noise } } = present(briefs.find(({ id }) => id === run.brief), 'its brief')
       const warning = run.log.sinceLastLook.find((line) => line.text.includes('Kwargs passed'))
-      if (!warning) return [run.key, { status: 'ok', line: 'Training has started.' }]
+      if (!warning) return [run.key, run.previous ? { same: true } : { status: 'ok', line: 'Training has started.' }]
       return [run.key, noise?.includes('Processor kwargs')
         ? { status: 'ok', line: 'Only the warnings its brief expects.' }
         : { status: 'flag', line: 'A kwargs warning keeps repeating.', evidence: [{ from: warning.from, to: warning.to }] }]
