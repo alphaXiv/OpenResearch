@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type RefObject,
   type SetStateAction,
 } from "react";
@@ -612,6 +613,10 @@ export function ChatPanel({
   const allAttempts = useSyncExternalStore(composers.subscribe, composers.attempts);
   const attempts = allAttempts.filter((attempt) => attempt.key === stashKey || (activeId !== null && attempt.sessionId === activeId));
   const [demoHintDismissed, setDemoHintDismissed] = useState(false);
+  const composerControlsRef = useRef<ComposerControls>({
+    resetSkillMenu: () => {},
+    clearAttachErrors: () => {},
+  });
   const composerScopeRef = useRef({ projectId, activeId, mainView });
   const composerMountedRef = useRef(false);
   useLayoutEffect(() => {
@@ -623,8 +628,6 @@ export function ChatPanel({
     || composerScopeRef.current.mainView !== mainView) {
     composerScopeRef.current = { projectId, activeId, mainView };
   }
-  const [attachError, setAttachError] = useState<string | null>(null);
-  const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
   const seededPrompt = !embedded && sessionsLoaded && sessions.length === 0 ? composers.composerSeed(projectId) : null;
   const composerPrefillOffer =
     projectId === DEMO_PROJECT_ID && !embedded &&
@@ -642,6 +645,14 @@ export function ChatPanel({
     if (sessions.length > 0) composers.forgetComposerSeed(projectId);
   }, [composers, projectId, sessions.length]);
   const composerPrefill = stashKey === prefillScopesRef.current.get(projectId) ? composerPrefillOffer : null;
+  useEffect(() => {
+    if (!composerPrefill) return undefined;
+    if (!composers.stashOf(stashKey).draft) composers.edit(stashKey, { draft: composerPrefill });
+    composerControlsRef.current.resetSkillMenu(composerPrefill.length);
+    return () => {
+      if (composers.stashOf(stashKey).draft === composerPrefill) composers.edit(stashKey, { draft: "" });
+    };
+  }, [composers, stashKey, composerPrefill]);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const settingsMutationSeq = useRef(0);
   const planMutationSeq = useRef(0);
@@ -725,6 +736,7 @@ export function ChatPanel({
   const draftLitSources = litDraft.projectId === projectId ? litDraft.disabled : null;
   const litSources = useChatLitSources(projectId, activeId, sideParentSessionId ?? null, draftLitSources, (disabled) => setLitDraft({ projectId, disabled }));
   const sourcesLabel = litSources.sources?.differs ? m.lit_sources_changed_label() : m.chat_panel_data_sources();
+  const dataSources = usePopover();
   const addTranscriptSelection = useCallback((selection: Pick<SelectionAction, "text" | "range">) => {
     composers.edit(stashKey, {
       annotations: [...composers.stashOf(stashKey).annotations, { id: `annotation-${crypto.randomUUID()}`, ...selection }],
@@ -742,143 +754,6 @@ export function ChatPanel({
   }, [activeId, projectId, dismissTranscriptSelection, cancelResume]);
 
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
-  const resetSkillMenuRef = useRef<() => void>(() => {});
-
-  function addFiles(
-    files: File[],
-    target?: { scope: typeof composerScopeRef.current; stashKey: string },
-  ) {
-    setAttachError(null);
-    setImageRefusedFor(null);
-    const scope = target?.scope ?? composerScopeRef.current;
-    const attachmentStashKey = target?.stashKey ?? stashKey;
-    for (const file of files) {
-      if (isEmptyMedia(file)) {
-        setAttachError(m.chat_attachment_empty({ name: ltr(file.name) }));
-        continue;
-      }
-      if (noImageInputError && isPictureType(file.type)) {
-        setImageRefusedFor(selectedModel?.id ?? null);
-        continue;
-      }
-      const attachment = composers.uploads.start(file, uploadChatAttachment);
-      const stash = composers.stashOf(attachmentStashKey);
-      const reattached = stash.missing.indexOf(file.name);
-      composers.edit(attachmentStashKey, {
-        attachments: [...stash.attachments, attachment],
-        missing: stash.missing.filter((_, index) => index !== reattached),
-      });
-      if (composerMountedRef.current && composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId && composerScopeRef.current.mainView === scope.mainView) {
-        composerRef.current?.insertToken(attachmentToken(attachment));
-        continue;
-      }
-      composers.edit(attachmentStashKey, { draft: [stash.draft, attachmentToken(attachment)].filter(Boolean).join(" ") });
-    }
-  }
-
-  function addDropped(transfer: DataTransfer) {
-    const files: File[] = [];
-    const folders: string[] = [];
-    for (const item of Array.from(transfer.items)) {
-      if (item.kind !== "file") continue;
-      const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
-      const file = item.getAsFile();
-      if (entry?.isDirectory) folders.push(entry.name);
-      else if (file) files.push(file);
-    }
-    addFiles(files);
-    if (folders.length > 0) setAttachError((current) => current ?? m.chat_attachment_folder({ name: ltr(folders[0]) }));
-  }
-
-  const dropFiles = useRef<(transfer: DataTransfer) => void>(() => {});
-  dropFiles.current = addDropped;
-  const acceptsDrops = useRef<() => boolean>(() => false);
-  acceptsDrops.current = () =>
-    !asking && connection === null && !contentInert && composerRef.current !== null
-    && document.querySelector('[role=dialog][aria-modal="true"], [role=alertdialog]') === null;
-  const [draggingFiles, setDraggingFiles] = useState(false);
-  useEffect(() => {
-    let depth = 0;
-    const carriesFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
-    const claims = (e: DragEvent) => {
-      if (!carriesFiles(e) || !acceptsDrops.current()) return false;
-      const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest("[role=dialog], [role=alertdialog]")) return false;
-      return (target?.closest("[data-side-chat]") != null) === embedded;
-    };
-    const dragenter = (e: DragEvent) => {
-      if (carriesFiles(e)) depth += 1;
-    };
-    const dragleave = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDraggingFiles(false);
-    };
-    const dragover = (e: DragEvent) => {
-      const claimed = claims(e);
-      setDraggingFiles(claimed);
-      if (!claimed || !e.dataTransfer) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-    };
-    const drop = (e: DragEvent) => {
-      depth = 0;
-      setDraggingFiles(false);
-      if (!e.dataTransfer || e.defaultPrevented || !claims(e)) return;
-      e.preventDefault();
-      dropFiles.current(e.dataTransfer);
-    };
-    window.addEventListener("dragenter", dragenter);
-    window.addEventListener("dragleave", dragleave);
-    document.addEventListener("dragover", dragover);
-    document.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", dragenter);
-      window.removeEventListener("dragleave", dragleave);
-      document.removeEventListener("dragover", dragover);
-      document.removeEventListener("drop", drop);
-    };
-  }, [embedded]);
-
-  function onComposerPaste(e: ClipboardEvent) {
-    const data = e.clipboardData;
-    if (!data) return;
-    const files = Array.from(data.items)
-      .filter((item) => item.kind === "file")
-      .map((item) => item.getAsFile())
-      .filter((f): f is File => f !== null);
-    // An empty picture or PDF is the clipboard's placeholder for one `readClipboardImage` can fetch.
-    const usable = files.filter((file) => !isEmptyMedia(file));
-    if (usable.length > 0) {
-      e.preventDefault();
-      addFiles(usable);
-      return;
-    }
-    const types = Array.from(data.types);
-    const hasImageType =
-      types.some((type) => type.startsWith("image/")) ||
-      files.some((file) => file.type.startsWith("image/"));
-    const mayContainImage = hasImageType || types.length === 0 || types.includes("Files");
-    const hasText =
-      types.some((type) => type.startsWith("text/")) ||
-      Boolean(data.getData("text/plain"));
-    if (!mayContainImage || (hasText && !hasImageType)) {
-      return;
-    }
-    if (!secureClipboard()?.read) {
-      return;
-    }
-    e.preventDefault();
-    const scope = composerScopeRef.current;
-    const attachmentStashKey = stashKey;
-    void (async () => {
-      const file = await readClipboardImage();
-      if (file) {
-        addFiles([file], { scope, stashKey: attachmentStashKey });
-      }
-    })();
-  }
-
   const openSession = sessions.find((s) => s.id === activeId);
   const assistantLabel = openSession ? harnessLabel(openSession.harness, openSession.harnessName) : m.chat_the_agent();
 
@@ -987,7 +862,6 @@ export function ChatPanel({
   const noImageInputError = selectedModel?.imageInput === false
     ? m.chat_model_no_image_input({ model: ltr(harnessModelLabel(selectedModel)) })
     : null;
-  useEffect(() => setImageRefusedFor(null), [selectedModel?.id, stashKey]);
 
   const pick = (change: ComposerSettings, from = openSession ? picks() : { ...composerSelection, planMode: pickedPlanMode }) =>
     edit({ settings: { ...from, ...change, pickedFor } });
@@ -1575,7 +1449,7 @@ export function ChatPanel({
   const telemetrySurface: FirstActionSurface =
     projectId === DEMO_PROJECT_ID ? "demo" : "project";
   const applyStarterPrompt = (prompt: string) => {
-    resetSkillMenuRef.current();
+    composerControlsRef.current.resetSkillMenu();
     composerRef.current?.setText(prompt, prompt.length, { resetHeight: true });
   };
   useEffect(() => () => composers.leave(stashKey), [composers, stashKey]);
@@ -1666,7 +1540,7 @@ export function ChatPanel({
     const goalCommand = composerCommand?.name === "goal";
     if (goalCommand && !composerCommand.prompt) {
       edit({ draft: "", goal: true });
-      resetSkillMenuRef.current();
+      composerControlsRef.current.resetSkillMenu();
       return;
     }
     if (!answeringKey && (goalCommand || source.goal)
@@ -1677,7 +1551,7 @@ export function ChatPanel({
     }
     if (composerCommand && composerCommand.name !== "plan" && !goalCommand) {
       if (composerCommand.name !== "side" || !composerCommand.prompt) edit({ draft: takesArgument(composerCommand.name) ? "" : composerCommand.prompt });
-      resetSkillMenuRef.current();
+      composerControlsRef.current.resetSkillMenu();
       runComposerCommand(composerCommand.name, composerCommand.prompt);
       return;
     }
@@ -1732,7 +1606,7 @@ export function ChatPanel({
 
     if (planRequested && !text && pending.length === 0 && pendingAnnotations.length === 0) {
       edit({ draft: "" });
-      resetSkillMenuRef.current();
+      composerControlsRef.current.resetSkillMenu();
       try {
         if (activeHarness?.id === "claude-code") {
           setPermissionMode(planActive ? "auto" : "plan");
@@ -1855,8 +1729,7 @@ export function ChatPanel({
       composers.begin({ id: clientTurnId, key: fromKey, sessionId: sid, stash }, answeringKey ? { ...source, draft: "" } : EMPTY_COMPOSER_STASH);
       if (answeringKey) edit({ settings: {} });
       if (planPermissionMode && openSession && !takeover) setPermissionMode(planPermissionMode);
-      setAttachError(null);
-      setImageRefusedFor(null);
+      composerControlsRef.current.clearAttachErrors();
 
       if (!busySend) {
         preparingSend.current = true;
@@ -2029,7 +1902,7 @@ export function ChatPanel({
     const attemptId = `sh_${crypto.randomUUID()}`;
     const stash = { ...EMPTY_COMPOSER_STASH, draft: currentDraft, newProject };
     composers.begin({ id: attemptId, key: stashKey, sessionId: sid, stash: { ...stash, settings: sid ? {} : settings } }, { ...composers.stashOf(stashKey), draft: "", newProject: null, settings: sid ? settings : {} });
-    resetSkillMenuRef.current();
+    composerControlsRef.current.resetSkillMenu();
     if (!sid) {
       try {
         const planMode = effectiveCommandPlanMode(
@@ -2161,8 +2034,6 @@ export function ChatPanel({
     }
   }) : undefined;
   const hasComposerSignIn = Boolean(composerSignIn);
-  const signInRef = useRef(signIn);
-  signInRef.current = signIn;
   const compactSessionRef = useRef(compactSession);
   compactSessionRef.current = compactSession;
   const failureActions = useMemo<FailureActions | undefined>(() => {
@@ -2177,14 +2048,14 @@ export function ChatPanel({
           const agent = failedAgent(input);
           const action = parseRecoveryAction(input.recoveryAction);
           if (agent && harnessKey(agent) === harnessKey(activeHarness) && hasComposerSignIn) return undefined;
-          return signInRef.current(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
+          return signIn(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
         }
         if (cause === "model_unavailable" || cause === "usage_limit") return () => setModelPickerRequest((request) => request + 1);
         if (cause === "context_full" && activeHarness.supportsCompaction) return () => void compactSessionRef.current();
         return undefined;
       },
     };
-  }, [activeHarness, harnesses, hasComposerSignIn, recoverFailedTurn]);
+  }, [activeHarness, harnesses, hasComposerSignIn, recoverFailedTurn, signIn]);
 
   const forkTurn = useCallback(
     (messageId: string, text: string) => {
@@ -3233,108 +3104,326 @@ export function ChatPanel({
           )}
           {pendingEnv && <EnvRequestDock key={pendingEnv.id} part={pendingEnv} projectId={projectId} onRespond={respond} />}
           {composerTop}
-          <ChatComposer
-            projectId={projectId}
-            activeId={activeId}
-            stashKey={stashKey}
-            embedded={embedded}
-            composerRef={composerRef}
-            resetSkillMenuRef={resetSkillMenuRef}
-            edit={edit}
-            newProject={newProject}
-            composerPrefill={composerPrefill}
-            demoHintId={demoHintId}
-            demoHintDismissed={demoHintDismissed}
-            connection={connection}
-            contentInert={contentInert}
-            contentLoading={contentLoading}
-            contentError={contentError}
-            historyLoading={historyLoading}
-            searchRegion={searchRegion}
-            draggingFiles={draggingFiles}
-            attachError={attachError}
-            imageRefusedFor={imageRefusedFor}
-            settingsError={settingsError}
-            onAddFiles={addFiles}
-            onAddDropped={addDropped}
-            onComposerPaste={onComposerPaste}
-            activeHarness={activeHarness}
-            nativeSession={nativeSession}
-            openSession={openSession}
-            activeSession={activeSession}
-            sessions={sessions}
-            chatInfo={chatInfo}
-            commands={commands}
-            composerSelection={composerSelection}
-            reasoning={reasoning}
-            acpOptions={acpOptions}
-            opts={opts}
-            opencodeReviewModel={uiState?.opencodeReviewModel}
-            agentName={agentName}
-            composerSignIn={composerSignIn}
-            noImageInputError={noImageInputError}
-            canRun={canRun}
-            busy={busy}
-            paused={paused}
-            resuming={resuming}
-            switchingAgent={switchingAgent}
-            recoveringTurnId={recoveringTurnId}
-            billedPerToken={billedPerToken}
-            researching={researching}
-            lockAgentSettings={lockAgentSettings}
-            hidePermissions={hidePermissions}
-            confirmStop={confirmStop}
-            modelPickerRequest={modelPickerRequest}
-            runtime={runtime}
-            planActive={planActive}
-            sessionGoal={sessionGoal}
-            cacheCold={cacheCold}
-            fullContext={fullContext}
-            onToggleFullContext={() => setFullContextSessionId(fullContext ? null : activeId)}
-            onSelectModel={selectModel}
-            onSelectPermission={setPermissionMode}
-            onSelectReasoning={setReasoningLevel}
-            onSelectMainView={onSelectMainView}
-            onCompactSession={() => void compactSession()}
-            onExitPlanMode={() => void exitPlanMode()}
-            onSetGoal={(argument) => void setGoal(argument)}
-            onRunComposerCommand={runComposerCommand}
-            onSend={(options) => void send(options)}
-            onRunShell={() => void runShell()}
-            onStop={stop}
-            onResume={() => void resume()}
-            onStopNotifyingParent={stopNotifyingParent}
-            onRunSetup={onRunSetup}
-            setupPath={setupPath}
-            hasPriorUserMessage={hasPriorUserMessage}
-            dockedSwarmProposal={Boolean(dockedSwarmProposal)}
-            questions={questions}
-            askingNative={askingNative}
-            askingSwarm={askingSwarm}
-            asking={asking}
-            activeSwarmPart={activeSwarmPart}
-            activeSwarmQuestion={activeSwarmQuestion}
-            activeSwarmQuestionIndex={activeSwarmQuestionIndex}
-            activeSwarmDraftKey={activeSwarmDraftKey}
-            openSwarmQuestionsCount={openSwarmQuestions.length}
-            swarmMemberById={swarmMemberById}
-            swarmQuestionBusy={swarmQuestionBusy}
-            swarmQuestionsPaused={swarmQuestionsPaused}
-            focusedPartId={focusedMessage?.partId}
-            onInspectSwarmMember={swarmQuestions?.onInspectMember}
-            onPickSwarmOption={pickSwarmOption}
-            onSubmitSwarmAnswer={(answers, note) => void submitSwarmAnswer(answers, note)}
-            onAskDirectorFromSwarmQuestion={() => void askDirectorFromSwarmQuestion()}
-            composerLeading={composerLeading}
-            litSources={litSources}
-            sourcesLabel={sourcesLabel}
-          />
+          <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
+            <ChatComposer
+              projectId={projectId}
+              activeId={activeId}
+              stashKey={stashKey}
+              embedded={embedded}
+              composerRef={composerRef}
+              controlsRef={composerControlsRef}
+              placeholder={
+                askingNative
+                  ? questions.answer.picked.length > 0
+                    ? m.chat_question_add_note()
+                    : questions.part?.prompt?.options?.length
+                      ? m.chat_question_custom_response()
+                      : m.chat_question_your_answer()
+                  : askingSwarm
+                    ? m.swarm_question_composer_placeholder()
+                  : dockedSwarmProposal
+                    ? m.swarm_proposal_composer_placeholder()
+                  : composerSelection && !knownHarness(composerSelection.harness)
+                    ? m.chat_harness_needs_update({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
+                  : composerSelection && !activeHarness?.agentReady && !activeHarness?.catalogPending
+                    ? composerSignIn
+                      ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
+                      : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
+                    : newProject !== null
+                      ? m.chat_new_project_placeholder()
+                      : activeId
+                        ? m.chat_followup_placeholder()
+                        : m.chat_new_chat_placeholder()
+              }
+              demoHint={projectId === DEMO_PROJECT_ID && !demoHintDismissed ? { id: demoHintId, highlightSend: Boolean(activeHarness?.agentReady) } : undefined}
+              acceptsDrops={connection === null && !contentInert}
+              commands={commands}
+              sessions={sessions}
+              chatInfo={chatInfo}
+              selectedModelId={selectedModel?.id}
+              noImageInputError={noImageInputError}
+              busy={busy}
+              researching={researching}
+              sendDisabled={switchingAgent || !canRun}
+              shellDisabled={switchingAgent || (!activeId && !activeHarness?.agentReady)}
+              resumeAction={paused ? { disabled: switchingAgent || !canRun || resuming, onClick: () => void resume() } : undefined}
+              questions={questions}
+              swarmQuestion={activeSwarmDraftKey ? {
+                draftKey: activeSwarmDraftKey,
+                busy: swarmQuestionBusy,
+                paused: swarmQuestionsPaused,
+                onSubmit: (answers, note) => void submitSwarmAnswer(answers, note),
+                onAskDirector: () => void askDirectorFromSwarmQuestion(),
+              } : undefined}
+              onRunComposerCommand={runComposerCommand}
+              onSend={(options) => void send(options)}
+              onRunShell={() => void runShell()}
+              onStop={() => {
+                if (!busy) {
+                  if (activeId) mutStopResearch.run(workspace, activeId);
+                  return;
+                }
+                if (!confirmStop) {
+                  stop();
+                  return;
+                }
+                const name = activeSession?.title?.trim() || "agent";
+                showConfirmDialog({
+                  title: m.swarm_member_stop_confirm_title({ name: autoDir(name) }),
+                  description: m.swarm_member_stop_confirm_description(),
+                  confirmLabel: m.swarm_member_stop_confirm_action(),
+                  destructive: true,
+                  onCancel: "close",
+                  onConfirm: () => stop(),
+                });
+              }}
+              banner={activeHarness && (composerSignIn || !activeHarness.agentReady) ? (
+                <div className={`composer-harness-warning text-subtext text-sm leading-normal border-b border-b-border-variant [&_strong]:text-accent-amber [&_strong]:font-medium [&_code]:font-mono [&_code]:text-text ${composerSignIn ? "p-1.5 ps-3" : "py-2 px-3"}`}>
+                  {composerSignIn ? (
+                    <div className="flex items-center gap-3">
+                      <span className="flex-1" role="status">{(activeHarness.id === "codex" && activeHarness.authEnvKey ? m.chat_codex_own_sign_in : m.chat_failure_signed_out)({ name: autoDir(agentName ?? activeHarness.name) })}</span>
+                      <Button type="button" size="small" variant="primary" className="shrink-0" onClick={composerSignIn} disabled={busy || recoveringTurnId !== null} aria-haspopup="dialog">
+                        {m.harness_setup_login()}
+                      </Button>
+                    </div>
+                  ) : activeHarness.catalogPending ? (
+                    <span>{activeHarness.name} — {m.onboarding_checking()}</span>
+                  ) : (
+                    <>
+                      <strong>{activeHarness.name} {m.chat_panel_is_unavailable()}</strong>{" "}
+                      {activeHarness.agentNote
+                        ? renderNote(activeHarness.agentNote, onRunSetup && {
+                          canRun: (command) => setupPath(command) !== undefined,
+                          onRun: (command) => {
+                            const path = setupPath(command);
+                            if (path) onRunSetup(command, path);
+                          },
+                        })
+                        : m.chat_recheck_setup()}
+                    </>
+                  )}
+                </div>
+              ) : undefined}
+              dock={
+                <>
+                  {settingsError && (
+                    <div className="composer-settings-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
+                      {settingsError}
+                    </div>
+                  )}
+                  {questions.part ? (
+                    <QuestionDock
+                      key={questions.part.id}
+                      part={questions.part}
+                      index={questions.index}
+                      total={questions.total}
+                      picked={questions.answer.picked}
+                      disabled={questions.busy}
+                      hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
+                        && (embedded ? searchRegion === "right" : searchRegion !== "right")}
+                      searchTarget={focusedMessage?.partId === questions.part.id}
+                      onPick={questions.pick}
+                    />
+                  ) : activeSwarmPart && activeSwarmQuestion && activeSwarmDraftKey && (() => {
+                    const askerMember = activeSwarmQuestion.askerMemberId
+                      ? swarmMemberById.get(activeSwarmQuestion.askerMemberId)
+                      : undefined;
+                    const subscriberCount = activeSwarmQuestion.subscriberMemberIds?.length ?? 0;
+                    const showTitleInHeader = activeSwarmQuestion.body.trim() !== activeSwarmQuestion.title.trim();
+                    const swarmHeader = (
+                      <>
+                        {askerMember && (
+                          <button
+                            type="button"
+                            onClick={() => swarmQuestions?.onInspectMember?.(askerMember)}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                          >
+                            <AgentShapeMark shape={asAgentShape(askerMember.shape)} size={11} className={memberToneClasses(askerMember.tone).toneClass} />
+                            <span className={memberToneClasses(askerMember.tone).toneClass}>@{autoDir(askerMember.name)}</span>
+                          </button>
+                        )}
+                        {subscriberCount > 0 && (
+                          <span className="shrink-0 text-xs text-muted">
+                            {pluralMessage(subscriberCount, m.swarm_question_subscribers_one, m.swarm_question_subscribers_other)({ count: subscriberCount })}
+                          </span>
+                        )}
+                        {askerMember && (
+                          <span aria-hidden="true" className="text-muted">·</span>
+                        )}
+                        <span className="shrink-0 font-mono text-xs text-muted">{ltr(activeSwarmQuestion.id)}</span>
+                        {showTitleInHeader && (
+                          <>
+                            <span aria-hidden="true" className="text-muted">·</span>
+                            <span className="min-w-0 truncate">{autoDir(activeSwarmQuestion.title)}</span>
+                          </>
+                        )}
+                      </>
+                    );
+                    const footnoteLines = [
+                      activeSwarmQuestion.directorNote?.trim() || null,
+                      activeSwarmQuestion.fallbackAction?.trim()
+                        ? `${m.swarm_question_meanwhile()} ${activeSwarmQuestion.fallbackAction.trim()}`
+                        : null,
+                      swarmQuestionsPaused ? m.swarm_question_paused_hint() : null,
+                    ].filter((line): line is string => Boolean(line));
+                    return (
+                      <SwarmQuestionDock
+                        key={activeSwarmPart.id}
+                        draftKey={activeSwarmDraftKey}
+                        part={activeSwarmPart}
+                        index={activeSwarmQuestionIndex}
+                        total={openSwarmQuestions.length}
+                        disabled={swarmQuestionBusy || swarmQuestionsPaused}
+                        hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
+                          && (embedded ? searchRegion === "right" : searchRegion !== "right")}
+                        header={swarmHeader}
+                        footnote={footnoteLines.length > 0 ? footnoteLines.join("\n") : undefined}
+                        onPick={pickSwarmOption}
+                      />
+                    );
+                  })()}
+                </>
+              }
+              autoCompactControl={cacheCold && !busy && !asking && Boolean(activeHarness?.supportsCompaction) ? (
+                <Tooltip interactive content={fullContext ? m.chat_full_context_tooltip() : m.chat_auto_compact_tooltip()}>
+                  <Button
+                    type="button"
+                    role="switch"
+                    aria-checked={!fullContext}
+                    variant={fullContext ? "default" : "warning"}
+                    className="rounded-full"
+                    onClick={() => setFullContextSessionId(fullContext ? null : activeId)}
+                  >
+                    <Minimize2 size={16} />
+                    {fullContext ? m.chat_full_context() : m.chat_auto_compact()}
+                  </Button>
+                </Tooltip>
+              ) : undefined}
+            />
+            <div className="composer-actions @container flex min-w-0 items-center gap-1 px-1.5 py-1">
+              {composerLeading && (
+                <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
+                  {composerLeading}
+                </div>
+              )}
+              <div className="option-picker relative inline-flex shrink-0" ref={dataSources.ref}>
+                <Tooltip interactive content={sourcesLabel}>
+                  <IconButton
+                    type="button"
+                    size="small"
+                    className={`composer-bare ${BAR_BUTTON}`}
+                    aria-label={sourcesLabel}
+                    aria-haspopup="dialog"
+                    aria-expanded={dataSources.open}
+                    onClick={() => dataSources.setOpen((open) => !open)}
+                  >
+                    <span className="relative inline-flex">
+                      <LibraryBig size={16} />
+                      {litSources.sources?.differs && <span aria-hidden="true" className="absolute -end-1 -top-1 size-1.5 rounded-full bg-accent-blue" />}
+                    </span>
+                  </IconButton>
+                </Tooltip>
+                {dataSources.open && (
+                  <div className="composer-sources-menu absolute bottom-[calc(100%_+_8px)] start-0 z-50 flex min-w-55 flex-col gap-1 rounded-lg border border-border bg-background p-2 shadow-dropdown">
+                    <ChatLitSources {...litSources} />
+                  </div>
+                )}
+              </div>
+              <LibraryPicker
+                className={`composer-bare ${BAR_BUTTON}`}
+                onAdd={(papers) => window.requestAnimationFrame(() => {
+                  composerRef.current?.focus();
+                  composerRef.current?.insertToken(papers.map(paperToken).join(" "));
+                })}
+              />
+              {!embedded && !activeId && (
+                <ComposerSkillButtons
+                  stashKey={stashKey}
+                  composerRef={composerRef}
+                  dockedSwarmProposal={Boolean(dockedSwarmProposal)}
+                />
+              )}
+              {activeSession?.delegate?.notifies && (
+                <SteeringDelegateButton
+                  stashKey={stashKey}
+                  hasPriorUserMessage={hasPriorUserMessage}
+                  onStopNotifying={() => stopNotifyingParent(activeSession)}
+                />
+              )}
+              {researching && billedPerToken && (
+                <PerTokenWarning />
+              )}
+              <ComposerGoalButton
+                stashKey={stashKey}
+                sessionGoal={sessionGoal}
+                onClearGoal={() => void setGoal("clear")}
+              />
+              {planActive && (
+                <Tooltip interactive content={m.chat_panel_exit_plan_mode()}>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="amber"
+                    active
+                    className="group"
+                    aria-label={m.chat_panel_exit_plan_mode()}
+                    onClick={() => void exitPlanMode()}
+                  >
+                    <span className="relative size-4" aria-hidden="true">
+                      <Lightbulb className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
+                      <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.5} />
+                    </span>
+                    <span>{m.chat_panel_plan()}</span>
+                  </Button>
+                </Tooltip>
+              )}
+              <ComposerBashButton stashKey={stashKey} composerRef={composerRef} />
+              <div className="min-w-0 flex-1" />
+              <div className="flex min-w-0 items-center gap-0.5">
+                <ModelPicker
+                  sessionHarness={nativeSession?.harness.startsWith("acp:") ? activeHarness : undefined}
+                  value={composerSelection}
+                  onSelect={selectModel}
+                  onOpenSettings={() => onSelectMainView("agents")}
+                  permissionChoices={hidePermissions ? [] : (activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, uiState?.opencodeReviewModel, composerSelection?.model) : [])}
+                  defaultPermissionId={opts?.defaultPermissionMode ?? null}
+                  onSelectPermission={setPermissionMode}
+                  reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
+                  defaultReasoningId={reasoning.defaultId}
+                  onSelectReasoning={setReasoningLevel}
+                  disabled={switchingAgent || lockAgentSettings}
+                  openRequest={modelPickerRequest}
+                  canNudge={!embedded && !contentInert && !lockAgentSettings}
+                  nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model") : []}
+                  onSelectNativeOption={(optionId, value) => {
+                    if (!openSession) return;
+                    mutSetChatConfiguration.run(workspace, openSession, optionId, value);
+                  }}
+                />
+                <UsageMenu
+                  usage={openSession?.contextUsage ?? undefined}
+                  busy={busy}
+                  harness={composerSelection?.harness}
+                  profile={composerSelection?.profile}
+                  sessionId={openSession?.id ?? null}
+                  remote={runtime.kind === "ssh"}
+                  onCompact={activeHarness?.supportsCompaction && openSession ? () => void compactSession() : undefined}
+                />
+              </div>
+            </div>
+          </div>
         </div>
       </section>
+      <EscapeScope enabled={dataSources.open} onEscape={() => dataSources.setOpen(false)} />
       <EscapeScope enabled={activeSwarmQuestion !== null && Boolean(swarmQuestions?.onHide)} onEscape={() => swarmQuestions?.onHide?.()} />
     </>
   );
 }
+
+type ComposerControls = {
+  resetSkillMenu: (cursor?: number) => void;
+  clearAttachErrors: () => void;
+};
 
 function ComposerDemoHint({
   composers,
@@ -3379,231 +3468,487 @@ function ComposerDemoHint({
   );
 }
 
+function SwarmQuestionDock({
+  draftKey,
+  part,
+  index,
+  total,
+  disabled,
+  hotkeys,
+  header,
+  footnote,
+  onPick,
+}: {
+  draftKey: string;
+  part: ChatPart;
+  index: number;
+  total: number;
+  disabled: boolean;
+  hotkeys: boolean;
+  header: ReactNode;
+  footnote?: string;
+  onPick: (label: string) => void;
+}) {
+  const { composers } = useWorkspace();
+  const picked = useSyncExternalStore(
+    composers.subscribe,
+    () => composers.stashOf(draftKey).picked,
+  );
+  return (
+    <QuestionDock
+      part={part}
+      index={index}
+      total={total}
+      picked={picked}
+      disabled={disabled}
+      hotkeys={hotkeys}
+      hotkeyScope="dock"
+      searchTarget={false}
+      header={header}
+      footnote={footnote}
+      onPick={onPick}
+    />
+  );
+}
+
+function ComposerSkillButtons({
+  stashKey,
+  composerRef,
+  dockedSwarmProposal,
+}: {
+  stashKey: string;
+  composerRef: RefObject<ComposerEditorHandle | null>;
+  dockedSwarmProposal: boolean;
+}) {
+  const { composers } = useWorkspace();
+  const hasSwarmSkill = useSyncExternalStore(
+    composers.subscribe,
+    () => /(^|\s)\/swarm(?=\s|$)/i.test(composers.stashOf(stashKey).draft),
+  );
+  const hasLitReviewSkill = useSyncExternalStore(
+    composers.subscribe,
+    () => /(^|\s)\/lit-review(?=\s|$)/i.test(composers.stashOf(stashKey).draft),
+  );
+  return (
+    <>
+      <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-variant" />
+      <Tooltip interactive content={m.swarm_composer_button_tooltip()}>
+        <Button
+          type="button"
+          size="small"
+          variant="ghost"
+          active={hasSwarmSkill || dockedSwarmProposal}
+          aria-pressed={hasSwarmSkill || dockedSwarmProposal}
+          className={BAR_BUTTON}
+          onClick={() => {
+            const { draft } = composers.stashOf(stashKey);
+            if (hasSwarmSkill) {
+              const next = draft.replace(/(^|\s)\/swarm(?=\s|$)\s*/i, "$1").trimStart();
+              composerRef.current?.setText(next, next.length);
+            } else if (/^\s*\/lit-review\s*$/i.test(draft)) {
+              composerRef.current?.setText("/swarm ", "/swarm ".length);
+            } else {
+              const trimmed = draft.trimStart();
+              const next = trimmed ? `/swarm ${trimmed}` : "/swarm ";
+              composerRef.current?.setText(next, trimmed ? next.length : "/swarm ".length);
+            }
+            composerRef.current?.focus();
+          }}
+        >
+          <SwarmIcon size={15} />
+          <span className="@max-2xl:sr-only">{m.swarm_mode_label()}</span>
+        </Button>
+      </Tooltip>
+      <Tooltip interactive content={m.lit_review_composer_button_tooltip()}>
+        <Button
+          type="button"
+          size="small"
+          variant="ghost"
+          active={hasLitReviewSkill}
+          aria-pressed={hasLitReviewSkill}
+          className={BAR_BUTTON}
+          onClick={() => {
+            const { draft } = composers.stashOf(stashKey);
+            if (hasLitReviewSkill) {
+              const next = draft.replace(/(^|\s)\/lit-review(?=\s|$)\s*/i, "$1").trimStart();
+              composerRef.current?.setText(next, next.length);
+            } else if (/^\s*\/swarm\s*$/i.test(draft)) {
+              composerRef.current?.setText("/lit-review ", "/lit-review ".length);
+            } else {
+              const trimmed = draft.trimStart();
+              const next = trimmed ? `/lit-review ${trimmed}` : "/lit-review ";
+              composerRef.current?.setText(next, trimmed ? next.length : "/lit-review ".length);
+            }
+            composerRef.current?.focus();
+          }}
+        >
+          <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span className="@max-2xl:sr-only">{m.lit_review_mode_label()}</span>
+        </Button>
+      </Tooltip>
+    </>
+  );
+}
+
+function SteeringDelegateButton({
+  stashKey,
+  hasPriorUserMessage,
+  onStopNotifying,
+}: {
+  stashKey: string;
+  hasPriorUserMessage: boolean;
+  onStopNotifying: () => void;
+}) {
+  const { composers } = useWorkspace();
+  const visible = useSyncExternalStore(
+    composers.subscribe,
+    () => hasPriorUserMessage || composers.stashOf(stashKey).draft.trim() !== "",
+  );
+  if (!visible) return null;
+  return (
+    <Tooltip interactive content={m.chat_notify_parent()}>
+      <IconButton
+        type="button"
+        size="small"
+        className={BAR_BUTTON}
+        aria-label={m.chat_notify_parent()}
+        aria-pressed
+        active
+        onClick={onStopNotifying}
+      >
+        <Bell size={16} />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+function ComposerGoalButton({
+  stashKey,
+  sessionGoal,
+  onClearGoal,
+}: {
+  stashKey: string;
+  sessionGoal: string;
+  onClearGoal: () => void;
+}) {
+  const { composers } = useWorkspace();
+  const goalArmed = useSyncExternalStore(
+    composers.subscribe,
+    () => composers.stashOf(stashKey).goal,
+  );
+  if (!sessionGoal && !goalArmed) return null;
+  return (
+    <Tooltip interactive content={goalArmed ? m.goal_command_description() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}>
+      <Button
+        type="button"
+        size="small"
+        variant="purple"
+        active
+        className="group max-w-60"
+        aria-label={goalArmed ? m.chat_panel_goal() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}
+        onClick={() => {
+          composers.edit(stashKey, { goal: false });
+          if (sessionGoal) onClearGoal();
+        }}
+      >
+        <span className="relative size-4" aria-hidden="true">
+          <Goal className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
+          <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.5} />
+        </span>
+        <span className="truncate">{m.chat_panel_goal()}</span>
+      </Button>
+    </Tooltip>
+  );
+}
+
+function ComposerBashButton({
+  stashKey,
+  composerRef,
+}: {
+  stashKey: string;
+  composerRef: RefObject<ComposerEditorHandle | null>;
+}) {
+  const { composers } = useWorkspace();
+  const bashMode = useSyncExternalStore(
+    composers.subscribe,
+    () => bashCommand(composers.stashOf(stashKey).draft) !== null,
+  );
+  if (!bashMode) return null;
+  return (
+    <Tooltip interactive content={m.chat_panel_exit_bash_mode()}>
+      <Button
+        type="button"
+        size="small"
+        variant="ghost"
+        active
+        className={`group ${BAR_BUTTON}`}
+        aria-label={m.chat_panel_exit_bash_mode()}
+        onClick={() => {
+          const next = withoutBashPrefix(composers.stashOf(stashKey).draft);
+          composerRef.current?.setText(next, next.length);
+        }}
+      >
+        <span className="relative size-4" aria-hidden="true">
+          <SquareTerminal className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
+          <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.5} />
+        </span>
+        <span>{m.chat_panel_bash()}</span>
+      </Button>
+    </Tooltip>
+  );
+}
+
 function ChatComposer({
   projectId,
   activeId,
   stashKey,
   embedded,
   composerRef,
-  resetSkillMenuRef,
-  edit,
-  newProject,
-  composerPrefill,
-  demoHintId,
-  demoHintDismissed,
-  connection,
-  contentInert,
-  contentLoading,
-  contentError,
-  historyLoading,
-  searchRegion,
-  draggingFiles,
-  attachError,
-  imageRefusedFor,
-  settingsError,
-  onAddFiles,
-  onAddDropped,
-  onComposerPaste,
-  activeHarness,
-  nativeSession,
-  openSession,
-  activeSession,
+  controlsRef,
+  placeholder,
+  demoHint,
+  acceptsDrops,
+  commands,
   sessions,
   chatInfo,
-  commands,
-  composerSelection,
-  reasoning,
-  acpOptions,
-  opts,
-  opencodeReviewModel,
-  agentName,
-  composerSignIn,
+  selectedModelId,
   noImageInputError,
-  canRun,
   busy,
-  paused,
-  resuming,
-  switchingAgent,
-  recoveringTurnId,
-  billedPerToken,
   researching,
-  lockAgentSettings,
-  hidePermissions,
-  confirmStop,
-  modelPickerRequest,
-  runtime,
-  planActive,
-  sessionGoal,
-  cacheCold,
-  fullContext,
-  onToggleFullContext,
-  onSelectModel,
-  onSelectPermission,
-  onSelectReasoning,
-  onSelectMainView,
-  onCompactSession,
-  onExitPlanMode,
-  onSetGoal,
+  sendDisabled,
+  shellDisabled,
+  resumeAction,
+  questions,
+  swarmQuestion,
   onRunComposerCommand,
   onSend,
   onRunShell,
   onStop,
-  onResume,
-  onStopNotifyingParent,
-  onRunSetup,
-  setupPath,
-  hasPriorUserMessage,
-  dockedSwarmProposal,
-  questions,
-  askingNative,
-  askingSwarm,
-  asking,
-  activeSwarmPart,
-  activeSwarmQuestion,
-  activeSwarmQuestionIndex,
-  activeSwarmDraftKey,
-  openSwarmQuestionsCount,
-  swarmMemberById,
-  swarmQuestionBusy,
-  swarmQuestionsPaused,
-  focusedPartId,
-  onInspectSwarmMember,
-  onPickSwarmOption,
-  onSubmitSwarmAnswer,
-  onAskDirectorFromSwarmQuestion,
-  composerLeading,
-  litSources,
-  sourcesLabel,
+  banner,
+  dock,
+  autoCompactControl,
 }: {
   projectId: string;
   activeId: string | null;
   stashKey: string;
   embedded: boolean;
   composerRef: RefObject<ComposerEditorHandle | null>;
-  resetSkillMenuRef: RefObject<() => void>;
-  edit: (change: Partial<ComposerStash>) => void;
-  newProject: string | null;
-  composerPrefill: string | null;
-  demoHintId: string;
-  demoHintDismissed: boolean;
-  connection: ReturnType<typeof useRemoteConnection>;
-  contentInert: boolean;
-  contentLoading: boolean;
-  contentError: string | null;
-  historyLoading: boolean;
-  searchRegion: ReturnType<typeof commandRegion>;
-  draggingFiles: boolean;
-  attachError: string | null;
-  imageRefusedFor: string | null;
-  settingsError: string | null;
-  onAddFiles: (files: File[]) => void;
-  onAddDropped: (transfer: DataTransfer) => void;
-  onComposerPaste: (e: ClipboardEvent) => void;
-  activeHarness: ReturnType<typeof sessionAcpHarness>;
-  nativeSession: ChatSession | null | undefined;
-  openSession: ChatSession | undefined;
-  activeSession: ChatSession | undefined;
+  controlsRef: RefObject<ComposerControls>;
+  placeholder: string;
+  demoHint?: { id: string; highlightSend: boolean };
+  acceptsDrops: boolean;
+  commands: SkillInfo[];
   sessions: ChatSession[];
   chatInfo?: ChatLinks["chat"];
-  commands: SkillInfo[];
-  composerSelection: ModelSelection | null;
-  reasoning: ReturnType<typeof reasoningFor>;
-  acpOptions: ReturnType<typeof nativeOptions>;
-  opts: NonNullable<ReturnType<typeof sessionAcpHarness>>["options"] | undefined;
-  opencodeReviewModel?: string | null;
-  agentName: string | undefined;
-  composerSignIn: (() => void) | undefined;
+  selectedModelId?: string;
   noImageInputError: string | null;
-  canRun: boolean;
   busy: boolean;
-  paused: boolean;
-  resuming: boolean;
-  switchingAgent: boolean;
-  recoveringTurnId: string | null;
-  billedPerToken: boolean;
   researching: boolean;
-  lockAgentSettings: boolean;
-  hidePermissions: boolean;
-  confirmStop: boolean;
-  modelPickerRequest: number;
-  runtime: RuntimeInfo;
-  planActive: boolean;
-  sessionGoal: string;
-  cacheCold: boolean;
-  fullContext: boolean;
-  onToggleFullContext: () => void;
-  onSelectModel: (next: Partial<ModelSelection>) => void;
-  onSelectPermission: (id: string) => void;
-  onSelectReasoning: (id: string) => void;
-  onSelectMainView: (view: "chat" | SettingsTab) => void;
-  onCompactSession: () => void;
-  onExitPlanMode: () => void;
-  onSetGoal: (argument: string) => void;
+  sendDisabled: boolean;
+  shellDisabled: boolean;
+  resumeAction?: { disabled: boolean; onClick: () => void };
+  questions: ReturnType<typeof useQuestions>;
+  swarmQuestion?: {
+    draftKey: string;
+    busy: boolean;
+    paused: boolean;
+    onSubmit: (answers: string[], note: string) => void;
+    onAskDirector: () => void;
+  };
   onRunComposerCommand: (name: ComposerCommandName, argument?: string) => boolean;
   onSend: (options?: { queue?: boolean }) => void;
   onRunShell: () => void;
   onStop: () => void;
-  onResume: () => void;
-  onStopNotifyingParent: (session: ChatSession) => void;
-  onRunSetup?: (command: string, path: string) => void;
-  setupPath: (command: string) => string | undefined;
-  hasPriorUserMessage: boolean;
-  dockedSwarmProposal: boolean;
-  questions: ReturnType<typeof useQuestions>;
-  askingNative: boolean;
-  askingSwarm: boolean;
-  asking: boolean;
-  activeSwarmPart: ChatPart | null;
-  activeSwarmQuestion: SwarmQuestion | null;
-  activeSwarmQuestionIndex: number;
-  activeSwarmDraftKey: string | null;
-  openSwarmQuestionsCount: number;
-  swarmMemberById: Map<string, SwarmMember>;
-  swarmQuestionBusy: boolean;
-  swarmQuestionsPaused: boolean;
-  focusedPartId?: string;
-  onInspectSwarmMember?: (member: SwarmMember) => void;
-  onPickSwarmOption: (label: string) => void;
-  onSubmitSwarmAnswer: (answers: string[], note: string) => void;
-  onAskDirectorFromSwarmQuestion: () => void;
-  composerLeading?: React.ReactNode;
-  litSources: ReturnType<typeof useChatLitSources>;
-  sourcesLabel: string;
+  banner?: ReactNode;
+  dock?: ReactNode;
+  autoCompactControl?: ReactNode;
 }) {
   const workspace = useWorkspace();
   const { composers } = workspace;
-  const { showConfirmDialog } = workspace.dialogs;
+  const { uploadChatAttachment } = workspace.api;
   const { getCodeTreeQuery, citedMessageQuery } = workspace.queries;
   const { owner } = useMachines();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dataSources = usePopover();
 
-  const { draft, attachments, annotations, missing, goal: goalArmed } = useSyncExternalStore(
+  const edit = useCallback((change: Partial<ComposerStash>) => composers.edit(stashKey, change), [composers, stashKey]);
+  const { draft, attachments, annotations, missing } = useSyncExternalStore(
     composers.subscribe,
     () => composers.stashOf(stashKey),
   );
   const activeSwarmDraft = useSyncExternalStore(
     composers.subscribe,
-    () => composers.stashOf(activeSwarmDraftKey ?? ""),
+    () => composers.stashOf(swarmQuestion?.draftKey ?? ""),
   );
 
   useAnnotationHighlights(annotations, embedded ? SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME : CHAT_ANNOTATION_HIGHLIGHT_NAME);
+
+  const askingNative = Boolean(questions.part);
+  const askingSwarm = !askingNative && Boolean(swarmQuestion);
+  const asking = askingNative || askingSwarm;
+
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
+  useEffect(() => setImageRefusedFor(null), [selectedModelId, stashKey]);
+
+  const scopeRef = useRef({ projectId, activeId });
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  if (scopeRef.current.projectId !== projectId || scopeRef.current.activeId !== activeId) {
+    scopeRef.current = { projectId, activeId };
+  }
+
+  function addFiles(
+    files: File[],
+    target?: { scope: typeof scopeRef.current; stashKey: string },
+  ) {
+    setAttachError(null);
+    setImageRefusedFor(null);
+    const scope = target?.scope ?? scopeRef.current;
+    const attachmentStashKey = target?.stashKey ?? stashKey;
+    for (const file of files) {
+      if (isEmptyMedia(file)) {
+        setAttachError(m.chat_attachment_empty({ name: ltr(file.name) }));
+        continue;
+      }
+      if (noImageInputError && isPictureType(file.type)) {
+        setImageRefusedFor(selectedModelId ?? null);
+        continue;
+      }
+      const attachment = composers.uploads.start(file, uploadChatAttachment);
+      const stash = composers.stashOf(attachmentStashKey);
+      const reattached = stash.missing.indexOf(file.name);
+      composers.edit(attachmentStashKey, {
+        attachments: [...stash.attachments, attachment],
+        missing: stash.missing.filter((_, index) => index !== reattached),
+      });
+      if (mountedRef.current && scopeRef.current.projectId === scope.projectId && scopeRef.current.activeId === scope.activeId) {
+        composerRef.current?.insertToken(attachmentToken(attachment));
+        continue;
+      }
+      composers.edit(attachmentStashKey, { draft: [stash.draft, attachmentToken(attachment)].filter(Boolean).join(" ") });
+    }
+  }
+
+  function addDropped(transfer: DataTransfer) {
+    const files: File[] = [];
+    const folders: string[] = [];
+    for (const item of Array.from(transfer.items)) {
+      if (item.kind !== "file") continue;
+      const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+      const file = item.getAsFile();
+      if (entry?.isDirectory) folders.push(entry.name);
+      else if (file) files.push(file);
+    }
+    addFiles(files);
+    if (folders.length > 0) setAttachError((current) => current ?? m.chat_attachment_folder({ name: ltr(folders[0]) }));
+  }
+
+  const dropFiles = useRef<(transfer: DataTransfer) => void>(() => {});
+  dropFiles.current = addDropped;
+  const acceptsDropsRef = useRef<() => boolean>(() => false);
+  acceptsDropsRef.current = () =>
+    !asking && acceptsDrops && composerRef.current !== null
+    && document.querySelector('[role=dialog][aria-modal="true"], [role=alertdialog]') === null;
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const carriesFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+    const claims = (e: DragEvent) => {
+      if (!carriesFiles(e) || !acceptsDropsRef.current()) return false;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("[role=dialog], [role=alertdialog]")) return false;
+      return (target?.closest("[data-side-chat]") != null) === embedded;
+    };
+    const dragenter = (e: DragEvent) => {
+      if (carriesFiles(e)) depth += 1;
+    };
+    const dragleave = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDraggingFiles(false);
+    };
+    const dragover = (e: DragEvent) => {
+      const claimed = claims(e);
+      setDraggingFiles(claimed);
+      if (!claimed || !e.dataTransfer) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    };
+    const drop = (e: DragEvent) => {
+      depth = 0;
+      setDraggingFiles(false);
+      if (!e.dataTransfer || e.defaultPrevented || !claims(e)) return;
+      e.preventDefault();
+      dropFiles.current(e.dataTransfer);
+    };
+    window.addEventListener("dragenter", dragenter);
+    window.addEventListener("dragleave", dragleave);
+    document.addEventListener("dragover", dragover);
+    document.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", dragenter);
+      window.removeEventListener("dragleave", dragleave);
+      document.removeEventListener("dragover", dragover);
+      document.removeEventListener("drop", drop);
+    };
+  }, [embedded]);
+
+  function onComposerPaste(e: ClipboardEvent) {
+    const data = e.clipboardData;
+    if (!data) return;
+    const files = Array.from(data.items)
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f !== null);
+    // An empty picture or PDF is the clipboard's placeholder for one `readClipboardImage` can fetch.
+    const usable = files.filter((file) => !isEmptyMedia(file));
+    if (usable.length > 0) {
+      e.preventDefault();
+      addFiles(usable);
+      return;
+    }
+    const types = Array.from(data.types);
+    const hasImageType =
+      types.some((type) => type.startsWith("image/")) ||
+      files.some((file) => file.type.startsWith("image/"));
+    const mayContainImage = hasImageType || types.length === 0 || types.includes("Files");
+    const hasText =
+      types.some((type) => type.startsWith("text/")) ||
+      Boolean(data.getData("text/plain"));
+    if (!mayContainImage || (hasText && !hasImageType)) {
+      return;
+    }
+    if (!secureClipboard()?.read) {
+      return;
+    }
+    e.preventDefault();
+    const scope = scopeRef.current;
+    const attachmentStashKey = stashKey;
+    void (async () => {
+      const file = await readClipboardImage();
+      if (file) {
+        addFiles([file], { scope, stashKey: attachmentStashKey });
+      }
+    })();
+  }
 
   const [skillIdx, setSkillIdx] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
   const [composerCursor, setComposerCursor] = useState(0);
-  resetSkillMenuRef.current = () => setSkillMenuDismissed(false);
-
-  useEffect(() => {
-    if (!composerPrefill) return undefined;
-    if (!composers.stashOf(stashKey).draft) composers.edit(stashKey, { draft: composerPrefill });
-    setSkillMenuDismissed(false);
-    setComposerCursor(composerPrefill.length);
-    return () => {
-      if (composers.stashOf(stashKey).draft === composerPrefill) composers.edit(stashKey, { draft: "" });
-    };
-  }, [composers, stashKey, composerPrefill]);
+  controlsRef.current = {
+    resetSkillMenu: (cursor) => {
+      setSkillMenuDismissed(false);
+      if (cursor !== undefined) setComposerCursor(cursor);
+    },
+    clearAttachErrors: () => {
+      setAttachError(null);
+      setImageRefusedFor(null);
+    },
+  };
 
   const cited = citedAttachments(draft, attachments, composers.uploads.get);
   const shellCommand = bashCommand(draft);
@@ -3670,21 +4015,16 @@ function ChatComposer({
   const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
   useEffect(() => setMentionIdx(0), [mentionQuery]);
 
-  const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
   const composerEmpty = !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0;
   const imageInputBlocked =
     !!noImageInputError && cited.attachments.some((a) => isPictureType(a.mediaType));
-  const imageRefused = !!selectedModel && imageRefusedFor === selectedModel.id;
+  const imageRefused = !!selectedModelId && imageRefusedFor === selectedModelId;
   const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
 
-  const hasSwarmSkill = /(^|\s)\/swarm(?=\s|$)/i.test(draft);
-  const hasLitReviewSkill = /(^|\s)\/lit-review(?=\s|$)/i.test(draft);
   const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
-  const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== "" || hasPriorUserMessage);
-  const demoHintVisible = projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
-  const composerKey = questions.key ?? activeSwarmDraftKey ?? stashKey;
+  const demoHintVisible = Boolean(demoHint) && draft === DEMO_RUN_EXPERIMENT_PROMPT;
+  const composerKey = questions.key ?? swarmQuestion?.draftKey ?? stashKey;
   const composerText = askingNative ? questions.answer.draft : askingSwarm ? activeSwarmDraft.draft : draft;
-  const autoCompactOffered = cacheCold && !busy && !asking && !bashMode && !!activeHarness?.supportsCompaction;
 
   const knownCommand = useCallback((name: string) => {
     if (bashMode) return false;
@@ -3745,656 +4085,286 @@ function ChatComposer({
     composerRef.current?.setText(next.text, next.cursor);
   }
 
-  function exitBashMode() {
-    const next = withoutBashPrefix(draft);
-    composerRef.current?.setText(next, next.length);
-  }
-
   return (
     <>
-          <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
-            <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>
-              {draggingFiles && !asking && (
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-accent-blue-border bg-background/85 text-accent-blue-strong">
-                  <Plus size={18} />
-                  <span className="text-sm font-medium">{m.chat_drop_to_attach()}</span>
-                </div>
-              )}
-              {activeHarness && (composerSignIn || !activeHarness.agentReady) && (
-                <div className={`composer-harness-warning text-subtext text-sm leading-normal border-b border-b-border-variant [&_strong]:text-accent-amber [&_strong]:font-medium [&_code]:font-mono [&_code]:text-text ${composerSignIn ? "p-1.5 ps-3" : "py-2 px-3"}`}>
-                  {composerSignIn ? (
-                    <div className="flex items-center gap-3">
-                      <span className="flex-1" role="status">{(activeHarness.id === "codex" && activeHarness.authEnvKey ? m.chat_codex_own_sign_in : m.chat_failure_signed_out)({ name: autoDir(agentName ?? activeHarness.name) })}</span>
-                      <Button type="button" size="small" variant="primary" className="shrink-0" onClick={composerSignIn} disabled={busy || recoveringTurnId !== null} aria-haspopup="dialog">
-                        {m.harness_setup_login()}
-                      </Button>
-                    </div>
-                  ) : activeHarness.catalogPending ? (
-                    <span>{activeHarness.name} — {m.onboarding_checking()}</span>
-                  ) : (
-                    <>
-                      <strong>{activeHarness.name} {m.chat_panel_is_unavailable()}</strong>{" "}
-                      {activeHarness.agentNote
-                        ? renderNote(activeHarness.agentNote, onRunSetup && {
-                          canRun: (command) => setupPath(command) !== undefined,
-                          onRun: (command) => {
-                            const path = setupPath(command);
-                            if (path) onRunSetup(command, path);
-                          },
-                        })
-                        : m.chat_recheck_setup()}
-                    </>
-                  )}
-                </div>
-              )}
-              {skillMenuOpen && !asking && (
-                <SkillMenu
-                  skills={skillMatches}
-                  activeIndex={activeSkillIdx}
-                  onPick={pickSkill}
-                  onHover={setSkillIdx}
-                />
-              )}
-              {mentionMenuOpen && !asking && (
-                <MentionMenu
-                  matches={mentionMatches}
-                  activeIndex={activeMentionIdx}
-                  onPick={pickMention}
-                  onHover={setMentionIdx}
-                />
-              )}
-              {annotations.length > 0 && !asking && (
-                <ComposerAnnotations
-                  annotations={annotations}
-                  onClear={() => {
-                    edit({ annotations: [] });
-                    window.requestAnimationFrame(() => composerRef.current?.focus());
-                  }}
-                  onRemove={(id) => {
-                    const remaining = annotations.filter((annotation) => annotation.id !== id);
-                    edit({ annotations: remaining });
-                    if (remaining.length === 0) {
-                      window.requestAnimationFrame(() => composerRef.current?.focus());
-                    }
-                  }}
-                />
-              )}
-              {(imageInputError ?? attachError) && (
-                <div className="composer-attach-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
-                  {imageInputError ?? attachError}
-                </div>
-              )}
-              {missing.length > 0 && !asking && (
-                <div className="flex items-center gap-2 pt-1.5 ps-3 pe-1.5 text-sm text-accent-red">
-                  <span role="alert" className="min-w-0 flex-1 wrap-anywhere">
-                    {m.chat_attach_again({ names: new Intl.ListFormat(getLocale()).format(missing.map(ltr)) })}
-                  </span>
-                  <Tooltip interactive content={m.chat_panel_dismiss_demo_hint()}>
-                    <IconButton
-                      size="small"
-                      aria-label={m.chat_panel_dismiss_demo_hint()}
-                      onClick={() => {
-                        edit({ missing: [] });
-                        composerRef.current?.focus();
-                      }}
-                    >
-                      <X size={14} />
+      <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>
+        {draggingFiles && !asking && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-accent-blue-border bg-background/85 text-accent-blue-strong">
+            <Plus size={18} />
+            <span className="text-sm font-medium">{m.chat_drop_to_attach()}</span>
+          </div>
+        )}
+        {banner}
+        {skillMenuOpen && !asking && (
+          <SkillMenu
+            skills={skillMatches}
+            activeIndex={activeSkillIdx}
+            onPick={pickSkill}
+            onHover={setSkillIdx}
+          />
+        )}
+        {mentionMenuOpen && !asking && (
+          <MentionMenu
+            matches={mentionMatches}
+            activeIndex={activeMentionIdx}
+            onPick={pickMention}
+            onHover={setMentionIdx}
+          />
+        )}
+        {annotations.length > 0 && !asking && (
+          <ComposerAnnotations
+            annotations={annotations}
+            onClear={() => {
+              edit({ annotations: [] });
+              window.requestAnimationFrame(() => composerRef.current?.focus());
+            }}
+            onRemove={(id) => {
+              const remaining = annotations.filter((annotation) => annotation.id !== id);
+              edit({ annotations: remaining });
+              if (remaining.length === 0) {
+                window.requestAnimationFrame(() => composerRef.current?.focus());
+              }
+            }}
+          />
+        )}
+        {(imageInputError ?? attachError) && (
+          <div className="composer-attach-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
+            {imageInputError ?? attachError}
+          </div>
+        )}
+        {missing.length > 0 && !asking && (
+          <div className="flex items-center gap-2 pt-1.5 ps-3 pe-1.5 text-sm text-accent-red">
+            <span role="alert" className="min-w-0 flex-1 wrap-anywhere">
+              {m.chat_attach_again({ names: new Intl.ListFormat(getLocale()).format(missing.map(ltr)) })}
+            </span>
+            <Tooltip interactive content={m.chat_panel_dismiss_demo_hint()}>
+              <IconButton
+                size="small"
+                aria-label={m.chat_panel_dismiss_demo_hint()}
+                onClick={() => {
+                  edit({ missing: [] });
+                  composerRef.current?.focus();
+                }}
+              >
+                <X size={14} />
+              </IconButton>
+            </Tooltip>
+          </div>
+        )}
+        {dock}
+        {/* The answer lines up with the question's text above it. */}
+        <div className={`composer-input flex min-w-0 items-end ${asking ? "relative [--composer-pad-x:1rem]" : ""}`}>
+          <ComposerEditor
+            ref={composerRef}
+            value={composerText}
+            describedBy={demoHintVisible ? demoHint?.id : undefined}
+            placeholder={placeholder}
+            inlinePlaceholder={
+              asking || bashMode
+                ? undefined
+                : /^\s*\/swarm\s+$/i.test(draft)
+                  ? m.swarm_composer_placeholder()
+                  : /^\s*\/lit-review\s+$/i.test(draft)
+                    ? m.lit_review_composer_placeholder()
+                    : undefined
+            }
+            plain={bashMode && !asking}
+            readOnly={questions.busy || Boolean(swarmQuestion?.busy)}
+            chipSource={chipSource}
+            projectId={projectId}
+            draftKey={composerKey}
+            resizeKey={embedded ? "orx:composer-height:side" : "orx:composer-height"}
+            onFiles={asking ? () => {} : addDropped}
+            onPaste={asking ? () => {} : onComposerPaste}
+            onChange={(v, cursor, typed) => {
+              if (asking) {
+                if (v !== composerText) composers.edit(composerKey, { draft: v });
+                return;
+              }
+              setComposerCursor(cursor);
+              if (v === draft) return;
+              const completedCommand =
+                typed && cursor > 0 && /\s/.test(v[cursor - 1]) && bashCommand(v) === null
+                  ? slashCommandContext(v, cursor - 1)
+                  : null;
+              const completedName = completedCommand && resolveComposerCommand(completedCommand.query);
+              const restOfDraft = completedCommand
+                ? (v.slice(0, completedCommand.start) + v.slice(completedCommand.end)).trim()
+                : "";
+              if (
+                completedCommand && completedName
+                && (completedName === "plan" || completedName === "goal" || (!takesArgument(completedName) && !restOfDraft))
+                && commands.some((command) => command.name === completedName)
+              ) {
+                activateComposerCommand(completedName, v, completedCommand);
+                return;
+              }
+              edit({ draft: v });
+              setSkillMenuDismissed(false);
+            }}
+            onKeyDown={(e) => {
+              if (asking) return;
+              if (skillMenuOpen) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const delta = e.key === "ArrowDown" ? 1 : -1;
+                  if (activeSkillIdx >= 0) {
+                    const index = selectableSkillIndices.indexOf(activeSkillIdx);
+                    setSkillIdx(selectableSkillIndices[(index + delta + selectableSkillIndices.length) % selectableSkillIndices.length]);
+                  }
+                  return;
+                }
+                if ((e.key === "Tab" || e.key === "Enter") && activeSkillIdx >= 0) {
+                  e.preventDefault();
+                  pickSkill(skillMatches[activeSkillIdx]);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setSkillMenuDismissed(true);
+                  return;
+                }
+              }
+              if (mentionMenuOpen) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const delta = e.key === "ArrowDown" ? 1 : -1;
+                  setMentionIdx(
+                    (activeMentionIdx + delta + mentionMatches.length) % mentionMatches.length,
+                  );
+                  return;
+                }
+                if (
+                  e.key === "Tab"
+                  || (mentionQuery !== "" && matchesKeyboardEvent(e, "Enter"))
+                ) {
+                  e.preventDefault();
+                  pickMention(mentionMatches[activeMentionIdx]);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setSkillMenuDismissed(true);
+                  return;
+                }
+              }
+            }}
+            onSubmit={(e) => {
+              if (askingNative) questions.next();
+              else if (askingSwarm) swarmQuestion?.onAskDirector();
+              else if (bashMode) onRunShell();
+              else onSend({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
+            }}
+          />
+          <div className="flex shrink-0 items-center gap-1 p-1.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                addFiles(Array.from(e.target.files ?? []));
+                e.target.value = ""; // let the same file be re-picked
+              }}
+            />
+            {!bashMode && autoCompactControl}
+            {!asking && (
+              <Tooltip interactive content={m.chat_panel_attach_files()}>
+                <IconButton
+                  type="button"
+                  className="composer-attach"
+                  aria-label={m.chat_panel_attach_files()}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Paperclip size={16} />
+                </IconButton>
+              </Tooltip>
+            )}
+            {askingNative ? (
+              <>
+                <Tooltip interactive content={m.chat_question_skip()}>
+                  <IconButton type="button" variant="filled" aria-label={m.chat_question_skip()} disabled={questions.busy} onClick={questions.skip}>
+                    <X size={16} />
+                  </IconButton>
+                </Tooltip>
+                {/* Stays put on the first question: Skip must not slide under a second click. */}
+                {questions.total > 1 && (
+                  <Tooltip interactive content={m.chat_question_back()}>
+                    <IconButton type="button" variant="filled" aria-label={m.chat_question_back()} disabled={questions.busy || questions.index === 0} onClick={questions.back}>
+                      <ChevronLeft size={16} className="rtl:rotate-180" />
                     </IconButton>
                   </Tooltip>
-                </div>
-              )}
-              {settingsError && (
-                <div className="composer-settings-error pt-1.5 px-3 pb-0 text-sm text-accent-red" role="alert">
-                  {settingsError}
-                </div>
-              )}
-              {questions.part ? (
-                <QuestionDock
-                  key={questions.part.id}
-                  part={questions.part}
-                  index={questions.index}
-                  total={questions.total}
-                  picked={questions.answer.picked}
-                  disabled={questions.busy}
-                  hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
-                    && (embedded ? searchRegion === "right" : searchRegion !== "right")}
-                  searchTarget={focusedPartId === questions.part.id}
-                  onPick={questions.pick}
-                />
-              ) : activeSwarmPart && activeSwarmQuestion && (() => {
-                const askerMember = activeSwarmQuestion.askerMemberId
-                  ? swarmMemberById.get(activeSwarmQuestion.askerMemberId)
-                  : undefined;
-                const subscriberCount = activeSwarmQuestion.subscriberMemberIds?.length ?? 0;
-                const showTitleInHeader = activeSwarmQuestion.body.trim() !== activeSwarmQuestion.title.trim();
-                const swarmHeader = (
-                  <>
-                    {askerMember && (
-                      <button
-                        type="button"
-                        onClick={() => onInspectSwarmMember?.(askerMember)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
-                      >
-                        <AgentShapeMark shape={asAgentShape(askerMember.shape)} size={11} className={memberToneClasses(askerMember.tone).toneClass} />
-                        <span className={memberToneClasses(askerMember.tone).toneClass}>@{autoDir(askerMember.name)}</span>
-                      </button>
-                    )}
-                    {subscriberCount > 0 && (
-                      <span className="shrink-0 text-xs text-muted">
-                        {pluralMessage(subscriberCount, m.swarm_question_subscribers_one, m.swarm_question_subscribers_other)({ count: subscriberCount })}
-                      </span>
-                    )}
-                    {askerMember && (
-                      <span aria-hidden="true" className="text-muted">·</span>
-                    )}
-                    <span className="shrink-0 font-mono text-xs text-muted">{ltr(activeSwarmQuestion.id)}</span>
-                    {showTitleInHeader && (
-                      <>
-                        <span aria-hidden="true" className="text-muted">·</span>
-                        <span className="min-w-0 truncate">{autoDir(activeSwarmQuestion.title)}</span>
-                      </>
-                    )}
-                  </>
-                );
-                const footnoteLines = [
-                  activeSwarmQuestion.directorNote?.trim() || null,
-                  activeSwarmQuestion.fallbackAction?.trim()
-                    ? `${m.swarm_question_meanwhile()} ${activeSwarmQuestion.fallbackAction.trim()}`
-                    : null,
-                  swarmQuestionsPaused ? m.swarm_question_paused_hint() : null,
-                ].filter((line): line is string => Boolean(line));
-                return (
-                  <QuestionDock
-                    key={activeSwarmPart.id}
-                    part={activeSwarmPart}
-                    index={activeSwarmQuestionIndex}
-                    total={openSwarmQuestionsCount}
-                    picked={activeSwarmDraft.picked}
-                    disabled={swarmQuestionBusy || swarmQuestionsPaused}
-                    hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
-                      && (embedded ? searchRegion === "right" : searchRegion !== "right")}
-                    hotkeyScope="dock"
-                    searchTarget={false}
-                    header={swarmHeader}
-                    footnote={footnoteLines.length > 0 ? footnoteLines.join("\n") : undefined}
-                    onPick={onPickSwarmOption}
-                  />
-                );
-              })()}
-              {/* The answer lines up with the question's text above it. */}
-              <div className={`composer-input flex min-w-0 items-end ${asking ? "relative [--composer-pad-x:1rem]" : ""}`}>
-                <ComposerEditor
-                  ref={composerRef}
-                  value={composerText}
-                  describedBy={demoHintVisible ? demoHintId : undefined}
-                  placeholder={
-                    askingNative
-                      ? questions.answer.picked.length > 0
-                        ? m.chat_question_add_note()
-                        : questions.part?.prompt?.options?.length
-                          ? m.chat_question_custom_response()
-                          : m.chat_question_your_answer()
-                      : askingSwarm
-                        ? m.swarm_question_composer_placeholder()
-                      : dockedSwarmProposal
-                        ? m.swarm_proposal_composer_placeholder()
-                      : composerSelection && !knownHarness(composerSelection.harness)
-                        ? m.chat_harness_needs_update({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
-                      : composerSelection && !activeHarness?.agentReady && !activeHarness?.catalogPending
-                        ? composerSignIn
-                          ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
-                          : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
-                        : newProject !== null
-                          ? m.chat_new_project_placeholder()
-                          : activeId
-                            ? m.chat_followup_placeholder()
-                            : m.chat_new_chat_placeholder()
-                  }
-                  inlinePlaceholder={
-                    asking || bashMode
-                      ? undefined
-                      : /^\s*\/swarm\s+$/i.test(draft)
-                        ? m.swarm_composer_placeholder()
-                        : /^\s*\/lit-review\s+$/i.test(draft)
-                          ? m.lit_review_composer_placeholder()
-                          : undefined
-                  }
-                  plain={bashMode && !asking}
-                  readOnly={questions.busy || swarmQuestionBusy}
-                  chipSource={chipSource}
-                  projectId={projectId}
-                  draftKey={composerKey}
-                  resizeKey={embedded ? "orx:composer-height:side" : "orx:composer-height"}
-                  onFiles={asking ? () => {} : onAddDropped}
-                  onPaste={asking ? () => {} : onComposerPaste}
-                  onChange={(v, cursor, typed) => {
-                    if (asking) {
-                      if (v !== composerText) composers.edit(composerKey, { draft: v });
-                      return;
-                    }
-                    setComposerCursor(cursor);
-                    if (v === draft) return;
-                    const completedCommand =
-                      typed && cursor > 0 && /\s/.test(v[cursor - 1]) && bashCommand(v) === null
-                        ? slashCommandContext(v, cursor - 1)
-                        : null;
-                    const completedName = completedCommand && resolveComposerCommand(completedCommand.query);
-                    const restOfDraft = completedCommand
-                      ? (v.slice(0, completedCommand.start) + v.slice(completedCommand.end)).trim()
-                      : "";
-                    if (
-                      completedCommand && completedName
-                      && (completedName === "plan" || completedName === "goal" || (!takesArgument(completedName) && !restOfDraft))
-                      && commands.some((command) => command.name === completedName)
-                    ) {
-                      activateComposerCommand(completedName, v, completedCommand);
-                      return;
-                    }
-                    edit({ draft: v });
-                    setSkillMenuDismissed(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (asking) return;
-                    if (skillMenuOpen) {
-                      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                        e.preventDefault();
-                        const delta = e.key === "ArrowDown" ? 1 : -1;
-                        if (activeSkillIdx >= 0) {
-                          const index = selectableSkillIndices.indexOf(activeSkillIdx);
-                          setSkillIdx(selectableSkillIndices[(index + delta + selectableSkillIndices.length) % selectableSkillIndices.length]);
-                        }
-                        return;
-                      }
-                      if ((e.key === "Tab" || e.key === "Enter") && activeSkillIdx >= 0) {
-                        e.preventDefault();
-                        pickSkill(skillMatches[activeSkillIdx]);
-                        return;
-                      }
-                      if (e.key === "Escape") {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        setSkillMenuDismissed(true);
-                        return;
-                      }
-                    }
-                    if (mentionMenuOpen) {
-                      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                        e.preventDefault();
-                        const delta = e.key === "ArrowDown" ? 1 : -1;
-                        setMentionIdx(
-                          (activeMentionIdx + delta + mentionMatches.length) % mentionMatches.length,
-                        );
-                        return;
-                      }
-                      if (
-                        e.key === "Tab"
-                        || (mentionQuery !== "" && matchesKeyboardEvent(e, "Enter"))
-                      ) {
-                        e.preventDefault();
-                        pickMention(mentionMatches[activeMentionIdx]);
-                        return;
-                      }
-                      if (e.key === "Escape") {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        setSkillMenuDismissed(true);
-                        return;
-                      }
-                    }
-                  }}
-                  onSubmit={(e) => {
-                    if (askingNative) questions.next();
-                    else if (askingSwarm) onAskDirectorFromSwarmQuestion();
-                    else if (bashMode) onRunShell();
-                    else onSend({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
-                  }}
-                />
-                <div className="flex shrink-0 items-center gap-1 p-1.5">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                      onAddFiles(Array.from(e.target.files ?? []));
-                      e.target.value = ""; // let the same file be re-picked
-                    }}
-                  />
-                  {autoCompactOffered && (
-                    <Tooltip interactive content={fullContext ? m.chat_full_context_tooltip() : m.chat_auto_compact_tooltip()}>
-                      <Button
-                        type="button"
-                        role="switch"
-                        aria-checked={!fullContext}
-                        variant={fullContext ? "default" : "warning"}
-                        className="rounded-full"
-                        onClick={onToggleFullContext}
-                      >
-                        <Minimize2 size={16} />
-                        {fullContext ? m.chat_full_context() : m.chat_auto_compact()}
-                      </Button>
-                    </Tooltip>
-                  )}
-                  {!asking && (
-                    <Tooltip interactive content={m.chat_panel_attach_files()}>
-                      <IconButton
-                        type="button"
-                        className="composer-attach"
-                        aria-label={m.chat_panel_attach_files()}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Paperclip size={16} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                  {askingNative ? (
-                    <>
-                      <Tooltip interactive content={m.chat_question_skip()}>
-                        <IconButton type="button" variant="filled" aria-label={m.chat_question_skip()} disabled={questions.busy} onClick={questions.skip}>
-                          <X size={16} />
-                        </IconButton>
-                      </Tooltip>
-                      {/* Stays put on the first question: Skip must not slide under a second click. */}
-                      {questions.total > 1 && (
-                        <Tooltip interactive content={m.chat_question_back()}>
-                          <IconButton type="button" variant="filled" aria-label={m.chat_question_back()} disabled={questions.busy || questions.index === 0} onClick={questions.back}>
-                            <ChevronLeft size={16} className="rtl:rotate-180" />
-                          </IconButton>
-                        </Tooltip>
-                      )}
-                      <Button type="button" variant="primary" className="min-w-20" disabled={questions.busy || !questions.answered} onClick={questions.next}>
-                        {questions.last ? m.chat_panel_submit() : m.chat_question_next()}
-                      </Button>
-                    </>
-                  ) : askingSwarm ? (
-                    <>
-                      <Button
-                        type="button"
-                        variant="default"
-                        className="px-2.5"
-                        disabled={swarmQuestionBusy || swarmQuestionsPaused || (activeSwarmDraft.picked.length === 0 && activeSwarmDraft.draft.trim() === "")}
-                        onClick={() => onSubmitSwarmAnswer(activeSwarmDraft.picked, activeSwarmDraft.draft)}
-                      >
-                        {m.swarm_question_submit_to_swarm()}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        className="px-2.5"
-                        disabled={swarmQuestionBusy || activeSwarmDraft.draft.trim() === ""}
-                        onClick={onAskDirectorFromSwarmQuestion}
-                      >
-                        {m.swarm_question_ask_director()}
-                      </Button>
-                    </>
-                  ) : busy || (researching && composerEmpty) ? (
-                    <Tooltip interactive content={m.chat_panel_stop()}>
-                      <IconButton
-                        className="send-btn"
-                        variant="filled"
-                        aria-label={m.chat_panel_stop()}
-                        onClick={() => {
-                          if (!busy) {
-                            if (activeId) mutStopResearch.run(workspace, activeId);
-                            return;
-                          }
-                          if (!confirmStop) {
-                            onStop();
-                            return;
-                          }
-                          const name = activeSession?.title?.trim() || "agent";
-                          showConfirmDialog({
-                            title: m.swarm_member_stop_confirm_title({ name: autoDir(name) }),
-                            description: m.swarm_member_stop_confirm_description(),
-                            confirmLabel: m.swarm_member_stop_confirm_action(),
-                            destructive: true,
-                            onCancel: "close",
-                            onConfirm: () => onStop(),
-                          });
-                        }}
-                      >
-                        <Square size={14} className="fill-current text-subtext" />
-                      </IconButton>
-                    </Tooltip>
-                  ) : paused && composerEmpty ? (
-                    <Tooltip interactive content={m.chat_panel_resume()}>
-                      <IconButton
-                        className="send-btn"
-                        variant="primary"
-                        aria-label={m.chat_panel_resume()}
-                        onClick={onResume}
-                        disabled={switchingAgent || !canRun || resuming}
-                      >
-                        <Play size={16} className="fill-current" />
-                      </IconButton>
-                    </Tooltip>
-                  ) : (
-                    <Tooltip interactive content={bashMode ? m.chat_panel_run() : m.chat_panel_send()}>
-                      <IconButton
-                        className={`send-btn ${demoHintVisible && activeHarness?.agentReady ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}
-                        variant="primary"
-                        aria-label={bashMode ? m.chat_panel_run() : m.chat_panel_send()}
-                        onClick={() => (bashMode ? onRunShell() : onSend())}
-                        disabled={
-                          bashMode
-                            ? switchingAgent || !shellCommand || (!activeId && !activeHarness?.agentReady)
-                            : switchingAgent || !canRun ||
-                              ((!draft.trim() || bareLitReview) && annotations.length === 0)
-                        }
-                      >
-                        <CornerDownLeft size={16} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="composer-actions @container flex min-w-0 items-center gap-1 px-1.5 py-1">
-              {composerLeading && (
-                <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
-                  {composerLeading}
-                </div>
-              )}
-              <div className="option-picker relative inline-flex shrink-0" ref={dataSources.ref}>
-                <Tooltip interactive content={sourcesLabel}>
-                  <IconButton
-                    type="button"
-                    size="small"
-                    className={`composer-bare ${BAR_BUTTON}`}
-                    aria-label={sourcesLabel}
-                    aria-haspopup="dialog"
-                    aria-expanded={dataSources.open}
-                    onClick={() => dataSources.setOpen((open) => !open)}
-                  >
-                    <span className="relative inline-flex">
-                      <LibraryBig size={16} />
-                      {litSources.sources?.differs && <span aria-hidden="true" className="absolute -end-1 -top-1 size-1.5 rounded-full bg-accent-blue" />}
-                    </span>
-                  </IconButton>
-                </Tooltip>
-                {dataSources.open && (
-                  <div className="composer-sources-menu absolute bottom-[calc(100%_+_8px)] start-0 z-50 flex min-w-55 flex-col gap-1 rounded-lg border border-border bg-background p-2 shadow-dropdown">
-                    <ChatLitSources {...litSources} />
-                  </div>
                 )}
-              </div>
-              <LibraryPicker
-                className={`composer-bare ${BAR_BUTTON}`}
-                onAdd={(papers) => window.requestAnimationFrame(() => {
-                  composerRef.current?.focus();
-                  composerRef.current?.insertToken(papers.map(paperToken).join(" "));
-                })}
-              />
-              {!embedded && !activeId && (
-                <>
-                  <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-variant" />
-                  <Tooltip interactive content={m.swarm_composer_button_tooltip()}>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      active={hasSwarmSkill || dockedSwarmProposal}
-                      aria-pressed={hasSwarmSkill || dockedSwarmProposal}
-                      className={BAR_BUTTON}
-                      onClick={() => {
-                        if (hasSwarmSkill) {
-                          const next = draft.replace(/(^|\s)\/swarm(?=\s|$)\s*/i, "$1").trimStart();
-                          composerRef.current?.setText(next, next.length);
-                        } else if (bareLitReview) {
-                          composerRef.current?.setText("/swarm ", "/swarm ".length);
-                        } else {
-                          const trimmed = draft.trimStart();
-                          const next = trimmed ? `/swarm ${trimmed}` : "/swarm ";
-                          composerRef.current?.setText(next, trimmed ? next.length : "/swarm ".length);
-                        }
-                        composerRef.current?.focus();
-                      }}
-                    >
-                      <SwarmIcon size={15} />
-                      <span className="@max-2xl:sr-only">{m.swarm_mode_label()}</span>
-                    </Button>
-                  </Tooltip>
-                  <Tooltip interactive content={m.lit_review_composer_button_tooltip()}>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      active={hasLitReviewSkill}
-                      aria-pressed={hasLitReviewSkill}
-                      className={BAR_BUTTON}
-                      onClick={() => {
-                        if (hasLitReviewSkill) {
-                          const next = draft.replace(/(^|\s)\/lit-review(?=\s|$)\s*/i, "$1").trimStart();
-                          composerRef.current?.setText(next, next.length);
-                        } else if (/^\s*\/swarm\s*$/i.test(draft)) {
-                          composerRef.current?.setText("/lit-review ", "/lit-review ".length);
-                        } else {
-                          const trimmed = draft.trimStart();
-                          const next = trimmed ? `/lit-review ${trimmed}` : "/lit-review ";
-                          composerRef.current?.setText(next, trimmed ? next.length : "/lit-review ".length);
-                        }
-                        composerRef.current?.focus();
-                      }}
-                    >
-                      <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
-                      <span className="@max-2xl:sr-only">{m.lit_review_mode_label()}</span>
-                    </Button>
-                  </Tooltip>
-                </>
-              )}
-              {steeringDelegate && activeSession && (
-                <Tooltip interactive content={m.chat_notify_parent()}>
-                  <IconButton
-                    type="button"
-                    size="small"
-                    className={BAR_BUTTON}
-                    aria-label={m.chat_notify_parent()}
-                    aria-pressed
-                    active
-                    onClick={() => onStopNotifyingParent(activeSession)}
-                  >
-                    <Bell size={16} />
-                  </IconButton>
-                </Tooltip>
-              )}
-              {researching && billedPerToken && (
-                <PerTokenWarning />
-              )}
-              {(sessionGoal || goalArmed) && (
-                <Tooltip interactive content={goalArmed ? m.goal_command_description() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="purple"
-                    active
-                    className="group max-w-60"
-                    aria-label={goalArmed ? m.chat_panel_goal() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}
-                    onClick={() => {
-                      edit({ goal: false });
-                      if (sessionGoal) onSetGoal("clear");
-                    }}
-                  >
-                    <span className="relative size-4" aria-hidden="true">
-                      <Goal className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
-                      <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.5} />
-                    </span>
-                    <span className="truncate">{m.chat_panel_goal()}</span>
-                  </Button>
-                </Tooltip>
-              )}
-              {planActive && (
-                <Tooltip interactive content={m.chat_panel_exit_plan_mode()}>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="amber"
-                    active
-                    className="group"
-                    aria-label={m.chat_panel_exit_plan_mode()}
-                    onClick={onExitPlanMode}
-                  >
-                    <span className="relative size-4" aria-hidden="true">
-                      <Lightbulb className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
-                      <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.5} />
-                    </span>
-                    <span>{m.chat_panel_plan()}</span>
-                  </Button>
-                </Tooltip>
-              )}
-              {bashMode && (
-                <Tooltip interactive content={m.chat_panel_exit_bash_mode()}>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="ghost"
-                    active
-                    className={`group ${BAR_BUTTON}`}
-                    aria-label={m.chat_panel_exit_bash_mode()}
-                    onClick={exitBashMode}
-                  >
-                    <span className="relative size-4" aria-hidden="true">
-                      <SquareTerminal className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
-                      <X className="absolute inset-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" size={16} strokeWidth={1.5} />
-                    </span>
-                    <span>{m.chat_panel_bash()}</span>
-                  </Button>
-                </Tooltip>
-              )}
-              <div className="min-w-0 flex-1" />
-              <div className="flex min-w-0 items-center gap-0.5">
-                <ModelPicker
-                  sessionHarness={nativeSession?.harness.startsWith("acp:") ? activeHarness : undefined}
-                  value={composerSelection}
-                  onSelect={onSelectModel}
-                  onOpenSettings={() => onSelectMainView("agents")}
-                  permissionChoices={hidePermissions ? [] : (activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, opencodeReviewModel, composerSelection?.model) : [])}
-                  defaultPermissionId={opts?.defaultPermissionMode ?? null}
-                  onSelectPermission={onSelectPermission}
-                  reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
-                  defaultReasoningId={reasoning.defaultId}
-                  onSelectReasoning={onSelectReasoning}
-                  disabled={switchingAgent || lockAgentSettings}
-                  openRequest={modelPickerRequest}
-                  canNudge={!embedded && !contentInert && !lockAgentSettings}
-                  nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model") : []}
-                  onSelectNativeOption={(optionId, value) => {
-                    if (!openSession) return;
-                    mutSetChatConfiguration.run(workspace, openSession, optionId, value);
-                  }}
-                />
-                <UsageMenu
-                  usage={openSession?.contextUsage ?? undefined}
-                  busy={busy}
-                  harness={composerSelection?.harness}
-                  profile={composerSelection?.profile}
-                  sessionId={openSession?.id ?? null}
-                  remote={runtime.kind === "ssh"}
-                  onCompact={activeHarness?.supportsCompaction && openSession ? onCompactSession : undefined}
-                />
-              </div>
-            </div>
+                <Button type="button" variant="primary" className="min-w-20" disabled={questions.busy || !questions.answered} onClick={questions.next}>
+                  {questions.last ? m.chat_panel_submit() : m.chat_question_next()}
+                </Button>
+              </>
+            ) : askingSwarm && swarmQuestion ? (
+              <>
+                <Button
+                  type="button"
+                  variant="default"
+                  className="px-2.5"
+                  disabled={swarmQuestion.busy || swarmQuestion.paused || (activeSwarmDraft.picked.length === 0 && activeSwarmDraft.draft.trim() === "")}
+                  onClick={() => swarmQuestion.onSubmit(activeSwarmDraft.picked, activeSwarmDraft.draft)}
+                >
+                  {m.swarm_question_submit_to_swarm()}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="px-2.5"
+                  disabled={swarmQuestion.busy || activeSwarmDraft.draft.trim() === ""}
+                  onClick={swarmQuestion.onAskDirector}
+                >
+                  {m.swarm_question_ask_director()}
+                </Button>
+              </>
+            ) : busy || (researching && composerEmpty) ? (
+              <Tooltip interactive content={m.chat_panel_stop()}>
+                <IconButton
+                  className="send-btn"
+                  variant="filled"
+                  aria-label={m.chat_panel_stop()}
+                  onClick={onStop}
+                >
+                  <Square size={14} className="fill-current text-subtext" />
+                </IconButton>
+              </Tooltip>
+            ) : resumeAction && composerEmpty ? (
+              <Tooltip interactive content={m.chat_panel_resume()}>
+                <IconButton
+                  className="send-btn"
+                  variant="primary"
+                  aria-label={m.chat_panel_resume()}
+                  onClick={resumeAction.onClick}
+                  disabled={resumeAction.disabled}
+                >
+                  <Play size={16} className="fill-current" />
+                </IconButton>
+              </Tooltip>
+            ) : (
+              <Tooltip interactive content={bashMode ? m.chat_panel_run() : m.chat_panel_send()}>
+                <IconButton
+                  className={`send-btn ${demoHintVisible && demoHint?.highlightSend ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}
+                  variant="primary"
+                  aria-label={bashMode ? m.chat_panel_run() : m.chat_panel_send()}
+                  onClick={() => (bashMode ? onRunShell() : onSend())}
+                  disabled={
+                    bashMode
+                      ? shellDisabled || !shellCommand
+                      : sendDisabled || ((!draft.trim() || bareLitReview) && annotations.length === 0)
+                  }
+                >
+                  <CornerDownLeft size={16} />
+                </IconButton>
+              </Tooltip>
+            )}
           </div>
-      <EscapeScope enabled={dataSources.open} onEscape={() => dataSources.setOpen(false)} />
+        </div>
+      </div>
       <EscapeScope enabled={!asking && (skillMenuOpen || mentionMenuOpen)} onEscape={() => setSkillMenuDismissed(true)} />
     </>
   );

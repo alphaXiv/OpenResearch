@@ -1,7 +1,7 @@
 import { routePath } from "../apiPath";
 import { useWorkspace } from "../workspace";
 import type { DialogContentProps } from "../dialog";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Copy } from "lucide-react";
 import type { Harness, HarnessSetupCommands } from "../api";
@@ -31,7 +31,7 @@ type SetupProps = {
 export function useAgentSignIn() {
   const workspace = useWorkspace();
   const { data: commands } = useQuery(workspace.queries.getHarnessSetupCommandsQuery());
-  return (h: Harness | undefined, onReady?: (harness: Harness) => void) => {
+  return useCallback((h: Harness | undefined, onReady?: (harness: Harness) => void) => {
     const setup = h && commands?.[h.id];
     if (!h || !setup?.login || !h.installed || h.installBroken || h.needsConfigRepair) return undefined;
     if (h.id === "claude-code" && !h.profile && h.authState === "needsLogin" && !h.loginEligible) return undefined;
@@ -41,7 +41,7 @@ export function useAgentSignIn() {
       onConfirm: () => {},
       onCancel: "close",
     });
-  };
+  }, [workspace, commands]);
 }
 
 const PAGE_SIGN_INS = new Set(["claude-code", "codex", "cursor"]);
