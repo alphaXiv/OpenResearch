@@ -221,7 +221,8 @@ import {
   ComposerAnnotations,
   type SelectionAction,
 } from "./Annotations";
-import { isSignInFailure, findPartById, type FailureInput, type FailureActions } from "./ToolRows";
+import { isSignInFailure, type FailureInput, type FailureActions } from "./ToolRows";
+import { findPartById } from "@/utils/chat/findPartById";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./AssistantTurn";
 import { latestTurnIndex, shellExchangePart } from "./Message";
 import { Transcript, type FocusedMessage } from "./Transcript";

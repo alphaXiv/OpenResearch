@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { findPartById } from "@/utils/chat/findPartById";
 import { harnessDisplayName } from "@/utils/chat/modelSelection";
 import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
 import { m } from "@/paraglide/messages.js";
@@ -838,15 +839,6 @@ function isSpawnTool(tool: string | undefined): boolean {
 
 function isSubagentPart(part: ChatPart): boolean {
   return part.type === "tool" && (isParentUpdate(part) || isSpawnTool(part.tool) || part.state?.title === "subagent" || (part.children?.length ?? 0) > 0);
-}
-
-export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
-  for (const part of parts) {
-    if (part.id === id) return part;
-    const nested = part.children && findPartById(part.children, id);
-    if (nested) return nested;
-  }
-  return null;
 }
 
 export function AgentUpdateRow({ part }: { part: ChatPart }) {

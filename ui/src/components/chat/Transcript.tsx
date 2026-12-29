@@ -25,7 +25,8 @@ import { activityInProgress, inputString, permissionActivityLabel, toolActivity 
 import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import { DisclosureState } from "./Disclosure";
-import { findPartById, type OpenSubagent, type FailureActions } from "./ToolRows";
+import type { OpenSubagent, FailureActions } from "./ToolRows";
+import { findPartById } from "@/utils/chat/findPartById";
 import { messageHasVisibleContent, Message, startsTurn } from "./Message";
 import { dayKey, dayLabel, useTodayMs } from "@/utils/chat/chatDates";
 
