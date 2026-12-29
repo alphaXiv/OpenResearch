@@ -1593,13 +1593,15 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
 
   const elsewhere = createServer(({ url }, answer) => answer.writeHead(url === '/page' ? 200 : 302, { location: orx.url }).end()).listen(0, '127.0.0.1')
   await once(elsewhere, 'listening')
-  const refuse = (url: string, sent?: Promise<void>) => page.route('**/api/uploads/*', async (route) => {
-    await sent
-    await route.continue({ url })
-  }, { times: 1 })
+  const refusals: { url: string, sent?: Promise<void> }[] = []
+  await page.route('**/api/uploads/*', async (route) => {
+    const refusal = refusals.shift()
+    await refusal?.sent
+    await route.continue({ url: refusal?.url })
+  })
   const notSent = (reason: string) => page.getByRole('alert').filter({ hasText: 'Message not sent' }).filter({ hasText: reason })
   const entered = Promise.withResolvers<undefined>()
-  await refuse(`${orx.url}/api/uploads/unknown`, entered.promise)
+  refusals.push({ url: `${orx.url}/api/uploads/unknown`, sent: entered.promise })
   agent.script('Read the losses.', [{ say: 'They fall.' }])
   await composer(page).click()
   await page.keyboard.type('Read the losses.')
@@ -1608,7 +1610,7 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
   entered.resolve(undefined)
   await expect(notSent('upload not found')).toHaveCount(1)
   for (const [index, answer] of ['moved', 'page'].entries()) {
-    await refuse(`http://127.0.0.1:${portOf(elsewhere)}/${answer}`)
+    refusals.push({ url: `http://127.0.0.1:${portOf(elsewhere)}/${answer}` })
     await composer(page).press('Enter')
     await expect(notSent('Lost the connection to OpenResearch'), 'a page is no upload').toHaveCount(index + 1)
   }
