@@ -288,7 +288,7 @@ pub(crate) fn scan_brief(
     scan_within(wrapper, tag, subreaper, BRIEF_SETTLE)
 }
 
-pub(crate) fn scan_within(
+fn scan_within(
     wrapper: Option<&ProcessIdentity>,
     tag: &str,
     subreaper: bool,

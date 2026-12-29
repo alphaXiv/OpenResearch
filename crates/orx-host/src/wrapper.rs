@@ -874,7 +874,7 @@ pub fn has_live_processes(dir: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(receipt(dir)?.is_none()),
         Err(error) => return Err(error),
     };
-    let mut scan = platform::scan_within(Some(&identity), tag.trim(), false, Duration::ZERO)?;
+    let mut scan = platform::scan_brief(Some(&identity), tag.trim(), false)?;
     let known = proof.map_or_else(Vec::new, |proof| proof.processes);
     scan.include(&known)?;
     Ok(!scan.processes.is_empty() || !scan.unreadable.is_empty())
