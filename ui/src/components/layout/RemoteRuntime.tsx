@@ -26,7 +26,8 @@ import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemo
 import { isLocale } from "@/paraglide/runtime.js";
 import { setThemePreference } from "@/utils/theme";
 import { taskLocation } from "@/utils/workspaceState";
-import { Button, DialogActions, Input, showAlert, Spinner } from "@/components/ui";
+import { Button, DialogActions, Input, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 import { useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";

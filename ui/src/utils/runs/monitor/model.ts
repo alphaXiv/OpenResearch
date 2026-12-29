@@ -1,6 +1,5 @@
 import type { Run, RunStatus } from "@/api/api";
-import { runNoticeCopy } from "@/components/runs/RunContactNotice";
-import { statusLabel } from "@/components/runs/StatusBadge";
+import { runNoticeCopy, statusLabel } from "@/utils/runs/runText";
 import { autoDir, fmtNumber, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { runActive, runApiProvider, runDisplay, runNeverStarted, runNotice, runResult, runStoppable, type RunNotice } from "@/utils/runs/runDisplay";

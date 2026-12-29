@@ -15,7 +15,8 @@ import type { ArtifactsListing } from "@/api/api.gen";
 
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
 import { copyPathText, filePathIn, FileContextMenu, fileContextMenuTarget, type FileContextMenuEvent, type FileContextMenuTarget } from "./FileTreeActions";
-import { MenuItem, showAlert } from "@/components/ui";
+import { MenuItem } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export type OpenFile = (
   path: string,

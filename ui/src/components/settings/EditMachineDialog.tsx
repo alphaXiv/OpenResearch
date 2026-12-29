@@ -15,7 +15,8 @@ import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { MachineIconButton } from "./RemoteIcon";
 import { machineStatus } from "./MachineStatus";
 import { showRemoteHostDialog, sshAddress } from "./RemoteHostDialog";
-import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, showAlert } from "@/components/ui";
+import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export function showEditMachineDialog(
   dialogs: ReturnType<typeof createDialogs>,

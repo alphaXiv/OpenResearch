@@ -12,7 +12,8 @@ import { downloadFile } from "@/utils/download";
 import { mutPublishProject } from "@/queries/projects";
 import { useSignIn } from "@/components/sidebar/AccountChip";
 import { OperationProgressBar } from "./OperationProgressBar";
-import { Button, ButtonLink, DialogContent, DialogTitle, IconButton, Input, Spinner, showAlert } from "@/components/ui";
+import { Button, ButtonLink, DialogContent, DialogTitle, IconButton, Input, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { writeClipboard } from "@/utils/clipboard";
 import { errorText } from "@/utils/errorText";
 

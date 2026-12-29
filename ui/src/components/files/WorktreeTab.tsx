@@ -23,7 +23,7 @@ import {
   fileContextMenuTarget,
   type FileContextMenuTarget,
 } from "./FileTreeActions";
-import { showAlert } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export type WorktreeView = CodeBrowserView;
 

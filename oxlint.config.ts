@@ -146,6 +146,12 @@ export default defineConfig({
       },
     },
     {
+      files: ["ui/src/{api,hooks,mutations,queries,utils}/**"],
+      rules: {
+        "no-restricted-imports": ["error", { patterns: [{ group: ["**/components/**"], allowTypeImports: true }] }],
+      },
+    },
+    {
       files: ["e2e/**"],
       rules: {
         "orx/no-ad-hoc-screenshots": "error",
