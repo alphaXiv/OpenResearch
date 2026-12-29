@@ -1010,7 +1010,7 @@ export type SwarmList = { swarms: StoredSwarm[] };
 
 export type SwarmMemberPath = { id: string; member_id: string };
 
-export type SwarmMemberRow = { id: string; swarmId: string; sessionId: string; name: string; shape: string; tone: string; harness: HarnessId; profileId: string | null; model: string; reasoningLevel: string | null; statusLine: string; lastReadPostId: number; lastWokenPostId: number; reviewCount: number; lastReviewedAt: number | null; createdAt: number; busy: boolean; spentUsd: number; activeRuns: number; failing?: MemberFailing | null; pendingAgent?: StoredAgentSelection | null };
+export type SwarmMemberRow = { id: string; swarmId: string; sessionId: string; name: string; shape: string; tone: string; harness: HarnessId; profileId: string | null; model: string; reasoningLevel: string | null; serviceTier?: string | null; statusLine: string; lastReadPostId: number; lastWokenPostId: number; reviewCount: number; lastReviewedAt: number | null; createdAt: number; busy: boolean; spentUsd: number; activeRuns: number; failing?: MemberFailing | null; pendingAgent?: StoredAgentSelection | null };
 
 export type SwarmPath = { id: string };
 

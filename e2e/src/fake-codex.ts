@@ -221,7 +221,7 @@ async function handle(message: CodexMessage) {
     case 'initialized':
       return
     case 'model/list':
-      reply({ data: [model] })
+      reply({ data: [{ ...model, serviceTiers: [{ id: 'priority', name: 'Fast' }] }] })
       return
     case 'account/rateLimits/read': {
       const held = existsSync(`${process.env.HOME}/hold-reset`)

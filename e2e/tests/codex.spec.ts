@@ -798,3 +798,38 @@ test('on Windows, the first Codex account takes an API key, and replacing it sto
   await expect(page.getByText('Keeping the checkpoints.')).toBeVisible()
   expect(readFileSync(terminalLogin, 'utf8')).toBe(before)
 })
+
+test('Fast mode changes for a working swarm member without changing effort', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await orx.onboard('', { harness: 'codex' })
+  const project = await orx.createProject('codex-swarm-speed')
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ hold: 'working' }, { say: 'Done.' }])
+  const { swarm } = await orx.call('swarms.create', { id: project.id }, {
+    title: 'Baseline',
+    goal: 'Measure baseline accuracy.',
+    config: { agents: [{ harness: 'codex', model: 'gpt-e2e', reasoningLevel: 'max', count: 1 }] },
+    launchTurns: true,
+  })
+  await agent.reached('working')
+  await page.goto(`${orx.url}/projects/${project.id}/tasks/${swarm.sessionId}`)
+  const fast = page.getByRole('menuitemcheckbox', { name: /Fast mode/i })
+  for (const tier of ['priority', 'default']) {
+    await page.getByRole('button', { name: '1 working' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: /Effort: Max/ }).click()
+    await expect(fast).toHaveAttribute('aria-checked', String(tier === 'default'))
+    await fast.click()
+    await expect(fast).toHaveAttribute('aria-checked', String(tier === 'priority'))
+    const { members } = await orx.call('swarms.get', { id: swarm.id })
+    expect(members[0]).toMatchObject({ busy: true, serviceTier: tier, reasoningLevel: 'max' })
+    if (tier === 'priority') {
+      agent.release('working')
+      await expect.poll(async () => (await orx.call('swarms.get', { id: swarm.id })).members[0].busy).toBe(false)
+      agent.script('Repeat the measurement.', [{ hold: 'repeat' }, { say: 'Repeated.' }])
+      await orx.call('chats.send', { id: members[0].sessionId }, { text: 'Repeat the measurement.' })
+      await agent.reached('repeat')
+      expect(requests(orx, 'turn/start').at(-1)?.message.params.serviceTier).toBe('priority')
+      await page.reload()
+    }
+  }
+  agent.release('repeat')
+})

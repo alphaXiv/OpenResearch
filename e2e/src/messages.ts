@@ -63,7 +63,7 @@ const codexParams = {
   'thread/resume': object({ threadId: string, cwd: string, excludeTurns: optional(boolean) }),
   'thread/turns/list': object({ threadId: string, limit: number }),
   'thread/compact/start': object({ threadId: string }),
-  'turn/start': object({ threadId: string, input: blocks, sandboxPolicy: object({ type: string }), collaborationMode: nullish(object({ mode: string })) }),
+  'turn/start': object({ threadId: string, serviceTier: nullish(string), input: blocks, sandboxPolicy: object({ type: string }), collaborationMode: nullish(object({ mode: string })) }),
   'turn/steer': object({ input: blocks, expectedTurnId: string }),
   'turn/interrupt': object({ turnId: string }),
 }

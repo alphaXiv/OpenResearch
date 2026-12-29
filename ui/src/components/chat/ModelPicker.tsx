@@ -309,6 +309,7 @@ export function ModelPicker({
   nativeOptions = [],
   onSelectNativeOption,
   canNudge = false,
+  allowServiceTier = true,
   trigger,
 }: {
   value: ModelSelection | null;
@@ -327,6 +328,7 @@ export function ModelPicker({
   nativeOptions?: NativeOption[];
   onSelectNativeOption?: (optionId: string, value: string) => void;
   canNudge?: boolean;
+  allowServiceTier?: boolean;
   trigger?: ReactElement;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -538,7 +540,7 @@ export function ModelPicker({
   const effectivePermissionId = value?.permissionMode ?? defaultPermissionId ?? permissionChoices[0]?.id;
   const permissionLabel = permissionChoices.find((choice) => choice.id === effectivePermissionId)?.label;
   const effectiveServiceTier = reconcileServiceTier(selectedHarness, value?.model, value?.serviceTier);
-  const fastChoice = serviceTiersFor(selectedHarness, value?.model).find((choice) => choice.id === "priority");
+  const fastChoice = allowServiceTier ? serviceTiersFor(selectedHarness, value?.model).find((choice) => choice.id === "priority") : undefined;
   const effortLabel = variant && variantEfforts.length ? effortName(variant.effort) : reasoningLabel;
   const speeds: (string | null)[] = variantSpeeds.length ? variantSpeeds : fastChoice ? [null, "fast"] : [];
   const speed = variant?.speed ?? (fastChoice?.id === effectiveServiceTier ? "fast" : null);
