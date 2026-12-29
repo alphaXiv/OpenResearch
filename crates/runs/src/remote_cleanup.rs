@@ -189,7 +189,7 @@ impl Runs {
         moving: Arc<AtomicBool>,
         gate: Arc<tokio::sync::Mutex<()>>,
     ) {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_secs(30))).await;
         let mut reported = HashSet::new();
         let mut plan_error = None;
         let mut report = |failures: Vec<(String, String)>| {
@@ -226,7 +226,7 @@ impl Runs {
                 }
                 None => {}
             }
-            tokio::time::sleep(REMOTE_CLEANUP_INTERVAL).await;
+            tokio::time::sleep(system::clock::paced(REMOTE_CLEANUP_INTERVAL)).await;
         }
     }
 }
