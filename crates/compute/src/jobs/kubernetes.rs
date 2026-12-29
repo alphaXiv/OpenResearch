@@ -205,7 +205,6 @@ pub struct ManifestSpec {
     pub labels: HashMap<String, String>,
     #[serde(default)]
     pub pod_env: Vec<(String, String)>,
-    /// Set by an older orx, whose pods wait for `source.tar` instead of an unpacked source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_archive: Option<PathBuf>,
 }
