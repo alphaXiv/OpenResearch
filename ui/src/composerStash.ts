@@ -371,7 +371,7 @@ export class PendingSendCancelled extends Error {
   }
 }
 
-export function createComposerState(machine: string, api: Pick<Api, "chatAttachmentUrl" | "getChatSubmission">, events: Pick<WorkspaceEvents, "onChatEvent">) {
+export function createComposerState(machine: string, api: Pick<Api, "chatAttachmentUrl" | "getChatSubmission">, events: Pick<WorkspaceEvents, "listen">) {
   const storage = `orx:composers:${machine}:`;
   const draftStorage = `${storage}draft:`;
   const attemptStorage = `${storage}attempts`;
@@ -537,10 +537,14 @@ export function createComposerState(machine: string, api: Pick<Api, "chatAttachm
     checking = false;
   };
   void check(attempts);
-  events.onChatEvent((event) => {
-    if (event.type === "sessionDeleted") forget(event.sessionId);
-    else if (event.type === "reconnected") void check(attempts);
-    else if (event.type === "message" || event.type === "queued") void check(attempts.filter((attempt) => attempt.sessionId === event.sessionId));
+  const checkSession = ({ sessionId }: { sessionId: string }) => void check(attempts.filter((attempt) => attempt.sessionId === sessionId));
+  events.listen({
+    resync({ cause }) {
+      if (cause !== "opened") void check(attempts);
+    },
+    "chat.session.deleted": ({ sessionId }) => forget(sessionId),
+    "chat.message": checkSession,
+    "chat.queued": checkSession,
   });
 
   function serializeSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {

@@ -552,7 +552,7 @@ export function ChatPanel({
   const agentSwitch = useMutate(mutPatchChatSession);
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
-  const { onChatEvent } = useWorkspace().events;
+  const { listen } = useWorkspace().events;
   const { removeSession: removeCachedSession } = useWorkspace().invalidation;
 
   const navigate = useNavigate();
@@ -671,7 +671,7 @@ export function ChatPanel({
   const activeLeafRef = useRef<string | null>(null);
   const preparingSend = useRef(false);
   const [launch, setLaunch] = useState<{ projectId: string; sessionId: string | null; reached?: boolean; left?: boolean; message: ChatMessage } | null>(null);
-  const titleReveals = useTitleReveals(onChatEvent);
+  const titleReveals = useTitleReveals(listen);
   // Tombstones: a turn finishing in the same instant as a delete can emit its
   // final chat.session upsert *after* chat.session.deleted; ignoring upserts
   // for known-deleted ids keeps the ghost row from coming back.
@@ -1459,16 +1459,17 @@ export function ChatPanel({
     };
   }, [projectId, syncSessionList, workspace.unread]);
 
-  useEffect(() => onChatEvent((ev) => {
-    if (ev.type === "session" && ev.session.id === composerScopeRef.current.activeId && ev.session.projectId !== projectId) {
-      onActiveSessionChangeRef.current(ev.session.id, { projectId: ev.session.projectId, replace: true });
-    }
-    if (ev.type === "sessionDeleted") forgetSession(ev.sessionId);
-  }), [projectId, onChatEvent, forgetSession]);
-
-  useEffect(() => onChatEvent((event) => {
-    if (event.type === "reconnected") void syncSessionList(true);
-  }), [onChatEvent, syncSessionList]);
+  useEffect(() => listen({
+    "chat.session"({ session }) {
+      if (session.id === composerScopeRef.current.activeId && session.projectId !== projectId) {
+        onActiveSessionChangeRef.current(session.id, { projectId: session.projectId, replace: true });
+      }
+    },
+    "chat.session.deleted": ({ sessionId }) => forgetSession(sessionId),
+    resync({ cause }) {
+      if (cause !== "opened") void syncSessionList(true);
+    },
+  }), [projectId, listen, forgetSession, syncSessionList]);
 
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
@@ -1756,10 +1757,11 @@ export function ChatPanel({
     if (embedded) return;
     const { newChat } = workspace.requests;
     const take = () => {
-      if (newChat.peek()?.projectId !== projectId) return;
-      const request = newChat.take();
+      const request = newChat.peek();
+      if (request?.projectId !== projectId) return;
+      newChat.take();
       composerScopeRef.current = { ...composerScopeRef.current };
-      setNewProject(request?.newProject ? "" : null);
+      setNewProject(request.newProject ? "" : null);
       requestNewChatFocus(projectId);
     };
     take();

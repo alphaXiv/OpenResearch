@@ -4,10 +4,10 @@ import { createAppRequests } from "./appRequests";
 import { createEvents } from "./events";
 import { createQueryClient, createWorkspaceClient } from "./queries/client";
 import { createInvalidation } from "./queries/invalidation";
-import { createProjectQueries } from "./queries/projects";
-import { createFileQueries } from "./queries/files";
-import { createSettingsQueries } from "./queries/settings";
-import { createChatQueries } from "./queries/chat";
+import { createProjectQueries, projectLiveUpdates } from "./queries/projects";
+import { createFileQueries, fileLiveUpdates } from "./queries/files";
+import { createSettingsQueries, settingsLiveUpdates } from "./queries/settings";
+import { chatLiveUpdates, createChatQueries } from "./queries/chat";
 import { createChatStore } from "./queries/chatStore";
 import { createGlobalPersistence } from "./workspacePersistence";
 import { createProjectPersistence } from "./useProjectWorkspace";
@@ -23,17 +23,24 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
   const queries = {
     ...createProjectQueries(client, api),
     ...createFileQueries(client, api),
-    ...createSettingsQueries(client, api, events),
+    ...createSettingsQueries(client, api),
     ...createChatQueries(client, api, events),
   };
   const chat = createChatStore(client, queries);
   const persistence = createGlobalPersistence(client, api, queries);
   const projects = createProjectPersistence(client, api, queries);
+  events.listen({
+    resync() {
+      void invalidation.repairLiveQueries();
+      void persistence.globalWorkspaceWriter.resume();
+      projects.resumeSaves();
+    },
+  });
   const dialogs = createDialogs();
   const composers = createComposerState(machine, api, events);
   client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
-  return {
+  const workspace = {
     ...client,
     api,
     queries,
@@ -50,6 +57,8 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
     transcriptDisclosures: new Map<string, Map<string, boolean>>(),
     instructionsDraft,
   };
+  for (const liveUpdates of [projectLiveUpdates, fileLiveUpdates, settingsLiveUpdates, chatLiveUpdates]) events.listen(liveUpdates(workspace));
+  return workspace;
 }
 
 export type Workspace = ReturnType<typeof createWorkspace>;

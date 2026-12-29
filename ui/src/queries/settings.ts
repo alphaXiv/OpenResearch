@@ -1,8 +1,8 @@
-import type { WorkspaceEvents } from "../workspace";
+import type { LiveEventHandlers } from "../events";
 import { upsertEngineHost } from "../engineHosts";
 import type { Api } from "../api";
 import type { WorkspaceClient } from "./client";
-import { markLiveUpdate, readLiveSnapshot, type LiveUpdates } from "./live";
+import { markLiveUpdate, readLiveSnapshot } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
 import { queryOptions, useQuery, type DataTag, type QueryKey } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 import type * as api from "../api";
 import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "../api.gen";
 
-export function createSettingsQueries(client: WorkspaceClient, api: Api, events: WorkspaceEvents) {
+export function createSettingsQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
 
   const getFileManagerQuery = (locale: string) => queryOptions({
@@ -167,7 +167,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
   }
 
   function useEngineHosts() {
-    useEffect(() => events.onEngineHost(setEngineHost), []);
     return useQuery(getEngineHostsQuery()).data;
   }
 
@@ -404,6 +403,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     getTrackioRunMetricsQuery,
     getDataDirQuery,
     getSshSettingsQuery,
+    getEngineHostsQuery,
     setEngineHost,
     useEngineHosts,
     getSshConfigQuery,
@@ -442,23 +442,31 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
   };
 }
 
-export function settingsLiveUpdates(ws: Workspace): LiveUpdates {
+export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient } = ws;
   const { invalidateFamilies } = ws.invalidation;
-  const { getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
+  const { getEngineHostsQuery, getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
   const scope = ws.workspaceScope();
 
   return {
-    usageChanged: () => invalidateFamilies(["getUsage"], scope),
-    dataDirMove: (event) => { if (event.type === "done") invalidateFamilies(["getDataDir"], scope); },
-    harnessAuth: ({ harness }) => {
-      void (harness === "*" ? refreshHarnesses(true) : refreshHarness(harness)).catch(() => {});
+    resync({ cause }) {
+      if (cause === "interrupted") void refreshHarnesses(true).catch(() => {});
     },
+    "host.updated"(host) {
+      const { queryKey } = getEngineHostsQuery();
+      const state = queryClient.getQueryState(queryKey);
+      if (!host.alias || !state) return;
+      const updatedAt = state.isInvalidated ? 0 : state.dataUpdatedAt;
+      queryClient.setQueryData(queryKey, (hosts) => hosts && upsertEngineHost(hosts, host), { updatedAt });
+    },
+    "usage.changed": () => invalidateFamilies(["getUsage"], scope),
+    "datadir.move.done": () => invalidateFamilies(["getDataDir"], scope),
+    "harness.auth": ({ harness }) => { void refreshHarness(harness).catch(() => {}); },
     // The catalog fill already ran server-side; a plain read serves the
     // updated cache — forcing a refresh here would spawn a second sweep. The
     // query's 5-minute staleTime would swallow a bare fetchQuery, so bypass it.
-    harnessCatalog: () => { void queryClient.fetchQuery({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); },
-    updateStatus: (status) => {
+    "harness.catalog": () => { void queryClient.fetchQuery({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); },
+    "update.status": (status) => {
       const { queryKey } = getUpdateStatusQuery();
       markLiveUpdate(queryClient, queryKey);
       queryClient.setQueryData(queryKey, status);

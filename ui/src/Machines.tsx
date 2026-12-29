@@ -13,7 +13,7 @@ import { Shell } from "./components/Shell";
 import { showAlert, Spinner } from "./components/ui";
 import { withAppUpdate } from "./components/WorkspaceConnection";
 import { mutCreateRemoteSession, mutStartRemoteHost, mutUpdateRemote } from "./queries/settings";
-import { useLiveUpdates } from "./queries/useLiveUpdates";
+import { markFinishedChatsUnread } from "./queries/chat";
 import { sessionPollMs, takeResumedConnect, usable } from "./RemoteRuntime";
 import { showRemoteHostDialog } from "./components/RemoteHostDialog";
 import { defaultLocalName } from "./localMachine";
@@ -107,7 +107,11 @@ function MachineLayer({
   const { workspace, dom } = machine;
   const [streamed, setStreamed] = useState(streaming);
   if (streaming && !streamed) setStreamed(true);
-  useLiveUpdates(workspace, streamed);
+  useEffect(() => {
+    if (!streamed) return;
+    const stops = [markFinishedChatsUnread(workspace), workspace.events.connect()];
+    return () => stops.forEach((stop) => stop());
+  }, [workspace, streamed]);
   const { DialogManager } = workspace.dialogs;
   const attachPortals = useCallback(
     (element: HTMLDivElement | null) => {

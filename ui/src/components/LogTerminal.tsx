@@ -16,7 +16,7 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   onSeekTaken?: (seek: LogSeek) => void;
 }) {
   const { fetchLogPage } = useWorkspace().api;
-  const { onRunLog, useOrxEvents } = useWorkspace().events;
+  const { listen } = useWorkspace().events;
   const { useEngineHosts } = useWorkspace().queries;
 
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -52,7 +52,12 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
       epoch: () => hostEpoch.current,
     });
     follower.current = log;
-    const unsubscribe = onRunLog(runId, (event) => log.onLog(event));
+    const unsubscribe = listen({
+      "run.log"(event) {
+        if (event.runId === runId) log.onLog(event);
+      },
+      resync: () => log.onReconnect(),
+    });
     if (!seekRef.current) log.follow();
 
     return () => {
@@ -61,7 +66,7 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
       unsubscribe();
       mounted.dispose();
     };
-  }, [runId, fetchLogPage, onRunLog]);
+  }, [runId, fetchLogPage, listen]);
 
   const onSeekTakenRef = useRef(onSeekTaken);
   onSeekTakenRef.current = onSeekTaken;
@@ -70,8 +75,6 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
     follower.current?.seek(seek);
     onSeekTakenRef.current?.(seek);
   }, [seek]);
-
-  useOrxEvents({ onRun: () => {}, onReconnect: () => follower.current?.onReconnect() });
 
   useEffect(() => {
     if (shouldRecover(view.unavailable, hostLive, hostEpoch.current)) follower.current?.reload();

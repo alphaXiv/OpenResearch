@@ -340,7 +340,7 @@ function Sidebar({
   const settingsOpen = openDestination?.kind === "skills" || (openDestination?.kind === "settings" && openDestination.section !== "project");
   const chatOpen = openDestination?.kind === "task";
   const tourCompleted = useQuery(getUiStateQuery()).data?.tourCompleted;
-  const titleReveals = useTitleReveals(workspace.events.onChatEvent);
+  const titleReveals = useTitleReveals(workspace.events.listen);
 
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
   const { data: projectActivity = [] } = useQuery(listProjectActivityQuery());

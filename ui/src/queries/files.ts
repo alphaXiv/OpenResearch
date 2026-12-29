@@ -2,7 +2,7 @@ import type { Api } from "../api";
 import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
 import { artifactFamilies, isCommit } from "./invalidation";
-import type { LiveUpdates } from "./live";
+import type { LiveEventHandlers } from "../events";
 import { mutations } from "./mutations";
 import { queryOptions } from "@tanstack/react-query";
 import type * as api from "../api";
@@ -113,9 +113,9 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
   };
 }
 
-export function fileLiveUpdates(ws: Workspace): LiveUpdates {
+export function fileLiveUpdates(ws: Workspace): LiveEventHandlers {
   return {
-    artifacts: (projectId) =>
+    "files.updated": ({ projectId }) =>
       ws.invalidation.invalidateFamilies(artifactFamilies, ws.workspaceScope(), (query) => query.queryKey[3] === projectId),
   };
 }

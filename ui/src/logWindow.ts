@@ -1,5 +1,5 @@
 import type { LogIdent, LogPage } from "./api";
-import type { RunLogEvent } from "./events";
+import type { LiveEvents } from "./events";
 
 export const LOG_WINDOW = 256 * 1024;
 
@@ -275,9 +275,9 @@ export function createLogFollower({ fetchPage, sink, publish, epoch, unstableMes
     onReconnect: () => {
       if (view.following) void sync();
     },
-    onLog(event: Pick<RunLogEvent, "dataBase64" | "offset" | "generation">) {
+    onLog(event: LiveEvents["run.log"]) {
       if (disposed || resets > 2) return;
-      if (event.generation !== undefined) {
+      if (event.generation != null) {
         const changed = logGeneration !== undefined && event.generation !== logGeneration;
         logGeneration = event.generation;
         if (changed) { replaced(); return; }

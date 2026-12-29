@@ -1,4 +1,4 @@
-import type { ClientFrame, ServerFrame, UiEventMap } from "./api.gen";
+import { uiEventNames, type ClientFrame, type ServerFrame, type UiEventMap } from "./api.gen";
 
 const REOPEN_AFTER_MS = 3_000;
 const HELLO_WITHIN_MS = 10_000;
@@ -9,7 +9,7 @@ export interface EventFeed {
   url: (path: string) => string;
   onOpen: () => void;
   onError: () => void;
-  handlers: { [K in keyof UiEventMap]: (data: UiEventMap[K]) => void };
+  onEvent: (name: keyof UiEventMap, data: unknown) => void;
 }
 
 type Outcome = Response | "down" | "closed" | "aborted";
@@ -239,7 +239,7 @@ function openSource(feed: EventFeed): () => void {
       if (failed && feed.machine === "local") connect();
       failed = false;
     };
-    for (const name of Object.keys(feed.handlers)) {
+    for (const name of uiEventNames) {
       es.addEventListener(name, ({ data }: MessageEvent<string>) => deliver(feed, name, parse(data)));
     }
   };
@@ -258,8 +258,7 @@ function leaveSources() {
 }
 
 function deliver(feed: EventFeed, name: string, data: unknown) {
-  const handle = feed.handlers[name as keyof UiEventMap] as ((data: unknown) => void) | undefined;
-  if (data !== undefined) handle?.(data);
+  if (data !== undefined) feed.onEvent(name as keyof UiEventMap, data);
 }
 
 function parse<T>(text: string): T | undefined {

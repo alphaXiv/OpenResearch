@@ -4962,14 +4962,14 @@ const movePhaseLabel = (phase: string) => MOVE_PHASE_LABELS[phase]?.() ?? phase;
 type MoveState =
   | { kind: "idle" }
   | { kind: "moving"; phase: string; copied: number; total: number }
-  | { kind: "done"; oldPathLeft?: string }
+  | { kind: "done"; oldPathLeft?: string | null }
   | { kind: "error"; message: string };
 
 function StorageTab() {
   const { showConfirmDialog } = useWorkspace().dialogs;
 
   const { getDataDirQuery } = useWorkspace().queries;
-  const { onDataDirMove } = useWorkspace().events;
+  const { listen } = useWorkspace().events;
   const { validateDataDir, moveDataDir } = useWorkspace().api;
 
   const settingsOptions = getDataDirQuery();
@@ -4987,26 +4987,26 @@ function StorageTab() {
   }, [settings]);
 
   useEffect(() => {
-    return onDataDirMove((ev) => {
-      if (ev.type === "progress") {
+    return listen({
+      "datadir.move.progress"({ phase, copiedBytes, totalBytes }) {
         setMove((m) => {
           const prevTotal = m.kind === "moving" ? m.total : 0;
           return {
             kind: "moving",
-            phase: ev.phase,
-            copied: ev.copiedBytes,
-            total: ev.totalBytes || prevTotal,
+            phase,
+            copied: copiedBytes,
+            total: totalBytes || prevTotal,
           };
         });
-      } else if (ev.type === "done") {
-        setMove({ kind: "done", oldPathLeft: ev.oldPathLeft });
+      },
+      "datadir.move.done"({ oldPathLeft }) {
+        setMove({ kind: "done", oldPathLeft });
         setValidation(null);
         setPath("");
-      } else {
-        setMove({ kind: "error", message: ev.error });
-      }
+      },
+      "datadir.move.error": ({ error }) => setMove({ kind: "error", message: error }),
     });
-  }, [onDataDirMove]);
+  }, [listen]);
 
   const envForced = settings?.source === "env";
   const trimmed = path.trim();

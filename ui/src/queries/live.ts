@@ -1,25 +1,4 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import type { Project, Run } from "../api";
-import type { LocalExperiment, UpdateStatus } from "../api.gen";
-import type { ChatEvent, DataDirMoveEvent, HarnessAuthEvent } from "../events";
-import type { RunMonitorEvent } from "../runMonitor/types";
-
-export interface LiveEvents {
-  run: Run;
-  runMonitor: RunMonitorEvent;
-  experiment: LocalExperiment;
-  project: Project;
-  projectActivity: void;
-  artifacts: string;
-  usageChanged: void;
-  chat: ChatEvent;
-  dataDirMove: DataDirMoveEvent;
-  harnessAuth: HarnessAuthEvent;
-  harnessCatalog: void;
-  updateStatus: UpdateStatus;
-}
-
-export type LiveUpdates = { [K in keyof LiveEvents]?: (event: LiveEvents[K]) => void };
 
 const revisions = new WeakMap<object, number>();
 const repairs = new WeakMap<object, Set<string>>();

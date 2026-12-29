@@ -3237,3 +3237,5 @@ export interface UiEventMap {
   "overleaf.live": { key: string; status: OverleafLiveStatus };
   "overleaf.pulled": { key: string; projectId: string; sessionId?: string | null; paths: string[] };
 }
+
+export const uiEventNames = ["resync.required","run.updated","run.monitor","run.log","experiment.updated","project.updated","files.updated","host.updated","chat.runs","chat.session","chat.session.deleted","chat.message","chat.busy","chat.background","chat.usage","chat.queued","chat.branch","chat.sidebar","swarm.updated","harness.auth","harness.catalog","usage.changed","datadir.move.progress","datadir.move.done","datadir.move.error","update.status","overleaf.live","overleaf.pulled"] as const;
