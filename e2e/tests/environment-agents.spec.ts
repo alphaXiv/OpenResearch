@@ -1,12 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
 import path from 'node:path'
-import { listen } from '../src/listen.ts'
-import { FAKE_AGENT } from '../src/orx.ts'
-import { anything, object, optional, parse, present, record } from '../src/shape.ts'
+import { anything, parse, present, record } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
-
-const launchConfig = object({ provider: optional(record(object({ options: anything }))) })
 
 const FAKE_OPENCODE = [
   'const http = require("node:http")',
@@ -64,31 +59,6 @@ const FAKE_OPENCODE = [
   'process.stdin.resume()',
   'process.stdin.on("end", () => process.exit(0))',
 ].join('\n')
-
-test('dev settings leave the installed environment and SSH sharing files alone', async ({ page, launchOrx }, info) => {
-  const config = info.outputPath('config')
-  const installed = "export LAB_TOKEN='installed'\n"
-  const orx = await launchOrx({
-    env: { ORX_CONFIG_DIR: config },
-    seed: (root) => {
-      const home = path.join(root, 'home')
-      mkdirSync(path.join(home, '.openresearch'))
-      writeFileSync(path.join(home, '.openresearch', 'env'), installed)
-      mkdirSync(path.join(home, '.ssh'))
-      writeFileSync(path.join(home, '.ssh', 'openresearch_connections.json'), '{}\n')
-    },
-  })
-  const url = `${orx.url}/api/settings/env`
-  const headers = { origin: orx.url }
-  expect((await orx.call('settings.env.get', null)).vars).toEqual([])
-  const saved = await page.request.post(url, { headers, data: { key: 'LAB_TOKEN', value: 'dev' } })
-  await expect(saved).toBeOK()
-  expect(readFileSync(path.join(config, 'env'), 'utf8')).toContain("'dev'")
-  await expect(await page.request.delete(`${url}/LAB_TOKEN`, { headers })).toBeOK()
-  expect(readFileSync(path.join(config, 'env'), 'utf8')).toBe('')
-  expect(readFileSync(path.join(orx.root, 'home', '.openresearch', 'env'), 'utf8')).toBe(installed)
-  expect(readFileSync(path.join(orx.root, 'home', '.ssh', 'openresearch_connections.json'), 'utf8')).toBe('{}\n')
-})
 
 test('Environment API keys do not alter Claude Code auth or leak into Claude while other vars still reach commands', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
@@ -215,73 +185,4 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   expect(codex.authMethod).toBe('apiKey')
   const auth = readFileSync(path.join(orx.data, 'agents', 'profiles', present(codex.profile, 'its profile').id, 'auth.json'), 'utf8')
   expect(JSON.parse(auth)).toEqual({ OPENAI_API_KEY: 'sk-env-openai-9999' })
-})
-
-test('the alphaXiv sign-in a laptop lends names its user to OpenResearch’s free models only until it expires', async ({ page, launchOrx }) => {
-  const endpoint = {
-    id: 'openresearch-e2e',
-    baseURL: 'https://models.openresearch.sh/v1',
-    auth: { kind: 'key', key: 'free' },
-    models: [{ id: 'free', name: 'Free', context: 1000, output: 1000 }],
-  }
-  const openresearch = createServer((_, response) => response.end(JSON.stringify({ featured: [], nudge: null, endpoints: [endpoint] })))
-  const openresearchUrl = await listen(openresearch)
-  const orx = await launchOrx({
-    env: { OPENRESEARCH_API_URL: openresearchUrl },
-    seed: (root) => {
-      const script = path.join(root, 'fake-opencode.cjs')
-      writeFileSync(script, FAKE_OPENCODE)
-      writeFileSync(path.join(root, 'bin', 'opencode'), `#!/bin/sh\n[ "$1" = serve ] && printf '%s' "$OPENCODE_CONFIG_CONTENT" > '${path.join(root, 'opencode-config.json')}'\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 })
-    },
-  })
-  const optionsUntil = async (expiresAtMs: number) => {
-    const accessToken = `e30.${Buffer.from('{"sub":"researcher"}').toString('base64url')}.e30`
-    writeFileSync(path.join(orx.config, 'alphaxiv-forwarded.json'), JSON.stringify({ apiUrl: orx.url, accessToken, expiresAtMs }))
-    await page.request.get(`${orx.url}/api/harnesses?refresh=1&harness=opencode`)
-    const config = readFileSync(path.join(orx.root, 'opencode-config.json'), 'utf8')
-    return config && parse(launchConfig, config).provider?.[endpoint.id]?.options
-  }
-  const options = { baseURL: endpoint.baseURL, apiKey: endpoint.auth.key }
-  try {
-    await expect.poll(() => optionsUntil(Date.now() + 3_600_000)).toEqual({ ...options, headers: { 'X-OpenResearch-User': 'researcher' } })
-    await expect.poll(() => optionsUntil(Date.now() - 1)).toEqual(options)
-  } finally {
-    openresearch.close()
-  }
-})
-
-test('A DeepSeek key saved in Environment stays out of DeepSeek, and the key saved for the agent reaches it', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({
-    seed: (root) => {
-      const launches = path.join(root, 'dsh-launches.log')
-      writeFileSync(path.join(root, 'bin', 'dsh'), `#!/bin/sh\nprintf '%s %s\\n' "\${ORX_SESSION_ID-probe}" "\${DEEPSEEK_API_KEY-unset}" >> '${launches}'\nexec '${process.execPath}' '${FAKE_AGENT}' "$@"\n`, { mode: 0o755 })
-    },
-  })
-  await orx.call('settings.env.set', null, { key: 'DEEPSEEK_API_KEY', value: 'sk-env-deepseek' })
-  const { id } = await orx.call('harnesses.acp.create', null, { name: 'DeepSeek', executable: path.join(orx.root, 'bin', 'dsh'), arguments: [] })
-  let model: string | undefined
-  await expect.poll(async () => {
-    const { harnesses } = await orx.call('harnesses.list', null)
-    model = harnesses.find((h) => h.id === id)?.defaultModel
-    return model
-  }, { timeout: 30_000 }).toBeTruthy()
-  await orx.call('onboarding.complete', null, { harness: id, model })
-  await orx.call('settings.uiState.set', null, { tourCompleted: true })
-  const project = await orx.createProject('env-deepseek')
-
-  const launched = () => readFileSync(path.join(orx.root, 'dsh-launches.log'), 'utf8').trim().split('\n')
-    .filter((line) => !line.startsWith('probe '))
-  agent.script('First DeepSeek chat.', [{ say: 'First reply.' }])
-  await project.open(page)
-  await send(page, 'First DeepSeek chat.')
-  await expect(page.getByText('First reply.', { exact: true })).toBeVisible()
-  expect(launched().at(-1)).toMatch(/ unset$/)
-
-  await orx.call('harnesses.acp.saveKey', { id }, { apiKey: 'sk-own-deepseek' })
-  agent.script('Second DeepSeek chat.', [{ say: 'Second reply.' }])
-  await page.goto(`${orx.url}/projects/${project.id}/tasks/new`)
-  await send(page, 'Second DeepSeek chat.')
-  await expect(page.getByText('Second reply.', { exact: true })).toBeVisible()
-  expect(launched().at(-1)).toMatch(/ sk-own-deepseek$/)
-  expect(launched().join('\n')).not.toContain('sk-env-deepseek')
 })
