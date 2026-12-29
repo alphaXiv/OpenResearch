@@ -56,7 +56,7 @@ const env = {
   ORX_APPS_DIR: path.join(home, 'Applications'),
   USER: process.env.USER ?? 'e2e',
   LOGNAME: process.env.LOGNAME ?? 'e2e',
-  PATH: read('path') || '/usr/bin:/bin:/usr/sbin:/sbin',
+  PATH: `${path.join(process.env.ORX_E2E_REMOTES!, 'bin')}:${read('path') || '/usr/bin:/bin:/usr/sbin:/sbin'}`,
   ...(existsSync(file('ca.pem')) ? { CURL_CA_BUNDLE: file('ca.pem') } : {}),
   ...(nonce && faults.trace ? { SHELLOPTS: 'xtrace:errexit' } : {}),
   SHELL: shell,
@@ -409,7 +409,10 @@ if (isJump) {
       }
       env.PATH = `${dir}:${env.PATH}`
     }
-    if (command?.includes('ORX1')) process.stderr.write(`Authenticated to ${destination} (fake).\n`)
+    if (command?.includes('ORX1')) {
+      const { stdout } = spawnSync('/usr/bin/ssh', ['-G', ...args.slice(0, separator), destination], { argv0: 'ssh', encoding: 'utf8' })
+      process.stderr.write(`Authenticated to ${/^hostname (.*)$/m.exec(stdout)?.[1] ?? destination} (fake).\n`)
+    }
     const startup = existsSync(file('rc')) ? '. "$HOME/rc"; ' : ''
     const child = spawn('/bin/sh', ['-c', startup + (command ?? 'true')], { cwd: home, env, stdio: ['pipe', 'pipe', 'inherit'] })
     child.stdin.on('error', () => {})
