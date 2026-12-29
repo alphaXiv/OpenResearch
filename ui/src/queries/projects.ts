@@ -34,7 +34,7 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
   const getProjectUiStateQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("getProjectUiState", projectId),
     queryFn: async ({ signal }) => (await api.getProjectUiState(projectId, signal)) ?? emptyProjectWorkspace(),
-    staleTime: "static",
+    staleTime: ({ state }) => state.data === undefined ? 0 : "static",
     gcTime: Infinity,
   });
 
