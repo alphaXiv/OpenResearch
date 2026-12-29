@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutAbandonRun, mutCancelRun, mutCleanupRun } from "@/queries/projects";
-import { mutRetryEngineHost } from "@/queries/settings";
+import { mutAbandonRun, mutCancelRun, mutCleanupRun } from "@/mutations/projects";
+import { mutRetryEngineHost } from "@/mutations/settings";
 import { CircleStop, Plug, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import type { Run } from "@/api/api";

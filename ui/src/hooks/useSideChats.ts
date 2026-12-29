@@ -4,7 +4,7 @@ import type { PaneNavigation } from "@/hooks/usePaneNavigation";
 import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutDeleteChatSession, mutPatchChatSession } from "@/queries/chat";
+import { mutPatchChatSession, mutDeleteChatSession } from "@/mutations/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 import { errorText } from "@/utils/errorText";

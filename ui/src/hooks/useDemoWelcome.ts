@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { isDemoProjectId, type Project } from "@/api/api";
 import type { UiState } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 
 export type DemoWelcomeChoice = "explore_demo" | "create_project" | "dismiss";
 

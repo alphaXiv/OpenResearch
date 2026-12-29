@@ -10,7 +10,7 @@ import type { useExperimentTableView } from "@/hooks/useExperimentTableView";
 import { useScopedExperiments } from "@/hooks/useScopedExperiments";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/queries/projects";
+import { mutSetExperimentArchived, mutDeleteExperiment, mutCancelRun } from "@/mutations/projects";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import { archiveActionsByExperiment } from "./ArchiveMenu";
 import type { ExperimentView } from "./DetailDrawer";

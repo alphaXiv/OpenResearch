@@ -14,7 +14,7 @@ import { Shell } from "@/components/sidebar/Shell";
 import { Spinner } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 import { withAppUpdate } from "./WorkspaceConnection";
-import { mutCreateRemoteSession, mutStartRemoteHost, mutUpdateRemote } from "@/queries/settings";
+import { mutCreateRemoteSession, mutStartRemoteHost, mutUpdateRemote } from "@/mutations/settings";
 import { markFinishedChatsUnread } from "@/queries/chat";
 import { sessionPollMs, takeResumedConnect, usable } from "./RemoteRuntime";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
