@@ -22,18 +22,18 @@ export type LiveEventHandlers = { [K in keyof LiveEvents]?: (event: LiveEvents[K
 const OFFLINE_AFTER_MS = 8_000;
 
 export function createEvents({ url, isCurrentScope, workspaceScope }: WorkspaceClient, machine: string) {
-  const listeners = new Set<LiveEventHandlers>();
+  const registeredHandlers = new Set<LiveEventHandlers>();
 
   function listen(handlers: LiveEventHandlers): () => void {
-    listeners.add(handlers);
+    registeredHandlers.add(handlers);
     return () => {
-      listeners.delete(handlers);
+      registeredHandlers.delete(handlers);
     };
   }
 
   function emit<K extends keyof LiveEvents>(name: K, event: LiveEvents[K]) {
     if (!isCurrentScope(workspaceScope())) return;
-    for (const handlers of listeners) handlers[name]?.(event);
+    for (const handlers of registeredHandlers) handlers[name]?.(event);
   }
 
   let connected = true;
