@@ -15,7 +15,7 @@ import { useSidebarSessionEdits } from "@/hooks/useSidebarSessionEdits";
 import { useSidebarSwarms } from "@/hooks/useSidebarSwarms";
 import { m } from "@/paraglide/messages.js";
 import { sortsAfter, useSidebarLists } from "@/queries/chat";
-import { mutCreateScratchProject } from "@/queries/projects";
+import { mutCreateScratchProject } from "@/mutations/projects";
 import { usable } from "@/components/layout/RemoteRuntime";
 import type { ShownRun } from "@/api/runMonitorTypes";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, groupKey, machinePrefix, pinKey, sidebarRowHeight, sidebarRowKey, type InboxChat, type SidebarMachine, type SidebarRow } from "@/utils/sidebarLayout";

@@ -3,7 +3,7 @@ import { useId } from "react";
 import { useMutate } from "@clo/react-mutation";
 import type { SshHost, SshSettings } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import { mutRemoveComputeHost, mutSaveSshDefault, mutSaveSshHost } from "@/queries/settings";
+import { mutSaveSshHost, mutSaveSshDefault, mutRemoveComputeHost } from "@/mutations/settings";
 import { OptionPicker } from "@/components/chat/OptionPicker";
 import { Button, Input } from "@/components/ui";
 import { errorText } from "@/utils/errorText";

@@ -13,7 +13,7 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { useRuntime } from "./RemoteRuntime";
-import { mutApplyUpdate } from "@/queries/settings";
+import { mutApplyUpdate } from "@/mutations/settings";
 import { setQueryDevtoolsOpen, useQueryDevtoolsOpen } from "./QueryDevtools";
 import { BuildNotes, describeChanges, holdUpdateBanner, releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { isRecord } from "@/utils/workspaceState";

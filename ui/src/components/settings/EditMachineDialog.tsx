@@ -8,7 +8,7 @@ import { defaultLocalName } from "@/utils/localMachine";
 import { useMachines } from "@/hooks/useMachines";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutUpdateRemoteHost, mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateRemoteHost, mutUpdateUiState } from "@/mutations/settings";
 import { usable } from "@/components/layout/RemoteRuntime";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";

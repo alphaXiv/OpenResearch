@@ -1,6 +1,6 @@
 import type { ChatSession, Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import { mutDeleteChatSession, mutPatchChatSession } from "@/queries/chat";
+import { mutPatchChatSession, mutDeleteChatSession } from "@/mutations/chat";
 import { autoDir } from "@/utils/i18n";
 import type { SidebarMachine } from "@/utils/sidebarLayout";
 import { taskLocation } from "@/utils/workspaceState";
