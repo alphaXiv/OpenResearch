@@ -8,7 +8,7 @@ import { X } from "lucide-react";
 import type { createDialogs, DialogContentProps } from "@/components/ui/dialogs";
 import type { SshConfigFile } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
-import { mutSaveSshConfig } from "@/queries/settings";
+import { mutSaveSshConfig } from "@/mutations/settings";
 import { CodeEditor } from "@/components/files/CodeEditor";
 import { Button, DialogContent, DialogTitle, IconButton, Spinner } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
