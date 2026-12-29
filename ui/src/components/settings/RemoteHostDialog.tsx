@@ -20,10 +20,19 @@ import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { machineStatus, MachineStatus } from "./MachineStatus";
 import { MachineIconButton } from "./RemoteIcon";
 import { forgetMachine } from "./RemoteStopDialog";
-import { AgentList } from "./SettingsPage";
+import { LazyBoundary, lazyView } from "@/components/ui/lazyView";
 import { cn } from "@/components/ui/cn";
-import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { Badge, Button, DialogActionsSlot, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, StatusIndicator, Tooltip } from "@/components/ui";
+
+const AgentList = lazyView(() => import("./SettingsPage").then((mod) => ({ default: mod.AgentList })), "AgentList");
+const SshConnectTerminal = lazyView(
+  () => import("./SshConnectTerminal").then((mod) => ({ default: mod.SshConnectTerminal })),
+  "SshConnectTerminal",
+);
+const SshTerminalTranscript = lazyView(
+  () => import("./SshConnectTerminal").then((mod) => ({ default: mod.SshTerminalTranscript })),
+  "SshTerminalTranscript",
+);
 
 interface RemoteHostDialogOptions {
   shown?: RemoteSessionInfo | null;
@@ -557,16 +566,18 @@ function RemoteHostDialog({
                 <div role="status">
                   <ProgressBar label={m.remote_connecting_title({ host: shownName })} />
                 </div>
-                <SshConnectTerminal
-                  key={computeCheck.attempt}
-                  host={selectedHost}
-                  backend="ssh"
-                  onComplete={(complete) => {
-                    if (complete.backend !== "ssh") return;
-                    setComputeCheck({ state: "done", attempt: computeCheck.attempt, result: complete.result });
-                  }}
-                  onError={(error) => setComputeCheck({ state: "failed", attempt: computeCheck.attempt, error })}
-                />
+                <LazyBoundary>
+                  <SshConnectTerminal
+                    key={computeCheck.attempt}
+                    host={selectedHost}
+                    backend="ssh"
+                    onComplete={(complete) => {
+                      if (complete.backend !== "ssh") return;
+                      setComputeCheck({ state: "done", attempt: computeCheck.attempt, result: complete.result });
+                    }}
+                    onError={(error) => setComputeCheck({ state: "failed", attempt: computeCheck.attempt, error })}
+                  />
+                </LazyBoundary>
               </>
             ) : computeReady ? (
               <p role="status" className="m-0 text-sm text-text">{m.ssh_use_ready({ host: shownName })}</p>
@@ -577,7 +588,7 @@ function RemoteHostDialog({
                 ) : (
                   <>
                     <p role="alert" className="m-0 text-sm text-accent-red">{m.remote_failed_title({ host: shownName })}</p>
-                    {computeError && <SshTerminalTranscript host={selectedHost} transcript={computeError} />}
+                    {computeError && <LazyBoundary><SshTerminalTranscript host={selectedHost} transcript={computeError} /></LazyBoundary>}
                   </>
                 )}
               </>
@@ -653,7 +664,9 @@ function RemoteHostDialog({
                 <p className="mt-1 mb-0 text-sm text-subtext">
                   {m.remote_agents_description({ host: shownName })}
                 </p>
-                <AgentList remote={false} host={machines.machineName(selectedHost)} />
+                <LazyBoundary>
+                  <AgentList remote={false} host={machines.machineName(selectedHost)} />
+                </LazyBoundary>
               </div>
             </div>
           </ScopedRemoteWorkspace>

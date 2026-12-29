@@ -6,7 +6,7 @@ import {
   codeGutter,
 } from "@/utils/files/codeLayout";
 import { detectSyntaxLanguageFromFilePath } from "@/utils/files/syntaxLanguage";
-import { highlightLines, isBlankLine } from "./syntaxHighlight";
+import { highlightLines, isBlankLine, useSyntaxLanguage } from "./syntaxHighlight";
 
 export function CodeView({
   text,
@@ -21,14 +21,16 @@ export function CodeView({
   scrollRequest?: number;
   onScrollRequestHandled?: () => void;
 }) {
+  const language = detectSyntaxLanguageFromFilePath(path);
+  const languageReady = useSyntaxLanguage(language);
   const lines = useMemo(() => {
     if (!text) return [];
     // CR is a segment break under pre-wrap, so any CR-bearing file would
     // render every row double-height.
     const source = text.replace(/\r\n?/g, "\n");
-    const all = highlightLines(source, detectSyntaxLanguageFromFilePath(path));
+    const all = highlightLines(source, languageReady ? language : null);
     return source.endsWith("\n") ? all.slice(0, -1) : all;
-  }, [text, path]);
+  }, [text, language, languageReady]);
   const targetLine =
     highlightLine && lines.length > 0
       ? Math.min(Math.max(Math.trunc(highlightLine), 1), lines.length)

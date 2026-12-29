@@ -67,16 +67,8 @@ function initialCollapsed(projectId: string): Set<string> {
   }
 }
 
-export function findArtifactEntry(entries: ArtifactEntry[], path: string): ArtifactEntry | null {
-  for (const e of entries) {
-    if (e.path === path) return e;
-    if (e.isDir && path.startsWith(`${e.path}/`)) {
-      const hit = findArtifactEntry(e.children ?? [], path);
-      if (hit) return hit;
-    }
-  }
-  return null;
-}
+import { findArtifactEntry } from "@/utils/files/artifactEntry";
+export { findArtifactEntry };
 
 type PreviewKind = "markdown" | MediaPreviewKind | "text" | "download";
 

@@ -7,6 +7,7 @@ import { fmtBytes, fmtClock, ltr } from "@/utils/i18n";
 import { createLogFollower, INITIAL_LOG_VIEW, isKept, LOG_WINDOW, parsePosition, shouldRecover, type LogSeek } from "@/api/logWindow";
 import { m } from "@/paraglide/messages.js";
 import { runActive, runApiProvider } from "@/utils/runs/runDisplay";
+import { errorText } from "@/utils/errorText";
 import { mountTerminal } from "@/utils/terminal";
 import { Button, IconButton, StatusIndicator } from "@/components/ui";
 
@@ -23,6 +24,8 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   const follower = useRef<ReturnType<typeof createLogFollower> | null>(null);
   const [view, setView] = useState(INITIAL_LOG_VIEW);
   const [editing, setEditing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const runId = run.id;
 
   const pageHost = hostForRun(useEngineHosts(), { host: view.unavailable?.host ?? run.host, backend: run.backend });
@@ -37,42 +40,63 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
-    const mounted = mountTerminal(wrap, true);
-    const term = mounted.terminal;
-    const log = createLogFollower({
-      unstableMessage: m.log_generation_unstable(),
-      fetchPage: (span, ident) => fetchLogPage(runId, span.start, span.end, ident),
-      sink: {
-        reset: () => term.reset(),
-        write: (text) => term.write(text),
-        // xterm snaps back to the bottom unless its viewport has synced to the new rows, which takes a frame.
-        scrollToTop: () => term.write("", () => requestAnimationFrame(() => term.scrollToTop())),
-      },
-      publish: setView,
-      epoch: () => hostEpoch.current,
-    });
-    follower.current = log;
-    const unsubscribe = listen({
-      "run.log"(event) {
-        if (event.runId === runId) log.onLog(event);
-      },
-      resync: () => log.onReconnect(),
-    });
-    if (!seekRef.current) log.follow();
+    let disposed = false;
+    let cleanup: (() => void) | null = null;
+    setLoadError(null);
+    void mountTerminal(wrap, true)
+      .then((mounted) => {
+        if (disposed) {
+          mounted.dispose();
+          return;
+        }
+        const term = mounted.terminal;
+        const log = createLogFollower({
+          unstableMessage: m.log_generation_unstable(),
+          fetchPage: (span, ident) => fetchLogPage(runId, span.start, span.end, ident),
+          sink: {
+            reset: () => term.reset(),
+            write: (text) => term.write(text),
+            // xterm snaps back to the bottom unless its viewport has synced to the new rows, which takes a frame.
+            scrollToTop: () => term.write("", () => requestAnimationFrame(() => term.scrollToTop())),
+          },
+          publish: setView,
+          epoch: () => hostEpoch.current,
+        });
+        follower.current = log;
+        const unsubscribe = listen({
+          "run.log"(event) {
+            if (event.runId === runId) log.onLog(event);
+          },
+          resync: () => log.onReconnect(),
+        });
+        if (seekRef.current) {
+          log.seek(seekRef.current);
+          onSeekTakenRef.current?.(seekRef.current);
+        } else {
+          log.follow();
+        }
+        cleanup = () => {
+          log.dispose();
+          follower.current = null;
+          unsubscribe();
+          mounted.dispose();
+        };
+      })
+      .catch((error: unknown) => {
+        if (!disposed) setLoadError(errorText(error));
+      });
 
     return () => {
-      log.dispose();
-      follower.current = null;
-      unsubscribe();
-      mounted.dispose();
+      disposed = true;
+      cleanup?.();
     };
-  }, [runId, fetchLogPage, listen]);
+  }, [runId, fetchLogPage, listen, attempt]);
 
   const onSeekTakenRef = useRef(onSeekTaken);
   onSeekTakenRef.current = onSeekTaken;
   useEffect(() => {
-    if (!seek) return;
-    follower.current?.seek(seek);
+    if (!seek || !follower.current) return;
+    follower.current.seek(seek);
     onSeekTakenRef.current?.(seek);
   }, [seek]);
 
@@ -98,13 +122,15 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   const authMessage = provider === "k8s_job" ? m.run_notice_cluster_auth() : provider ? m.run_notice_provider_auth() : null;
   const unavailableHost = ltr(unavailable?.host ?? run.host ?? m.run_notice_the_host());
   const empty = span.end === span.start;
-  const overlay = !empty
-    ? null
-    : unavailable
-      ? unavailable.contact === "needs_auth"
-        ? authMessage ?? m.log_unavailable_auth({ host: unavailableHost })
-        : m.log_unavailable({ host: unavailableHost, time: fmtClock(unavailable.since) })
-      : error ?? (loading && paged && !isKept(kept, span) && run.host ? m.log_loading_from({ host: ltr(run.host) }) : null);
+  const overlay = loadError
+    ? loadError
+    : !empty
+      ? null
+      : unavailable
+        ? unavailable.contact === "needs_auth"
+          ? authMessage ?? m.log_unavailable_auth({ host: unavailableHost })
+          : m.log_unavailable({ host: unavailableHost, time: fmtClock(unavailable.since) })
+        : error ?? (loading && paged && !isKept(kept, span) && run.host ? m.log_loading_from({ host: ltr(run.host) }) : null);
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -170,9 +196,11 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
       <div className="relative min-h-0 flex-1 py-3 px-4">
         <div ref={wrapRef} className="h-full w-full" />
         {overlay && (
-          <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-terminal p-6 text-center text-sm text-muted">
+          <div role={loadError ? "alert" : "status"} className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-terminal p-6 text-center text-sm text-muted">
             <p className="m-0 max-w-120">{overlay}</p>
-            {unavailable && paged && (
+            {loadError ? (
+              <Button size="small" onClick={() => setAttempt((value) => value + 1)}>{m.app_retry()}</Button>
+            ) : unavailable && paged && (
               <div className="flex gap-2">
                 <Button size="small" onClick={() => follower.current?.goTo(0)}>{m.log_go_start()}</Button>
                 <Button size="small" onClick={() => follower.current?.follow()}>{m.log_go_end()}</Button>

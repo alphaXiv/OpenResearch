@@ -99,8 +99,9 @@ import {
 } from "@/api/api";
 import type { SearchHit } from "@/api/api.gen";
 import { WorkspaceTools } from "./WorkspaceTools";
-import { ProjectTerminal } from "./ProjectTerminal";
-import { SettingsCommandTerminal } from "@/components/settings/SshConnectTerminal";
+import { LazyBoundary, lazyView } from "@/components/ui/lazyView";
+import { findArtifactEntry } from "@/utils/files/artifactEntry";
+import { measureClimb } from "@/utils/runs/experimentsClimbData";
 import { isWindowsDrivePath } from "@/utils/files/markdownTarget";
 import { projectLabel } from "@/components/projects/NoProject";
 import { ChatPanel } from "@/components/chat/ChatPanel";
@@ -108,29 +109,73 @@ import { findPartById } from "@/components/chat/ToolRows";
 import { spawnRowTitle } from "@/components/chat/SubagentTranscript";
 import type { FocusedMessage } from "@/components/chat/Transcript";
 import { OptionPicker, usePopover } from "@/components/chat/ModelPicker";
-import { SubagentTab } from "@/components/chat/SubagentTab";
-import { CodeTab, type CodeView } from "@/components/files/CodeTab";
-import { WorktreeTab, type WorktreeView } from "@/components/files/WorktreeTab";
-import { ArtifactsTab, findArtifactEntry } from "@/components/files/ArtifactsTab";
+import type { CodeView } from "@/components/files/CodeTab";
+import type { WorktreeView } from "@/components/files/WorktreeTab";
 import { ClosableTab } from "./ClosableTab";
 import { TabStrip } from "./TabStrip";
 import type { LogSeek } from "@/api/logWindow";
-import { DetailDrawer, type ExperimentView } from "@/components/runs/DetailDrawer";
-import { FileViewer, type FileScrollPosition } from "@/components/files/FileViewer";
+import type { ExperimentView } from "@/components/runs/DetailDrawer";
+import type { FileScrollPosition } from "@/components/files/FileViewer";
 import { confirmFileDiscard, FileBufferSession, isDirtyFileBuffer } from "@/utils/files/fileSync";
 import { DirectorCheckinBar } from "@/components/swarm/DirectorCheckinBar";
 import type { SwarmLaunchRequest } from "@/components/swarm/SwarmProposalDock";
-import { SwarmBoardView } from "@/components/swarm/SwarmBoardView";
 import { SwarmDock } from "@/components/swarm/SwarmDock";
 import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import { NewProjectDialog } from "@/components/projects/ProjectsHome";
-import { ExperimentsTable } from "@/components/runs/ExperimentsTable";
-import { ExperimentsClimb, measureClimb } from "@/components/runs/ExperimentsClimb";
 import { archiveActionsByExperiment } from "@/components/runs/ArchiveMenu";
 import type { HistoryOrder } from "@/components/runs/ExperimentLineage";
 import { ChatImageScope, Md } from "@/components/files/Md";
-import { SettingsView, type SettingsTab } from "@/components/settings/SettingsPage";
+import type { SettingsTab } from "@/components/settings/settingsShared";
 import { DemoWelcomeModal } from "@/components/sidebar/Tour";
+
+const ProjectTerminal = lazyView(
+  () => import("./ProjectTerminal").then((mod) => ({ default: mod.ProjectTerminal })),
+  "ProjectTerminal",
+);
+const SettingsCommandTerminal = lazyView(
+  () => import("@/components/settings/SshConnectTerminal").then((mod) => ({ default: mod.SettingsCommandTerminal })),
+  "SettingsCommandTerminal",
+);
+const SubagentTab = lazyView(
+  () => import("@/components/chat/SubagentTab").then((mod) => ({ default: mod.SubagentTab })),
+  "SubagentTab",
+);
+const CodeTab = lazyView(
+  () => import("@/components/files/CodeTab").then((mod) => ({ default: mod.CodeTab })),
+  "CodeTab",
+);
+const WorktreeTab = lazyView(
+  () => import("@/components/files/WorktreeTab").then((mod) => ({ default: mod.WorktreeTab })),
+  "WorktreeTab",
+);
+const ArtifactsTab = lazyView(
+  () => import("@/components/files/ArtifactsTab").then((mod) => ({ default: mod.ArtifactsTab })),
+  "ArtifactsTab",
+);
+const DetailDrawer = lazyView(
+  () => import("@/components/runs/DetailDrawer").then((mod) => ({ default: mod.DetailDrawer })),
+  "DetailDrawer",
+);
+const FileViewer = lazyView(
+  () => import("@/components/files/FileViewer").then((mod) => ({ default: mod.FileViewer })),
+  "FileViewer",
+);
+const SwarmBoardView = lazyView(
+  () => import("@/components/swarm/SwarmBoardView").then((mod) => ({ default: mod.SwarmBoardView })),
+  "SwarmBoardView",
+);
+const ExperimentsTable = lazyView(
+  () => import("@/components/runs/ExperimentsTable").then((mod) => ({ default: mod.ExperimentsTable })),
+  "ExperimentsTable",
+);
+const ExperimentsClimb = lazyView(
+  () => import("@/components/runs/ExperimentsClimb").then((mod) => ({ default: mod.ExperimentsClimb })),
+  "ExperimentsClimb",
+);
+const SettingsView = lazyView(
+  () => import("@/components/settings/SettingsPage").then((mod) => ({ default: mod.SettingsView })),
+  "SettingsView",
+);
 
 import { closeTab, openTab, type TabOpenIntent } from "@/utils/tabPreview";
 import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
@@ -2101,13 +2146,15 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             onPreferredAgentChange={persistPreferredAgent}
           >
             {mainView !== "chat" ? (
-              <SettingsView
-                remote={runtime.kind === "ssh"}
-                tab={mainView}
-                project={activeProject}
-                onSelectTab={selectMainView}
-                onProjectRemoved={() => setProjectId(null)}
-              />
+              <LazyBoundary>
+                <SettingsView
+                  remote={runtime.kind === "ssh"}
+                  tab={mainView}
+                  project={activeProject}
+                  onSelectTab={selectMainView}
+                  onProjectRemoved={() => setProjectId(null)}
+                />
+              </LazyBoundary>
             ) : null}
           </ChatPanel>
           </SwarmMentions>
@@ -2187,27 +2234,29 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             {/* The terminal body is the standalone TabBody after this chain. */}
             {activeSwarmTab && shownSwarm && !activeSwarmTab.member ? (
               <TabBody>
-                <SwarmBoardView
-                  key={shownSwarm.detail.swarm.id}
-                  detail={shownSwarm.detail}
-                  starting={shownSwarm.starting}
-                  focusedPost={focusedSwarmPost}
-                  onInspectMember={openSwarmMember}
-                  onOpenExperiment={openSwarmExperiment}
-                  onOpenFile={(path, line, exp, ref, intent) => openChatFile(path, shownSwarm.detail.swarm.sessionId, line, exp, ref, intent)}
-                  onOpenRun={openRunLogs}
-                  onOpenDirector={focusDirectorPost}
-                  onOpenQuestion={(questionId) => {
-                    const swarmId = shownSwarm.detail.swarm.id;
-                    revealMainChat();
-                    setSwarmQuestionsState((prev) => ({
-                      swarmId,
-                      hidden: false,
-                      focusId: questionId,
-                      focusNonce: (prev?.focusNonce ?? 0) + 1,
-                    }));
-                  }}
-                />
+                <LazyBoundary>
+                  <SwarmBoardView
+                    key={shownSwarm.detail.swarm.id}
+                    detail={shownSwarm.detail}
+                    starting={shownSwarm.starting}
+                    focusedPost={focusedSwarmPost}
+                    onInspectMember={openSwarmMember}
+                    onOpenExperiment={openSwarmExperiment}
+                    onOpenFile={(path, line, exp, ref, intent) => openChatFile(path, shownSwarm.detail.swarm.sessionId, line, exp, ref, intent)}
+                    onOpenRun={openRunLogs}
+                    onOpenDirector={focusDirectorPost}
+                    onOpenQuestion={(questionId) => {
+                      const swarmId = shownSwarm.detail.swarm.id;
+                      revealMainChat();
+                      setSwarmQuestionsState((prev) => ({
+                        swarmId,
+                        hidden: false,
+                        focusId: questionId,
+                        focusNonce: (prev?.focusNonce ?? 0) + 1,
+                      }));
+                    }}
+                  />
+                </LazyBoundary>
               </TabBody>
             ) : activeSwarmTab?.member && projectId ? (
               <TabBody>
@@ -2261,16 +2310,18 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               <TabBody><div className="p-6 text-subtext">{m.model_picker_unavailable()}</div></TabBody>
             ) : rightTab === "artifacts" ? (
               <TabBody>
-                <ArtifactsTab
-                  key={activeProject.id}
-                  project={activeProject}
-                  artifacts={artifacts}
-                  onOpenFile={openArtifactFileTab}
-                  remote={runtime.kind === "ssh"}
-                  canRenameFile={(path) => !fileBuffersRef.current.get(
-                    fileScrollKey(activeProject.id, activeSessionId, { path, source: "artifacts" }),
-                  )?.needsProtection}
-                />
+                <LazyBoundary>
+                  <ArtifactsTab
+                    key={activeProject.id}
+                    project={activeProject}
+                    artifacts={artifacts}
+                    onOpenFile={openArtifactFileTab}
+                    remote={runtime.kind === "ssh"}
+                    canRenameFile={(path) => !fileBuffersRef.current.get(
+                      fileScrollKey(activeProject.id, activeSessionId, { path, source: "artifacts" }),
+                    )?.needsProtection}
+                  />
+                </LazyBoundary>
               </TabBody>
             ) : rightTab === "experiments" ? (
               <TabBody>
@@ -2367,142 +2418,148 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   </div>
                 </div>}
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
-                  {climb ? (
-                    <ExperimentsClimb
-                      measured={climb}
-                      onOpen={(experiment, intent) => {
-                        openExperimentTab(experiment.id, "overview", intent);
-                      }}
-                      onOpenLogs={(experiment, runId, intent) => {
-                        openExperimentTab(experiment.id, "terminal", intent, runId);
-                      }}
-                    />
-                  ) : (
-                    <ExperimentsTable
-                      showLineage={showTableLineage && tableOrder === "lineage"}
-                      order={tableOrder}
-                      archiveActions={archiveActions}
-                      runs={scopedRuns}
-                      emptyHint={
-                        !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
-                          ? m.tree_all_experiments_archived()
-                          : effectiveScope === "agent" && experiments.length > 0
-                          ? m.app_no_task_experiments()
-                          : undefined
-                      }
-                      experiments={visibleScopedExperiments}
-                      onOpen={(experiment, intent) => {
-                        openExperimentTab(experiment.id, "overview", intent);
-                      }}
-                      onOpenLogs={(experimentId, runId, intent) => {
-                        openExperimentTab(experimentId, "terminal", intent, runId);
-                      }}
-                      onOpenCode={(experimentId, intent) => {
-                        const experiment = experiments.find((item) => item.id === experimentId);
-                        if (experiment)
-                          openCodeTabForExperiment(
-                            experiment.id,
-                            experiment.branchName,
-                            "files",
-                            intent,
-                          );
-                      }}
-                      onArchive={archiveExperiment}
-                      onDelete={deleteExperimentNode}
-                      onCancel={cancelRun}
-                    />
-                  )}
+                  <LazyBoundary>
+                    {climb ? (
+                      <ExperimentsClimb
+                        measured={climb}
+                        onOpen={(experiment, intent) => {
+                          openExperimentTab(experiment.id, "overview", intent);
+                        }}
+                        onOpenLogs={(experiment, runId, intent) => {
+                          openExperimentTab(experiment.id, "terminal", intent, runId);
+                        }}
+                      />
+                    ) : (
+                      <ExperimentsTable
+                        showLineage={showTableLineage && tableOrder === "lineage"}
+                        order={tableOrder}
+                        archiveActions={archiveActions}
+                        runs={scopedRuns}
+                        emptyHint={
+                          !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
+                            ? m.tree_all_experiments_archived()
+                            : effectiveScope === "agent" && experiments.length > 0
+                            ? m.app_no_task_experiments()
+                            : undefined
+                        }
+                        experiments={visibleScopedExperiments}
+                        onOpen={(experiment, intent) => {
+                          openExperimentTab(experiment.id, "overview", intent);
+                        }}
+                        onOpenLogs={(experimentId, runId, intent) => {
+                          openExperimentTab(experimentId, "terminal", intent, runId);
+                        }}
+                        onOpenCode={(experimentId, intent) => {
+                          const experiment = experiments.find((item) => item.id === experimentId);
+                          if (experiment)
+                            openCodeTabForExperiment(
+                              experiment.id,
+                              experiment.branchName,
+                              "files",
+                              intent,
+                            );
+                        }}
+                        onArchive={archiveExperiment}
+                        onDelete={deleteExperimentNode}
+                        onCancel={cancelRun}
+                      />
+                    )}
+                  </LazyBoundary>
                 </div>
               </TabBody>
             ) : rightTab === "files" ? (
               <TabBody>
-                <WorktreeTab
-                  key={`files:${activeSessionId ?? `project:${activeProject.id}`}`}
-                  sessionId={activeSessionId ?? undefined}
-                  project={activeProject}
-                  view={filesView}
-                  toggled={filesToggled}
-                  onViewChange={setFilesView}
-                  onToggledChange={setFilesToggled}
-                  remote={runtime.kind === "ssh"}
-                  canRenameFile={(path) => !fileBuffersRef.current.get(
-                    fileScrollKey(activeProject.id, activeSessionId, {
-                      path,
-                      source: "repo",
-                      sessionId: activeSessionId ?? undefined,
-                    }),
-                  )?.needsProtection}
-                  onOpenFile={(path, sessionId, ref, intent) =>
-                    openFileTab(
-                      path,
-                      sessionId,
-                      ref,
-                      undefined,
-                      undefined,
-                      undefined,
-                      intent,
-                    )
-                  }
-                />
+                <LazyBoundary>
+                  <WorktreeTab
+                    key={`files:${activeSessionId ?? `project:${activeProject.id}`}`}
+                    sessionId={activeSessionId ?? undefined}
+                    project={activeProject}
+                    view={filesView}
+                    toggled={filesToggled}
+                    onViewChange={setFilesView}
+                    onToggledChange={setFilesToggled}
+                    remote={runtime.kind === "ssh"}
+                    canRenameFile={(path) => !fileBuffersRef.current.get(
+                      fileScrollKey(activeProject.id, activeSessionId, {
+                        path,
+                        source: "repo",
+                        sessionId: activeSessionId ?? undefined,
+                      }),
+                    )?.needsProtection}
+                    onOpenFile={(path, sessionId, ref, intent) =>
+                      openFileTab(
+                        path,
+                        sessionId,
+                        ref,
+                        undefined,
+                        undefined,
+                        undefined,
+                        intent,
+                      )
+                    }
+                  />
+                </LazyBoundary>
               </TabBody>
             ) : fileTab ? (
               <TabBody>
                 {projectId && (
-                  <FileViewer
-                    remote={runtime.kind === "ssh"}
-                    restored={restoredFilesRef.current.has(fileScrollKey(projectId, activeSessionId, fileTab))}
-                    onRestoreActivated={() => {
-                      const key = fileScrollKey(projectId, activeSessionId, fileTab);
-                      restoredFilesRef.current.delete(key);
-                      intentionalFilesRef.current.add(key);
-                    }}
-                    showSource={sourceModesRef.current[fileScrollKey(projectId, activeSessionId, fileTab)] ?? false}
-                    onShowSourceChange={(showSource) => {
-                      sourceModesRef.current[fileScrollKey(projectId, activeSessionId, fileTab)] = showSource;
-                      setMetadataRevision((value) => value + 1);
-                    }}
-                    key={fileScrollKey(projectId, activeSessionId, fileTab)}
-                    projectId={projectId}
-                    path={fileTab.path}
-                    source={fileTab.source}
-                    sessionId={
-                      fileTab.source === "artifacts"
-                        ? (activeSessionId ?? undefined)
-                        : fileTab.sessionId
-                    }
-                    gitRef={fileTab.ref}
-                    line={fileTab.line}
-                    branchLabel={fileBranchLabel(fileTab, activeProject.baselineBranch)}
-                    artifactVersion={artifactVersion}
-                    artifactEntries={fileTab.source === "artifacts" ? artifacts?.entries : undefined}
-                    bufferSession={getFileBufferSession(fileScrollKey(projectId, activeSessionId, fileTab))}
-                    onOpenFile={(path, sessionId, ref, intent) =>
-                      openFromRightTab(fileTab, () =>
-                        openFileTab(
-                          path,
-                          sessionId,
-                          ref,
-                          undefined,
-                          undefined,
-                          undefined,
-                          intent,
-                        ),
-                      )
-                    }
-                    scrollPosition={fileScrollPositionsRef.current.get(
-                      fileScrollKey(projectId, activeSessionId, fileTab),
-                    )}
-                    onScrollPositionChange={(position) => {
-                      fileScrollPositionsRef.current.set(
+                  <LazyBoundary>
+                    <FileViewer
+                      remote={runtime.kind === "ssh"}
+                      restored={restoredFilesRef.current.has(fileScrollKey(projectId, activeSessionId, fileTab))}
+                      onRestoreActivated={() => {
+                        const key = fileScrollKey(projectId, activeSessionId, fileTab);
+                        restoredFilesRef.current.delete(key);
+                        intentionalFilesRef.current.add(key);
+                      }}
+                      showSource={sourceModesRef.current[fileScrollKey(projectId, activeSessionId, fileTab)] ?? false}
+                      onShowSourceChange={(showSource) => {
+                        sourceModesRef.current[fileScrollKey(projectId, activeSessionId, fileTab)] = showSource;
+                        setMetadataRevision((value) => value + 1);
+                      }}
+                      key={fileScrollKey(projectId, activeSessionId, fileTab)}
+                      projectId={projectId}
+                      path={fileTab.path}
+                      source={fileTab.source}
+                      sessionId={
+                        fileTab.source === "artifacts"
+                          ? (activeSessionId ?? undefined)
+                          : fileTab.sessionId
+                      }
+                      gitRef={fileTab.ref}
+                      line={fileTab.line}
+                      branchLabel={fileBranchLabel(fileTab, activeProject.baselineBranch)}
+                      artifactVersion={artifactVersion}
+                      artifactEntries={fileTab.source === "artifacts" ? artifacts?.entries : undefined}
+                      bufferSession={getFileBufferSession(fileScrollKey(projectId, activeSessionId, fileTab))}
+                      onOpenFile={(path, sessionId, ref, intent) =>
+                        openFromRightTab(fileTab, () =>
+                          openFileTab(
+                            path,
+                            sessionId,
+                            ref,
+                            undefined,
+                            undefined,
+                            undefined,
+                            intent,
+                          ),
+                        )
+                      }
+                      scrollPosition={fileScrollPositionsRef.current.get(
                         fileScrollKey(projectId, activeSessionId, fileTab),
-                        position,
-                      );
-                      recordScroll();
-                    }}
-                    lineScrollRequest={fileTab.lineScrollRequest}
-                    onLineScrollRequestHandled={() => consumeFileLineScrollRequest(fileTab)}
-                    onEdit={() => promoteRightTab(fileTab)}
-                  />
+                      )}
+                      onScrollPositionChange={(position) => {
+                        fileScrollPositionsRef.current.set(
+                          fileScrollKey(projectId, activeSessionId, fileTab),
+                          position,
+                        );
+                        recordScroll();
+                      }}
+                      lineScrollRequest={fileTab.lineScrollRequest}
+                      onLineScrollRequestHandled={() => consumeFileLineScrollRequest(fileTab)}
+                      onEdit={() => promoteRightTab(fileTab)}
+                    />
+                  </LazyBoundary>
                 )}
               </TabBody>
             ) : planTab ? (
@@ -2606,132 +2663,142 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                 )}
               </TabBody>
             ) : subagentTab ? (
-              <SubagentTab
-                projectId={projectId}
-                key={subagentTab.spawnPartId}
-                sessionId={subagentTab.sessionId}
-                spawnPartId={subagentTab.spawnPartId}
-                expansionState={getSubagentExpansionState(subagentTab)}
-                searchQuery={focusedMessage?.spawnPartId === subagentTab.spawnPartId ? focusedMessage.query : undefined}
-                searchNonce={focusedMessage?.nonce}
-                searchPartId={focusedMessage?.partId}
-                onOpenFile={(path, line, exp, ref, intent) =>
-                  openFromRightTab(subagentTab, () =>
-                    openChatFile(path, subagentTab.sessionId, line, exp, ref, intent),
-                  )
-                }
-                onOpenRun={(runId, intent) =>
-                  openFromRightTab(subagentTab, () => openRunLogs(runId, intent))
-                }
-                runExperimentName={runExperimentName}
-                onOpenExperiment={(experimentId, intent) =>
-                  openFromRightTab(subagentTab, () => openExperimentNotes(experimentId, intent))
-                }
-                experimentName={experimentName}
-                onOpenSubagent={(pid, label, intent) =>
-                  openFromRightTab(subagentTab, () =>
-                    openSubagentTab(subagentTab.sessionId, pid, label, intent),
-                  )
-                }
-              />
+              <LazyBoundary>
+                <SubagentTab
+                  projectId={projectId}
+                  key={subagentTab.spawnPartId}
+                  sessionId={subagentTab.sessionId}
+                  spawnPartId={subagentTab.spawnPartId}
+                  expansionState={getSubagentExpansionState(subagentTab)}
+                  searchQuery={focusedMessage?.spawnPartId === subagentTab.spawnPartId ? focusedMessage.query : undefined}
+                  searchNonce={focusedMessage?.nonce}
+                  searchPartId={focusedMessage?.partId}
+                  onOpenFile={(path, line, exp, ref, intent) =>
+                    openFromRightTab(subagentTab, () =>
+                      openChatFile(path, subagentTab.sessionId, line, exp, ref, intent),
+                    )
+                  }
+                  onOpenRun={(runId, intent) =>
+                    openFromRightTab(subagentTab, () => openRunLogs(runId, intent))
+                  }
+                  runExperimentName={runExperimentName}
+                  onOpenExperiment={(experimentId, intent) =>
+                    openFromRightTab(subagentTab, () => openExperimentNotes(experimentId, intent))
+                  }
+                  experimentName={experimentName}
+                  onOpenSubagent={(pid, label, intent) =>
+                    openFromRightTab(subagentTab, () =>
+                      openSubagentTab(subagentTab.sessionId, pid, label, intent),
+                    )
+                  }
+                />
+              </LazyBoundary>
             ) : codeTab ? (
               <TabBody>
                 {projectId && codeExperiment && (
-                  <CodeTab
-                    key={`code:${codeTab.branch}`}
-                    projectId={projectId}
-                    project={activeProject}
-                    experiment={codeExperiment}
-                    view={codeTab.view}
-                    toggled={codeTab.toggled}
-                    onViewChange={(view) => updateCodeTab(codeTab, { view })}
-                    onToggledChange={(toggled) => updateCodeTab(codeTab, { toggled })}
-                    onOpenFile={(path, sessionId, ref, intent) =>
-                      openFromRightTab(codeTab, () =>
-                        openFileTab(
-                          path,
-                          sessionId,
-                          ref,
-                          undefined,
-                          undefined,
-                          codeExperiment.branchName,
-                          intent,
-                        ),
-                      )
-                    }
-                  />
+                  <LazyBoundary>
+                    <CodeTab
+                      key={`code:${codeTab.branch}`}
+                      projectId={projectId}
+                      project={activeProject}
+                      experiment={codeExperiment}
+                      view={codeTab.view}
+                      toggled={codeTab.toggled}
+                      onViewChange={(view) => updateCodeTab(codeTab, { view })}
+                      onToggledChange={(toggled) => updateCodeTab(codeTab, { toggled })}
+                      onOpenFile={(path, sessionId, ref, intent) =>
+                        openFromRightTab(codeTab, () =>
+                          openFileTab(
+                            path,
+                            sessionId,
+                            ref,
+                            undefined,
+                            undefined,
+                            codeExperiment.branchName,
+                            intent,
+                          ),
+                        )
+                      }
+                    />
+                  </LazyBoundary>
                 )}
               </TabBody>
             ) : (
               <TabBody>
                 {expTab && tabExperiment && (
-                  <DetailDrawer
-                    key={`${expTab.id}:${expTab.view}`}
-                    experiment={tabExperiment}
-                    experiments={experiments}
-                    onOpenExperiment={(id, intent) =>
-                      openFromRightTab(expTab, () => openExperimentTab(id, "overview", intent))
-                    }
-                    onOpenFile={(path, sessionId, line, exp, ref, intent) =>
-                      openFromRightTab(expTab, () =>
-                        openChatFile(path, sessionId ?? undefined, line, exp, ref, intent),
-                      )
-                    }
-                    project={activeProject}
-                    view={expTab.view}
-                    runs={runs}
-                    selectedRunId={selectedRunId}
-                    onSelectRun={setSelectedRunId}
-                    logSeek={openLogSeek}
-                    onLogSeekTaken={takeLogSeek}
-                    parentExperiment={
-                      experiments.find(
-                        (experiment) => experiment.id === tabExperiment.parentExperimentId,
-                      ) ?? null
-                    }
-                    onOpenView={(view, runId, intent) => {
-                      if (view !== expTab.view) promoteRightTab(expTab);
-                      openExperimentTab(tabExperiment.id, view, intent, runId);
-                    }}
-                    onOpenCode={(view, intent) =>
-                      openFromRightTab(expTab, () =>
-                        openCodeTabForExperiment(
-                          tabExperiment.id,
-                          tabExperiment.branchName,
-                          view,
-                          intent,
-                        ),
-                      )
-                    }
-                  />
+                  <LazyBoundary>
+                    <DetailDrawer
+                      key={`${expTab.id}:${expTab.view}`}
+                      experiment={tabExperiment}
+                      experiments={experiments}
+                      onOpenExperiment={(id, intent) =>
+                        openFromRightTab(expTab, () => openExperimentTab(id, "overview", intent))
+                      }
+                      onOpenFile={(path, sessionId, line, exp, ref, intent) =>
+                        openFromRightTab(expTab, () =>
+                          openChatFile(path, sessionId ?? undefined, line, exp, ref, intent),
+                        )
+                      }
+                      project={activeProject}
+                      view={expTab.view}
+                      runs={runs}
+                      selectedRunId={selectedRunId}
+                      onSelectRun={setSelectedRunId}
+                      logSeek={openLogSeek}
+                      onLogSeekTaken={takeLogSeek}
+                      parentExperiment={
+                        experiments.find(
+                          (experiment) => experiment.id === tabExperiment.parentExperimentId,
+                        ) ?? null
+                      }
+                      onOpenView={(view, runId, intent) => {
+                        if (view !== expTab.view) promoteRightTab(expTab);
+                        openExperimentTab(tabExperiment.id, view, intent, runId);
+                      }}
+                      onOpenCode={(view, intent) =>
+                        openFromRightTab(expTab, () =>
+                          openCodeTabForExperiment(
+                            tabExperiment.id,
+                            tabExperiment.branchName,
+                            view,
+                            intent,
+                          ),
+                        )
+                      }
+                    />
+                  </LazyBoundary>
                 )}
               </TabBody>
             )}
             {terminalTabOpen && setupRun && (
               <TabBody className={rightTab === "terminal" && !activeSwarmTab ? undefined : "hidden"}>
-                <SettingsCommandTerminal
-                  key={setupRun.attempt}
-                  path={setupRun.path}
-                  label={setupRun.command}
-                  className="flex min-h-0 flex-1 flex-col"
-                  heightClass="min-h-0 flex-1"
-                  onComplete={() => void readHarnesses().catch(() => {})}
-                  onError={(error) => showAlert(error, "error")}
-                  onClose={() => setSetupRun(null)}
-                />
+                <LazyBoundary>
+                  <SettingsCommandTerminal
+                    key={setupRun.attempt}
+                    path={setupRun.path}
+                    label={setupRun.command}
+                    className="flex min-h-0 flex-1 flex-col"
+                    heightClass="min-h-0 flex-1"
+                    onComplete={() => void readHarnesses().catch(() => {})}
+                    onError={(error) => showAlert(error, "error")}
+                    onClose={() => setSetupRun(null)}
+                  />
+                </LazyBoundary>
               </TabBody>
             )}
             {/* Hidden rather than unmounted so the shell survives tab switches within the panel. */}
             {terminalTabOpen && terminalId && terminalStartedFor !== null && terminalStartedFor === terminalKey && (
               <TabBody className={rightTab === "terminal" && !activeSwarmTab && !setupRun ? undefined : "hidden"}>
-                <ProjectTerminal
-                  key={terminalKey}
-                  projectId={activeProject.id}
-                  sessionId={activeSessionId}
-                  terminalId={terminalId}
-                  active={rightTab === "terminal" && !activeSwarmTab && !setupRun}
-                  onRestart={restartTerminal}
-                />
+                <LazyBoundary>
+                  <ProjectTerminal
+                    key={terminalKey}
+                    projectId={activeProject.id}
+                    sessionId={activeSessionId}
+                    terminalId={terminalId}
+                    active={rightTab === "terminal" && !activeSwarmTab && !setupRun}
+                    onRestart={restartTerminal}
+                  />
+                </LazyBoundary>
               </TabBody>
             )}
             </div>

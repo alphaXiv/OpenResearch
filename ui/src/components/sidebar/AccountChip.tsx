@@ -6,7 +6,6 @@ import { AlphaXivNotConnectedError, OpenResearchAccountError } from "@/api/api";
 import { Menu } from "@base-ui/react/menu";
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserRound } from "lucide-react";
-import { Terminal as Xterm } from "@xterm/xterm";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { m } from "@/paraglide/messages.js";
 import { confirmOpenResearchSignOut } from "@/utils/confirmOpenResearchSignOut";
@@ -179,44 +178,53 @@ export function LoginSession({
       if (next.code) open(next.url);
       else tab?.close();
     };
-    // ConPTY holds `orx login`'s output until a terminal answers its queries.
-    const terminal = new Xterm();
-    terminal.onData((data) => {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
-    });
+    let disposed = false;
+    let terminal: import("@xterm/xterm").Terminal | undefined;
     const timer = window.setTimeout(() => {
-      socket = new WebSocket(socketUrl(routePath(connectOnly ? "settings.alphaxiv.login" : "settings.openresearch.login", null)));
-      socket.binaryType = "arraybuffer";
-      // ConPTY hard-wraps at the terminal's width, which would split the sign-in URL.
-      socket.onopen = () => socket?.send(JSON.stringify({ type: "resize", cols: 1000, rows: 24 }));
-      socket.onmessage = (event: MessageEvent<unknown>) => {
-        if (event.data instanceof ArrayBuffer) {
-          terminal.write(new Uint8Array(event.data));
-          output += new TextDecoder().decode(event.data);
-          const url = /https?:\/\/\S+(?=\s)/.exec(output.replaceAll("\u001b", " "))?.[0];
-          if (url) show({ url, code: /approve the code (\S+):/.exec(output)?.[1] });
-          return;
-        }
-        if (typeof event.data !== "string") return;
-        let value: unknown;
-        try { value = JSON.parse(event.data); } catch { return; }
-        if (typeof value !== "object" || value === null || !("type" in value)) return;
-        if (value.type === "authUrl" && "url" in value && typeof value.url === "string" && /^https?:\/\//.test(value.url)) {
-          show({ url: value.url, code: "code" in value && typeof value.code === "string" ? value.code : undefined });
-        } else if (value.type === "complete") {
-          finished = true;
-          callbacks.current.onComplete();
-        } else if (value.type === "error") {
-          finished = true;
-          callbacks.current.onError({
-            exitCode: "exitCode" in value && typeof value.exitCode === "number" ? value.exitCode : undefined,
-            error: "error" in value && typeof value.error === "string" ? value.error : undefined,
+      void import("@xterm/xterm")
+        .then(({ Terminal: Xterm }) => {
+          if (disposed) return;
+          // ConPTY holds `orx login`'s output until a terminal answers its queries.
+          terminal = new Xterm();
+          terminal.onData((data) => {
+            if (socket?.readyState === WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
           });
-        }
-      };
-      socket.onclose = () => { if (!finished) callbacks.current.onError({}); };
+          socket = new WebSocket(socketUrl(routePath(connectOnly ? "settings.alphaxiv.login" : "settings.openresearch.login", null)));
+          socket.binaryType = "arraybuffer";
+          // ConPTY hard-wraps at the terminal's width, which would split the sign-in URL.
+          socket.onopen = () => socket?.send(JSON.stringify({ type: "resize", cols: 1000, rows: 24 }));
+          socket.onmessage = (event: MessageEvent<unknown>) => {
+            if (event.data instanceof ArrayBuffer) {
+              terminal?.write(new Uint8Array(event.data));
+              output += new TextDecoder().decode(event.data);
+              const url = /https?:\/\/\S+(?=\s)/.exec(output.replaceAll("\u001b", " "))?.[0];
+              if (url) show({ url, code: /approve the code (\S+):/.exec(output)?.[1] });
+              return;
+            }
+            if (typeof event.data !== "string") return;
+            let value: unknown;
+            try { value = JSON.parse(event.data); } catch { return; }
+            if (typeof value !== "object" || value === null || !("type" in value)) return;
+            if (value.type === "authUrl" && "url" in value && typeof value.url === "string" && /^https?:\/\//.test(value.url)) {
+              show({ url: value.url, code: "code" in value && typeof value.code === "string" ? value.code : undefined });
+            } else if (value.type === "complete") {
+              finished = true;
+              callbacks.current.onComplete();
+            } else if (value.type === "error") {
+              finished = true;
+              callbacks.current.onError({
+                exitCode: "exitCode" in value && typeof value.exitCode === "number" ? value.exitCode : undefined,
+                error: "error" in value && typeof value.error === "string" ? value.error : undefined,
+              });
+            }
+          };
+          socket.onclose = () => { if (!finished) callbacks.current.onError({}); };
+        })
+        .catch(() => {
+          if (!disposed && !finished) callbacks.current.onError({});
+        });
     }, 0);
-    return () => { clearTimeout(timer); terminal.dispose(); if (socket) { socket.onclose = null; socket.close(); } };
+    return () => { disposed = true; clearTimeout(timer); terminal?.dispose(); if (socket) { socket.onclose = null; socket.close(); } };
   }, [connectOnly, tab, socketUrl]);
 
   if (prompt?.code) {

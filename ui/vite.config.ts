@@ -186,7 +186,7 @@ export default defineConfig({
   plugins: [
     pdfjsAssets(),
     devCommit(),
-    tanstackRouter({ target: "react", autoCodeSplitting: false }),
+    tanstackRouter({ target: "react", autoCodeSplitting: true }),
     paraglideVitePlugin({
       project: "./project.inlang",
       outdir: "./src/paraglide",

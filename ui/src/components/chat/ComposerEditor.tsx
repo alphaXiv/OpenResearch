@@ -1,6 +1,5 @@
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
 import {
   Compartment,
   EditorState,
@@ -50,6 +49,7 @@ import {
   type ComposerAttachment,
 } from "@/utils/chat/composerStash";
 import { PAPER_LINK, splitMentionPath } from "@/utils/chat/fileMentions";
+import { getLoadedCodeLanguages, hasFencedCodeBlock, loadCodeLanguages } from "@/utils/files/codeMirrorLanguages";
 import { isImeKey } from "@/utils/imeKey";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "@/utils/files/markdownLivePreview";
 import { m } from "@/paraglide/messages.js";
@@ -369,13 +369,16 @@ const composerTheme = EditorView.theme({
   "&.cm-plain .cm-content": { fontFamily: "var(--mono)", fontSize: "0.875em" },
 });
 
-const markdownSource = markdown({
-  addKeymap: false,
-  base: markdownLanguage,
-  codeLanguages: languages,
-  completeHTMLTags: false,
-  extensions: { remove: ["HTMLBlock", "HTMLTag"] },
-});
+function markdownSource(): Extension {
+  const codeLanguages = getLoadedCodeLanguages();
+  return markdown({
+    addKeymap: false,
+    base: markdownLanguage,
+    ...(codeLanguages ? { codeLanguages } : {}),
+    completeHTMLTags: false,
+    extensions: { remove: ["HTMLBlock", "HTMLTag"] },
+  });
+}
 
 class InlinePlaceholderWidget extends WidgetType {
   readonly text: string;
@@ -411,7 +414,7 @@ function readOnlyExtension(readOnly: boolean): Extension {
 }
 
 function modeExtension(plain: boolean): Extension {
-  return plain ? EditorView.editorAttributes.of({ class: "cm-plain" }) : [markdownSource, livePreview];
+  return plain ? EditorView.editorAttributes.of({ class: "cm-plain" }) : [markdownSource(), livePreview];
 }
 
 const MIN_HEIGHT = 44;
@@ -554,7 +557,19 @@ export function ComposerEditor({
         compartments.inlinePlaceholder.of(inlinePlaceholderExtension(latest.current.inlinePlaceholder)),
         compartments.aria.of(EditorView.contentAttributes.of(ariaAttributes())),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged && update.state.doc.length === 0) setCap(null);
+          if (update.docChanged) {
+            if (update.state.doc.length === 0) setCap(null);
+            if (!latest.current.plain && !getLoadedCodeLanguages() && hasFencedCodeBlock(update.state.doc.toString())) {
+              void loadCodeLanguages()
+                .then(() => {
+                  const view = viewRef.current;
+                  if (view && !latest.current.plain) {
+                    view.dispatch({ effects: compartments.mode.reconfigure(modeExtension(false)) });
+                  }
+                })
+                .catch(() => {});
+            }
+          }
           if (!update.docChanged && !update.selectionSet) return;
           const typed = update.transactions.some(
             (transaction) => transaction.isUserEvent("input") && !transaction.isUserEvent("input.type.compose"),
@@ -591,6 +606,21 @@ export function ComposerEditor({
   useEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.mode.reconfigure(modeExtension(plain)) });
   }, [plain, compartments]);
+
+  useEffect(() => {
+    if (plain || getLoadedCodeLanguages() || !hasFencedCodeBlock(value)) return undefined;
+    let active = true;
+    void loadCodeLanguages()
+      .then(() => {
+        if (active && viewRef.current && !latest.current.plain) {
+          viewRef.current.dispatch({ effects: compartments.mode.reconfigure(modeExtension(false)) });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [plain, value, compartments]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.readOnly.reconfigure(readOnlyExtension(readOnly)) });

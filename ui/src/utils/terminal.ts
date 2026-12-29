@@ -1,8 +1,35 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Terminal } from "@xterm/xterm";
+import type { Terminal as XtermTerminal } from "@xterm/xterm";
 
 export type TerminalPalette = "dark" | "app";
+
+export interface MountedTerminal {
+  terminal: XtermTerminal;
+  fit: () => void;
+  dispose: () => void;
+}
+
+type XtermModules = {
+  Terminal: typeof import("@xterm/xterm").Terminal;
+  FitAddon: typeof import("@xterm/addon-fit").FitAddon;
+  WebLinksAddon: typeof import("@xterm/addon-web-links").WebLinksAddon;
+};
+
+let xtermModulesPromise: Promise<XtermModules> | null = null;
+
+export function loadXterm(): Promise<XtermModules> {
+  xtermModulesPromise ??= Promise.all([
+    import("@xterm/xterm"),
+    import("@xterm/addon-fit"),
+    import("@xterm/addon-web-links"),
+  ]).then(
+    ([{ Terminal }, { FitAddon }, { WebLinksAddon }]) => ({ Terminal, FitAddon, WebLinksAddon }),
+    (error: unknown) => {
+      xtermModulesPromise = null;
+      throw error;
+    },
+  );
+  return xtermModulesPromise;
+}
 
 const ANSI_NAMES = [
   "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
@@ -31,12 +58,13 @@ function readTheme(disableStdin: boolean, palette: TerminalPalette) {
   };
 }
 
-export function mountTerminal(
+export async function mountTerminal(
   wrap: HTMLDivElement,
   disableStdin: boolean,
   enableWebLinks = false,
   palette: TerminalPalette = "dark",
-) {
+): Promise<MountedTerminal> {
+  const { Terminal, FitAddon, WebLinksAddon } = await loadXterm();
   const rootStyles = getComputedStyle(document.documentElement);
   const openLink = (_event: MouseEvent, uri: string) => {
     let url: URL;

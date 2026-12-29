@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "gallery": "vite --open /gallery.html",
-    "build": "pnpm lint:i18n && vite build && tsc",
+    "build": "pnpm lint:i18n && vite build && pnpm check:bundle && tsc",
+    "check:bundle": "node scripts/check-bundle-size.mjs",
     "routes:generate": "tsr generate",
     "generate": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate",
     "typecheck": "pnpm generate && tsc",
