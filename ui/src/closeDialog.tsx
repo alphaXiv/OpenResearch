@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Bot, Download, FolderInput, Hourglass, KeyRound, Server, Share2, SquareTerminal, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AfterQuit, PendingAgent, PendingRun, PendingSession, PendingWork, PendingWrite, RestartReq } from "./api";
-import type { SessionKind } from "./api.gen";
+import { restartRefused, type SessionKind } from "./api.gen";
 import { BackendLogo } from "./components/BackendLogos";
 import { HarnessLogo } from "./components/HarnessLogo";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, MenuItem, Spinner } from "./components/ui";
@@ -58,9 +58,6 @@ function PendingRow({ icon, name, project, detail, disabled, onOpen }: {
 }
 
 function AgentRow({ agent, detail, disabled, go }: { agent: PendingAgent; detail?: string; disabled: boolean; go: (href: string) => void }) {
-  const href = agent.sideParentId
-    ? taskLocation(agent.projectId, agent.sideParentId, { kind: "side", sessionId: agent.sessionId })
-    : taskLocation(agent.projectId, agent.sessionId);
   const untitled = agent.sideParentId ? m.side_chat_untitled() : m.chat_untitled();
   return (
     <PendingRow
@@ -69,7 +66,7 @@ function AgentRow({ agent, detail, disabled, go }: { agent: PendingAgent; detail
       project={agent.project ?? null}
       detail={detail}
       disabled={disabled}
-      onOpen={() => go(href)}
+      onOpen={() => go(taskLocation(agent.projectId, agent.sessionId))}
     />
   );
 }
@@ -237,7 +234,7 @@ const writeNames: [RegExp, () => string][] = [
 
 const writeName = ({ request }: PendingWrite) => (writeNames.find(([pattern]) => pattern.test(request))?.[1] ?? m.pending_write_other)();
 
-export interface RestartStops {
+interface RestartStops {
   agents: PendingAgent[];
   sessions: PendingSession[];
 }
@@ -264,7 +261,7 @@ const needsConsent = ({ agents, sessions }: RestartStops) => [
   ...sessions.filter(asksFirst).map(({ kind, projectId }) => `${kind} ${projectId}`),
 ];
 
-export const refusesRestart = (work: PendingWork, { stopAgents, stopSessions }: RestartReq) => {
+const refusesRestart = (work: PendingWork, { stopAgents, stopSessions }: RestartReq) => {
   const { stops, moves, writes } = heldByRestart(work);
   return moves.length > 0 || writes.length > 0 || (stops.agents.length > 0 && !stopAgents) || (stops.sessions.length > 0 && !stopSessions);
 };
@@ -319,7 +316,7 @@ function RestartDialogContent({ work: found, approved, machine, open, confirm, c
   );
 }
 
-export function askBeforeRestarting({ showCustomDialog }: ReturnType<typeof createDialogs>, work: PendingWork, approved: RestartStops, { machine, open }: Machine) {
+function askBeforeRestarting({ showCustomDialog }: ReturnType<typeof createDialogs>, work: PendingWork, approved: RestartStops, { machine, open }: Machine) {
   const { stops, moves, writes } = heldByRestart(work);
   const agreed = needsConsent(approved);
   if (moves.length === 0 && writes.length === 0 && needsConsent(stops).every((id) => agreed.includes(id))) return Promise.resolve(stops);
@@ -331,4 +328,35 @@ export function askBeforeRestarting({ showCustomDialog }: ReturnType<typeof crea
       onCancel: () => resolve(null),
     });
   });
+}
+
+export async function restartOnceAgreed(dialogs: ReturnType<typeof createDialogs>, target: Machine, { restart, retired, setRestarting }: {
+  restart: (stop: RestartReq) => Promise<unknown>;
+  retired: () => boolean;
+  setRestarting: (restarting: boolean) => void;
+}): Promise<boolean> {
+  const { queries, queryClient } = target.machine;
+  const pendingWork = () => queryClient.fetchQuery({ ...queries.getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
+
+  let work = await pendingWork();
+  let approved: RestartStops = { agents: [], sessions: [] };
+  let refused = false;
+  for (;;) {
+    if (retired()) return false;
+    const stops = work ? await askBeforeRestarting(dialogs, work, approved, target) : approved;
+    if (!stops || retired()) return false;
+    approved = stops;
+    setRestarting(true);
+    const stop = { stopAgents: refused && stops.agents.length > 0, stopSessions: refused && stops.sessions.length > 0 };
+    try {
+      await restart(stop);
+      return true;
+    } catch (error) {
+      if (!(error instanceof Error && error.message.startsWith(restartRefused))) throw error;
+      work = await pendingWork();
+      if (!work || (refused && !refusesRestart(work, stop))) throw error;
+      refused = true;
+      setRestarting(false);
+    }
+  }
 }

@@ -1,3 +1,5 @@
+use remote::host::RestartReq;
+
 use super::*;
 
 pub(super) struct GetUpdateStatus;
@@ -150,14 +152,6 @@ impl command::Command for ApplyUpdate {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct RestartReq {
-    stop_agents: bool,
-    #[serde(default)]
-    stop_sessions: bool,
-}
-
 const RESTART_WAIT: Duration = Duration::from_secs(3);
 
 pub(super) struct RestartAfterUpdate;
@@ -184,8 +178,6 @@ impl command::Command for RestartAfterUpdate {
         req: Option<RestartReq>,
     ) -> std::result::Result<Restarting, ApiError> {
         let state = cx.state;
-        let (stop_agents, stop_sessions) =
-            req.map_or((false, false), |req| (req.stop_agents, req.stop_sessions));
         let status = tokio::task::spawn_blocking(updates::status)
             .await
             .context("update status task failed")
@@ -197,7 +189,7 @@ impl command::Command for RestartAfterUpdate {
             ));
         };
         tokio::spawn(async move {
-            begin_restart(&state, stop_agents, stop_sessions, RESTART_WAIT).await?;
+            begin_restart(&state, req.unwrap_or_default(), RESTART_WAIT).await?;
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 state.lifecycle.restart.notify_one();

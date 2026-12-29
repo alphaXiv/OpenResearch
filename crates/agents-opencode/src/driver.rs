@@ -27,7 +27,7 @@ use agents_contract::{
     TurnHost, TurnInput,
 };
 use agents_contract::{CompactOutcome, TurnResult};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::Turn;
 pub(super) use cards::answer;
 use cards::prompts;
@@ -79,7 +79,7 @@ fn opencode_agent(plan_mode: bool) -> &'static str {
 
 async fn ensure_runtime(
     ctx: &mut Turn<'_>,
-    store: NativeStore,
+    agent_home: AgentHome,
     binary: ResolvedBinary,
     database: PathBuf,
 ) -> Result<AgentStatus> {
@@ -94,7 +94,7 @@ async fn ensure_runtime(
         ResolvedRuntime {
             binary,
             database,
-            store,
+            agent_home,
         },
         sender,
     );
@@ -678,10 +678,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             .map_err(|error| anyhow!("OpenCode session lookup failed: {error}"))??,
         None => None,
     };
-    let store = native_session
+    let agent_home = native_session
         .as_ref()
-        .map(|session| session.store)
-        .unwrap_or(NativeStore::Isolated);
+        .map(|session| session.agent_home)
+        .unwrap_or(AgentHome::Isolated);
     if ctx.native_session_id.is_some() && native_session.is_none() {
         if let Some(recovery) = ctx.sink.replay("OpenCode")? {
             ctx.text = format!("{recovery}\n\n{}", ctx.text);
@@ -692,9 +692,9 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let binary = resolve_binary().await?;
     let database = match native_session {
         Some(session) => session.path,
-        None => super::process::prepare_opencode(store)?,
+        None => super::process::prepare_opencode(agent_home)?,
     };
-    ensure_runtime(ctx, store, binary, database).await?;
+    ensure_runtime(ctx, agent_home, binary, database).await?;
     let (endpoint, keeper) = host()
         .server_for(&ctx.session_id)
         .await

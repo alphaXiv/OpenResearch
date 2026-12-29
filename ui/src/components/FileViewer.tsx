@@ -465,7 +465,7 @@ export function FileViewer({
     try {
       if (data.truncated && !showingEditor && !editable) {
         // WebKit requires the clipboard write to start during the click.
-        const content = fetch(rawFileUrl(filePath)).then(async (response) => {
+        const content = workspace.download(rawFileUrl(filePath), {}, async (response) => {
           if (!response.ok) throw new Error();
           return new Blob([await response.text()], { type: "text/plain" });
         });

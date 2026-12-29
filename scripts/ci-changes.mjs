@@ -46,6 +46,8 @@ export function changedChecks({ base, head = 'HEAD', forceAll = false }, git = a
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const checks = changedChecks({ base: process.env.BASE_SHA, head: process.env.HEAD_SHA || 'HEAD', forceAll: process.env.FORCE_ALL === 'true' })
   checks.e2e = checks.rust || checks.frontend || checks.harness
+  checks['typescript-lint'] = checks.frontend || checks.harness
+  checks['rust-lint'] = checks.rust || checks.windows
 
   const output = Object.entries(checks).map(([name, enabled]) => `${name}=${enabled}\n`).join('')
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output)

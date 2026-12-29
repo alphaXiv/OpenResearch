@@ -86,6 +86,7 @@ orx-host = { path = "../orx-host" }
 # Free-space pre-check for the data-dir move (statvfs). Already in the tree
 # transitively; taken as a direct dep only on unix, where we call it.
 libc.workspace = true
+rustix = { version = "1", features = ["termios"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

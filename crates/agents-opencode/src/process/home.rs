@@ -2,22 +2,25 @@ use std::path::{Path, PathBuf};
 
 use super::database;
 use crate::process::native::opencode_db;
-use agents_shared::native_store::{same_home, NativeSessionLocation, NativeStore};
+use agents_shared::agent_home::{same_home, AgentHome, NativeSessionLocation};
 use system::error::Result;
 
 pub fn opencode_session(native_id: &str) -> Result<Option<NativeSessionLocation>> {
-    let isolated = opencode_db(NativeStore::Isolated);
-    let legacy = opencode_db(NativeStore::Legacy);
-    for (store, db) in [
-        (NativeStore::Isolated, isolated.clone()),
-        (NativeStore::Legacy, legacy),
+    let isolated = opencode_db(AgentHome::Isolated);
+    let personal = opencode_db(AgentHome::Personal);
+    for (agent_home, db) in [
+        (AgentHome::Isolated, isolated.clone()),
+        (AgentHome::Personal, personal),
     ] {
-        if store == NativeStore::Legacy && db == isolated {
+        if agent_home == AgentHome::Personal && db == isolated {
             continue;
         }
         let found = opencode_has_session(&db, native_id)?;
         if found {
-            return Ok(Some(NativeSessionLocation { store, path: db }));
+            return Ok(Some(NativeSessionLocation {
+                agent_home,
+                path: db,
+            }));
         }
     }
     Ok(None)
@@ -111,9 +114,9 @@ pub fn delete_opencode_sessions(
     if ids.is_empty() {
         return Ok(());
     }
-    let isolated = opencode_db(NativeStore::Isolated);
-    let legacy = opencode_db(NativeStore::Legacy);
-    database::delete_sessions(&[isolated, legacy], ids, retained)
+    let isolated = opencode_db(AgentHome::Isolated);
+    let personal = opencode_db(AgentHome::Personal);
+    database::delete_sessions(&[isolated, personal], ids, retained)
 }
 
 pub fn sweep_opencode(
@@ -122,7 +125,7 @@ pub fn sweep_opencode(
     settle: std::time::Duration,
 ) -> Result<()> {
     let database = agents.join("opencode/opencode.db");
-    if same_home(&database, &opencode_db(NativeStore::Legacy)) {
+    if same_home(&database, &opencode_db(AgentHome::Personal)) {
         return Ok(());
     }
     let orphans = database::stale_root_sessions(&database, settle)?
@@ -142,8 +145,8 @@ pub fn sweep_opencode(
     database::compact(&database)
 }
 
-pub fn prepare_opencode(store: NativeStore) -> Result<PathBuf> {
-    let db = opencode_db(store);
+pub fn prepare_opencode(agent_home: AgentHome) -> Result<PathBuf> {
+    let db = opencode_db(agent_home);
     if let Some(parent) = db.parent() {
         std::fs::create_dir_all(parent)?;
     }

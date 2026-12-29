@@ -181,19 +181,12 @@
       "request": {
         "type": "object",
         "properties": {
-          "host": {
+          "session": {
             "type": "string"
-          },
-          "backend": {
-            "enum": [
-              "ssh",
-              "slurm"
-            ]
           }
         },
         "required": [
-          "host",
-          "backend"
+          "session"
         ]
       },
       "response": {
@@ -386,7 +379,14 @@
       "path": "/_orx/update",
       "router": "workspace gateway",
       "request": {
-        "type": "null"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RestartReq"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "response": {
         "anyOf": [
@@ -701,6 +701,11 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/api/pictures/{machine}/{name}/{content}",
+      "router": "server"
+    },
+    {
       "method": "POST",
       "path": "/api/projects/import",
       "router": "server"
@@ -803,6 +808,11 @@
     {
       "method": "GET",
       "path": "/api/settings/ssh/connect",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/uploads/{token}",
       "router": "server"
     },
     {
@@ -942,6 +952,13 @@
         "ok",
         "version",
         "dashboardProtocol"
+      ]
+    },
+    "NeedsUser": {
+      "type": "string",
+      "enum": [
+        "signIn",
+        "hostKeyChanged"
       ]
     },
     "PendingAgent": {
@@ -1151,6 +1168,16 @@
             "null"
           ]
         },
+        "needsUser": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsUser"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installPaths": {
           "anyOf": [
             {
@@ -1181,6 +1208,7 @@
         "gatewayUrl",
         "error",
         "repairCommand",
+        "needsUser",
         "installPaths",
         "uiPreferences",
         "canStartNewHost",
@@ -1215,6 +1243,19 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    "RestartReq": {
+      "type": "object",
+      "properties": {
+        "stopAgents": {
+          "type": "boolean",
+          "default": false
+        },
+        "stopSessions": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

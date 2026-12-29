@@ -1,12 +1,13 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean }
+export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean; worktree?: 'own' }
 
-export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
+export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit'; tool?: true } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
   | { question: string; options: string[] }
+  | { questions: { question: string; options: string[] }[] }
   | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
   | { signOut: true }
   | { background: string }
@@ -15,8 +16,8 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { fail: string; wake: string }
   | { subagent: string }
 
-export type SteerFault = { hold?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
-export type Fault = { hold?: string; error?: { code: number; message: string } }
+export type SteerFault = { hold?: string; unread?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
+export type Fault = { hold?: string; error?: { code: number; message: string }; padding?: number }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 

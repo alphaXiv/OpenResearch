@@ -433,7 +433,7 @@ test('Stop leaves a notice for an OpenCode steer the inbox keeps, and does not s
   expect(promptsWith(orx, 'Skip rates above 1e-3.')).toHaveLength(1)
 })
 
-test('Stop leaves a notice for an OpenCode steer whose fate it cannot read, and does not send it again', async ({ page, agent, launchOrx }) => {
+test('Stop keeps an OpenCode steer whose fate it cannot read next to a warning, and does not send it again', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ opencode: true })
   await openOpenCode(orx, page, 'opencode-stop-unknown')
   agent.onSteer({ hold: 'admitted' })
@@ -448,7 +448,7 @@ test('Stop leaves a notice for an OpenCode steer whose fate it cannot read, and 
   await expect(page.getByText(/Could not confirm whether the agent received or cancelled a steered message after stop/).first()).toBeVisible()
   await resumeAfterStop(page, agent)
   const state = await chatState(page)
-  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 0 })
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
   expect(state.queued).toEqual([])
   expect(promptsWith(orx, 'Skip rates above 1e-3.')).toHaveLength(1)
 })

@@ -2,15 +2,15 @@ use super::*;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum SshConnectBackend {
+enum SshConnectBackend {
     Ssh,
     Slurm,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct SshConnectReq {
-    pub(crate) host: String,
-    pub(crate) backend: SshConnectBackend,
+pub(super) struct SshConnectReq {
+    host: String,
+    backend: SshConnectBackend,
 }
 
 #[derive(Deserialize)]
@@ -97,17 +97,6 @@ pub(super) async fn ssh_connect(
     ws: WebSocketUpgrade,
     Query(req): Query<SshConnectReq>,
 ) -> Response {
-    let target = remote::ssh::SshTarget::alias(req.host.trim());
-    ssh_connect_to_target(Some(state.runs.runs.clone()), headers, ws, req, target).await
-}
-
-pub(crate) async fn ssh_connect_to_target(
-    runs: Option<Arc<::runs::Runs>>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-    req: SshConnectReq,
-    target: remote::ssh::SshTarget,
-) -> Response {
     if !same_origin(&headers) {
         return ApiError(StatusCode::FORBIDDEN, "SSH terminal origin rejected".into())
             .into_response();
@@ -122,28 +111,34 @@ pub(crate) async fn ssh_connect_to_target(
     };
     ws.on_upgrade(move |socket| async move {
         let _held = held;
-        ssh_connect_socket(runs, socket, host, req.backend, target).await
+        ssh_connect_socket(&state.runs.runs, socket, host, req.backend).await
     })
 }
 
 pub(crate) async fn ssh_run_to_target(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
-    host: String,
-    target: remote::ssh::SshTarget,
-    command: String,
+    session: Arc<remote::gateway::RemoteSession>,
+    command: Option<String>,
 ) -> Response {
     if !same_origin(&headers) {
         return ApiError(StatusCode::FORBIDDEN, "SSH terminal origin rejected".into())
             .into_response();
     }
+    let host = session.info.read().await.host.clone();
     let held = match admit_session(PendingSession::new(SessionKind::Ssh, host.clone())).await {
         Ok(held) => held,
         Err(unavailable) => return unavailable.into_response(),
     };
-    ws.on_upgrade(move |socket| async move {
+    ws.on_upgrade(move |mut socket| async move {
         let _held = held;
-        ssh_run_socket(socket, host, target, command).await
+        let ran = tokio::select! {
+            ran = ssh_run_socket(&mut socket, &host, &session.target, command) => ran,
+            () = session.closed() => Ok(()),
+        };
+        if let Err(error) = ran {
+            send_ws_error(&mut socket, format!("{error:#}")).await;
+        }
     })
 }
 
@@ -153,10 +148,6 @@ pub(super) const DEFAULT_PTY_SIZE: PtySize = PtySize {
     pixel_width: 0,
     pixel_height: 0,
 };
-
-fn start_pty(program: &str, args: Vec<String>) -> Result<PtySession> {
-    start_pty_with_env(program, args, &[], DEFAULT_PTY_SIZE, None)
-}
 
 pub(super) fn start_pty_with_env(
     program: &str,
@@ -168,7 +159,13 @@ pub(super) fn start_pty_with_env(
     use std::io::{Read as _, Write as _};
 
     let pair = native_pty_system().openpty(size)?;
-    let mut command = CommandBuilder::new(program);
+    let mut command = if cfg!(unix) && program == "ssh" {
+        let mut shell = CommandBuilder::new("/bin/sh");
+        shell.args(["-c", "set -m; ssh \"$@\"; exit $?", program]);
+        shell
+    } else {
+        CommandBuilder::new(program)
+    };
     command.args(args);
     if let Some(path) = system::shell_env::search_path() {
         command.env("PATH", path);
@@ -188,6 +185,8 @@ pub(super) fn start_pty_with_env(
     }
     if program == "ssh" {
         command.env("ORX_SSH_PROBE", "1");
+        #[cfg(unix)]
+        hide_typing(&*pair.master)?;
     }
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
@@ -237,29 +236,31 @@ pub(super) fn start_pty_with_env(
             let _ = writer.write_all(b"\x1b[1;1R").and_then(|_| writer.flush());
         }
     });
-    std::thread::spawn(move || loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let _ = event_tx.blocking_send(PtyEvent::Exit(Ok(status)));
-                return;
+    let ssh_input = (program == "ssh").then(|| input_tx.clone());
+    std::thread::spawn(move || {
+        let ended = loop {
+            match child.try_wait() {
+                Ok(None) => {}
+                ended => break ended,
             }
-            Err(error) => {
-                let _ = event_tx.blocking_send(PtyEvent::Exit(Err(error.to_string())));
-                return;
+            match kill_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Ok(None),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
-            Ok(None) => {}
-        }
-        match kill_rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                let status = child
-                    .kill()
-                    .and_then(|_| child.wait())
-                    .map_err(|error| error.to_string());
-                let _ = event_tx.blocking_send(PtyEvent::Exit(status));
-                return;
+        };
+        let status = match ended {
+            Ok(Some(status)) => Ok(status),
+            Ok(None) => {
+                #[cfg(windows)]
+                if ssh_input.is_some() {
+                    system::process::kill_shell_group(child.process_id());
+                }
+                child.kill().and_then(|_| child.wait())
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-        }
+            Err(error) => Err(error),
+        };
+        drop(ssh_input);
+        let _ = event_tx.blocking_send(PtyEvent::Exit(status.map_err(|error| error.to_string())));
     });
 
     Ok(PtySession {
@@ -268,6 +269,28 @@ pub(super) fn start_pty_with_env(
         events: event_rx,
         kill: kill_tx,
     })
+}
+
+#[cfg(unix)]
+fn hide_typing(master: &(dyn MasterPty + Send)) -> Result<()> {
+    use rustix::termios::{tcgetattr, tcsetattr, LocalModes, OptionalActions};
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let path = master
+        .tty_name()
+        .context("The SSH terminal has no device")?;
+    let terminal = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(&path)
+        .with_context(|| format!("Could not open the SSH terminal {}", path.display()))?;
+
+    let mut settings =
+        tcgetattr(&terminal).context("Could not read the settings of the SSH terminal")?;
+    settings.local_modes.remove(LocalModes::ECHO);
+    tcsetattr(&terminal, OptionalActions::Now, &settings)
+        .context("Could not hide typing in the SSH terminal")
 }
 
 pub(super) fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
@@ -281,11 +304,10 @@ pub(super) fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> 
 }
 
 async fn ssh_connect_socket(
-    runs: Option<Arc<::runs::Runs>>,
+    runs: &::runs::Runs,
     mut socket: WebSocket,
     host: String,
     backend: SshConnectBackend,
-    _target: remote::ssh::SshTarget,
 ) {
     type Question = (String, tokio::sync::oneshot::Sender<String>);
     let (questions_tx, mut questions) = mpsc::channel::<Question>(1);
@@ -304,20 +326,15 @@ async fn ssh_connect_socket(
         SshConnectBackend::Ssh => "ssh",
         SshConnectBackend::Slurm => "slurm",
     };
-    let target_host = host.clone();
-    let connect = async move {
-        runs.ok_or_else(|| anyhow!("Run engine is not initialized"))?
-            .compute(
-                api_v2::ComputeAction::Connect,
-                api_v2::ComputeArgs {
-                    backend: Some(backend_name.to_owned()),
-                    host: Some(target_host),
-                    ..Default::default()
-                },
-                Some(prompt),
-            )
-            .await
-    };
+    let connect = runs.compute(
+        api_v2::ComputeAction::Connect,
+        api_v2::ComputeArgs {
+            backend: Some(backend_name.to_owned()),
+            host: Some(host.clone()),
+            ..Default::default()
+        },
+        Some(prompt),
+    );
     tokio::pin!(connect);
     let mut pending: Option<tokio::sync::oneshot::Sender<String>> = None;
     let mut answer = String::new();
@@ -382,7 +399,7 @@ async fn ssh_connect_socket(
     }
 }
 
-async fn send_ws_error(socket: &mut WebSocket, error: String) {
+pub(crate) async fn send_ws_error(socket: &mut WebSocket, error: String) {
     let _ = socket
         .send(Message::Text(
             json!({ "type": "error", "error": error })
@@ -394,68 +411,65 @@ async fn send_ws_error(socket: &mut WebSocket, error: String) {
 }
 
 async fn ssh_run_socket(
-    mut socket: WebSocket,
-    host: String,
-    target: remote::ssh::SshTarget,
-    command: String,
-) {
-    let connection =
-        match remote::ssh::prepare_interactive_connection(&target, None, Some(command)).await {
-            Ok(connection) => connection,
-            Err(error) => {
-                send_ws_error(&mut socket, error.to_string()).await;
-                return;
-            }
-        };
-    let args = connection.args.clone();
-    let session = match tokio::task::spawn_blocking(move || start_pty("ssh", args)).await {
-        Ok(Ok(session)) => session,
-        Ok(Err(error)) => {
-            send_ws_error(&mut socket, error.to_string()).await;
-            return;
-        }
-        Err(error) => {
-            send_ws_error(&mut socket, format!("SSH terminal task failed: {error}")).await;
-            return;
-        }
-    };
+    socket: &mut WebSocket,
+    host: &str,
+    target: &remote::ssh::SshTarget,
+    command: Option<String>,
+) -> Result<()> {
     let mut size = DEFAULT_PTY_SIZE;
-    let Some(status) = relay_pty(&mut socket, session, None, &mut size, None).await else {
-        return;
+    let preparing = remote::ssh::prepare_interactive_connection(target, command);
+    tokio::pin!(preparing);
+    let connection = loop {
+        tokio::select! {
+            prepared = &mut preparing => break prepared?,
+            message = socket.recv() => match message {
+                Some(Ok(Message::Text(text))) => {
+                    apply_resize(&mut size, &text);
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Ok(()),
+                Some(Ok(_)) => {}
+            },
+        }
     };
 
-    match status {
-        Ok(status) if status.success() => {
-            if let Some(warning) = remote::ssh::setup_connection_sharing(&target).await {
-                let _ = socket
-                    .send(Message::Binary(
-                        format!("\r\norx: warning: {warning}\r\n")
-                            .into_bytes()
-                            .into(),
-                    ))
-                    .await;
-            }
-            if socket
-                .send(Message::Text(
-                    json!({ "type": "complete" }).to_string().into(),
-                ))
-                .await
-                .is_ok()
-            {
-                close_socket(&mut socket).await;
-            }
-        }
-        Ok(status) => {
-            send_ws_error(
-                &mut socket,
-                format!("ssh {host} exited with code {}", status.exit_code()),
-            )
-            .await;
-        }
-        Err(error) => {
-            send_ws_error(&mut socket, error).await;
-        }
+    let (args, env) = (connection.args.clone(), connection.env.clone());
+    let start = move || start_pty_with_env("ssh", args, &env, size, None);
+    let session = tokio::task::spawn_blocking(start)
+        .await
+        .context("SSH terminal task failed")??;
+    let Some(status) = relay_pty(socket, session, None, &mut size, None).await else {
+        return Ok(());
+    };
+    let status = status.map_err(|error| anyhow!(error))?;
+    if !status.success() {
+        return Err(anyhow!(
+            "ssh {host} exited with code {}",
+            status.exit_code()
+        ));
     }
+
+    if let Err(error) = connection.remember_sign_in(target).await {
+        eprintln!("orx up: could not record the sign-in to {host}: {error:#}");
+    }
+    if let Some(warning) = remote::ssh::setup_connection_sharing(target).await {
+        let _ = socket
+            .send(Message::Binary(
+                format!("\r\norx: warning: {warning}\r\n")
+                    .into_bytes()
+                    .into(),
+            ))
+            .await;
+    }
+    if socket
+        .send(Message::Text(
+            json!({ "type": "complete" }).to_string().into(),
+        ))
+        .await
+        .is_ok()
+    {
+        close_socket(socket).await;
+    }
+    Ok(())
 }
 
 pub(super) fn apply_resize(size: &mut PtySize, text: &str) -> bool {

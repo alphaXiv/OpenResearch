@@ -7,7 +7,7 @@ description: Make the OpenResearch app look and move right. Covers spacing, alig
 
 ## The rules the build enforces
 
-- **Theme tokens only.** Colours, borders and shadows come from `ui/src/theme.css` (`bg-background`, `bg-surface`, `text-text`, `text-subtext`, `text-muted`, `border-border`, `bg-accent-red-subtle`, `shadow-modal`…). Raw colours live only in `theme.css`, and `pnpm lint:styles` rejects `#hex`, `rgb()`, `color-mix()` and arbitrary `text-[…]`, `bg-[…]` and `border-[…]` values anywhere else. A third-party renderer (charts, diagrams, syntax) is themed from the same tokens, never left on its own defaults.
+- **Theme tokens only.** Colours, borders and shadows come from `ui/src/theme.css` (`bg-background`, `bg-surface`, `text-text`, `text-subtext`, `text-muted`, `border-border`, `bg-accent-red-subtle`, `shadow-modal`…). Raw colours live only in `theme.css`, and `pnpm lint` rejects `#hex`, `rgb()`, `color-mix()` and arbitrary `text-[…]`, `bg-[…]` and `border-[…]` values anywhere else. A third-party renderer (charts, diagrams, syntax) is themed from the same tokens, never left on its own defaults.
 - **Tailwind's own palette is gone** (`--color-*: initial` in `theme.css`): `bg-blue-500` or `text-gray-400` compiles to nothing and no check fails. Every colour class names a token.
 - **The theme is resolved by `ui/src/theme.ts`** and set as `data-theme` on the root. Never add a `prefers-color-scheme` override. Judge light and dark separately; a fix that looks right in one is checked in the other.
 - **Text sizes are the scale:** `text-sm` is the app's body, `text-menu` (13 px) menus and compact rows, `text-xs` secondary detail; larger sizes are for titles and the onboarding.

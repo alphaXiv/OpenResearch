@@ -25,8 +25,8 @@ use chats::Chats;
 use remote::host::HostDescriptor;
 #[cfg(unix)]
 use remote::host::{
-    ControlRequest, ControlResponse, StopPreview, StopRequest, ATTACHED_MARKER, HOST_MARKER,
-    HOST_NOT_RESPONDING,
+    ControlRequest, ControlResponse, RestartReq, StopPreview, StopRequest, ATTACHED_MARKER,
+    HOST_MARKER, HOST_NOT_RESPONDING,
 };
 use store::Store;
 use system::error::{anyhow, Context, Result};
@@ -215,16 +215,25 @@ impl ControlServer {
 }
 
 #[cfg(unix)]
-pub(crate) struct HandOffRequest {
-    pub(crate) commit: Box<dyn FnOnce() -> std::result::Result<(), String> + Send>,
-    pub(crate) reply: tokio::sync::oneshot::Sender<std::result::Result<(), String>>,
+pub(crate) enum HostRequest {
+    HandOff {
+        commit: Box<dyn FnOnce() -> std::result::Result<(), String> + Send>,
+        reply: HostReply,
+    },
+    Restart {
+        stops: RestartReq,
+        reply: HostReply,
+    },
 }
 
 #[cfg(unix)]
-pub(crate) type HandOffSender = tokio::sync::mpsc::Sender<HandOffRequest>;
+type HostReply = tokio::sync::oneshot::Sender<std::result::Result<(), String>>;
+
+#[cfg(unix)]
+pub(crate) type HostRequests = tokio::sync::mpsc::Sender<HostRequest>;
 
 #[cfg(not(unix))]
-pub(crate) type HandOffSender = ();
+pub(crate) struct HostRequests;
 
 #[cfg(not(unix))]
 pub(crate) async fn start_control_server(
@@ -234,7 +243,7 @@ pub(crate) async fn start_control_server(
     _turns: Arc<Turns>,
     _stopping: Arc<AtomicBool>,
     _stop: Option<watch::Sender<bool>>,
-    _hand_off: Option<HandOffSender>,
+    _requests: HostRequests,
 ) -> Result<ControlServer> {
     Err(anyhow!(
         "Running as a persistent remote host needs a Unix domain socket for its control \
@@ -251,7 +260,7 @@ struct ControlContext {
     turns: Arc<Turns>,
     stopping: Arc<AtomicBool>,
     stop: Option<watch::Sender<bool>>,
-    hand_off: Option<HandOffSender>,
+    requests: HostRequests,
     control_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -263,7 +272,7 @@ pub(crate) async fn start_control_server(
     turns: Arc<Turns>,
     stopping: Arc<AtomicBool>,
     stop: Option<watch::Sender<bool>>,
-    hand_off: Option<HandOffSender>,
+    requests: HostRequests,
 ) -> Result<ControlServer> {
     let data_dir = canonical_data_dir()?;
     let socket_path = control_socket_path(&data_dir)?;
@@ -287,7 +296,7 @@ pub(crate) async fn start_control_server(
         turns,
         stopping,
         stop,
-        hand_off,
+        requests,
         control_gate: Arc::new(tokio::sync::Mutex::new(())),
     };
     let task = tokio::spawn(async move {
@@ -329,7 +338,7 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
         turns,
         stopping,
         stop,
-        hand_off,
+        requests,
         control_gate,
     } = context;
     let mut reader = BufReader::new(stream);
@@ -346,6 +355,7 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
             requester_version,
             requester_build_id,
             legacy_fallback,
+            stops,
         } => {
             let _control = control_gate.lock().await;
             if legacy_fallback {
@@ -435,10 +445,30 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                 },
                 None => None,
             };
-            let mut descriptor = descriptor;
-            descriptor.restarting_until = Some(unix_seconds() + START_TIMEOUT.as_secs());
-            if let Err(error) = write_descriptor(&descriptor_file, &descriptor) {
-                let mut message = format!("Could not update the remote host descriptor: {error}");
+            let restarting = HostDescriptor {
+                restarting_until: Some(unix_seconds() + START_TIMEOUT.as_secs()),
+                ..descriptor.clone()
+            };
+            let begun = match write_descriptor(&descriptor_file, &restarting) {
+                Ok(()) => {
+                    let already_stopping =
+                        || Err("The remote OpenResearch host is already stopping.".into());
+                    let (reply, begun) = tokio::sync::oneshot::channel();
+                    match requests.send(HostRequest::Restart { stops, reply }).await {
+                        Ok(()) => begun.await.unwrap_or_else(|_| already_stopping()),
+                        Err(_) => already_stopping(),
+                    }
+                }
+                Err(error) => Err(format!(
+                    "Could not update the remote host descriptor: {error}"
+                )),
+            };
+            if let Err(mut message) = begun {
+                if let Err(error) = write_descriptor(&descriptor_file, &descriptor) {
+                    message.push_str(&format!(
+                        " (also could not restore the remote host descriptor: {error})"
+                    ));
+                }
                 if let Some(nonce) = protocol_pin_nonce.as_deref() {
                     if let Err(cleanup_error) =
                         crate::updates::clear_required_protocol_pin_for_nonce(nonce)
@@ -457,8 +487,13 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
             *RESTART_PROTOCOL_PIN_NONCE.lock().unwrap() = protocol_pin_nonce;
             *RESTART_UPDATE_CHANNEL.lock().unwrap() = update_channel;
             stopping.store(true, Ordering::SeqCst);
-            let response =
-                write_response(reader.get_mut(), &ControlResponse::Stopping { descriptor }).await;
+            let response = write_response(
+                reader.get_mut(),
+                &ControlResponse::Stopping {
+                    descriptor: restarting,
+                },
+            )
+            .await;
             RESTART.notify_one();
             response?;
         }
@@ -665,7 +700,7 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                 .await?;
                 return Ok(());
             }
-            let Some(hand_off) = hand_off.as_ref() else {
+            if stop.is_none() {
                 write_response(
                     reader.get_mut(),
                     &ControlResponse::Error {
@@ -675,12 +710,12 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                 )
                 .await?;
                 return Ok(());
-            };
+            }
             let mut next_descriptor = descriptor;
             next_descriptor.restarting_until = Some(unix_seconds() + START_TIMEOUT.as_secs());
             let published = next_descriptor.clone();
             let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-            let request = HandOffRequest {
+            let request = HostRequest::HandOff {
                 commit: Box::new(move || {
                     let data_dir = canonical_data_dir().map_err(|error| format!("{error:#}"))?;
                     let path = descriptor_path(&data_dir).map_err(|error| format!("{error:#}"))?;
@@ -688,7 +723,7 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                 }),
                 reply: reply_tx,
             };
-            if hand_off.send(request).await.is_err() {
+            if requests.send(request).await.is_err() {
                 write_response(
                     reader.get_mut(),
                     &ControlResponse::Error {
@@ -769,7 +804,21 @@ pub(crate) async fn run(args: RemoteHostArgs) -> Result<()> {
             expected_instance,
             require_dashboard_protocol,
             channel,
-        } => restart(&expected_instance, require_dashboard_protocol, channel).await,
+            stop_agents,
+            stop_sessions,
+        } => {
+            let stops = RestartReq {
+                stop_agents,
+                stop_sessions,
+            };
+            restart(
+                &expected_instance,
+                require_dashboard_protocol,
+                channel,
+                stops,
+            )
+            .await
+        }
         RemoteHostCommand::Attach { expected_instance } => attach(&expected_instance).await,
         RemoteHostCommand::Stop => stop().await,
     }
@@ -936,6 +985,7 @@ async fn restart(
     expected_instance: &str,
     required_dashboard_protocol: Option<u32>,
     update_channel: Option<String>,
+    stops: RestartReq,
 ) -> Result<()> {
     let binary = current_launch_binary()?;
     let response = control_exchange(
@@ -948,6 +998,7 @@ async fn restart(
             requester_version: None,
             requester_build_id: None,
             legacy_fallback: false,
+            stops,
         },
     )
     .await?;
@@ -1629,6 +1680,7 @@ pub(crate) async fn hand_off_remote_host(
                 requester_version: Some(env!("CARGO_PKG_VERSION").into()),
                 requester_build_id: Some(account::updates::current_build_id().into()),
                 legacy_fallback: true,
+                stops: RestartReq::default(),
             },
         )
         .await

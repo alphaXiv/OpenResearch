@@ -83,6 +83,25 @@ test('a restart still reporting the old protocol leaves the host running and rep
   expect(hosts(home)).toHaveLength(1)
 })
 
+test('an automatic update that would stop work waits for the person to agree', async ({ launchOrx }) => {
+  test.setTimeout(60_000)
+  const orx = await launchOrx()
+  const refusal = "OpenResearch can't restart yet: an agent is working that a restart would stop."
+  const home = orx.addRemote('busy', { runningAs: older, script: `case "$*" in
+  *--stop-agents*) ;;
+  'remote-host restart'*) echo "${refusal}" >&2; exit 1 ;;
+esac` })
+  startHost(home)
+  const session = await orx.connect('busy', true)
+  await expect.poll(async () => (await session.status()).error, { timeout: 15_000 }).toContain(refusal)
+  expect((await session.status()).status).toBe('needsUpdate')
+  expect(records(home, /remote-host restart/)).toHaveLength(1)
+  await session.post('update', { stopAgents: true })
+  await session.wait('connected')
+  expect(records(home, /remote-host restart/)).toHaveLength(2)
+  expect(hosts(home)).toHaveLength(1)
+})
+
 test('a host too slow to answer status right after its restart still connects', async ({ launchOrx }) => {
   test.setTimeout(60_000)
   const orx = await launchOrx()
@@ -110,7 +129,7 @@ if [ "$2" = status ]; then "$real" "$@" | sed -E 's/"appliesStagedUpdates":false
     const bundle = path.join(home, 'Applications/OpenResearch.app/Contents/MacOS')
     mkdirSync(bundle, { recursive: true })
     renameSync(binary(home), path.join(bundle, 'orx'))
-    const session = await orx.connect('desktop', false)
+    const session = await orx.connect('desktop', true)
     await session.wait('needsUpdate')
     await expect(session.post('update')).rejects.toThrow(staged ? 'cannot install it on restart' : 'too old to verify')
     const restarts = calls(home).filter((line) => line.includes('remote-host restart'))

@@ -8,8 +8,8 @@ use agents_contract::options::{
 };
 use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness, OrxTools};
 use agents_shared::accounts::installs::ManagedCopy;
+use agents_shared::agent_home::{home_dir, user_env, user_env_path, AgentHome};
 use agents_shared::detect::read_json;
-use agents_shared::native_store::{home_dir, user_env, user_env_path, NativeStore};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -22,6 +22,12 @@ pub(crate) static SPEC: AgentSpec = {
         "Claude Code",
         claude_options,
         CLAUDE_SKILLS_DIR,
+        &[
+            "artifact-design",
+            "artifact-diagramming",
+            "artifact-capabilities",
+            "anthropic-skills:morning",
+        ],
     );
     spec.caps = AgentCaps {
         steering: true,
@@ -259,6 +265,11 @@ pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
     let mut settings = launch_settings(profile);
     settings["hooks"] = json!({"PreToolUse": hooks});
     settings["permissions"] = json!({"allow": allow, "ask": ask});
+    settings["skillOverrides"] = SPEC
+        .unsupported_skills
+        .iter()
+        .map(|name| (*name, "off"))
+        .collect();
     if cfg!(debug_assertions) {
         if let Ok(checkout) =
             system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -318,13 +329,13 @@ pub(crate) fn claude_effort(level: Option<&str>) -> Option<&str> {
 }
 
 pub(crate) fn config_home() -> PathBuf {
-    claude_home(NativeStore::Legacy)
+    claude_home(AgentHome::Personal)
 }
 
-pub fn claude_home(store: NativeStore) -> PathBuf {
-    match store {
-        NativeStore::Isolated => system::paths::data_dir().join("agents/claude"),
-        NativeStore::Legacy => system::paths::test_contained(
+pub fn claude_home(agent_home: AgentHome) -> PathBuf {
+    match agent_home {
+        AgentHome::Isolated => system::paths::data_dir().join("agents/claude"),
+        AgentHome::Personal => system::paths::test_contained(
             user_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude")),
         ),
     }
@@ -339,7 +350,7 @@ pub fn claude_secure_storage_config_dir() -> OsString {
 
 pub fn claude_config_file() -> PathBuf {
     if user_env_path("CLAUDE_CONFIG_DIR").is_some() {
-        claude_home(NativeStore::Legacy).join(".claude.json")
+        claude_home(AgentHome::Personal).join(".claude.json")
     } else {
         home_dir().join(".claude.json")
     }

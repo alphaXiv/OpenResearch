@@ -148,7 +148,7 @@ export type CleanupAck = "accepted" | "nothing_lingering";
 
 export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
-export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; type: "unsubscribe" };
+export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
 
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
@@ -512,6 +512,8 @@ export type NativeConfigurationInput = { optionId: string; value: string };
 
 export type NativePermissionChoice = { id: string; label: string; kind: string };
 
+export type NeedsUser = "signIn" | "hostKeyChanged";
+
 export type NudgeColors = { from: string; to: string; icon?: string | null };
 
 export type NudgeKind = "new" | "trial";
@@ -534,7 +536,7 @@ export type OpenResearchSettings = SignedOut | SignedIn;
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
-export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
+export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
@@ -712,7 +714,7 @@ export type RemoteHosts = { hosts: SshHost[] };
 
 export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
 
-export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
+export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
 export type RemoteSessionPath = { id: string };
 
@@ -742,7 +744,7 @@ export type ResolvedPaperOutput = { paper: ResolvedPaper };
 
 export type RespondReq = { promptId: string; approve?: boolean; resumeMode?: string | null; answers?: string[]; note?: string | null; annotations?: TextAnnotation[]; env?: EnvAnswer[] };
 
-export type RestartReq = { stopAgents: boolean; stopSessions?: boolean };
+export type RestartReq = { stopAgents?: boolean; stopSessions?: boolean };
 
 export type Restarting = { restarting: boolean; version: string };
 
@@ -820,7 +822,7 @@ export type SendMessageResult = { turnId: string; queued: boolean; existing: boo
 
 export type SendMode = "steer" | "queue";
 
-export type ServerFrame = { type: "hello" } | { id: number; type: "ready" } | { id: number; type: "down" } | { id: number; event: string; data: unknown; type: "event" };
+export type ServerFrame = { requests?: boolean; type: "hello" } | { id: number; type: "ready" } | { id: number; type: "down" } | { id: number; event: string; data: unknown; type: "event" } | { id: number; loaded: number; type: "progress" } | { id: number; status: number; headers: Record<string, string>; type: "response" };
 
 export type SessionCurrentRun = { id: string; experimentId: string; status: RunStatus; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend?: Record<string, unknown> | null; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: RunOutcome | null; cancelRequested: boolean };
 
@@ -2223,12 +2225,6 @@ export interface Commands {
     output: RemoteSessions;
     error: ApiError;
   };
-  "remote.update": {
-    params: RemoteSessionPath;
-    input: null;
-    output: RemoteSessionInfo;
-    error: ApiError;
-  };
   "remote.updateHost": {
     params: HostPath;
     input: AddSshHostReq;
@@ -2911,6 +2907,8 @@ export interface Commands {
 
 export const dashboardProtocol = 10;
 
+export const restartRefused = "OpenResearch can't restart yet:";
+
 export const commands = {
   "account.openresearch": { method: "GET", path: "/api/account/openresearch" },
   "account.openresearch.logout": { method: "POST", path: "/api/settings/openresearch/logout" },
@@ -3094,7 +3092,6 @@ export const commands = {
   "remote.removeHost": { method: "DELETE", path: "/api/remote/hosts/{host}" },
   "remote.session": { method: "GET", path: "/api/remote/sessions/{id}" },
   "remote.sessions": { method: "GET", path: "/api/remote/sessions" },
-  "remote.update": { method: "POST", path: "/api/remote/sessions/{id}/update" },
   "remote.updateHost": { method: "PUT", path: "/api/remote/hosts/{host}" },
   "runs.abandon": { method: "POST", path: "/api/runs/{id}/abandon" },
   "runs.byProject": { method: "GET", path: "/api/projects/{id}/runs" },

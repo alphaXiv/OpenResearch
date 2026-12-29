@@ -15,6 +15,7 @@ const deprecations = {
     "chats.report.refresh",
     "chats.report.setEnabled",
     "chats.report.setModel",
+    "remote.update",
     "settings.uiState.get output.statusForNewChats",
     "settings.uiState.set input.statusForNewChats",
     'events{event="chat.report"}',
@@ -321,6 +322,7 @@ for (const command of schema.commands) {
 lines.push("}", "");
 
 lines.push(`export const dashboardProtocol = ${schema.protocol};`, "");
+lines.push(`export const restartRefused = ${JSON.stringify(schema.restartRefused)};`, "");
 
 lines.push("export const commands = {");
 for (const command of schema.commands.filter((command) => command.method)) {

@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use agents_contract::native_chats::{NativeChat, NativeChats, NativeMessage, NativeSource};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::native_chats::{
     content_text, is_temporary, iso_ms, without_injected_blocks, LISTING_LIMIT,
 };
-use agents_shared::native_store::NativeStore;
 use system::error::{Context, Result};
 
 pub struct Chats;
@@ -97,7 +97,7 @@ fn codex_message(record: &Value) -> Option<NativeMessage> {
 }
 
 fn sources() -> Vec<NativeSource> {
-    let db = crate::process::native::codex_home(NativeStore::Legacy).join("state_5.sqlite");
+    let db = crate::process::native::codex_home(AgentHome::Personal).join("state_5.sqlite");
     codex_threads(&db)
         .unwrap_or_default()
         .into_iter()
