@@ -647,12 +647,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     let mut deferred_usage: Vec<(u64, String, Value)> = Vec::new();
     loop {
         deferred_usage.retain(|(offset, _, _)| *offset > client.checkpoint_offset());
-        let next = tokio::select! {
-            biased;
-            line = lines.next_line() => line,
-            _ = client.child.wait() => break,
-        };
-        let (line, offset) = match next {
+        let (line, offset) = match lines.next_line().await {
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(error) => {

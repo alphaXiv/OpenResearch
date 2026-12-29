@@ -573,16 +573,12 @@ async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
         let Some(handle) = terminal.upgrade().map(|terminal| terminal.handle.clone()) else {
             return;
         };
-        tokio::select! {
-            biased;
-            chunk = output.chunk() => match chunk {
-                Some((offset, bytes)) => match terminal.upgrade() {
-                    Some(terminal) => terminal.output(offset, bytes).await,
-                    None => return,
-                },
-                None => break handle.wait().await,
+        match output.chunk().await {
+            Some((offset, bytes)) => match terminal.upgrade() {
+                Some(terminal) => terminal.output(offset, bytes).await,
+                None => return,
             },
-            exit = handle.wait() => break exit,
+            None => break handle.wait().await,
         }
     };
     if let Some(terminal) = terminal.upgrade() {
