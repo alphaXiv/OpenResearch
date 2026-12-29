@@ -1754,16 +1754,17 @@ export function ChatPanel({
   );
   useEffect(() => {
     if (embedded) return;
+    const { newChat } = workspace.requests;
     const take = () => {
-      const request = workspace.events.takeNewChat(projectId);
-      if (!request) return;
+      if (newChat.peek()?.projectId !== projectId) return;
+      const request = newChat.take();
       composerScopeRef.current = { ...composerScopeRef.current };
-      setNewProject(request.newProject ? "" : null);
+      setNewProject(request?.newProject ? "" : null);
       requestNewChatFocus(projectId);
     };
     take();
-    return workspace.events.onNewChatRequest(take);
-  }, [embedded, projectId, workspace.events, setNewProject, requestNewChatFocus]);
+    return newChat.onSent(take);
+  }, [embedded, projectId, workspace.requests, setNewProject, requestNewChatFocus]);
   const demoHintId = useId();
   const demoHintVisible =
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
@@ -3314,7 +3315,7 @@ export function ChatPanel({
                 onOpenMachineProjectSettings={(machineId, project) => showOn(machineId, projectSettingsLocation(project.id))}
                 onSelect={startChatIn}
                 onSelectMachineProject={(machineId, id) => {
-                  pickerMachines.find((machine) => machine.id === machineId)?.workspace.events.requestNewChat(id);
+                  pickerMachines.find((machine) => machine.id === machineId)?.workspace.requests.newChat.send({ projectId: id, newProject: false });
                   showOn(machineId, taskLocation(id, null));
                 }}
                 onConnectMachine={async (host) => {
@@ -3327,7 +3328,7 @@ export function ChatPanel({
                   if (group.connected && group.workspace) {
                     const target = group.workspace;
                     void mutCreateScratchProject.runAsHeadlessPromise(target, {}).then((created) => {
-                      target.events.requestNewChat(created.id, true);
+                      target.requests.newChat.send({ projectId: created.id, newProject: true });
                       showOn(group.id, taskLocation(created.id, null));
                     }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
                   } else {
@@ -3336,7 +3337,7 @@ export function ChatPanel({
                       initialHost: group.key,
                       onConnected: (session, remoteWorkspace) => {
                         void mutCreateScratchProject.runAsHeadlessPromise(remoteWorkspace, {}).then((created) => {
-                          remoteWorkspace.events.requestNewChat(created.id, true);
+                          remoteWorkspace.requests.newChat.send({ projectId: created.id, newProject: true });
                           showOn(session.id, taskLocation(created.id, null));
                         }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
                       },

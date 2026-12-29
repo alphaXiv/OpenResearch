@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { createApi } from "./api";
+import { createAppRequests } from "./appRequests";
 import { createEvents } from "./events";
 import { createQueryClient, createWorkspaceClient } from "./queries/client";
 import { createInvalidation } from "./queries/invalidation";
@@ -37,6 +38,7 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
     api,
     queries,
     events,
+    requests: createAppRequests(),
     invalidation,
     chat,
     persistence,

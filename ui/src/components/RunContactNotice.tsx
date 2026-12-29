@@ -87,7 +87,7 @@ export interface ContactAction {
 export function useRunContact(run: NoticeRun) {
   const workspace = useWorkspace();
   const { showConfirmDialog } = workspace.dialogs;
-  const { requestHostConnect } = workspace.events;
+  const { hostConnect } = workspace.requests;
   const { useEngineHosts, listExperimentsQuery } = workspace.queries;
 
   const hosts = useEngineHosts();
@@ -143,7 +143,7 @@ export function useRunContact(run: NoticeRun) {
     onConfirm: async () => { await mutAbandonRun.runAsHeadlessPromise(workspace, run.id, {}); },
   });
   const offered: (ContactAction | false | null | "")[] = [
-    connectHost && { key: "connect", label: m.settings_connect(), icon: Plug, tone: "primary", run: () => requestHostConnect(connectHost) },
+    connectHost && { key: "connect", label: m.settings_connect(), icon: Plug, tone: "primary", run: () => hostConnect.send(connectHost) },
     retryHost && { key: "retry", label: m.app_retry(), icon: RefreshCw, tone: "ghost", disabled: busy, run: () => void act(async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, retryHost, {}); }) },
     rentalBilling && { key: "stop-box", label: m.run_stop_box(), icon: CircleStop, tone: "ghost", dialog: true, disabled: busy, run: stop },
     stopAgain && { key: "stop-again", label: m.run_stop_again(), icon: CircleStop, tone: "ghost", dialog: true, disabled: busy, run: stop },

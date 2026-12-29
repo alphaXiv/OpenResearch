@@ -564,7 +564,7 @@ function Sidebar({
   const startChatIn = (machine: SidebarMachine | null, projectId: string, newProject = false) => {
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === projectId)?.unnamed === true;
     setSessionFilter("active");
-    (machine?.workspace ?? workspace).events.requestNewChat(projectId, newProject || unnamed);
+    (machine?.workspace ?? workspace).requests.newChat.send({ projectId, newProject: newProject || unnamed });
     openChat(machine, projectId, null);
   };
   const startNewProject = () => {

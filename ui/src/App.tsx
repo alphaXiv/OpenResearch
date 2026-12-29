@@ -242,7 +242,7 @@ const errorText = (error: unknown) => ltr(error instanceof Error ? error.message
 
 export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo; projectId: string; pane?: Pane }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
-  const { onHostConnectRequest, onSettingsViewRequest, takeSettingsView } = useWorkspace().events;
+  const { hostConnect, settingsView } = useWorkspace().requests;
 
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
@@ -1619,17 +1619,17 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     pendingViewFocus.current = currentView ? null : view;
     selectMainView(view);
   };
-  useEffect(() => onHostConnectRequest(() => openMachineSettings(ownMachine, "compute")), [onHostConnectRequest, openMachineSettings, ownMachine]);
+  useEffect(() => hostConnect.onSent(() => openMachineSettings(ownMachine, "compute")), [hostConnect, openMachineSettings, ownMachine]);
   const focusOpenedViewRef = useRef(focusOpenedView);
   focusOpenedViewRef.current = focusOpenedView;
   useEffect(() => {
     const take = () => {
-      const requested = takeSettingsView();
+      const requested = settingsView.take();
       if (requested) focusOpenedViewRef.current(requested);
     };
     take();
-    return onSettingsViewRequest(take);
-  }, [onSettingsViewRequest, takeSettingsView]);
+    return settingsView.onSent(take);
+  }, [settingsView]);
 
   const focusedRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   useHotkey(appHotkeys["tab.close"], () => {

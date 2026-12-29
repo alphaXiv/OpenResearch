@@ -1773,7 +1773,7 @@ function SshSection() {
   const { id: elementId } = useContext(WorkspaceDomContext);
   const workspace = useWorkspace();
   const { useEngineHosts, getSshSettingsQuery } = workspace.queries;
-  const { takeHostConnect, onHostConnectRequest } = workspace.events;
+  const { hostConnect } = workspace.requests;
   const { testSshExecution } = workspace.api;
   const { dialogs } = workspace;
 
@@ -1811,14 +1811,14 @@ function SshSection() {
 
   useEffect(() => {
     const take = () => {
-      const host = takeHostConnect();
+      const host = hostConnect.take();
       if (!host) return;
       connect(host);
       requestAnimationFrame(() => document.getElementById(elementId(`ssh-host-${host}`))?.scrollIntoView({ block: "center" }));
     };
     take();
-    return onHostConnectRequest(take);
-  }, [takeHostConnect, onHostConnectRequest, elementId]);
+    return hostConnect.onSent(take);
+  }, [hostConnect, elementId]);
 
   async function hostAction(host: string, action: () => Promise<void>) {
     setBusyHost(host);
@@ -3240,7 +3240,7 @@ function ComputeTab({
   const scoped = useWorkspace();
   const usageAgent = useAgentMachines().of(scoped);
   const { useEngineHosts } = useWorkspace().queries;
-  const { pendingHostConnect, onHostConnectRequest } = useWorkspace().events;
+  const { hostConnect } = useWorkspace().requests;
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
   const { getComputeSettingsQuery, getLocalMachineQuery } = useWorkspace().queries;
@@ -3256,10 +3256,10 @@ function ComputeTab({
   const localMachineError = localMachineQuery.error?.message ?? null;
   useEffect(() => setSelectedTarget(null), [project?.id]);
   useEffect(() => {
-    const open = () => { if (pendingHostConnect()) setSelectedTarget("ssh"); };
+    const open = () => { if (hostConnect.peek()) setSelectedTarget("ssh"); };
     open();
-    return onHostConnectRequest(open);
-  }, [pendingHostConnect, onHostConnectRequest]);
+    return hostConnect.onSent(open);
+  }, [hostConnect]);
   const needsConnect = [...worstPerAlias(useEngineHosts() ?? []).values()].filter((host) => host.status === "needs_auth");
 
   const defaultBackend = settings ? (settings.projectDefault ?? machineDefault(settings)).backend : undefined;

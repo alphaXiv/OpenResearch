@@ -12,7 +12,6 @@ import type {
 } from "./api";
 import type { OverleafLiveStatus, SidebarTotals, UpdateStatus, LocalExperiment, HostView, ContextUsage } from "./api.gen";
 import type { RunMonitorEvent } from "./runMonitor/types";
-import type { SettingsSection } from "./workspaceState";
 import { openEventFeed } from "./eventSocket";
 
 export interface RunLogEvent {
@@ -81,74 +80,6 @@ type EntityObservers = Pick<OrxEventHandlers, "onRun" | "onRunLog" | "onReconnec
 
 export function createEvents(client: WorkspaceClient, machine: string) {
   const { url } = client;
-
-  let pending: string | null = null;
-  const listeners = new Set<() => void>();
-
-  function requestHostConnect(host: string) {
-    pending = host;
-    listeners.forEach((fn) => fn());
-  }
-
-  const pendingHostConnect = () => pending;
-
-  function takeHostConnect(): string | null {
-    const host = pending;
-    pending = null;
-    return host;
-  }
-
-  function onHostConnectRequest(fn: () => void): () => void {
-    listeners.add(fn);
-    return () => {
-      listeners.delete(fn);
-    };
-  }
-
-  let settingsViewPending: SettingsSection | null = null;
-  const settingsViewListeners = new Set<() => void>();
-
-  function requestSettingsView(section: SettingsSection) {
-    settingsViewPending = section;
-    settingsViewListeners.forEach((fn) => fn());
-  }
-
-  function takeSettingsView(): SettingsSection | null {
-    const pending = settingsViewPending;
-    settingsViewPending = null;
-    return pending;
-  }
-
-  function onSettingsViewRequest(fn: () => void): () => void {
-    settingsViewListeners.add(fn);
-    return () => {
-      settingsViewListeners.delete(fn);
-    };
-  }
-
-  const requestComputeView = () => requestSettingsView("compute");
-
-  let newChatPending: { projectId: string; newProject: boolean } | null = null;
-  const newChatListeners = new Set<() => void>();
-
-  function requestNewChat(projectId: string, newProject = false) {
-    newChatPending = { projectId, newProject };
-    newChatListeners.forEach((fn) => fn());
-  }
-
-  function takeNewChat(projectId: string): { newProject: boolean } | null {
-    if (newChatPending?.projectId !== projectId) return null;
-    const { newProject } = newChatPending;
-    newChatPending = null;
-    return { newProject };
-  }
-
-  function onNewChatRequest(fn: () => void): () => void {
-    newChatListeners.add(fn);
-    return () => {
-      newChatListeners.delete(fn);
-    };
-  }
 
   const hostListeners = new Set<HostListener>();
 
@@ -409,17 +340,6 @@ export function createEvents(client: WorkspaceClient, machine: string) {
   };
 
   return {
-    requestHostConnect,
-    pendingHostConnect,
-    takeHostConnect,
-    onHostConnectRequest,
-    requestComputeView,
-    requestSettingsView,
-    takeSettingsView,
-    onSettingsViewRequest,
-    requestNewChat,
-    takeNewChat,
-    onNewChatRequest,
     onEngineHost,
     onRunLog,
     onChatEvent,
