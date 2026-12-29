@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
-import type { ChatMessages } from '../../ui/src/api.gen.ts'
+import type { ChatMessages } from '../../ui/src/api/api.gen.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
 import { output } from './api.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'

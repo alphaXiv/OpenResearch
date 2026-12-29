@@ -1,6 +1,6 @@
 import { noop } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { ProjectsPage } from "../routePages";
+import { ProjectsPage } from "@/components/layout/routePages";
 
 export const Route = createFileRoute("/projects/")({
   loader: async ({ context: { workspace, queryClient, isInitialLoad }, preload }) => {

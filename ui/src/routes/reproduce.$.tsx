@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ReproducePage } from "../components/ReproducePage";
+import { ReproducePage } from "@/components/projects/ReproducePage";
 
 const PAPER_ID = /^[\w.-]+(\/[\w.-]+)?$/;
 

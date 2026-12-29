@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { EscapeScope } from "../EscapeScope";
-import { m } from "../../paraglide/messages.js";
+import { EscapeScope } from "@/components/ui/EscapeScope";
+import { m } from "@/paraglide/messages.js";
 import { MessageSquareQuote, X } from "lucide-react";
-import { fmtNumber } from "../../api";
-import type { ComposerAnnotation } from "../../composerStash";
-import { Md } from "../Md";
-import { usePopover } from "../ModelPicker";
+import { fmtNumber } from "@/api/api";
+import type { ComposerAnnotation } from "@/utils/chat/composerStash";
+import { Md } from "@/components/files/Md";
+import { usePopover } from "./ModelPicker";
 import {
   escapeMarkdownText,
   fencedCodeMarkdown,
@@ -16,8 +16,8 @@ import {
   listItemMarkdown,
   shouldRecoverLegacyMath,
   tableMarkdown,
-} from "../annotationMarkdown";
-import { IconButton, Tooltip } from "../ui";
+} from "@/utils/chat/annotationMarkdown";
+import { IconButton, Tooltip } from "@/components/ui";
 
 const SELECTION_ACTION_GAP_PX = 8;
 

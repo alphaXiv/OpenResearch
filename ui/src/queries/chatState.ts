@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatPart, QueuedMessage } from "../api";
+import type { ChatMessage, ChatPart, QueuedMessage } from "@/api/api";
 
 export interface ChatState {
   messagesBySession: Record<string, ChatMessage[]>;

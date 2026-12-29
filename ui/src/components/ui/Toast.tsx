@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { type ExternalToast, Toaster as SonnerToaster, toast } from "sonner";
-import { useThemePreference } from "../../theme";
+import { useThemePreference } from "@/utils/theme";
 
 export type ToastVariant = "success" | "info" | "warning" | "error";
 

@@ -1,7 +1,7 @@
 import { noop, type QueryClient } from "@tanstack/react-query";
-import type { UiState } from "../src/api";
-import type { DiffView, HostView, LocalExperiment, LocalHardware } from "../src/api.gen";
-import { createWorkspace } from "../src/workspace";
+import type { UiState } from "@/api/api";
+import type { DiffView, HostView, LocalExperiment, LocalHardware } from "@/api/api.gen";
+import { createWorkspace } from "@/hooks/useWorkspace";
 import { now, readError, sessionId, specimenGroups, type Specimen } from "./fixtures/gallery";
 
 const prefix = "/gallery-fixture/";
