@@ -7,7 +7,8 @@ import type { SlurmPreflight, SshPreflight } from "@/api/api.gen";
 import { ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { isRecord } from "@/utils/workspaceState";
-import { Spinner } from "@/components/ui/Spinner";
+import { errorText } from "@/utils/errorText";
+import { Button, Spinner } from "@/components/ui";
 import { mountTerminal, type TerminalPalette } from "@/utils/terminal";
 
 export type SshConnectResult =
@@ -180,7 +181,7 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
   errorRef.current = onError;
   closedRef.current = onClosed;
 
-  const { session, ready } = useTerminalSession(wrapRef, JSON.stringify([path, command, awaitingApproval, palette, shellAfter]), async (wrap) => {
+  const { session, ready, loadError, retry } = useTerminalSession(wrapRef, JSON.stringify([path, command, awaitingApproval, palette, shellAfter]), async (wrap) => {
     const mounted = await mountTerminal(wrap, awaitingApproval, true, palette);
     const { terminal } = mounted;
     if (awaitingApproval) {
@@ -270,6 +271,10 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
   });
 
   useEffect(() => {
+    if (loadError) errorRef.current?.(loadError, true);
+  }, [loadError]);
+
+  useEffect(() => {
     const terminal = session.current?.mounted?.terminal;
     if (!terminal) return;
     // Stays on while inactive: disabled stdin also drops xterm's replies, and Windows'
@@ -282,11 +287,17 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
   return (
     <div className={frame === "card" ? "mt-3" : "contents"}>
       <div
-        className={`${heightClass} ${frame === "card" ? TERMINAL_CLASS_NAME : `overflow-hidden p-3 ${palette === "app" ? "bg-terminal-app" : "bg-terminal"}`}`}
+        className={`relative ${heightClass} ${frame === "card" ? TERMINAL_CLASS_NAME : `overflow-hidden p-3 ${palette === "app" ? "bg-terminal-app" : "bg-terminal"}`}`}
         role="group"
         aria-label={label}
       >
         <div ref={wrapRef} className="h-full overflow-hidden" />
+        {loadError && (
+          <div role="alert" className={`absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-sm ${palette === "app" ? "bg-terminal-app text-subtext" : "bg-terminal text-muted"}`}>
+            <p className="m-0 max-w-120">{loadError}</p>
+            <Button size="small" onClick={retry}>{m.app_retry()}</Button>
+          </div>
+        )}
       </div>
       {error ? <p role="alert" className="sr-only">{error}</p> : null}
     </div>
@@ -295,12 +306,15 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
 
 export function SshTerminalTranscript({ host, transcript }: { host: string; transcript: string }) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
     let disposed = false;
     let mounted: Awaited<ReturnType<typeof mountTerminal>> | null = null;
+    setLoadError(null);
     void mountTerminal(wrap, true, true)
       .then((next) => {
         if (disposed) {
@@ -311,21 +325,27 @@ export function SshTerminalTranscript({ host, transcript }: { host: string; tran
         next.terminal.write(transcript);
       })
       .catch((error: unknown) => {
-        console.error("Terminal failed to load", error);
+        if (!disposed) setLoadError(errorText(error));
       });
     return () => {
       disposed = true;
       mounted?.dispose();
     };
-  }, [transcript]);
+  }, [transcript, attempt]);
 
   return (
     <div
-      className={`mt-3 h-40 ${TERMINAL_CLASS_NAME}`}
+      className={`relative mt-3 h-40 ${TERMINAL_CLASS_NAME}`}
       role="group"
       aria-label={m.settings_ssh_connection_terminal({ host: ltr(host) })}
     >
       <div ref={wrapRef} className="h-full overflow-hidden" />
+      {loadError && (
+        <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-terminal p-4 text-center text-sm text-muted">
+          <p className="m-0 max-w-120">{loadError}</p>
+          <Button size="small" onClick={() => setAttempt((value) => value + 1)}>{m.app_retry()}</Button>
+        </div>
+      )}
     </div>
   );
 }

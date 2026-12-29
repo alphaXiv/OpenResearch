@@ -605,6 +605,9 @@ export function ComposerEditor({
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.mode.reconfigure(modeExtension(plain)) });
+  }, [plain, compartments]);
+
+  useEffect(() => {
     if (plain || getLoadedCodeLanguages() || !hasFencedCodeBlock(value)) return undefined;
     let active = true;
     void loadCodeLanguages()

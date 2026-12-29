@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { errorText } from "@/utils/errorText";
 import type { MountedTerminal } from "@/utils/terminal";
 
 export function useTerminalSession(
@@ -12,7 +13,14 @@ export function useTerminalSession(
     disposed: boolean;
   } | null>(null);
   const [ready, setReady] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const create = useEffectEvent(open);
+
+  const retry = useCallback(() => {
+    setLoadError(null);
+    setAttempt((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     const wrap = element.current;
@@ -22,6 +30,7 @@ export function useTerminalSession(
         session.current.disposed = true;
         session.current.mounted?.dispose();
       }
+      setLoadError(null);
       const entry: { identity: string; mounted: MountedTerminal | null; disposed: boolean } = {
         identity,
         mounted: null,
@@ -38,7 +47,9 @@ export function useTerminalSession(
           setReady((value) => value + 1);
         })
         .catch((error: unknown) => {
-          console.error("Terminal failed to load", error);
+          if (entry.disposed || session.current !== entry) return;
+          session.current = null;
+          setLoadError(errorText(error));
         });
     }
     const { current } = session;
@@ -50,7 +61,7 @@ export function useTerminalSession(
           session.current = null;
         }
       });
-  }, [identity, element]);
+  }, [identity, element, attempt]);
 
-  return { session, ready };
+  return { session, ready, loadError, retry };
 }

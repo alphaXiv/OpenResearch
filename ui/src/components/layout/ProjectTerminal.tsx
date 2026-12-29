@@ -25,7 +25,7 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
   const [reconnecting, setReconnecting] = useState(false);
   const [generation, setGeneration] = useState(0);
 
-  const { session, ready } = useTerminalSession(wrapRef, JSON.stringify([projectId, sessionId, terminalId, generation]), async (wrap) => {
+  const { session, ready, loadError, retry } = useTerminalSession(wrapRef, JSON.stringify([projectId, sessionId, terminalId, generation]), async (wrap) => {
     const mounted = await mountTerminal(wrap, false, true, "app");
     const { terminal } = mounted;
     setEnded(null);
@@ -116,18 +116,24 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
   });
 
   useEffect(() => {
-    if (!active || ended !== null) return undefined;
+    if (!active || ended !== null || loadError !== null) return undefined;
     const frame = requestAnimationFrame(() => {
       session.current?.mounted?.fit();
       session.current?.mounted?.terminal.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, ended, generation, ready, session]);
+  }, [active, ended, generation, loadError, ready, session]);
 
-  const status = ended?.message ?? (reconnecting ? m.workspace_terminal_reconnecting() : "");
+  const status = loadError ?? ended?.message ?? (reconnecting ? m.workspace_terminal_reconnecting() : "");
   return (
-    <div className="flex h-full min-h-0 flex-col bg-terminal-app p-2" role="group" aria-label={m.workspace_terminal()}>
+    <div className="relative flex h-full min-h-0 flex-col bg-terminal-app p-2" role="group" aria-label={m.workspace_terminal()}>
       <div ref={wrapRef} className="min-h-0 flex-1 overflow-hidden" />
+      {loadError && (
+        <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-terminal-app p-6 text-center text-sm text-subtext">
+          <p className="m-0 max-w-120">{loadError}</p>
+          <Button size="small" onClick={retry}>{m.app_retry()}</Button>
+        </div>
+      )}
       {/* Mounted whatever the state: a live region inserted with its text is missed by screen readers. */}
       <p role="status" aria-live="polite" className="sr-only">{status}</p>
       {ended !== null ? (
