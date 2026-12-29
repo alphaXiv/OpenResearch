@@ -186,6 +186,7 @@ async function openWindow(context: BrowserContext, url: string, machines: Machin
   const window = watchWindow(page)
   await page.goto(url)
   await expect.poll(() => machines.map(({ id }) => window.states(id)), { message: 'every machine is ready', timeout: 30_000 }).toEqual(machines.map(() => ['ready']))
+  await composer(page).click({ trial: true, timeout: 30_000 })
   await expect.poll(() => [window.loading(), window.waiting(), ...machines.map(({ prefix }) => window.repairs(prefix) > 0)], { message: 'the page has loaded', timeout: 30_000 }).toEqual([0, 0, ...machines.map(() => true)])
   return { page, window }
 }
