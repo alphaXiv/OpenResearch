@@ -78,8 +78,6 @@ export type ArtifactsListing = { dir: string; entries: ArtifactEntry[]; truncate
 
 export type AttachmentRef = { fileName: string; displayName?: string | null };
 
-export type BackendList = { backends: Capabilities[] };
-
 export type BackendPath = { backend: string };
 
 export type BackendSpend = { backend: string; currency: string; dayMicros: number[]; unpriced: number };
@@ -97,8 +95,6 @@ export type CancelChatProjectMoveQ = { requestedAt?: number | null };
 export type CancelRunReq = { reason?: string | null };
 
 export type CancelledRun = { ok: boolean; alreadyTerminal: boolean } | { ok: boolean; run: ApiRun };
-
-export type Capabilities = { id: string; label: string; remote: boolean; flavors: boolean; requiresFlavor: boolean; sourceTransport: string };
 
 export type ChangedFile = { path: string; status: ChangedStatus; oldPath?: string | null };
 
@@ -1523,12 +1519,6 @@ export interface Commands {
     params: SessionPath;
     input: null;
     output: SessionWorktree;
-    error: ApiError;
-  };
-  "compute.backends": {
-    params: null;
-    input: null;
-    output: BackendList;
     error: ApiError;
   };
   "compute.check": {
@@ -2987,7 +2977,6 @@ export const commands = {
   "chats.takeOver": { method: "POST", path: "/api/chat/sessions/{id}/takeover" },
   "chats.update": { method: "PATCH", path: "/api/chat/sessions/{id}" },
   "chats.worktree": { method: "GET", path: "/api/chat/sessions/{id}/worktree" },
-  "compute.backends": { method: "GET", path: "/api/compute/backends" },
   "compute.check": { method: "POST", path: "/api/compute/{action}" },
   "compute.configure": { method: "POST", path: "/api/compute/configure/{backend}" },
   "compute.gpus": { method: "GET", path: "/api/compute/gpus" },

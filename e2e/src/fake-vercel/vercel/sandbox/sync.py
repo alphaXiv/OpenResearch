@@ -55,10 +55,18 @@ class Sandbox:
     def _open(self, path, mode, permissions=0o644):
         return open(self._box.inside(path), mode)
 
-    def create_process(self, command, args, *, kill_after=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE):
+    def create_process(self, command, args, *, kill_after=None, stdin=None, stdout=subprocess.PIPE, stderr=subprocess.PIPE):
         _deprecated("create_process", "create_command")
-        id, child = self._box.start(command, args, stdout=stdout, stderr=stderr)
-        return types.SimpleNamespace(id=id, stdout=child.stdout, wait=lambda: self._box.wait(id))
+        id, child = self._box.start(command, args, stdin=stdin or subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+        process = types.SimpleNamespace(id=id, stdin=child.stdin, stdout=child.stdout, returncode=None, wait=lambda: self._box.wait(id))
+
+        def communicate():
+            output = child.communicate()
+            process.returncode = self._box.wait(id)
+            return output
+
+        process.communicate = communicate
+        return process
 
     def run_process(self, command, args, *, capture_output=False):
         _deprecated("run_process", "run_command")
