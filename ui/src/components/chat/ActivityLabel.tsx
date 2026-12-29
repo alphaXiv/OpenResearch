@@ -4,8 +4,7 @@ import { paperUrl } from "@/components/projects/LitSourceLogo";
 import { autoDir, fmtNumber, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { Boundary } from "@/components/ui/Boundary";
-import { INLINE_LINK_CLASS_NAME, Tooltip } from "@/components/ui";
-import { cn } from "@/components/ui/cn";
+import { InlineLink, Tooltip } from "@/components/ui";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
 import type { ActivityFile, ToolActivity } from "@/utils/chat/worklog/activity";
 
@@ -47,8 +46,7 @@ function ToolTargetOverflow({
             <span key={item.id}>
               {index > 0 && ", "}
               {onOpen || onSelect ? (
-                <button
-                  className={INLINE_LINK_CLASS_NAME}
+                <InlineLink
                   {...(onOpen
                     ? tabOpenGestureHandlers<HTMLButtonElement>(
                       (intent) => onOpen(item.id, intent),
@@ -62,7 +60,7 @@ function ToolTargetOverflow({
                     })}
                 >
                   {item.label}
-                </button>
+                </InlineLink>
               ) : (
                 <span>{item.label}</span>
               )}
@@ -71,8 +69,8 @@ function ToolTargetOverflow({
         </span>
       )}
       {open && ", "}
-      <button
-        className={cn(INLINE_LINK_CLASS_NAME, "decoration-transparent hover:decoration-border-strong focus-visible:decoration-border-strong")}
+      <InlineLink
+        className="decoration-transparent hover:decoration-border-strong focus-visible:decoration-border-strong"
         aria-expanded={open}
         aria-label={open ? m.a11y_hide_additional({ target: targetType }) : m.a11y_show_more_targets({ count: fmtNumber(items.length), target: targetType })}
         onClick={(event) => {
@@ -83,16 +81,16 @@ function ToolTargetOverflow({
         }}
       >
         {open ? m.common_show_less() : m.common_more_count({ count: fmtNumber(items.length) })}
-      </button>
+      </InlineLink>
     </span>
   );
 }
 
 function FileLinks({ label, files, onOpenFile }: { label: string; files: ActivityFile[]; onOpenFile: OpenTranscriptFile }) {
   const link = (file: ActivityFile, text: string, key?: number) => (
-    <span
+    <InlineLink
+      as="span"
       key={key}
-      className={INLINE_LINK_CLASS_NAME}
       role="button"
       tabIndex={0}
       {...tabOpenGestureHandlers<HTMLSpanElement>((intent) =>
@@ -100,7 +98,7 @@ function FileLinks({ label, files, onOpenFile }: { label: string; files: Activit
         { stopPropagation: true })}
     >
       {text}
-    </span>
+    </InlineLink>
   );
   const pieces: ReactNode[] = [];
   let rest = label;
@@ -151,15 +149,15 @@ function RichLabel({
   const more = activity.more?.length ? <MoreSteps steps={activity.more} /> : null;
   if (activity.litCall?.kind === "paper" && activity.litCall.id) {
     return (
-      <a
-        className={INLINE_LINK_CLASS_NAME}
+      <InlineLink
+        as="a"
         href={paperUrl(activity.litCall.source, activity.litCall.id)}
         target="_blank"
         rel="noopener noreferrer"
       >
         {activity.label}
         <ArrowUpRight className="inline ms-1 opacity-50" size={14} aria-hidden="true" />
-      </a>
+      </InlineLink>
     );
   }
   if (activity.files?.length && onOpenFile) {
@@ -178,8 +176,7 @@ function RichLabel({
         {visibleSessionIds.map((sessionId, index) => (
           <span key={sessionId}>
             {index > 0 && ", "}
-            <button
-              className={INLINE_LINK_CLASS_NAME}
+            <InlineLink
               title={m.chat_panel_open_the_session_this_agent_spawned()}
               onClick={(event) => {
                 event.preventDefault();
@@ -188,7 +185,7 @@ function RichLabel({
               }}
             >
               {m.chat_agent_number({ number: fmtNumber(index + 1) })}
-            </button>
+            </InlineLink>
           </span>
         ))}
         {hiddenSessions.length > 0 && (
@@ -211,14 +208,13 @@ function RichLabel({
     return (
       <>
         {onOpenRun ? (
-          <button
+          <InlineLink
             type="button"
-            className={INLINE_LINK_CLASS_NAME}
             title={m.a11y_open_logs_for_run({ run: ltr(onlyRunId) })}
             {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpenRun(onlyRunId, intent), { stopPropagation: true })}
           >
             {label}
-          </button>
+          </InlineLink>
         ) : label}
         {more}
       </>
@@ -242,13 +238,12 @@ function RichLabel({
           <span key={id}>
             {index > 0 && ", "}
             {onOpen ? (
-              <button
-                className={INLINE_LINK_CLASS_NAME}
+              <InlineLink
                 title={title(id)}
                 {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpen(id, intent), { stopPropagation: true })}
               >
                 {name?.(id) || m.tree_experiment()}
-              </button>
+              </InlineLink>
             ) : (
               <span>{name?.(id) || m.tree_experiment()}</span>
             )}
