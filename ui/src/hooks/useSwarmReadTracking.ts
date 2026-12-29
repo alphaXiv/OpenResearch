@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, type RefObject } from "react";
 import type { SwarmDetail, SwarmPost } from "@/api/api";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
+import { mutMarkSwarmRead } from "@/mutations/swarms";
 import { useWorkspace } from "./useWorkspace";
 
 export function useSwarmReadTracking({
@@ -28,14 +29,14 @@ export function useSwarmReadTracking({
     if (starting || latestPostId <= swarm.userLastReadPostId) return;
     const focusedNew = unreadDividerRef.current?.contains(document.activeElement);
     try {
-      await workspace.api.markSwarmRead(swarm.id, latestPostId);
+      await mutMarkSwarmRead.runAsHeadlessPromise(workspace, swarm.id, latestPostId, {});
       setBoardError(null);
       const focusLost = document.activeElement === document.body || unreadDividerRef.current?.contains(document.activeElement);
       if (focusedNew && focusLost) composerRef.current?.focus();
     } catch (err) {
       setBoardError(err instanceof Error ? err.message : String(err));
     }
-  }, [latestPostId, starting, swarm.id, swarm.userLastReadPostId, workspace.api, composerRef, setBoardError]);
+  }, [latestPostId, starting, swarm.id, swarm.userLastReadPostId, workspace, composerRef, setBoardError]);
 
   const markAsReadRef = useRef(markAsRead);
   markAsReadRef.current = markAsRead;

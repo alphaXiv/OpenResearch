@@ -1,5 +1,6 @@
 import { useCallback, useState, type RefObject } from "react";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
+import { mutPostSwarmMessage } from "@/mutations/swarms";
 import { useWorkspace } from "./useWorkspace";
 
 export function useSwarmComposer({
@@ -35,7 +36,7 @@ export function useSwarmComposer({
     setBoardError(null);
     stickToBottom();
     try {
-      await workspace.api.postSwarmMessage(swarmId, { body: trimmed, replyTo: replyToId });
+      await mutPostSwarmMessage.runAsHeadlessPromise(workspace, swarmId, trimmed, replyToId, {});
       setDraft("");
       setReplyToId(null);
       window.requestAnimationFrame(() => {
