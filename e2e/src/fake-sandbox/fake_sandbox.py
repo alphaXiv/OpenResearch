@@ -15,7 +15,7 @@ class Box:
         child = subprocess.Popen(
             ["bash", "-c", record, "bash", str(self._exit_file(id)), command, *map(self.inside, args)],
             cwd=self.root, env={"HOME": str(self.root), "PATH": os.environ["PATH"], **(env or {})},
-            stdin=subprocess.DEVNULL, start_new_session=True, text=True, **streams,
+            stdin=subprocess.DEVNULL, start_new_session=True, **streams,
         )
         (self.root / f"{id}.pid").write_text(str(child.pid))
         return id, child
