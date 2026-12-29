@@ -13,9 +13,10 @@ import { fmtClock, ltr } from "@/utils/i18n";
 import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
+import { ConnectingBadge, NotCheckedBadge } from "./ConnectionBadge";
 import { Badge, Button, LoadingRow, Spinner } from "@/components/ui";
-import { CONNECTION_BADGE_IDLE_CLASS, CONNECTION_BADGE_CONNECTING_CLASS } from "./settingsClassNames";
 import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
+import { errorText } from "@/utils/errorText";
 
 function EngineHostCell({ host }: { host: HostView }) {
   let badge = <Badge className="rounded-sm" variant="success">{m.settings_host_connected()}</Badge>;
@@ -45,10 +46,10 @@ function HostTestCell({ test, connecting, masterRunning, containerFailed = false
   if (connecting)
     return (
       <span role="status">
-        <Badge className={CONNECTION_BADGE_CONNECTING_CLASS}>{m.settings_connecting()}</Badge>
+        <ConnectingBadge />
       </span>
     );
-  if (test === undefined) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
+  if (test === undefined) return <NotCheckedBadge />;
   const { missingTools } = test;
   const disconnected = test.reachable && test.toolsFound && masterRunning === false;
   const badge = !test.reachable || containerFailed ? (
@@ -129,7 +130,7 @@ export function SshSection() {
     try {
       await action();
     } catch (error) {
-      setHostError({ host, message: error instanceof Error ? error.message : String(error) });
+      setHostError({ host, message: errorText(error) });
     } finally {
       setBusyHost(null);
     }
@@ -302,7 +303,7 @@ export function SshSection() {
                             if (activeAttempt.current !== attempt) return;
                             setTests((tests) => ({ ...tests, [h.host]: {
                               ...complete.result,
-                              container: { reference: reference.trim(), ready: false, error: error instanceof Error ? error.message : String(error) },
+                              container: { reference: reference.trim(), ready: false, error: errorText(error) },
                             } }));
                           }).finally(() => {
                             if (activeAttempt.current !== attempt) return;

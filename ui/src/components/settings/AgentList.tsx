@@ -1,7 +1,6 @@
 import { useContext, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { cn } from "@/components/ui/cn";
 import { formatAcpCommand } from "@/utils/chat/acp";
 import { AcpAuthDialog } from "./AcpAuthDialog";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
@@ -21,12 +20,14 @@ import { BrandMark } from "./HarnessLogo";
 import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
 import { Button, LoadingRow, Spinner, Switch, type BadgeVariant } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
-import { KV_CLASS_NAME, SETTINGS_NOTE_CLASS_NAME, SECTION_CLASS_NAME } from "./settingsClassNames";
+import { SettingsNote } from "./SettingsNote";
+import { KeyValueList, KeyValue } from "./KeyValueList";
 import { settingsCommandPath, RunnableNote, CommandRunTerminal } from "./RunnableNote";
 import { useCommandRun } from "@/hooks/useCommandRun";
 import { harnessSetupPath, sortHarnesses, canConfigureHarness, opencodeVersion } from "@/utils/harnesses";
 import { type RecordChanges, ModelCount, RecordRow, EndpointRow, type FreeModelsInstall, FreeModelsRow } from "./AgentRows";
 import { CODEX_KEY, RECOMMENDED_TILES, providerTile, providerRank, profileTile, keyKind } from "@/utils/agentProviders";
+import { errorText } from "@/utils/errorText";
 import { TileMark, ChoiceGrid } from "./AgentTiles";
 import { type AddedAgent, AddAgentDialog } from "./AddAgentDialog";
 import { OpenCodeSignInDialog } from "./AgentSignInPanels";
@@ -69,8 +70,8 @@ export function AgentList({ remote, host, onboarding }: {
 
   const workspace = useWorkspace();
   const { showCustomDialog, showConfirmDialog } = workspace.dialogs;
-  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, refreshHarnesses, refreshHarness } = workspace.queries;
-  const { workspaceKey, queryClient, api } = workspace;
+  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, listAcpPresetsQuery, refreshHarnesses, refreshHarness } = workspace.queries;
+  const { queryClient, api } = workspace;
 
   const harnessesOptions = getHarnessesQuery();
   const { data: harnesses = null, error: harnessesError } = useQuery(harnessesOptions);
@@ -85,11 +86,11 @@ export function AgentList({ remote, host, onboarding }: {
   const signIn = useAgentSignIn();
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
   const definitions = useQuery(listAcpHarnessesQuery());
-  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: api.listAcpPresets });
+  const presets = useQuery(listAcpPresetsQuery());
   const { data: uiState } = useQuery(getUiStateQuery());
   const withAlert = async (action: () => Promise<unknown>) => {
     try { await action(); }
-    catch (error) { showAlert(error instanceof Error ? error.message : String(error), "error"); }
+    catch (error) { showAlert(errorText(error), "error"); }
   };
 
   const load = (retryRejected = false) => {
@@ -272,14 +273,12 @@ export function AgentList({ remote, host, onboarding }: {
           onRemove={remove}
           onSave={saver((changes) => api.updateAgent(profile.id, changes), harnessesOptions.queryKey)}
         >
-          <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
-            {h.account && <><span className="k">{m.settings_page_account()}</span><span className="v">{h.account}</span></>}
-            {h.plan && <><span className="k">{m.settings_page_plan()}</span><span className="v">{h.plan}</span></>}
-            <span className="k">{m.settings_page_version()}</span>
-            <span className="v">{h.version ?? "—"}{h.managed && ` · ${m.settings_page_installed_by_openresearch()}`}</span>
-            <span className="k">{m.settings_page_agent_models()}</span>
-            <span className="v">{h.models.length > 0 ? <ModelCount harness={h.id} models={h.models} /> : h.agentReady ? m.settings_no_models() : m.settings_none()}</span>
-          </div>
+          <KeyValueList className="text-sm">
+            {h.account && <KeyValue label={m.settings_page_account()}>{h.account}</KeyValue>}
+            {h.plan && <KeyValue label={m.settings_page_plan()}>{h.plan}</KeyValue>}
+            <KeyValue label={m.settings_page_version()}>{h.version ?? "—"}{h.managed && ` · ${m.settings_page_installed_by_openresearch()}`}</KeyValue>
+            <KeyValue label={m.settings_page_agent_models()}>{h.models.length > 0 ? <ModelCount harness={h.id} models={h.models} /> : h.agentReady ? m.settings_no_models() : m.settings_none()}</KeyValue>
+          </KeyValueList>
           <div className="mt-3 flex items-center gap-2">
             {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openCodexKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
@@ -337,50 +336,31 @@ export function AgentList({ remote, host, onboarding }: {
             {acp && <><Button size="small" onClick={() => openAcp(acp)}>{m.activity_edit()}</Button><Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button></>}
           </div>
         )}
-        <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
-          {(acp || !h.managed) && (
-            <>
-              <span className="k">{acp ? m.acp_executable() : m.settings_page_binary()}</span>
-              <span className="v">{acp ? formatAcpCommand(acp.executable, acp.arguments ?? []) : h.binPath ?? m.settings_not_found_on_path()}</span>
-            </>
-          )}
-          <span className="k">{m.settings_page_version()}</span>
-          <span className="v">{h.version ?? "—"}{h.managed && ` · ${m.settings_page_installed_by_openresearch()}`}</span>
-          {(h.authMethod === "apiKey" || h.authMethod === "thirdParty" || h.authMethod === "local" || claudeProviderLabel(h)) && (
-            <>
-              <span className="k">{m.settings_page_auth()}</span>
-              <span className="v"><AuthLabel h={h} /></span>
-            </>
-          )}
-          {h.account && h.id !== "opencode" && (
-            <>
-              <span className="k">{m.settings_page_account()}</span>
-              <span className="v">{h.account}</span>
-            </>
-          )}
-          {h.org && (
-            <>
-              <span className="k">{m.settings_page_org()}</span>
-              <span className="v">{h.org}</span>
-            </>
-          )}
-          <span className="k">{m.settings_page_agent_models()}</span>
-          <span className="v">
+        <KeyValueList className="text-sm">
+          {(acp || !h.managed) && <KeyValue label={acp ? m.acp_executable() : m.settings_page_binary()}>{acp ? formatAcpCommand(acp.executable, acp.arguments ?? []) : h.binPath ?? m.settings_not_found_on_path()}</KeyValue>}
+          <KeyValue label={m.settings_page_version()}>{h.version ?? "—"}{h.managed && ` · ${m.settings_page_installed_by_openresearch()}`}</KeyValue>
+          {(h.authMethod === "apiKey" || h.authMethod === "thirdParty" || h.authMethod === "local" || claudeProviderLabel(h)) && <KeyValue label={m.settings_page_auth()}><AuthLabel h={h} /></KeyValue>}
+          {h.account && h.id !== "opencode" && <KeyValue label={m.settings_page_account()}>{h.account}</KeyValue>}
+          {h.org && <KeyValue label={m.settings_page_org()}>{h.org}</KeyValue>}
+          <KeyValue label={m.settings_page_agent_models()}>
             {h.catalogPending
               ? m.onboarding_checking()
               : h.models.length > 0
               ? <ModelCount harness={h.id} models={h.models} />
               : noModels ? m.settings_no_models() : m.settings_none()}
-          </span>
-        </div>
-        {acp ? (h.agentNote || !h.agentReady ? <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{h.agentNote ?? m.acp_setup_help()}</p> : null) : <RunnableNote
-          note={h.agentNote}
-          className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}
-          disabled={remote}
-          resolve={(command) => harnessSetupPath(h, commands, command) ?? settingsCommandPath(command)}
-          onRun={(command, path) => setupRun.start(command, path, h.id)}
-        />}
-        {!h.installed && h.needsConnectionAdapter && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.acp_adapter_help({ name: h.name })}</p>}
+          </KeyValue>
+        </KeyValueList>
+        {acp ? (h.agentNote || !h.agentReady ? <SettingsNote className="text-sm">{h.agentNote ?? m.acp_setup_help()}</SettingsNote> : null) : h.agentNote && (
+          <SettingsNote className="text-sm">
+            <RunnableNote
+              note={h.agentNote}
+              disabled={remote}
+              resolve={(command) => harnessSetupPath(h, commands, command) ?? settingsCommandPath(command)}
+              onRun={(command, path) => setupRun.start(command, path, h.id)}
+            />
+          </SettingsNote>
+        )}
+        {!h.installed && h.needsConnectionAdapter && <SettingsNote className="text-sm">{m.acp_adapter_help({ name: h.name })}</SettingsNote>}
         {(replaceKey || showCodexKey || (remove && !acp)) && (
           <div className="mt-3 flex items-center gap-2">
             {showCodexKey && <Button size="small" onClick={() => openCodexKey({ id: h.id, name, icon: h.label?.icon }, h.authMethod !== "apiKey")} aria-haspopup="dialog">{h.authMethod === "apiKey" ? m.settings_replace_key() : m.onboarding_api_key()}</Button>}
@@ -421,16 +401,11 @@ export function AgentList({ remote, host, onboarding }: {
         onRemove={remove}
         onSave={saver((changes) => api.updateAgent(`opencode:${provider.id}`, changes), providersOptions.queryKey)}
       >
-        <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
-          {provider.keyEnding && <><span className="k">{m.onboarding_api_key()}</span><span className="v">{m.settings_key_ending({ ending: provider.keyEnding })}</span></>}
-          {opencode?.installed && (
-            <>
-              <span className="k">{m.settings_page_version()}</span>
-              <span className="v">{m.settings_runs_on_opencode({ version: opencodeVersion(opencode) ?? "—" })}{opencode.managed && ` · ${m.settings_page_installed_by_openresearch()}`}</span>
-            </>
-          )}
-          {models.length > 0 && <><span className="k">{m.settings_page_agent_models()}</span><span className="v"><ModelCount harness="opencode" models={models} /></span></>}
-        </div>
+        <KeyValueList className="text-sm">
+          {provider.keyEnding && <KeyValue label={m.onboarding_api_key()}>{m.settings_key_ending({ ending: provider.keyEnding })}</KeyValue>}
+          {opencode?.installed && <KeyValue label={m.settings_page_version()}>{m.settings_runs_on_opencode({ version: opencodeVersion(opencode) ?? "—" })}{opencode.managed && ` · ${m.settings_page_installed_by_openresearch()}`}</KeyValue>}
+          {models.length > 0 && <KeyValue label={m.settings_page_agent_models()}><ModelCount harness="opencode" models={models} /></KeyValue>}
+        </KeyValueList>
         <div className="mt-3 flex items-center gap-2">
           {!remote && provider.kind === "key" && <Button size="small" onClick={() => openReplaceKey(provider)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
           {!remote && provider.kind === "oauth" && missing && <Button size="small" onClick={() => void signInAgain(provider)} aria-haspopup="dialog">{m.harness_setup_login()}</Button>}
@@ -487,18 +462,15 @@ export function AgentList({ remote, host, onboarding }: {
         onRemove={remove}
         onSave={saveLabel(key, look.name, harnessesOptions.queryKey)}
       >
-        <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
-          {provider.baseUrl && <><span className="k">{m.local_models_address()}</span><span className="v wrap-anywhere">{provider.baseUrl}</span></>}
+        <KeyValueList className="text-sm">
+          {provider.baseUrl && <KeyValue label={m.local_models_address()}>{provider.baseUrl}</KeyValue>}
           {provider.env?.length ? (
-            <>
-              <span className="k">{m.onboarding_api_key()}</span>
-              <span className="v">{provider.env.join(", ")}</span>
-            </>
+            <KeyValue label={m.onboarding_api_key()}>{provider.env.join(", ")}</KeyValue>
           ) : null}
-          {file && <><span className="k">{m.settings_found_config_file()}</span><span className="v">{file}</span></>}
-          {models.length > 0 && <><span className="k">{m.settings_page_agent_models()}</span><span className="v"><ModelCount harness="opencode" models={models} /></span></>}
-        </div>
-        {!provider.removable && provider.configPath && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.settings_found_config_note({ path: ltr(provider.configPath) })}</p>}
+          {file && <KeyValue label={m.settings_found_config_file()}>{file}</KeyValue>}
+          {models.length > 0 && <KeyValue label={m.settings_page_agent_models()}><ModelCount harness="opencode" models={models} /></KeyValue>}
+        </KeyValueList>
+        {!provider.removable && provider.configPath && <SettingsNote className="text-sm">{m.settings_found_config_note({ path: ltr(provider.configPath) })}</SettingsNote>}
         {remove && (
           <div className="mt-3 flex items-center gap-2">
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
@@ -521,14 +493,14 @@ export function AgentList({ remote, host, onboarding }: {
   );
   const list = onboarding ? (
     <>
-      <h3 className={cn(SECTION_CLASS_NAME, "mt-0")}>{m.onboarding_installed()}</h3>
+      <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.onboarding_installed()}</h3>
       {/* Shown as on while OpenCode installs: onboarding waits for it before a first chat that needs it. */}
       <FreeModelsRow expandable={false} models={freeModels} locked={freeModelsLocked} install={offersFreeModels || onboarding.freeModels.installing ? undefined : onboarding.freeModels} onChange={() => load()} />
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}
       {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
-      <h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{anyAdded ? m.onboarding_sign_in_more_accounts() : m.onboarding_sign_in_ai_provider()}</h3>
+      <h3 className="mt-8 mb-2 text-sm font-medium text-subtext">{anyAdded ? m.onboarding_sign_in_more_accounts() : m.onboarding_sign_in_ai_provider()}</h3>
       <ChoiceGrid featured columns={3} choices={RECOMMENDED_TILES.map((tile) => ({ key: tile.id, name: tile.name, blurb: tile.blurb?.(), mark: <TileMark tile={tile} size={24} />, select: () => openAdd(tile.id) }))} />
       <div className="mt-2">
         <ChoiceGrid columns={2} choices={[

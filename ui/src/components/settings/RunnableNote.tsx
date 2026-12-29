@@ -10,25 +10,19 @@ export function settingsCommandPath(command: string) {
   return SETTINGS_COMMANDS.has(command) ? `${routePath("settings.commands.run", null)}?command=${encodeURIComponent(command)}` : undefined;
 }
 
-export function RunnableNote({ note, className, disabled, resolve = settingsCommandPath, onRun }: {
-  note: string | undefined;
-  className: string;
+export function RunnableNote({ note, disabled, resolve = settingsCommandPath, onRun }: {
+  note: string;
   disabled: boolean;
   resolve?: (command: string) => string | undefined;
   onRun: (command: string, path: string) => void;
 }) {
-  if (!note) return null;
-  return (
-    <p className={className}>
-      {renderNote(note, {
-        canRun: (command) => !disabled && resolve(command) !== undefined,
-        onRun: (command) => {
-          const path = resolve(command);
-          if (path) onRun(command, path);
-        },
-      })}
-    </p>
-  );
+  return renderNote(note, {
+    canRun: (command) => !disabled && resolve(command) !== undefined,
+    onRun: (command) => {
+      const path = resolve(command);
+      if (path) onRun(command, path);
+    },
+  });
 }
 
 export function CommandRunTerminal({ run, onComplete, onClose }: {

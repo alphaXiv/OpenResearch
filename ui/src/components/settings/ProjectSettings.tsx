@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { cn } from "@/components/ui/cn";
 import { confirmDeleteProject } from "@/components/projects/ProjectInfoCard";
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
 import { mutUpdateProject } from "@/mutations/projects";
@@ -17,7 +16,10 @@ import { LIT_SOURCES, LitSourcesList, useProjectLitSources } from "@/components/
 import { LIT_SOURCE_NAME } from "@/components/projects/LitSourceLogo";
 import { Button, Input, LoadingRow, Spinner } from "@/components/ui";
 import { showAlert, showSaveError } from "@/utils/showAlert";
-import { SETTINGS_CARD_CLASS_NAME, PROJECT_DEFAULT_ROW_CLASS_NAME, SETTINGS_STACK_SECTION_CLASS_NAME } from "./settingsClassNames";
+import { errorText } from "@/utils/errorText";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 import { ProjectSettingRow } from "./ProjectSettingRow";
 import { ProjectComputeDefault } from "./ComputeDefaults";
 import { GitTab } from "./GitTab";
@@ -115,7 +117,7 @@ function ProjectDefaults({ project, onOpenAgents }: { project: Project; onOpenAg
   const failed = compute.error ?? settings.error ?? lit.error;
   if (!compute.data || !settings.data || !lit.sources) {
     return failed
-      ? <div className="error">{failed.message}</div>
+      ? <div className="text-base text-accent-red whitespace-pre-wrap">{failed.message}</div>
       : <LoadingRow><Spinner /> {m.settings_page_loading()}</LoadingRow>;
   }
 
@@ -185,63 +187,63 @@ export function ProjectSettings({ project, onRemoved, onOpenAgents }: { project:
     setError(null);
     mutUpdateProject.runWithOptions(workspace, project.id, { name: trimmed }, {
       onSuccessUi: () => setDraft(null),
-      onError: (err) => setError(err instanceof Error ? err.message : String(err)),
+      onError: (err) => setError(errorText(err)),
       onSettled: () => setSaving(false),
     });
   };
   const setIcon = (icon: ProjectIcon | null) => {
     setError(null);
     mutUpdateProject.runWithOptions(workspace, project.id, { icon }, {
-      onError: (err) => setError(err instanceof Error ? err.message : String(err)),
+      onError: (err) => setError(errorText(err)),
     });
   };
   const reveal = () => {
-    void workspace.api.revealFileInManager(project.id, ".").catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));
+    void workspace.api.revealFileInManager(project.id, ".").catch((err: unknown) => showAlert(errorText(err), "error"));
   };
 
   return (
     <>
       <h1 tabIndex={-1}>{m.sidebar_project_settings()}</h1>
-      <div className="settings-stack mt-4.5">
-        <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-          <div className={SETTINGS_CARD_CLASS_NAME}>
-            <form className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`} onSubmit={(event) => { event.preventDefault(); rename(); }}>
-              <label htmlFor={nameId} className="project-default-title text-base font-medium">{m.new_project_form_project_name()}</label>
-              <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-                <ProjectIconButton project={project} name={name} onChange={setIcon} disabled={saving} />
-                <Input id={nameId} value={name} disabled={saving} onChange={(event) => setDraft(event.target.value)} className="w-72 min-w-0" />
-                <Button type="submit" disabled={!changed || saving}>{saving && <Spinner />}{m.common_save()}</Button>
-              </div>
-            </form>
+      <div className="mt-4.5">
+        <SettingsSection>
+          <SettingsCard>
+            <SettingsRow className="flex-wrap gap-y-2">
+              <form className="contents" onSubmit={(event) => { event.preventDefault(); rename(); }}>
+                <label htmlFor={nameId} className="text-base font-medium">{m.new_project_form_project_name()}</label>
+                <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                  <ProjectIconButton project={project} name={name} onChange={setIcon} disabled={saving} />
+                  <Input id={nameId} value={name} disabled={saving} onChange={(event) => setDraft(event.target.value)} className="w-72 min-w-0" />
+                  <Button type="submit" disabled={!changed || saving}>{saving && <Spinner />}{m.common_save()}</Button>
+                </div>
+              </form>
+            </SettingsRow>
             {error && <p role="alert" className="mt-2 mb-0 text-sm text-accent-red">{error}</p>}
-            <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+            <SettingsRow>
               <div className="min-w-0">
-                <div className="project-default-title text-base font-medium">{m.sidebar_source_folder()}</div>
-                <p dir="auto" className="break-all">{project.repoPath}</p>
+                <div className="text-base font-medium">{m.sidebar_source_folder()}</div>
+                <SettingsRowDescription dir="auto" className="break-all">{project.repoPath}</SettingsRowDescription>
               </div>
               <Button type="button" className="shrink-0" onClick={reveal}>{revealLabel}</Button>
-            </div>
-          </div>
-        </section>
-        <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-          <h2>{m.project_settings_defaults_heading()}</h2>
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+        <SettingsSection title={m.project_settings_defaults_heading()}>
           <p className="mt-0 mb-3 text-base leading-relaxed text-text">{m.project_settings_defaults_note()}</p>
-          <div className={SETTINGS_CARD_CLASS_NAME}><ProjectDefaults project={project} onOpenAgents={onOpenAgents} /></div>
-        </section>
-        <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-          <h2>{m.settings_page_git_hub_publishing()}</h2>
-          <div className={cn(SETTINGS_CARD_CLASS_NAME, "mt-3 [&>:first-child]:mt-0")}><GitTab project={project} /></div>
-        </section>
-        <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-          <div className={SETTINGS_CARD_CLASS_NAME}>
-            <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
-              <div className="project-default-title text-base font-medium">{m.projects_home_delete_project_action()}</div>
+          <SettingsCard><ProjectDefaults project={project} onOpenAgents={onOpenAgents} /></SettingsCard>
+        </SettingsSection>
+        <SettingsSection title={m.settings_page_git_hub_publishing()}>
+          <SettingsCard className="mt-3 [&>:first-child]:mt-0"><GitTab project={project} /></SettingsCard>
+        </SettingsSection>
+        <SettingsSection>
+          <SettingsCard>
+            <SettingsRow>
+              <div className="text-base font-medium">{m.projects_home_delete_project_action()}</div>
               <Button type="button" variant="danger" ref={deleteRef} className="shrink-0" onClick={() => confirmDeleteProject(workspace, project, deleteRef, onRemoved)}>
                 {m.projects_home_delete_project_action()}
               </Button>
-            </div>
-          </div>
-        </section>
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
       </div>
     </>
   );

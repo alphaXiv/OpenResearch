@@ -8,7 +8,10 @@ import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Button, LoadingRow, Spinner } from "@/components/ui";
-import { SETTINGS_CARD_CLASS_NAME, KV_CLASS_NAME, SETTINGS_NOTE_CLASS_NAME, FORM_CLASS_NAME } from "./settingsClassNames";
+import { errorText } from "@/utils/errorText";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsNote } from "./SettingsNote";
+import { KeyValueList, KeyValue } from "./KeyValueList";
 
 const DATA_DIR_SOURCE_LABEL: Record<DataDirSettings["source"], () => string> = {
   env: m.storage_source_env,
@@ -64,7 +67,7 @@ export function StorageTab() {
     try {
       setValidation(await validateDataDir(trimmed));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setChecking(false);
     }
@@ -85,36 +88,33 @@ export function StorageTab() {
 
   return (
     <>
-      <h2>{m.settings_page_storage()}</h2>
-      <p className="settings-sub mt-0 mx-0 mb-4.5 text-sm leading-relaxed text-subtext">
+      <p className="mt-0 mx-0 mb-4.5 text-sm leading-relaxed text-subtext">
         {m.settings_storage_description()}
       </p>
       {loadError ? (
-        <div className={SETTINGS_CARD_CLASS_NAME}>
-          <div className="error">{loadError}</div>
-        </div>
+        <SettingsCard>
+          <div className="text-base text-accent-red whitespace-pre-wrap">{loadError}</div>
+        </SettingsCard>
       ) : !settings ? (
         <LoadingRow>
           <Spinner /> {m.settings_page_loading()}
         </LoadingRow>
       ) : (
-        <div className={SETTINGS_CARD_CLASS_NAME}>
-          <div className="settings-card-head mb-3">
-            <h3>{m.settings_page_data_directory()}</h3>
+        <SettingsCard>
+          <div className="mb-3">
+            <h3 className="mt-0 mb-2.5 text-base font-semibold text-text">{m.settings_page_data_directory()}</h3>
           </div>
-          <div className={KV_CLASS_NAME}>
-            <span className="k">{m.settings_page_current()}</span>
-            <span className="v">{settings.current}</span>
-            <span className="k">{m.settings_page_source()}</span>
-            <span className="v">{DATA_DIR_SOURCE_LABEL[settings.source]()}</span>
-          </div>
+          <KeyValueList>
+            <KeyValue label={m.settings_page_current()}>{settings.current}</KeyValue>
+            <KeyValue label={m.settings_page_source()}>{DATA_DIR_SOURCE_LABEL[settings.source]()}</KeyValue>
+          </KeyValueList>
 
           {!envForced && (
-            <form className={FORM_CLASS_NAME} onSubmit={startMove}>
-              <label>
+            <form className="mt-3.5 flex flex-col gap-2.5 font-sans text-sm text-text border-t border-t-border pt-3.5" onSubmit={startMove}>
+              <label className="flex flex-col gap-1 text-sm font-medium text-text">
                 {m.settings_page_new_location()}
                 <input
-                  className="text-sm"
+                  className="text-sm font-normal placeholder:text-subtext"
                   type="text"
                   value={path}
                   onChange={(e) => {
@@ -129,16 +129,16 @@ export function StorageTab() {
               </label>
 
               {validation && "treeBytes" in validation && validation.ok && (
-                <p className={SETTINGS_NOTE_CLASS_NAME}>
+                <SettingsNote>
                   {m.settings_page_ready_to_move()} {fmtBytes(validation.treeBytes)}
                   {validation.freeBytes != null && ` — ${m.storage_free_at_target({ size: ltr(fmtBytes(validation.freeBytes)) })}`}
                   {validation.sameFilesystem ? m.storage_same_disk() : ""}.
-                </p>
+                </SettingsNote>
               )}
               {validation && ! validation.ok && "error" in validation && (
-                <div className="error">{validation.error}</div>
+                <div className="text-base text-accent-red whitespace-pre-wrap">{validation.error}</div>
               )}
-              {error && <div className="error">{error}</div>}
+              {error && <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>}
 
               {move.kind === "moving" && (
                 <ProgressBar
@@ -155,7 +155,7 @@ export function StorageTab() {
                 />
               )}
               {move.kind === "done" && (
-                <p className={SETTINGS_NOTE_CLASS_NAME}>
+                <SettingsNote>
                   {m.settings_page_moved_orx_is_now_using_the_new_location()}
                   {move.oldPathLeft && (
                     <>
@@ -163,11 +163,11 @@ export function StorageTab() {
                       {m.settings_old_copy_left({ path: ltr(move.oldPathLeft) })}
                     </>
                   )}
-                </p>
+                </SettingsNote>
               )}
-              {move.kind === "error" && <div className="error">{m.settings_page_move_failed()} {move.message}</div>}
+              {move.kind === "error" && <div className="text-base text-accent-red whitespace-pre-wrap">{m.settings_page_move_failed()} {move.message}</div>}
 
-              <div className="actions">
+              <div className="mt-1.5 flex justify-end gap-2.5">
                 <Button
                   type="button"
 
@@ -186,7 +186,7 @@ export function StorageTab() {
               </div>
             </form>
           )}
-        </div>
+        </SettingsCard>
       )}
     </>
   );

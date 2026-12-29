@@ -16,7 +16,7 @@ import { ComputeFleetSection } from "./MachineViews";
 import { useAgentMachines } from "@/utils/usage";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { AGENT_ROW_CLASS_NAME, AGENT_CARD_CLASS_NAME } from "./settingsClassNames";
+import { AgentCard, AgentCardRow } from "./AgentCard";
 import { K8sSection, SlurmSection, RaySection } from "./ClusterSections";
 import { ModalSection, VercelSection, OpenResearchSection, TinkerSection, HfSection } from "./CloudSections";
 import { SshSection } from "./SshSection";
@@ -63,7 +63,7 @@ function ComputeRow({
   const openable = Boolean(onOpen) && target.enabled;
 
   return (
-    <div className={cn(AGENT_CARD_CLASS_NAME, "relative", openable && "transition-colors duration-120 ease-standard hover:bg-surface", !target.enabled && "opacity-52")}>
+    <AgentCard className={cn("relative", openable && "transition-colors duration-120 ease-standard hover:bg-surface", !target.enabled && "opacity-52")}>
       {onOpen && (
         <button
           type="button"
@@ -75,7 +75,7 @@ function ComputeRow({
           aria-haspopup={QUICK_SETUP_TARGETS.includes(target.id) ? "dialog" : undefined}
         />
       )}
-      <div className={AGENT_ROW_CLASS_NAME}>
+      <AgentCardRow>
         <AgentIconTile icon={BRAND_ICON} brand={(size) => <TargetLogo id={target.id} size={size} />} outline={false} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span dir="auto" className="font-medium">{name}</span>
@@ -97,12 +97,10 @@ function ComputeRow({
         </span>
         {isDefault && <Badge size="small" className="shrink-0">{m.settings_page_default_808d7dc()}</Badge>}
         {onOpen && <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted rtl:rotate-180" />}
-      </div>
-    </div>
+      </AgentCardRow>
+    </AgentCard>
   );
 }
-
-const BACKEND_SECTION_CLASS_NAME = "font-sans text-base text-text [&_.settings-card]:mb-0 [&_.settings-form]:mt-6 [&_.settings-form]:border-t-0 [&_.settings-form]:pt-0 [&>.settings-form:first-child]:mt-0 [&>div:first-child]:border-t-0";
 
 function BackendDetailPage({
   target,
@@ -137,7 +135,7 @@ function BackendDetailPage({
           </Badge>
         )}
       </div>
-      <div className={cn("mt-6", BACKEND_SECTION_CLASS_NAME)}>
+      <div className="mt-6 font-sans text-base text-text">
         {target.id === "ssh" && <SshSection />}
         {target.id === "slurm" && <SlurmSection />}
         {target.id === "openresearch" && <OpenResearchSection remote={remote} />}
@@ -247,8 +245,8 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
             {targetId === "ray" && <RaySection />}
             {targetId === "k8s" && <K8sSection onEditState={updateEditState} />}
             {targetId === "vercel" && <VercelSection />}
-            {targetId === "slurm" && <div className={BACKEND_SECTION_CLASS_NAME}><SlurmSection /></div>}
-            {targetId === "openresearch" && <div className={BACKEND_SECTION_CLASS_NAME}><OpenResearchSection remote={remote} /></div>}
+            {targetId === "slurm" && <div className="font-sans text-base text-text"><SlurmSection /></div>}
+            {targetId === "openresearch" && <div className="font-sans text-base text-text"><OpenResearchSection remote={remote} /></div>}
           </DialogActionsSlot>
         )}
       </div>
@@ -356,7 +354,7 @@ export function ComputeTab({
 
   return (
     <>
-      <p className="settings-sub mt-0 mx-0 mb-4.5 text-base leading-relaxed text-text">
+      <p className="mt-0 mx-0 mb-4.5 text-base leading-relaxed text-text">
         {m.settings_page_connect_compute_backends_and_choose_where_new_runs()}
       </p>
       <ComputeActivity projectId={project?.id} onViewHistory={onViewHistory} />

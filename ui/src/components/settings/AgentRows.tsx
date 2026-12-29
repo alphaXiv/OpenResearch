@@ -13,7 +13,9 @@ import { logoMark, ModelMark, modelLab } from "./HarnessLogo";
 import { agentModelLines, modelsAvailable } from "@/utils/chat/modelSelection";
 import { Button, IconButton, Input, Switch, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
-import { AGENT_ROW_CLASS_NAME, AGENT_CARD_CLASS_NAME, KV_CLASS_NAME } from "./settingsClassNames";
+import { errorText } from "@/utils/errorText";
+import { AgentCard, AgentCardRow } from "./AgentCard";
+import { KeyValueList, KeyValue } from "./KeyValueList";
 
 function AgentRowButton({ expanded, controls, onToggle, mark, name, detail, warn, spaceForAction }: {
   expanded: boolean;
@@ -31,7 +33,7 @@ function AgentRowButton({ expanded, controls, onToggle, mark, name, detail, warn
       onClick={onToggle}
       aria-expanded={expanded}
       aria-controls={controls}
-      className={cn(AGENT_ROW_CLASS_NAME, "w-full text-start text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-[-2px]")}
+      className="flex min-h-15.5 items-center gap-3 rounded-lg px-3.75 py-2 w-full text-start text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-[-2px]"
     >
       {mark}
       <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", spaceForAction && "me-26")}>
@@ -79,7 +81,7 @@ export function RecordRow({ expandable, expanded, controls, onToggle, icon, bran
   const shownLogo = picked?.logo === undefined ? logo : picked.logo ?? undefined;
   const shownBrand = (picked?.logo && logoMark(picked.logo)) || brand;
   const shownDetail = off && !warn ? m.settings_agent_off() : detail;
-  const save = (changes: RecordChanges) => onSave(changes).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+  const save = (changes: RecordChanges) => onSave(changes).catch((error: unknown) => showAlert(errorText(error), "error"));
   const rename = () => {
     const next = draft?.trim();
     if (!next || next === name) { setDraft(null); return; }
@@ -88,8 +90,8 @@ export function RecordRow({ expandable, expanded, controls, onToggle, icon, bran
 
   if (!expandable && !warn) {
     return (
-      <div className={AGENT_CARD_CLASS_NAME}>
-        <div className={AGENT_ROW_CLASS_NAME}>
+      <AgentCard>
+        <AgentCardRow>
           <AgentIconTile icon={icon} brand={brand} outline={false} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="font-medium">{name}</span>
@@ -107,12 +109,12 @@ export function RecordRow({ expandable, expanded, controls, onToggle, icon, bran
               )}
             </div>
           )}
-        </div>
-      </div>
+        </AgentCardRow>
+      </AgentCard>
     );
   }
   return (
-    <div className={AGENT_CARD_CLASS_NAME}>
+    <AgentCard>
       <div className="relative">
         <AgentRowButton expanded={expanded} controls={controls} onToggle={onToggle} mark={<AgentIconTile icon={picked?.icon ?? icon} brand={shownBrand} />} name={draft?.trim() || name} detail={shownDetail} warn={warn} spaceForAction={Boolean(action)} />
         {action && <div className="absolute end-10.25 top-1/2 flex -translate-y-1/2 items-center gap-2">{action}</div>}
@@ -149,7 +151,7 @@ export function RecordRow({ expandable, expanded, controls, onToggle, icon, bran
           </>
         )}
       </div>
-    </div>
+    </AgentCard>
   );
 }
 
@@ -192,12 +194,10 @@ export function EndpointRow({ connection, harnessReady, availableModels, checkin
       onRemove={disabled ? undefined : onRemove}
       onSave={onSave}
     >
-      <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
-        <span className="k">{m.local_models_address()}</span>
-        <span className="v">{connection.baseUrl}</span>
-        <span className="k">{m.settings_page_agent_models()}</span>
-        <span className="v">{modelIds.join(", ") || m.settings_none()}</span>
-      </div>
+      <KeyValueList className="text-sm">
+        <KeyValue label={m.local_models_address()}>{connection.baseUrl}</KeyValue>
+        <KeyValue label={m.settings_page_agent_models()}>{modelIds.join(", ") || m.settings_none()}</KeyValue>
+      </KeyValueList>
       {probe.error && !connected && <p className="mt-2 mb-0 text-sm text-accent-red" role="alert">{probe.error.message}</p>}
       <div className="mt-3 flex items-center gap-2">
         <Button size="small" disabled={disabled || probe.isPending} onClick={() => probe.mutate()}><RefreshCw size={14} />{m.onboarding_re_check()}</Button>
@@ -243,8 +243,8 @@ export function FreeModelsRow({ expandable = true, models, locked, install, onCh
     return model ? [text, model] : [text];
   }) : m.settings_free_models_description();
   return (
-    <div className={AGENT_CARD_CLASS_NAME}>
-      <div className={AGENT_ROW_CLASS_NAME}>
+    <AgentCard>
+      <AgentCardRow>
         <AgentIconTile {...FREE_MODELS_MARK} outline={expandable} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="font-medium">{m.settings_free_models()}</div>
@@ -265,7 +265,7 @@ export function FreeModelsRow({ expandable = true, models, locked, install, onCh
             onClick={() => mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: !uiState.opencodeFreeModels }, { onSuccessData: onChange })}
           />
         )}
-      </div>
-    </div>
+      </AgentCardRow>
+    </AgentCard>
   );
 }

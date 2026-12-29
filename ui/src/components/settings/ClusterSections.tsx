@@ -1,6 +1,7 @@
-import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { cn } from "@/components/ui/cn";
 import { useQuery } from "@tanstack/react-query";
 import { mutSaveSlurmSettings, mutSaveRaySettings, mutSaveK8sSettings } from "@/mutations/settings";
 import { RefreshCw } from "lucide-react";
@@ -12,8 +13,10 @@ import { OptionPicker } from "@/components/chat/ModelPicker";
 import { SshConnectTerminal } from "./SshConnectTerminal";
 import { Badge, Button, DialogActions, Input, LoadingRow, Spinner, Switch, Textarea } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
-import { COMPUTE_DIAGNOSTIC_CLASS_NAME, FORM_CLASS_NAME, CONNECTION_BADGE_IDLE_CLASS, CONNECTION_BADGE_CONNECTING_CLASS } from "./settingsClassNames";
+import { ComputeDiagnostic } from "./ComputeDiagnostic";
+import { ConnectingBadge, NotCheckedBadge } from "./ConnectionBadge";
 import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
+import { errorText } from "@/utils/errorText";
 import { PreflightBadge } from "./PreflightBadge";
 
 function K8sHealthBadge({ s }: { s: K8sSettings }) {
@@ -72,7 +75,7 @@ export function K8sSection({
     try {
       await queryClient.query({ ...getK8sSettingsQuery(), staleTime: 0 });
     } catch (err) {
-      showAlert(err instanceof Error ? err.message : String(err), "error");
+      showAlert(errorText(err), "error");
     } finally {
       setChecking(false);
     }
@@ -88,7 +91,7 @@ export function K8sSection({
       setContext(saved.context ?? "");
       setNamespace(saved.namespace);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -117,7 +120,7 @@ export function K8sSection({
             </dd>
           </dl>
           {unchanged && !checking && !saving && settings.preflight.error && (
-            <p className={`${COMPUTE_DIAGNOSTIC_CLASS_NAME} break-words`}>{settings.preflight.error}</p>
+            <ComputeDiagnostic className="break-words">{settings.preflight.error}</ComputeDiagnostic>
           )}
           <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
@@ -169,8 +172,8 @@ export function K8sSection({
 }
 
 function SlurmTestBadge({ test, connecting, masterRunning }: { test: SlurmPreflight | null; connecting: boolean; masterRunning: boolean | null | undefined }) {
-  if (connecting) return <Badge className={CONNECTION_BADGE_CONNECTING_CLASS}>{m.settings_connecting()}</Badge>;
-  if (test === null) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
+  if (connecting) return <ConnectingBadge />;
+  if (test === null) return <NotCheckedBadge />;
   if (!test.reachable) return <Badge className="rounded-sm" variant="error">{m.settings_page_failed()}</Badge>;
   if (!test.slurmFound) return <Badge className="rounded-sm" variant="error">{m.settings_page_no_slurm_cli()}</Badge>;
   if (!test.toolsFound) return <Badge className="rounded-sm" variant="error">{m.settings_page_missing_bash_tar()}</Badge>;
@@ -181,6 +184,10 @@ function SlurmTestBadge({ test, connecting, masterRunning }: { test: SlurmPrefli
 const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 
 const SBATCH_OPTION_EXAMPLE = "--rsc p=1:g=1";
+
+function SlurmField({ className, children }: { className?: string; children: ReactNode }) {
+  return <label className={cn("flex flex-col gap-1 text-sm font-medium text-text", className)}>{children}</label>;
+}
 
 export function SlurmSection() {
   const formId = useId();
@@ -287,7 +294,7 @@ export function SlurmSection() {
         if (Object.keys(err.fields).some((field) => !SLURM_FIELDS_WITH_ERRORS.includes(field))) setError(err.message);
         return;
       }
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -296,17 +303,17 @@ export function SlurmSection() {
   return (
     <>
       {loadError ? (
-        <div className="error">{loadError}</div>
+        <div>{loadError}</div>
       ) : !settings ? (
         <LoadingRow>
           <Spinner /> {m.settings_page_loading_slurm_settings()}
         </LoadingRow>
       ) : (
         <>
-          {!connecting && test?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{test.error}</p>}
-          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          {!connecting && test?.error && <ComputeDiagnostic>{test.error}</ComputeDiagnostic>}
+          <form id={formId} className="mt-6 flex flex-col gap-2.5 font-sans text-sm text-text first:mt-0" onSubmit={(e) => void submit(e)}>
             <div className="max-w-xl">
-              <label>
+              <SlurmField>
                 {m.settings_page_login_node()}
                 <OptionPicker
                   choices={[
@@ -327,9 +334,9 @@ export function SlurmSection() {
                     setConnectionFailed(false);
                   }}
                 />
-              </label>
+              </SlurmField>
             </div>
-            <div className="actions flex-wrap items-center">
+            <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2.5">
               <Button
                 type="button"
                 onClick={() => {
@@ -361,10 +368,11 @@ export function SlurmSection() {
               </span>
             </div>
             <div className="mt-5 border-t border-border pt-5">
-              <div className="row2">
-                <label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <SlurmField>
                   {m.settings_page_partition()}
                   <Input
+                    className="placeholder:text-subtext"
                     type="text"
                     list={elementId("slurm-partitions")}
                     value={partition}
@@ -376,10 +384,11 @@ export function SlurmSection() {
                   <datalist id={elementId("slurm-partitions")}>
                     {test?.partitions.map((p) => <option key={p} value={p} />)}
                   </datalist>
-                </label>
-                <label>
+                </SlurmField>
+                <SlurmField>
                   {m.settings_page_account()}
                   <Input
+                    className="placeholder:text-subtext"
                     type="text"
                     value={account}
                     onChange={(e) => setAccount(e.target.value)}
@@ -387,13 +396,14 @@ export function SlurmSection() {
                     autoComplete="off"
                     spellCheck={false}
                   />
-                </label>
+                </SlurmField>
               </div>
-              <div className="row2 mt-3">
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {launchOptions && (
-                  <label>
+                  <SlurmField>
                     {m.settings_slurm_qos()}
                     <Input
+                      className="placeholder:text-subtext"
                       type="text"
                       value={qos}
                       onChange={edited("qos", setQos)}
@@ -403,11 +413,12 @@ export function SlurmSection() {
                       {...describedBy("qos")}
                     />
                     {fieldError("qos")}
-                  </label>
+                  </SlurmField>
                 )}
-                <label>
+                <SlurmField>
                   {m.settings_page_time_limit()}
                   <Input
+                    className="placeholder:text-subtext"
                     type="text"
                     value={timeLimit}
                     onChange={edited("timeLimit", setTimeLimit)}
@@ -417,12 +428,13 @@ export function SlurmSection() {
                     {...describedBy("timeLimit")}
                   />
                   {fieldError("timeLimit")}
-                </label>
+                </SlurmField>
               </div>
-              <div className="row2 mt-3">
-                <label>
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
+                <SlurmField>
                   {m.settings_slurm_cpus_per_job()}
                   <Input
+                    className="placeholder:text-subtext"
                     type="number"
                     min={1}
                     value={cpusPerTask}
@@ -430,10 +442,11 @@ export function SlurmSection() {
                     placeholder={m.settings_slurm_cpus_placeholder()}
                     autoComplete="off"
                   />
-                </label>
-                <label>
+                </SlurmField>
+                <SlurmField>
                   {m.settings_slurm_memory()}
                   <Input
+                    className="placeholder:text-subtext"
                     type="text"
                     value={mem}
                     onChange={edited("mem", setMem)}
@@ -443,11 +456,11 @@ export function SlurmSection() {
                     {...describedBy("mem")}
                   />
                   {fieldError("mem")}
-                </label>
+                </SlurmField>
               </div>
               {launchOptions && (
                 <>
-                  <label className="mt-3">
+                  <SlurmField className="mt-3">
                     {m.settings_slurm_extra_options()}
                     <Textarea
                       className="font-mono"
@@ -463,7 +476,7 @@ export function SlurmSection() {
                     <span id={elementId("slurm-sbatch-options-hint")} className="text-sm font-normal text-subtext">
                       {m.settings_slurm_sbatch_options_hint({ directive: ltr("#SBATCH") })}
                     </span>
-                  </label>
+                  </SlurmField>
                   <div className="mt-3 flex items-center justify-between gap-6">
                     <div className="flex flex-col gap-1">
                       <span id={elementId("slurm-one-task")} className="font-medium">{m.settings_slurm_one_task()}</span>
@@ -485,8 +498,8 @@ export function SlurmSection() {
                 </>
               )}
             </div>
-            {error && <div className="error">{error}</div>}
-            <DialogActions className="actions">
+            {error && <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>}
+            <DialogActions className="mt-1.5 flex justify-end gap-2.5">
               <Button variant="primary" type="submit" form={formId} disabled={saving || unchanged || connecting}>
                 {saving ? m.common_saving() : m.common_save()}
               </Button>
@@ -556,7 +569,7 @@ export function RaySection() {
       const saved = await mutSaveRaySettings.runAsHeadlessPromise(workspace, { address }, {});
       setAddress(saved.address ?? "");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -571,7 +584,7 @@ export function RaySection() {
         reachable: false,
         address: address.trim() || "(unknown)",
         rayVersion: null,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorText(err),
       });
     }
   }
@@ -579,18 +592,19 @@ export function RaySection() {
   return (
     <>
       {loadError ? (
-        <div className="error">{loadError}</div>
+        <div>{loadError}</div>
       ) : !settings ? (
         <LoadingRow>
           <Spinner /> {m.settings_page_loading_ray_settings()}
         </LoadingRow>
       ) : (
         <>
-          {preflight?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{preflight.error}</p>}
-          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
-            <label>
+          {preflight?.error && <ComputeDiagnostic>{preflight.error}</ComputeDiagnostic>}
+          <form id={formId} className="mt-3.5 flex flex-col gap-2.5 font-sans text-sm text-text border-t border-t-border pt-3.5" onSubmit={(e) => void submit(e)}>
+            <label className="flex flex-col gap-1 text-sm font-medium text-text">
               {m.settings_page_jobs_dashboard_url()}
               <Input
+                className="placeholder:text-subtext"
                 type="text"
                 value={address}
                 onChange={(e) => {
@@ -605,8 +619,8 @@ export function RaySection() {
             <p className="m-0 text-sm text-subtext">
               {m.settings_page_effective_url()}: {ltr(settings.resolvedAddress)} · {m.settings_page_source()}: {settings.source}
             </p>
-            {error && <div className="error">{error}</div>}
-            <DialogActions className="actions items-center">
+            {error && <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>}
+            <DialogActions className="mt-1.5 flex items-center justify-end gap-2.5">
               <PreflightBadge test={test} />
               <Button type="button" onClick={() => void runPreflight()} disabled={test === "testing"}>
                 {m.settings_page_test_connection()}

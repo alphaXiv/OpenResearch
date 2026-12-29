@@ -7,7 +7,9 @@ import { setLocale, useLocale } from "@/utils/locale";
 import { isLocale, type Locale } from "@/paraglide/runtime.js";
 import { OptionPicker } from "@/components/chat/ModelPicker";
 import { SEGMENTED_CLASS_NAME, Switch } from "@/components/ui";
-import { SETTINGS_CARD_CLASS_NAME, PROJECT_DEFAULT_ROW_CLASS_NAME, SETTINGS_STACK_SECTION_CLASS_NAME } from "./settingsClassNames";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 
 const THEME_OPTIONS: {
   value: ThemePreference;
@@ -80,12 +82,11 @@ export function AppearanceTab() {
   ];
 
   return (
-    <div className="settings-stack">
-      <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-        <h2>{m.settings_appearance_heading()}</h2>
-        <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
-          <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
-            <div className="project-default-title text-base font-medium">{m.settings_theme_heading()}</div>
+    <>
+      <SettingsSection title={m.settings_appearance_heading()}>
+        <SettingsCard className="mt-3">
+          <SettingsRow className="flex-wrap gap-y-2">
+            <div className="text-base font-medium">{m.settings_theme_heading()}</div>
             <div
               className={`${SEGMENTED_CLASS_NAME} theme-segmented flex-none`}
               role="radiogroup"
@@ -107,11 +108,11 @@ export function AppearanceTab() {
                 </button>
               ))}
             </div>
-          </div>
-          <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+          </SettingsRow>
+          <SettingsRow className="flex-wrap gap-y-2">
             <div>
-              <div className="project-default-title text-base font-medium">{m.settings_chat_width_heading()}</div>
-              <p>{m.settings_chat_width_description()}</p>
+              <div className="text-base font-medium">{m.settings_chat_width_heading()}</div>
+              <SettingsRowDescription>{m.settings_chat_width_description()}</SettingsRowDescription>
             </div>
             <div
               className={`${SEGMENTED_CLASS_NAME} flex-none`}
@@ -130,11 +131,11 @@ export function AppearanceTab() {
                 </button>
               ))}
             </div>
-          </div>
-          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+          </SettingsRow>
+          <SettingsRow>
             <div>
-              <div className="project-default-title text-base font-medium">{m.settings_colored_markdown_heading()}</div>
-              <p>{m.settings_colored_markdown_description()}</p>
+              <div className="text-base font-medium">{m.settings_colored_markdown_heading()}</div>
+              <SettingsRowDescription>{m.settings_colored_markdown_description()}</SettingsRowDescription>
             </div>
             <Switch
               type="button"
@@ -142,9 +143,9 @@ export function AppearanceTab() {
               aria-label={m.settings_colored_markdown_heading()}
               onClick={() => setColoredMarkdown(!coloredMarkdown)}
             />
-          </div>
-          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
-            <div className="project-default-title text-base font-medium">{m.settings_language_heading()}</div>
+          </SettingsRow>
+          <SettingsRow>
+            <div className="text-base font-medium">{m.settings_language_heading()}</div>
             <div className="w-52 flex-none">
               <OptionPicker
                 choices={LOCALE_CHOICES}
@@ -156,16 +157,15 @@ export function AppearanceTab() {
                 }}
               />
             </div>
-          </div>
-        </div>
-      </section>
-      <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-        <h2>{m.settings_sidebar_heading()}</h2>
-        <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
-          <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={m.settings_sidebar_heading()}>
+        <SettingsCard className="mt-3">
+          <SettingsRow className="flex-wrap gap-y-2">
             <div>
-              <div className="project-default-title text-base font-medium">{m.sidebar_group_by()}</div>
-              <p>{m.settings_sidebar_grouping_description()}</p>
+              <div className="text-base font-medium">{m.sidebar_group_by()}</div>
+              <SettingsRowDescription>{m.settings_sidebar_grouping_description()}</SettingsRowDescription>
             </div>
             <div
               className={`${SEGMENTED_CLASS_NAME} flex-none`}
@@ -184,12 +184,12 @@ export function AppearanceTab() {
                 </button>
               ))}
             </div>
-          </div>
+          </SettingsRow>
           {sidebarGrouping === "inbox" && (
-            <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+            <SettingsRow className="flex-wrap gap-y-2">
               <div>
-                <div className="project-default-title text-base font-medium">{m.sidebar_working_section()}</div>
-                <p>{m.settings_sidebar_working_description()}</p>
+                <div className="text-base font-medium">{m.sidebar_working_section()}</div>
+                <SettingsRowDescription>{m.settings_sidebar_working_description()}</SettingsRowDescription>
               </div>
               <div
                 className={`${SEGMENTED_CLASS_NAME} flex-none`}
@@ -208,10 +208,10 @@ export function AppearanceTab() {
                   </button>
                 ))}
               </div>
-            </div>
+            </SettingsRow>
           )}
-        </div>
-      </section>
-    </div>
+        </SettingsCard>
+      </SettingsSection>
+    </>
   );
 }

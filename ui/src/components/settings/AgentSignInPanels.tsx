@@ -11,6 +11,7 @@ import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "@/components/ui";
 import { canConfigureHarness } from "@/utils/harnesses";
 import type { KeySignIn } from "@/utils/agentProviders";
+import { errorText } from "@/utils/errorText";
 
 export function KeyField({ method, name, value, disabled, onChange, inputRef }: {
   method?: KeySignIn;
@@ -144,7 +145,7 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       }, (cause: unknown) => {
         if (controller.signal.aborted) return;
         if (misses < 4) setMisses(misses + 1);
-        else setStatus({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
+        else setStatus({ status: "failed", message: errorText(cause) });
       });
     }, 1500 * 2 ** misses);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -157,7 +158,7 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       await sendOpenCodeSignInCode(signIn.attempt, code.trim());
       setSent(true);
     } catch (cause) {
-      setStatus({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
+      setStatus({ status: "failed", message: errorText(cause) });
     } finally { setSending(false); }
   };
 
@@ -203,7 +204,7 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
       signIn={signIn}
       disabled={isDisabled}
       onComplete={() => confirm()}
-      onRetry={() => { setError(null); start().then(setSignIn, (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))); }}
+      onRetry={() => { setError(null); start().then(setSignIn, (cause: unknown) => setError(errorText(cause))); }}
     />
     {error && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{error}</p>}
     <div className="mt-5 flex justify-end">

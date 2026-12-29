@@ -24,6 +24,7 @@ import { AgentList } from "./AgentList";
 import { cn } from "@/components/ui/cn";
 import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { Badge, Button, DialogActionsSlot, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, StatusIndicator, Tooltip } from "@/components/ui";
+import { errorText } from "@/utils/errorText";
 
 interface RemoteHostDialogOptions {
   shown?: RemoteSessionInfo | null;
@@ -204,7 +205,7 @@ function RemoteHostDialog({
       if (clicked) setSignInFor(session.id);
     } catch (error) {
       if (connectAttempt.current !== attempt) return;
-      setConnectError(error instanceof Error ? error.message : String(error));
+      setConnectError(errorText(error));
     } finally {
       if (connectAttempt.current === attempt) setConnecting(false);
     }
@@ -317,7 +318,7 @@ function RemoteHostDialog({
       setStep("connect");
       setComputeCheck((current) => ({ state: "running", attempt: (current?.attempt ?? 0) + 1 }));
     } catch (error) {
-      setAddError(error instanceof Error ? error.message : String(error));
+      setAddError(errorText(error));
     } finally {
       setAddingHost(false);
     }

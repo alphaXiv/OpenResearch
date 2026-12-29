@@ -17,8 +17,10 @@ import { TokenForm } from "./GitTokenForm";
 import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Badge, Button, ButtonLink, MenuItem, Switch } from "@/components/ui";
-import { SETTINGS_CARD_CLASS_NAME, KV_CLASS_NAME } from "./settingsClassNames";
+import { SettingsCard } from "./SettingsCard";
+import { KeyValueList, KeyValue } from "./KeyValueList";
 import { useCommandRun } from "@/hooks/useCommandRun";
+import { errorText } from "@/utils/errorText";
 import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 
 export function GithubSettings({ remote }: { remote: boolean }) {
@@ -36,8 +38,7 @@ export function GithubSettings({ remote }: { remote: boolean }) {
   useQuery({ ...githubOrganizationsQuery(), enabled: Boolean(settings?.githubAuthenticated) });
   const save = useMutate(mutSetGithubForNewProjects);
   const failure: unknown = save.error ?? settingsQuery.error;
-  const failureText = failure instanceof Error ? failure.message : String(failure);
-  const error = failure ? failureText : null;
+  const error = failure ? errorText(failure) : null;
 
   const load = async () => {
     await settingsQuery.refetch({ cancelRefetch: false });
@@ -48,59 +49,54 @@ export function GithubSettings({ remote }: { remote: boolean }) {
   };
   const gh = useCommandRun();
 
+  if (!settings) return error ? <div>{error}</div> : (
+    <SettingsCard className="mt-3" role="status" aria-label={m.settings_page_loading()} aria-busy="true">
+      <div aria-hidden="true" className="motion-safe:animate-pulse">
+        <div className="mb-4 flex justify-start"><div className="h-6 w-48 rounded-full bg-surface" /></div>
+        <div className="flex items-center justify-between gap-6">
+          <div className="flex-1 space-y-2">
+            <div className="h-5 w-2/3 rounded-xs bg-surface" />
+            <div className="h-4 rounded-xs bg-surface" />
+            <div className="h-4 w-3/4 rounded-xs bg-surface" />
+          </div>
+          <div className="h-6 w-10 shrink-0 rounded-full bg-surface" />
+        </div>
+        <div className="mt-6 h-4 w-44 rounded-xs bg-surface" />
+        <div className="mt-2 h-8 rounded-xs bg-surface" />
+      </div>
+    </SettingsCard>
+  );
+
   return (
-    <>
-      <h2>{m.settings_page_git_hub_publishing()}</h2>
-      {!settings ? (
-        error ? <div className="error">{error}</div> : (
-          <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`} role="status" aria-label={m.settings_page_loading()} aria-busy="true">
-            <div aria-hidden="true" className="motion-safe:animate-pulse">
-              <div className="mb-4 flex justify-start"><div className="h-6 w-48 rounded-full bg-surface" /></div>
-              <div className="flex items-center justify-between gap-6">
-                <div className="flex-1 space-y-2">
-                  <div className="h-5 w-2/3 rounded-xs bg-surface" />
-                  <div className="h-4 rounded-xs bg-surface" />
-                  <div className="h-4 w-3/4 rounded-xs bg-surface" />
-                </div>
-                <div className="h-6 w-10 shrink-0 rounded-full bg-surface" />
-              </div>
-              <div className="mt-6 h-4 w-44 rounded-xs bg-surface" />
-              <div className="mt-2 h-8 rounded-xs bg-surface" />
-            </div>
-          </div>
-        )
-      ) : (
-        <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
-          <div className="mb-4 flex justify-start">
-            <Badge variant={settings.githubAuthenticated ? "success" : settings.ghInstalled ? "warning" : "error"}>
-              {settings.githubAuthenticated ? m.settings_connected_via_github_cli() : m.settings_not_connected()}
-            </Badge>
-          </div>
-          <div className="flex items-center justify-between gap-6 [&_p]:mt-1 [&_p]:mb-0 [&_p]:text-sm [&_p]:leading-relaxed">
-            <div>
-              <div className="project-default-title text-base font-medium">{m.settings_page_enable_git_hub_syncing_for_new_projects()}</div>
-              <p>
-                {m.settings_page_when_enabled_each_new_project_gets_a_private()}
-              </p>
-            </div>
-            <Switch
-              type="button"
-              checked={settings.githubForNewProjects}
-              aria-label={m.settings_page_enable_git_hub_syncing_for_new_projects()}
-              disabled={!settings.githubAuthenticated && !settings.githubForNewProjects}
-              onClick={() => save.run(workspace, !settings.githubForNewProjects)}
-            />
-          </div>
-          {!settings.githubAuthenticated && (
-            <div className="mt-4">
-              <GitHubCliHelp ghInstalled={settings.ghInstalled} remote={remote} onCheck={load} onRun={gh.start} />
-            </div>
-          )}
-          <CommandRunTerminal run={gh.run} onComplete={() => void load()} onClose={gh.clear} />
-          {error && <div className="error">{error}</div>}
+    <SettingsCard className="mt-3">
+      <div className="mb-4 flex justify-start">
+        <Badge variant={settings.githubAuthenticated ? "success" : settings.ghInstalled ? "warning" : "error"}>
+          {settings.githubAuthenticated ? m.settings_connected_via_github_cli() : m.settings_not_connected()}
+        </Badge>
+      </div>
+      <div className="flex items-center justify-between gap-6 [&_p]:mt-1 [&_p]:mb-0 [&_p]:text-sm [&_p]:leading-relaxed">
+        <div>
+          <div className="text-base font-medium">{m.settings_page_enable_git_hub_syncing_for_new_projects()}</div>
+          <p>
+            {m.settings_page_when_enabled_each_new_project_gets_a_private()}
+          </p>
+        </div>
+        <Switch
+          type="button"
+          checked={settings.githubForNewProjects}
+          aria-label={m.settings_page_enable_git_hub_syncing_for_new_projects()}
+          disabled={!settings.githubAuthenticated && !settings.githubForNewProjects}
+          onClick={() => save.run(workspace, !settings.githubForNewProjects)}
+        />
+      </div>
+      {!settings.githubAuthenticated && (
+        <div className="mt-4">
+          <GitHubCliHelp ghInstalled={settings.ghInstalled} remote={remote} onCheck={load} onRun={gh.start} />
         </div>
       )}
-    </>
+      <CommandRunTerminal run={gh.run} onComplete={() => void load()} onClose={gh.clear} />
+      {error && <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>}
+    </SettingsCard>
   );
 }
 
@@ -123,12 +119,13 @@ function GitHubCliHelp({
 
   return (
     <>
-      <RunnableNote
-        note={ghInstalled ? m.settings_run_gh_auth_login() : m.settings_install_gh_then_login()}
-        className="git-card-helper m-0 text-sm leading-relaxed text-text"
-        disabled={remote || !ghInstalled}
-        onRun={onRun}
-      />
+      <p className="m-0 text-sm leading-relaxed text-text">
+        <RunnableNote
+          note={ghInstalled ? m.settings_run_gh_auth_login() : m.settings_install_gh_then_login()}
+          disabled={remote || !ghInstalled}
+          onRun={onRun}
+        />
+      </p>
       <div className="flex flex-wrap gap-2 mt-2.5">
         {!ghInstalled && (
           <ButtonLink variant="primary"
@@ -155,9 +152,8 @@ export function OverleafCard() {
 
   return (
     <>
-      <h2>{m.settings_page_overleaf()}</h2>
       <p className="mt-1 mb-3 text-sm text-text">{m.settings_overleaf_intro()}</p>
-      <div className={`${SETTINGS_CARD_CLASS_NAME} space-y-5`}>
+      <SettingsCard className="space-y-5">
         <div>
           <div className="flex items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-2">
@@ -219,8 +215,8 @@ export function OverleafCard() {
             </div>
           )}
         </div>
-        {settings.error && <div className="error">{settings.error.message}</div>}
-      </div>
+        {settings.error && <div className="text-base text-accent-red whitespace-pre-wrap">{settings.error.message}</div>}
+      </SettingsCard>
     </>
   );
 }
@@ -258,7 +254,7 @@ export function GitTab({ project }: { project: Project }) {
   ];
 
   const syncErrorMessage = (err: unknown) => {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorText(err);
     if (message.startsWith("GitHub denied repository creation")) {
       return message;
     }
@@ -287,7 +283,7 @@ export function GitTab({ project }: { project: Project }) {
   return (
     <>
       {error && !status ? (
-        <div className="error">{error}</div>
+        <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>
       ) : !status ? (
         <div className="mt-4 min-h-22" role="status" aria-label={m.settings_page_loading()} aria-busy="true">
           <div aria-hidden="true" className="motion-safe:animate-pulse">
@@ -301,11 +297,11 @@ export function GitTab({ project }: { project: Project }) {
       ) : (
         <>
           <div className="mt-4 min-h-22">
-            {!status.initialized && <div className="flex flex-wrap gap-2 mt-3.5"><Button variant="primary" onClick={() => mutInitializeProjectGit.runWithOptions(workspace, project.id, { onError: (err) => setError(err instanceof Error ? err.message : String(err)) })}>{m.settings_page_initialize_git()}</Button></div>}
-            <div className={KV_CLASS_NAME}>
-              <span className="k">{m.settings_page_project()}</span><span className="v">{hasGithubRepository ? <><span>{status.github.owner}/{status.github.repo}</span>{!status.github.enabled && <Badge>{m.settings_page_syncing_off()}</Badge>}</> : <Badge>{m.settings_page_local_only()}</Badge>}</span>
-              {status.github.enabled && <><span className="k">{m.settings_page_sync()}</span><span className="v">{status.github.syncStatus}</span></>}
-            </div>
+            {!status.initialized && <div className="flex flex-wrap gap-2 mt-3.5"><Button variant="primary" onClick={() => mutInitializeProjectGit.runWithOptions(workspace, project.id, { onError: (err) => setError(errorText(err)) })}>{m.settings_page_initialize_git()}</Button></div>}
+            <KeyValueList>
+              <KeyValue label={m.settings_page_project()}>{hasGithubRepository ? <><span>{status.github.owner}/{status.github.repo}</span>{!status.github.enabled && <Badge>{m.settings_page_syncing_off()}</Badge>}</> : <Badge>{m.settings_page_local_only()}</Badge>}</KeyValue>
+              {status.github.enabled && <KeyValue label={m.settings_page_sync()}>{status.github.syncStatus}</KeyValue>}
+            </KeyValueList>
             {status.github.authenticated && !status.github.enabled && (
               <div className="flex flex-wrap gap-2 mt-3.5">
                 {hasGithubRepository && status.github.url && <ButtonLink href={status.github.url} target="_blank" rel="noreferrer">{m.settings_page_open_on_git_hub()} <ExternalLink size={12} /></ButtonLink>}
@@ -361,7 +357,7 @@ export function GitTab({ project }: { project: Project }) {
                   <Button disabled={saving} onClick={() => {
                     setSaving(true);
                     mutDisableProjectGithub.runWithOptions(workspace, project.id, {
-                      onError: (err) => setError(err instanceof Error ? err.message : String(err)),
+                      onError: (err) => setError(errorText(err)),
                       onSettled: () => setSaving(false),
                     });
                   }}>{saving ? m.repository_updating() : m.repository_disable_syncing()}</Button>
@@ -369,7 +365,7 @@ export function GitTab({ project }: { project: Project }) {
               </>
             )}
           </div>
-          {error && <div className="error">{syncErrorMessage(error)}</div>}
+          {error && <div className="text-base text-accent-red whitespace-pre-wrap">{syncErrorMessage(error)}</div>}
         </>
       )}
     </>

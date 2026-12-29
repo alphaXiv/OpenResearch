@@ -9,9 +9,12 @@ import { m } from "@/paraglide/messages.js";
 import { autoDir, ltr } from "@/utils/i18n";
 import { Badge, Button, IconButton, Input, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
-import { SETTINGS_CARD_CLASS_NAME, COMPUTE_DIAGNOSTIC_CLASS_NAME, SETTINGS_NOTE_CLASS_NAME } from "./settingsClassNames";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsNote } from "./SettingsNote";
+import { ComputeDiagnostic } from "./ComputeDiagnostic";
 import { PreflightBadge } from "./PreflightBadge";
 import { envVarProvider } from "@/utils/agentProviders";
+import { errorText } from "@/utils/errorText";
 import { AddAgentDialog } from "./AddAgentDialog";
 
 const HF_TOKEN_RE = /^hf_[A-Za-z0-9]{10,}$/;
@@ -21,10 +24,10 @@ function HfHintRow() {
     <tr>
       {/* colSpan tracks the EnvRow/AddVarRow column count */}
       <td colSpan={3}>
-        <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
+        <SettingsNote dir="auto">
           {m.settings_page_this_value_looks_like_a_hugging_face_token()}{" "}
           <code>HF_TOKEN</code>{m.settings_page_save_it_under_that_key_if_it_apos()}
-        </p>
+        </SettingsNote>
       </td>
     </tr>
   );
@@ -33,7 +36,7 @@ function HfHintRow() {
 const RECOMMENDED_ENV_KEYS = ["TINKER_API_KEY", "HF_TOKEN", "WANDB_API_KEY"];
 
 function showEnvError(name: string, err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorText(err);
   showAlert(message.includes(name) ? message : `${name}: ${message}`, "error");
 }
 
@@ -323,9 +326,9 @@ export function EnvVarsSection({ project, remote }: { project: Project | null; r
           <Plus size={12} /> {m.settings_page_add_variable()}
         </Button>
       </div>
-      <div className={SETTINGS_CARD_CLASS_NAME}>
+      <SettingsCard>
         {loadError ? (
-          <div className="error">{loadError}</div>
+          <div className="text-base text-accent-red whitespace-pre-wrap">{loadError}</div>
         ) : vars === null ? (
           <LoadingRow>
             <Spinner /> {m.settings_page_loading()}
@@ -350,7 +353,7 @@ export function EnvVarsSection({ project, remote }: { project: Project | null; r
             space={vars.some((v) => v.key === "TRACKIO_SPACE_ID")}
           />
         )}
-      </div>
+      </SettingsCard>
     </>
   );
 }
@@ -365,7 +368,7 @@ function TrackioCheck({ space }: { space: boolean }) {
     try {
       setTest(await trackioPreflight());
     } catch (err) {
-      setTest({ reachable: false, version: null, writeAccess: null, spaceStage: null, error: err instanceof Error ? err.message : String(err) });
+      setTest({ reachable: false, version: null, writeAccess: null, spaceStage: null, error: errorText(err) });
     }
   }
 
@@ -387,7 +390,7 @@ function TrackioCheck({ space }: { space: boolean }) {
         <PreflightBadge test={test} />
       </div>
       {details.length > 0 && <p className="m-0 mt-2 text-sm text-subtext">{details.join(" · ")}</p>}
-      {result?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{result.error}</p>}
+      {result?.error && <ComputeDiagnostic>{result.error}</ComputeDiagnostic>}
     </div>
   );
 }
