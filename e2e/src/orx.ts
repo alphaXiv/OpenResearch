@@ -14,7 +14,7 @@ import { remoteSession, sshEvents } from './messages.ts'
 import type { Outside } from './outside.ts'
 import { type Check, checked, either, number, object, parse, present, record, string } from './shape.ts'
 
-const ORX = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
+export const ORX = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
 export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
 const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.ts')
 const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.ts')
