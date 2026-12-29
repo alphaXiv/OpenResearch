@@ -1,7 +1,7 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { type ChatSession, type WorkspacePane, timeAgo } from "@/api/api";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { useContext, useRef, useState } from "react";
+import { useContext, useRef, useState, type ComponentProps } from "react";
 import { Ellipsis, FlaskConical, FolderOpen, Package, Cpu, MessageSquarePlus, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { Menu } from "@base-ui/react/menu";
@@ -69,18 +69,12 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
     const search: WorkspaceTool = { id: "search", label: m.chat_search_title(), Icon: Search, onClick: opened("search", onFind), pressed: findOpen };
     const mobileTools = [search, ...(["files", "artifacts", "experiments", "terminal"] as const).flatMap((id) => tools.filter((tool) => tool.id === id))];
     return (
-      <nav aria-label={m.workspace_tools_heading()} className="workspace-mobile-nav hidden">
+      <nav aria-label={m.workspace_tools_heading()} className="fixed inset-x-0 bottom-0 z-65 flex min-h-16 border-t border-border bg-background px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
         {mobileTools.map(({ id, label, Icon, onClick, pressed }) => (
-          <button key={id} type="button" aria-pressed={pressed} onClick={onClick}>
-            <Icon size={20} aria-hidden="true" />
-            <span>{label}</span>
-          </button>
+          <MobileTool key={id} label={label} Icon={Icon} aria-pressed={pressed} onClick={onClick} />
         ))}
         {sideChat && (
-          <button type="button" aria-label={m.side_chat_new()} onClick={sideChat}>
-            <MessageSquarePlus size={20} aria-hidden="true" />
-            <span>{m.side_chat_open()}</span>
-          </button>
+          <MobileTool label={m.side_chat_open()} Icon={MessageSquarePlus} aria-label={m.side_chat_new()} onClick={sideChat} />
         )}
       </nav>
     );
@@ -115,6 +109,19 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
       {history}
       {showAddMenu && <WorkspaceAddMenu tools={tools} />}
     </div>
+  );
+}
+
+function MobileTool({ label, Icon, ...props }: { label: string; Icon: WorkspaceTool["Icon"] } & ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className="flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md text-mobile-nav text-subtext focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-pressed:bg-surface aria-pressed:text-text"
+      {...props}
+    >
+      <Icon size={20} aria-hidden="true" />
+      <span className="max-w-full truncate">{label}</span>
+    </button>
   );
 }
 

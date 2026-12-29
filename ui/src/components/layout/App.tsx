@@ -407,7 +407,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   return (
     <div className="app-pane relative flex flex-col h-full">
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${showWorkspaceTools ? "has-workspace-tools" : ""}`}>
+      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${showWorkspaceTools ? "max-md:pb-mobile-nav" : ""}`}>
         {projectId && (
           <SwarmBoardContext value={mainSwarmCtx}>
           <SwarmMentions members={mainSwarmCtx?.detail.members}>

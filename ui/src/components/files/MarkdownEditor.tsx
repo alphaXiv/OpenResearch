@@ -5,6 +5,7 @@ import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "@/components/ui/cn";
 import { fileNameOf } from "@/utils/download";
 import { confirmingFileDiscard } from "@/utils/files/fileSync";
 import { documentLivePreview, type LivePreviewSlot } from "@/utils/files/markdownLivePreview";
@@ -259,21 +260,27 @@ export function MarkdownEditor({
       <div ref={hostRef} data-file-find-content className="file-view-md file-view-md-editor h-full min-h-0" />
       {[...slots].map(([host, { key, slot }]) => {
         if (slot.kind === "code" && slot.lang?.toLowerCase() === "mermaid") {
-          return createPortal(<MermaidDiagram code={slot.code} />, host, key);
+          return createPortal(
+            <div className="[&_code]:[font:inherit] [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border-variant [&_pre]:bg-surface [&_pre]:px-3 [&_pre]:py-1 [&_pre]:font-mono [&_pre]:text-menu/[inherit]">
+              <MermaidDiagram code={slot.code} />
+            </div>,
+            host,
+            key,
+          );
         }
 
         if (slot.kind === "code") {
           const code = (
-            <div className="cm-lp-code-box">
+            <div className="relative rounded-md border border-border-variant bg-surface font-mono text-menu/[inherit]">
               {slot.lang ? (
-                <div className="cm-lp-code-head">
-                  <span className="cm-lp-code-lang">{slot.lang}</span>
+                <div className="flex items-center justify-between border-b border-border-variant py-0.5 pr-1 pl-3 text-subtext">
+                  <span className="text-code-mark">{slot.lang}</span>
                   <CopyCodeButton code={slot.code} className="shrink-0" />
                 </div>
               ) : (
-                <CopyCodeButton code={slot.code} className="cm-lp-code-copy" />
+                <CopyCodeButton code={slot.code} className="absolute end-1 top-1" />
               )}
-              <pre><code>{highlight(slot.code, slot.lang && resolveSyntaxLanguage(slot.lang))}</code></pre>
+              <pre className={cn("m-0 overflow-x-auto px-3 py-1 [font:inherit]", !slot.lang && "min-h-9 pe-10")}><code className="[font:inherit]">{highlight(slot.code, slot.lang && resolveSyntaxLanguage(slot.lang))}</code></pre>
             </div>
           );
           return createPortal(code, host, key);
@@ -293,8 +300,8 @@ export function MarkdownEditor({
           <InlineHtmlFigure candidates={[slot.image]} name={slot.alt || name} onOpenFile={(target) => onOpenFile(target)} />
         ) : (
           <>
-            <MarkdownImage sources={[slot.image.url]} downloadName={name} alt={slot.alt} loading="lazy" className={readOnly ? "cm-lp-img cursor-zoom-in" : "cm-lp-img"} />
-            {slot.alt && <figcaption className="cm-lp-figcaption">{slot.alt}</figcaption>}
+            <MarkdownImage sources={[slot.image.url]} downloadName={name} alt={slot.alt} loading="lazy" className={cn("block h-auto max-w-full rounded-sm border border-border", readOnly && "cursor-zoom-in")} />
+            {slot.alt && <figcaption className="mt-[0.35rem] text-center text-sm/[inherit] text-subtext">{slot.alt}</figcaption>}
           </>
         );
         return createPortal(content, host, key);

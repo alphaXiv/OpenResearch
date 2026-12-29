@@ -254,7 +254,7 @@ class KatexWidget extends WidgetType {
 
   override toDOM() {
     const element = document.createElement(this.block ? "div" : "span");
-    element.className = this.block ? "cm-math-block" : "cm-math-inline";
+    element.className = this.block ? "cm-math-block block cursor-pointer py-[0.4em] text-center" : "cm-math-inline cursor-pointer";
     const healed = healKatexSource(this.latex, this.block, "escape") ?? this.latex;
     katex.render(healed, element, { throwOnError: false, displayMode: this.block });
     return element;
@@ -286,17 +286,20 @@ function decorateDelimited(
   const innerTo = close ? close.from : node.to;
   if (innerTo > innerFrom) ranges.push(Decoration.mark({ class: className }).range(innerFrom, innerTo));
   const decoration = revealedSpan(state, node.from, node.to)
-    ? Decoration.mark({ class: "cm-lp-mark" })
+    ? Decoration.mark({ class: "text-muted" })
     : Decoration.replace({});
   if (open) ranges.push(decoration.range(open.from, open.to));
   if (close && close !== open) ranges.push(decoration.range(close.from, close.to));
 }
 
+const INLINE_CODE_CLASS_NAME = "rounded-xs border border-border-variant bg-surface px-[0.3em] py-[0.1em] font-mono text-code";
+const LINK_CLASS_NAME = "cursor-pointer text-accent-blue-strong underline decoration-(color:--link-underline) underline-offset-2";
+
 const DELIMITED: Record<string, { mark: string; className: string } | undefined> = {
-  StrongEmphasis: { mark: "EmphasisMark", className: "cm-lp-strong" },
-  Emphasis: { mark: "EmphasisMark", className: "cm-lp-em" },
-  Strikethrough: { mark: "StrikethroughMark", className: "cm-lp-strike" },
-  InlineCode: { mark: "CodeMark", className: "cm-lp-code" },
+  StrongEmphasis: { mark: "EmphasisMark", className: "font-semibold" },
+  Emphasis: { mark: "EmphasisMark", className: "italic" },
+  Strikethrough: { mark: "StrikethroughMark", className: "line-through" },
+  InlineCode: { mark: "CodeMark", className: INLINE_CODE_CLASS_NAME },
 };
 
 class BulletWidget extends WidgetType {
@@ -306,7 +309,7 @@ class BulletWidget extends WidgetType {
 
   override toDOM() {
     const span = document.createElement("span");
-    span.className = "cm-lp-bullet";
+    span.className = "text-subtext";
     span.textContent = "•";
     return span;
   }
@@ -333,7 +336,7 @@ interface TableData {
 function linkMark(state: EditorState, href: string, title: string): Decoration {
   const anchor = state.readOnly && state.facet(livePreviewConfig).documentMode && /^(?:https?|mailto):/i.test(href.trim());
   return Decoration.mark({
-    class: "cm-lp-link",
+    class: LINK_CLASS_NAME,
     ...(anchor ? { tagName: "a" } : {}),
     attributes: { "data-lp-href": href, title, ...(anchor ? { href } : {}) },
   });
@@ -358,7 +361,7 @@ function appendTextWithMath(text: string, container: HTMLElement): void {
   for (const token of tokens) {
     if (token.from > cursor) container.append(document.createTextNode(text.slice(cursor, token.from)));
     const span = document.createElement("span");
-    span.className = "cm-math-inline";
+    span.className = "cm-math-inline cursor-pointer";
     const healed = healKatexSource(token.latex, false, "escape") ?? token.latex;
     katex.render(healed, span, { throwOnError: false, displayMode: false });
     container.append(span);
@@ -418,7 +421,7 @@ function renderInlineMarkdown(
         const innerFrom = open ? open.to : child.from;
         const innerTo = close && close !== open ? close.from : child.to;
         const code = document.createElement("code");
-        code.className = "cm-lp-code";
+        code.className = INLINE_CODE_CLASS_NAME;
         code.textContent = text.slice(innerFrom, innerTo);
         parent.append(code);
       } else if (name === "Escape") {
@@ -431,7 +434,7 @@ function renderInlineMarkdown(
         if (urlNode && openBracket && closeBracket) {
           const href = text.slice(urlNode.from, urlNode.to).replace(/^<|>$/g, "");
           const anchor = document.createElement("a");
-          anchor.className = "cm-lp-link";
+          anchor.className = LINK_CLASS_NAME;
           if (isSafeLinkHref(href)) anchor.href = href;
           anchor.dataset.lpHref = href;
           const titleNode = child.getChild("LinkTitle");
@@ -446,7 +449,7 @@ function renderInlineMarkdown(
         const urlNode = name === "Autolink" ? child.getChild("URL") : child;
         const href = urlNode ? text.slice(urlNode.from, urlNode.to) : text.slice(child.from, child.to);
         const anchor = document.createElement("a");
-        anchor.className = "cm-lp-link";
+        anchor.className = LINK_CLASS_NAME;
         if (isSafeLinkHref(href)) anchor.href = href;
         anchor.dataset.lpHref = href;
         anchor.title = href;
@@ -564,9 +567,9 @@ class TableWidget extends WidgetType {
 
   override toDOM(view: EditorView) {
     const wrap = document.createElement("div");
-    wrap.className = "cm-lp-table-wrap";
+    wrap.className = "block max-w-full overflow-x-auto py-2";
     const table = document.createElement("table");
-    table.className = "cm-lp-table";
+    table.className = "cm-lp-table w-max min-w-full border-collapse rounded-sm border border-border text-sm/[inherit]";
     const onOpenLink = (href: string) => view.state.facet(livePreviewConfig).onOpenLink?.(href);
     const isReadOnly = () => view.state.readOnly;
     const attachCellClick = (cellEl: HTMLTableCellElement, cell: TableCellData) => {
@@ -588,6 +591,7 @@ class TableWidget extends WidgetType {
     const headRow = document.createElement("tr");
     for (let i = 0; i < columnCount; i++) {
       const th = document.createElement("th");
+      th.className = "border-b border-b-border bg-surface px-3.5 py-2 text-start align-top font-semibold text-text";
       th.dir = "auto";
       const align = this.data.alignments[i];
       if (align) th.style.textAlign = align;
@@ -604,8 +608,10 @@ class TableWidget extends WidgetType {
     const tbody = document.createElement("tbody");
     for (const row of this.data.rows) {
       const tr = document.createElement("tr");
+      tr.className = "hover:*:bg-surface last:*:border-b-0";
       for (let i = 0; i < columnCount; i++) {
         const td = document.createElement("td");
+        td.className = "border-b border-b-border-variant px-3.5 py-2 text-start align-top text-text";
         td.dir = "auto";
         const align = this.data.alignments[i];
         if (align) td.style.textAlign = align;
@@ -645,7 +651,7 @@ class TaskCheckboxWidget extends WidgetType {
   override toDOM(view: EditorView) {
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.className = "cm-lp-checkbox";
+    input.className = "mr-[0.45rem] cursor-pointer align-middle accent-accent-blue disabled:cursor-default";
     input.checked = this.checked;
     input.disabled = this.readOnly;
     input.addEventListener("mousedown", (event) => {
@@ -703,7 +709,7 @@ class ImageWidget extends WidgetType {
 
   override toDOM(view: EditorView) {
     const figure = document.createElement("figure");
-    figure.className = this.block ? "cm-lp-figure cm-lp-figure-block" : "cm-lp-figure cm-lp-figure-inline";
+    figure.className = `m-0 max-w-full py-2 ${this.block ? "block" : "inline-block"}`;
     this.slots.mount(figure, { kind: "image", src: this.src, image: this.image, alt: this.alt });
     figure.addEventListener("mousedown", (event) => {
       if (event.button !== 0 || view.state.readOnly) return;
@@ -742,7 +748,7 @@ class CodeBlockWidget extends WidgetType {
 
   override toDOM() {
     const host = document.createElement("div");
-    host.className = "cm-lp-code-reader";
+    host.className = "py-1.5";
     this.slots.mount(host, { kind: "code", code: this.code, lang: this.lang });
     return host;
   }
@@ -774,7 +780,6 @@ class FileLinkWidget extends WidgetType {
 
   override toDOM() {
     const host = document.createElement("span");
-    host.className = "cm-lp-file";
     this.slots.mount(host, { kind: "file", href: this.href, text: this.text });
     return host;
   }
@@ -818,7 +823,7 @@ class NetworkImageLinkWidget extends WidgetType {
 
   override toDOM(view: EditorView) {
     const a = document.createElement("a");
-    a.className = "cm-lp-link";
+    a.className = LINK_CLASS_NAME;
     if (isSafeLinkHref(this.href)) a.href = this.href;
     a.dataset.lpHref = this.href;
     a.title = this.href;
@@ -849,7 +854,7 @@ class HorizontalRuleWidget extends WidgetType {
 
   override toDOM() {
     const hr = document.createElement("hr");
-    hr.className = "cm-lp-hr";
+    hr.className = "cm-lp-hr m-0 block w-full border-0 border-t border-border";
     return hr;
   }
 
@@ -870,6 +875,27 @@ function findFrontmatterEnd(docText: string): number | null {
   return match ? match[0].length : null;
 }
 
+const CODE_LINE_CLASS_NAME = "border-x border-border-variant bg-surface px-3! font-mono text-menu/[inherit]";
+const HEADING_MARK_CLASS_NAME = "leading-0 font-normal text-muted";
+const HIDDEN_HEADING_MARK_CLASS_NAME = `cm-lp-headermark-hidden text-collapsed ${HEADING_MARK_CLASS_NAME}`;
+const QUOTE_INDENT_CLASS_NAMES = ["", "ml-3", "ml-6", "ml-9"];
+const DRAFT_HEADING_CLASS_NAMES = [
+  "text-heading-1 font-semibold",
+  "text-heading-2 font-semibold",
+  "text-heading-3 font-semibold",
+  "font-semibold",
+  "font-semibold",
+  "font-semibold",
+];
+const DOCUMENT_HEADING_CLASS_NAMES = [
+  "pt-[0.5em]! pb-[0.2em]! text-heading-1/[1.25] font-semibold",
+  "pt-[0.45em]! pb-[0.15em]! text-heading-2/[1.3] font-semibold",
+  "pt-[0.35em]! pb-[0.1em]! text-heading-3/[1.35] font-semibold",
+  "pt-[0.25em]! text-heading-4/[1.4] font-semibold",
+  "font-semibold",
+  "text-heading-6 font-semibold text-subtext",
+];
+
 function collectFormatting(
   state: EditorState,
   tree: Tree,
@@ -881,6 +907,7 @@ function collectFormatting(
 ): void {
   const { doc } = state;
   const config = state.facet(livePreviewConfig);
+  const headingClassNames = config.documentMode ? DOCUMENT_HEADING_CLASS_NAMES : DRAFT_HEADING_CLASS_NAMES;
   const quoteDepthByLine = new Map<number, number>();
   const softBreaks: BlockRange[] = [];
 
@@ -890,12 +917,12 @@ function collectFormatting(
     for (let n = 1; n <= lastFmLine; n++) {
       const line = doc.line(n);
       if (revealed) {
-        ranges.push(Decoration.line({ class: "cm-lp-frontmatter-source" }).range(line.from));
+        ranges.push(Decoration.line({ class: "font-mono text-code text-subtext" }).range(line.from));
       } else {
-        let cls = "cm-lp-frontmatter";
-        if (n === 1) cls += " cm-lp-frontmatter-top";
-        if (n === lastFmLine) cls += " cm-lp-frontmatter-bottom";
-        if (n === 1 || n === lastFmLine) cls += " cm-lp-frontmatter-delim";
+        let cls = "border-l-2 border-l-border bg-surface px-3! font-mono text-menu/[inherit] text-muted";
+        if (n === 1) cls += " rounded-t-xs pt-[0.35rem]!";
+        if (n === lastFmLine) cls += " rounded-b-xs pb-[0.35rem]!";
+        if (n === 1 || n === lastFmLine) cls += " opacity-60";
         ranges.push(Decoration.line({ class: cls }).range(line.from));
       }
     }
@@ -915,7 +942,7 @@ function collectFormatting(
         // Backslashes inside math, including \( \) \[ \] delimiters, belong to the TeX source.
         if (nodeRef.to - nodeRef.from === 2 && !overlapsAny(nodeRef.from, nodeRef.to, mathTokens)) {
           if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.from + 1));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.from + 1));
           } else {
             ranges.push(Decoration.replace({}).range(nodeRef.from, nodeRef.from + 1));
           }
@@ -953,9 +980,9 @@ function collectFormatting(
           : revealedSpan(state, nodeRef.from, nodeRef.to);
         if (isRevealed) {
           for (const mark of linkMarks) {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(mark.from, mark.to));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(mark.from, mark.to));
           }
-          ranges.push(Decoration.mark({ class: "cm-lp-url" }).range(urlNode.from, urlNode.to));
+          ranges.push(Decoration.mark({ class: "font-mono text-code-source text-muted" }).range(urlNode.from, urlNode.to));
           return undefined;
         }
         if (isNetworkImage(rawSrc)) {
@@ -1008,10 +1035,10 @@ function collectFormatting(
         if (textTo > textFrom) ranges.push(linkMark(state, href, title).range(textFrom, textTo));
         if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
           for (const mark of linkMarks) {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(mark.from, mark.to));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(mark.from, mark.to));
           }
-          ranges.push(Decoration.mark({ class: "cm-lp-url" }).range(urlNode.from, urlNode.to));
-          if (titleNode) ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(titleNode.from, titleNode.to));
+          ranges.push(Decoration.mark({ class: "font-mono text-code-source text-muted" }).range(urlNode.from, urlNode.to));
+          if (titleNode) ranges.push(Decoration.mark({ class: "text-muted" }).range(titleNode.from, titleNode.to));
           return undefined;
         }
         if (textFrom > nodeRef.from) ranges.push(Decoration.replace({}).range(nodeRef.from, textFrom));
@@ -1027,7 +1054,7 @@ function collectFormatting(
         const revealed = revealedSpan(state, nodeRef.from, nodeRef.to);
         for (const mark of marks) {
           ranges.push(
-            (revealed ? Decoration.mark({ class: "cm-lp-mark" }) : Decoration.replace({})).range(mark.from, mark.to),
+            (revealed ? Decoration.mark({ class: "text-muted" }) : Decoration.replace({})).range(mark.from, mark.to),
           );
         }
         return false;
@@ -1041,7 +1068,7 @@ function collectFormatting(
       }
       if (name.startsWith("ATXHeading")) {
         const level = name.slice("ATXHeading".length);
-        ranges.push(Decoration.line({ class: `cm-lp-h${level}` }).range(doc.lineAt(nodeRef.from).from));
+        ranges.push(Decoration.line({ class: headingClassNames[Number(level) - 1] }).range(doc.lineAt(nodeRef.from).from));
         const marks = nodeRef.node.getChildren("HeaderMark");
         const mark = marks.at(0);
         if (!mark) return undefined;
@@ -1050,13 +1077,13 @@ function collectFormatting(
         // baseline, so toggling it would shift the heading vertically.
         const revealed = revealedLines(state, nodeRef.from, nodeRef.to);
         ranges.push(
-          Decoration.mark({ class: revealed ? "cm-lp-headermark" : "cm-lp-headermark-hidden" }).range(mark.from, end),
+          Decoration.mark({ class: revealed ? HEADING_MARK_CLASS_NAME : HIDDEN_HEADING_MARK_CLASS_NAME }).range(mark.from, end),
         );
         if (marks.length > 1) {
           const trailing = marks[marks.length - 1];
           const trailingStart = doc.sliceString(trailing.from - 1, trailing.from) === " " ? trailing.from - 1 : trailing.from;
           ranges.push(
-            Decoration.mark({ class: revealed ? "cm-lp-headermark" : "cm-lp-headermark-hidden" }).range(trailingStart, trailing.to),
+            Decoration.mark({ class: revealed ? HEADING_MARK_CLASS_NAME : HIDDEN_HEADING_MARK_CLASS_NAME }).range(trailingStart, trailing.to),
           );
         }
         return undefined;
@@ -1067,24 +1094,24 @@ function collectFormatting(
         const firstLine = doc.lineAt(nodeRef.from).number;
         const markLine = mark ? doc.lineAt(mark.from).number : doc.lineAt(nodeRef.to).number + 1;
         for (let n = firstLine; n < markLine; n++) {
-          ranges.push(Decoration.line({ class: `cm-lp-h${level}` }).range(doc.line(n).from));
+          ranges.push(Decoration.line({ class: headingClassNames[Number(level) - 1] }).range(doc.line(n).from));
         }
         if (mark) {
           const revealed = revealedLines(state, nodeRef.from, nodeRef.to);
           if (revealed) {
-            ranges.push(Decoration.mark({ class: "cm-lp-headermark" }).range(mark.from, mark.to));
+            ranges.push(Decoration.mark({ class: HEADING_MARK_CLASS_NAME }).range(mark.from, mark.to));
           } else {
-            ranges.push(Decoration.line({ class: "cm-lp-setext-hidden" }).range(doc.line(markLine).from));
-            ranges.push(Decoration.mark({ class: "cm-lp-headermark-hidden" }).range(mark.from, mark.to));
+            ranges.push(Decoration.line({ class: "h-0 overflow-hidden leading-0" }).range(doc.line(markLine).from));
+            ranges.push(Decoration.mark({ class: HIDDEN_HEADING_MARK_CLASS_NAME }).range(mark.from, mark.to));
           }
         }
         return undefined;
       }
       if (name === "HorizontalRule") {
         if (revealedLines(state, nodeRef.from, nodeRef.to)) {
-          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+          ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         } else {
-          ranges.push(Decoration.line({ class: "cm-lp-hr-line" }).range(doc.lineAt(nodeRef.from).from));
+          ranges.push(Decoration.line({ class: "py-2!" }).range(doc.lineAt(nodeRef.from).from));
           ranges.push(Decoration.replace({ widget: horizontalRuleWidget }).range(nodeRef.from, nodeRef.to));
         }
         return false;
@@ -1095,7 +1122,7 @@ function collectFormatting(
         blockRanges.push({ from: startLine.from, to: lastLine.to });
         if (revealedLines(state, startLine.from, lastLine.to)) {
           for (let n = startLine.number; n <= lastLine.number; n++) {
-            ranges.push(Decoration.line({ class: "cm-lp-table-source" }).range(doc.line(n).from));
+            ranges.push(Decoration.line({ class: "font-mono text-code" }).range(doc.line(n).from));
           }
           return undefined;
         }
@@ -1109,7 +1136,7 @@ function collectFormatting(
         return false;
       }
       if (name === "TableDelimiter") {
-        ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+        ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         return undefined;
       }
       if (name === "Blockquote") {
@@ -1122,7 +1149,7 @@ function collectFormatting(
       }
       if (name === "QuoteMark") {
         if (revealedLines(state, nodeRef.from, nodeRef.to)) {
-          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+          ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         } else {
           const after = doc.sliceString(nodeRef.to, nodeRef.to + 1) === " " ? nodeRef.to + 1 : nodeRef.to;
           ranges.push(Decoration.replace({}).range(nodeRef.from, after));
@@ -1140,14 +1167,14 @@ function collectFormatting(
             const after = doc.sliceString(nodeRef.to, nodeRef.to + 1) === " " ? nodeRef.to + 1 : nodeRef.to;
             ranges.push(Decoration.replace({}).range(nodeRef.from, after));
           } else {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
           }
           return undefined;
         }
         ranges.push(
           unordered
             ? Decoration.replace({ widget: bulletWidget }).range(nodeRef.from, nodeRef.to)
-            : Decoration.mark({ class: "cm-lp-listmark" }).range(nodeRef.from, nodeRef.to),
+            : Decoration.mark({ class: "text-subtext" }).range(nodeRef.from, nodeRef.to),
         );
         return undefined;
       }
@@ -1155,7 +1182,7 @@ function collectFormatting(
         const raw = doc.sliceString(nodeRef.from, nodeRef.to);
         const checked = raw.length >= 2 && (raw[1] === "x" || raw[1] === "X");
         if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
-          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+          ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         } else {
           ranges.push(
             Decoration.replace({ widget: new TaskCheckboxWidget(checked, state.readOnly) }).range(nodeRef.from, nodeRef.to),
@@ -1187,27 +1214,27 @@ function collectFormatting(
         for (let n = first; n <= last; n++) {
           const lineFrom = doc.line(n).from;
           if (fenced && n === first) {
-            ranges.push(Decoration.line({ class: "cm-lp-codeblock cm-lp-codeblock-top cm-lp-codehdr" }).range(lineFrom));
+            ranges.push(Decoration.line({ class: `${CODE_LINE_CLASS_NAME} rounded-t-md border-y py-0.5!` }).range(lineFrom));
           } else if (closed && n === last) {
-            ranges.push(Decoration.line({ class: "cm-lp-codefoot" }).range(lineFrom));
+            ranges.push(Decoration.line({ class: "pl-3! font-mono text-menu leading-[0.85rem]" }).range(lineFrom));
           } else {
-            let className = "cm-lp-codeblock";
-            if (!fenced && n === first) className += " cm-lp-codeblock-top";
-            if (n === codeLast) className += " cm-lp-codeblock-bottom";
+            let className = CODE_LINE_CLASS_NAME;
+            if (!fenced && n === first) className += " rounded-t-md border-t";
+            if (n === codeLast) className += " rounded-b-md border-b pb-1!";
             ranges.push(Decoration.line({ class: className }).range(lineFrom));
           }
         }
         const revealed = revealedLines(state, nodeRef.from, nodeRef.to);
         const info = fenced ? nodeRef.node.getChild("CodeInfo") : null;
-        if (info) ranges.push(Decoration.mark({ class: "cm-lp-code-lang" }).range(info.from, info.to));
+        if (info) ranges.push(Decoration.mark({ class: "text-code-mark text-subtext" }).range(info.from, info.to));
         if (marks[0]) {
           ranges.push(
-            Decoration.mark({ class: revealed ? "cm-lp-fencemark" : "cm-lp-fencemark-hidden" }).range(marks[0].from, marks[0].to),
+            Decoration.mark({ class: revealed ? "align-middle text-code-mark text-muted" : "text-collapsed" }).range(marks[0].from, marks[0].to),
           );
         }
         const close = marks.at(-1);
         if (closed && close) {
-          const className = revealed ? "cm-lp-fencemark-foot cm-lp-fencemark-foot-shown" : "cm-lp-fencemark-foot";
+          const className = `text-code-mark text-muted ${revealed ? "" : "opacity-0"}`;
           ranges.push(Decoration.mark({ class: className }).range(close.from, close.to));
         }
         return false;
@@ -1218,7 +1245,7 @@ function collectFormatting(
 
   for (const [lineNum, depth] of quoteDepthByLine) {
     const clamped = Math.min(depth, 4);
-    const cls = clamped > 1 ? `cm-lp-quote cm-lp-quote-d${clamped}` : "cm-lp-quote";
+    const cls = `border-l-[3px] border-l-border pl-3! text-subtext ${QUOTE_INDENT_CLASS_NAMES[clamped - 1]}`;
     ranges.push(Decoration.line({ class: cls }).range(doc.line(lineNum).from));
   }
 
@@ -1233,7 +1260,7 @@ const TEX_TOKEN = /\\[a-zA-Z]+|\\.|[{}]|\$\$?/g;
 function highlightTex(source: string, offset: number, ranges: Range<Decoration>[]): void {
   for (const match of source.matchAll(TEX_TOKEN)) {
     const start = offset + match.index;
-    const className = match[0].startsWith("$") ? "cm-tex-dollar" : match[0].startsWith("\\") ? "cm-tex-cmd" : "cm-tex-brace";
+    const className = match[0].startsWith("$") ? "text-syntax-red" : match[0].startsWith("\\") ? "text-syntax-purple" : "text-syntax-text";
     ranges.push(Decoration.mark({ class: className }).range(start, start + match[0].length));
   }
 }
@@ -1259,7 +1286,7 @@ function collectMath(
       blockRanges.push({ from: startLine.from, to: lastLine.to });
       if (revealedLines(state, startLine.from, lastLine.to)) {
         for (let n = startLine.number; n <= lastLine.number; n++) {
-          ranges.push(Decoration.line({ class: "cm-lp-math-source" }).range(doc.line(n).from));
+          ranges.push(Decoration.line({ class: "font-mono text-code-source" }).range(doc.line(n).from));
         }
         highlightTex(doc.sliceString(token.from, token.to), token.from, ranges);
         continue;
@@ -1271,7 +1298,7 @@ function collectMath(
         Decoration.replace({ widget: new KatexWidget(token.latex, true), block: true }).range(startLine.from, to),
       );
     } else if (revealedSpan(state, token.from, token.to)) {
-      ranges.push(Decoration.mark({ class: "cm-lp-math-source" }).range(token.from, token.to));
+      ranges.push(Decoration.mark({ class: "font-mono text-code-source" }).range(token.from, token.to));
       highlightTex(doc.sliceString(token.from, token.to), token.from, ranges);
     } else {
       ranges.push(Decoration.replace({ widget: new KatexWidget(token.latex, false) }).range(token.from, token.to));
@@ -1306,222 +1333,6 @@ const decorationField = StateField.define<PreviewState>({
       ? buildPreviewState(transaction.state, transaction.docChanged ? null : previous.tokens)
       : previous,
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
-});
-
-const BOX_BORDER = "1px solid var(--border-variant)";
-
-const livePreviewTheme = EditorView.theme({
-  ".cm-math-inline": { cursor: "pointer" },
-  // Padding, not margin: CodeMirror measures block widgets by their border box.
-  ".cm-math-block": { cursor: "pointer", display: "block", textAlign: "center", padding: "0.4em 0" },
-  ".cm-lp-mark": { color: "var(--muted)" },
-  ".cm-lp-strong": { fontWeight: "600" },
-  ".cm-lp-em": { fontStyle: "italic" },
-  ".cm-lp-strike": { textDecoration: "line-through" },
-  ".cm-lp-code": {
-    fontFamily: "var(--mono)",
-    fontSize: "0.875em",
-    backgroundColor: "var(--surface)",
-    border: BOX_BORDER,
-    borderRadius: "4px",
-    padding: "0.1em 0.3em",
-  },
-  ".cm-lp-codeblock": {
-    fontFamily: "var(--mono)",
-    fontSize: "13px",
-    backgroundColor: "var(--surface)",
-    borderLeft: BOX_BORDER,
-    borderRight: BOX_BORDER,
-    padding: "0 0.75rem",
-  },
-  ".cm-lp-codeblock-top": {
-    borderTop: BOX_BORDER,
-    borderTopLeftRadius: "8px",
-    borderTopRightRadius: "8px",
-  },
-  ".cm-lp-codeblock-bottom": {
-    borderBottom: BOX_BORDER,
-    borderBottomLeftRadius: "8px",
-    borderBottomRightRadius: "8px",
-    paddingBottom: "0.25rem",
-  },
-  ".cm-lp-codehdr": { paddingTop: "0.125rem", paddingBottom: "0.125rem", borderBottom: BOX_BORDER },
-  ".cm-lp-code-lang": { color: "var(--subtext)", fontSize: "0.85em" },
-  ".cm-lp-codefoot": { fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "0.85rem", padding: "0 0 0 0.75rem" },
-  ".cm-lp-fencemark": { color: "var(--muted)", fontSize: "0.85em", verticalAlign: "middle" },
-  ".cm-lp-fencemark-hidden": { fontSize: "0" },
-  ".cm-lp-fencemark-foot": { color: "var(--muted)", fontSize: "0.85em", opacity: "0" },
-  ".cm-lp-fencemark-foot-shown": { opacity: "1" },
-  ".cm-lp-math-source": { fontFamily: "var(--mono)", fontSize: "0.9em" },
-  ".cm-tex-dollar": { color: "var(--syntax-red)" },
-  ".cm-tex-cmd": { color: "var(--syntax-purple)" },
-  ".cm-tex-brace": { color: "var(--syntax-text)" },
-  ".cm-lp-quote": { borderLeft: "3px solid var(--border)", paddingLeft: "0.75rem", color: "var(--subtext)" },
-  ".cm-lp-quote-d2": { marginLeft: "0.75rem" },
-  ".cm-lp-quote-d3": { marginLeft: "1.5rem" },
-  ".cm-lp-quote-d4": { marginLeft: "2.25rem" },
-  ".cm-lp-bullet, .cm-lp-listmark": { color: "var(--subtext)" },
-  ".cm-lp-checkbox": {
-    marginRight: "0.45rem",
-    verticalAlign: "middle",
-    accentColor: "var(--accent-blue)",
-    cursor: "pointer",
-  },
-  ".cm-lp-checkbox:disabled": { cursor: "default" },
-  ".cm-lp-link": {
-    color: "var(--accent-blue-strong)",
-    textDecoration: "underline",
-    textDecorationColor: "var(--link-underline)",
-    textUnderlineOffset: "2px",
-    cursor: "pointer",
-  },
-  ".cm-lp-url": { color: "var(--muted)", fontFamily: "var(--mono)", fontSize: "0.9em" },
-  ".cm-lp-headermark, .cm-lp-headermark-hidden": { color: "var(--muted)", fontWeight: "400", lineHeight: "0" },
-  ".cm-lp-headermark-hidden": { fontSize: "0" },
-  ".cm-lp-setext-hidden": { lineHeight: "0", height: "0", overflow: "hidden" },
-  ".cm-lp-hr-line": { padding: "0.5rem 0" },
-  ".cm-lp-hr": {
-    border: "0",
-    borderTop: "1px solid var(--border)",
-    margin: "0",
-    display: "block",
-    width: "100%",
-  },
-  ".cm-lp-table-wrap": {
-    display: "block",
-    maxWidth: "100%",
-    overflowX: "auto",
-    padding: "0.5rem 0",
-  },
-  ".cm-lp-table": {
-    borderCollapse: "collapse",
-    fontSize: "0.875rem",
-    border: "1px solid var(--border)",
-    borderRadius: "6px",
-    width: "max-content",
-    minWidth: "100%",
-  },
-  ".cm-lp-table th, .cm-lp-table td": {
-    borderBottom: "1px solid var(--border-variant)",
-    padding: "0.5rem 0.875rem",
-    textAlign: "start",
-    color: "var(--text)",
-    verticalAlign: "top",
-  },
-  ".cm-lp-table thead th": {
-    backgroundColor: "var(--surface)",
-    fontWeight: "600",
-    borderBottom: "1px solid var(--border)",
-  },
-  ".cm-lp-table tbody tr:last-child td": { borderBottom: "0" },
-  ".cm-lp-table tbody tr:hover td": { backgroundColor: "var(--surface)" },
-  ".cm-lp-table-source": { fontFamily: "var(--mono)", fontSize: "0.875em" },
-  ".cm-lp-figure": {
-    margin: "0",
-    padding: "0.5rem 0",
-    display: "inline-block",
-    maxWidth: "100%",
-  },
-  ".cm-lp-figure-block": { display: "block" },
-  ".cm-lp-img": {
-    maxWidth: "100%",
-    height: "auto",
-    display: "block",
-    border: "1px solid var(--border)",
-    borderRadius: "6px",
-  },
-  ".cm-lp-figcaption": {
-    marginTop: "0.35rem",
-    textAlign: "center",
-    fontSize: "0.875rem",
-    color: "var(--subtext)",
-  },
-  ".cm-lp-frontmatter": {
-    fontFamily: "var(--mono)",
-    fontSize: "0.8125rem",
-    color: "var(--muted)",
-    backgroundColor: "var(--surface)",
-    borderLeft: "2px solid var(--border)",
-    padding: "0 0.75rem",
-  },
-  ".cm-lp-frontmatter-top": {
-    paddingTop: "0.35rem",
-    borderTopLeftRadius: "4px",
-    borderTopRightRadius: "4px",
-  },
-  ".cm-lp-frontmatter-bottom": {
-    paddingBottom: "0.35rem",
-    borderBottomLeftRadius: "4px",
-    borderBottomRightRadius: "4px",
-  },
-  ".cm-lp-frontmatter-delim": { color: "var(--muted)", opacity: "0.6" },
-  ".cm-lp-frontmatter-source": {
-    fontFamily: "var(--mono)",
-    fontSize: "0.875em",
-    color: "var(--subtext)",
-  },
-  ".cm-lp-h1": { fontSize: "1.375em", fontWeight: "600" },
-  ".cm-lp-h2": { fontSize: "1.25em", fontWeight: "600" },
-  ".cm-lp-h3": { fontSize: "1.125em", fontWeight: "600" },
-  ".cm-lp-h4, .cm-lp-h5, .cm-lp-h6": { fontWeight: "600" },
-});
-
-const CODE_BOX = {
-  border: BOX_BORDER,
-  borderRadius: "8px",
-  backgroundColor: "var(--surface)",
-  fontFamily: "var(--mono)",
-  fontSize: "13px",
-};
-
-const documentPreviewTheme = EditorView.theme({
-  ".cm-lp-code-reader": { padding: "0.375rem 0" },
-  ".cm-lp-code-box": { position: "relative", ...CODE_BOX },
-  ".cm-lp-code-reader .md-code pre": CODE_BOX,
-  ".cm-lp-code-copy": { position: "absolute", top: "0.25rem", insetInlineEnd: "0.25rem" },
-  ".cm-lp-code-head": {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: "0.125rem 0.25rem 0.125rem 0.75rem",
-    borderBottom: BOX_BORDER,
-    color: "var(--subtext)",
-  },
-  ".cm-lp-code-reader pre": {
-    margin: "0",
-    padding: "0.25rem 0.75rem",
-    overflowX: "auto",
-    font: "inherit",
-    lineHeight: "inherit",
-  },
-  ".cm-lp-code-reader code": { font: "inherit" },
-  ".cm-lp-code-copy + pre": { minHeight: "2.25rem", paddingInlineEnd: "2.5rem" },
-  ".cm-lp-file .file-chip": {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "0.25rem",
-    font: "inherit",
-    color: "var(--accent-blue-strong)",
-    background: "transparent",
-    border: "0",
-    padding: "0",
-    cursor: "pointer",
-  },
-  ".cm-lp-file .file-chip svg": { flex: "none" },
-  ".cm-lp-file .file-chip-label": {
-    textDecoration: "underline",
-    textDecorationColor: "var(--link-underline)",
-    textUnderlineOffset: "2px",
-  },
-  ".cm-lp-file .file-chip:hover .file-chip-label, .cm-lp-file .file-chip:focus-visible .file-chip-label": {
-    textDecorationColor: "currentColor",
-  },
-  ".cm-lp-h1": { fontSize: "1.875em", lineHeight: "1.25", paddingTop: "0.5em", paddingBottom: "0.2em", fontWeight: "600" },
-  ".cm-lp-h2": { fontSize: "1.5em", lineHeight: "1.3", paddingTop: "0.45em", paddingBottom: "0.15em", fontWeight: "600" },
-  ".cm-lp-h3": { fontSize: "1.25em", lineHeight: "1.35", paddingTop: "0.35em", paddingBottom: "0.1em", fontWeight: "600" },
-  ".cm-lp-h4": { fontSize: "1.1em", lineHeight: "1.4", paddingTop: "0.25em", fontWeight: "600" },
-  ".cm-lp-h5": { fontSize: "1em", fontWeight: "600" },
-  ".cm-lp-h6": { fontSize: "0.95em", fontWeight: "600", color: "var(--subtext)" },
 });
 
 function stepIntoBlock(view: EditorView, forward: boolean): boolean {
@@ -1621,22 +1432,22 @@ function toggleInlineMark(view: EditorView, mark: string): boolean {
 }
 
 const codeHighlightStyle = HighlightStyle.define([
-  { tag: [t.comment, t.lineComment, t.blockComment, t.docString], color: "var(--syntax-comment)", fontStyle: "italic" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docString], class: "text-syntax-comment italic" },
   {
     tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword, t.self],
-    color: "var(--syntax-purple)",
+    class: "text-syntax-purple",
   },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "var(--syntax-blue)" },
-  { tag: [t.string, t.special(t.string), t.regexp, t.character, t.escape], color: "var(--syntax-green)" },
-  { tag: [t.number, t.integer, t.float, t.bool, t.atom, t.null], color: "var(--syntax-orange)" },
-  { tag: [t.className, t.typeName, t.namespace], color: "var(--syntax-yellow)" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], class: "text-syntax-blue" },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character, t.escape], class: "text-syntax-green" },
+  { tag: [t.number, t.integer, t.float, t.bool, t.atom, t.null], class: "text-syntax-orange" },
+  { tag: [t.className, t.typeName, t.namespace], class: "text-syntax-yellow" },
   {
     tag: [t.operator, t.derefOperator, t.compareOperator, t.arithmeticOperator, t.logicOperator],
-    color: "var(--syntax-cyan)",
+    class: "text-syntax-cyan",
   },
   {
     tag: [t.punctuation, t.separator, t.bracket, t.squareBracket, t.paren, t.brace, t.angleBracket],
-    color: "var(--syntax-text)",
+    class: "text-syntax-text",
   },
 ]);
 
@@ -1654,7 +1465,6 @@ export const livePreview: Extension = [
     { key: "Mod-i", run: (view) => toggleInlineMark(view, "*") },
   ])),
   syntaxHighlighting(codeHighlightStyle),
-  livePreviewTheme,
 ];
 
 const documentLinkHandler = EditorView.domEventHandlers({
@@ -1699,7 +1509,5 @@ export function documentLivePreview(options: DocumentLivePreviewOptions): Extens
       { key: "Mod-Shift-x", run: (view) => toggleInlineMark(view, "~~") },
     ])),
     syntaxHighlighting(codeHighlightStyle),
-    livePreviewTheme,
-    documentPreviewTheme,
   ];
 }
