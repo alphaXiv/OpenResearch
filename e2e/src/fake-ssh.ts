@@ -21,10 +21,7 @@ const faultsCheck = object({
   dropAfter: optional(string),
   before: optional(object({ match: string, run: string })),
   hold: optional(string),
-  coalesce: optional(boolean),
   sentinel: optional(boolean),
-  flushBytes: optional(number),
-  inject: optional(object({ after: string, bytes: string })),
   replace: optional(object({ from: string, to: string })),
   cut: optional(object({ at: string, exit: optional(number) })),
   partial: optional(boolean),
@@ -500,7 +497,7 @@ if (isJump) {
             if (faults.hold && matches(faults.hold, line)) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(faults.hold)}`)
             if (line.startsWith('X ')) {
               attached = true
-              const extra = faults.coalesce ? 'ping\n' : faults.sentinel ? 'R touch sentinel\n' : ''
+              const extra = faults.sentinel ? 'R touch sentinel\n' : ''
               child.stdin.write(`${line}\n${pending}${extra}`)
               break
             }
@@ -513,11 +510,9 @@ if (isJump) {
     }
     const exit = new Promise<number>((resolve) => child.once('exit', (code, signal) => resolve(code ?? (signal ? 255 : 0))))
     const send = async (bytes: Buffer) => {
-      if (faults.flushBytes === 1) {
-        for (const byte of bytes) await new Promise<void>((resolve) => process.stdout.write(Buffer.from([byte]), () => resolve()))
-      } else if (!process.stdout.write(bytes)) await once(process.stdout, 'drain')
+      if (!process.stdout.write(bytes)) await once(process.stdout, 'drain')
     }
-    if (nonce && (faults.inject || faults.replace || faults.cut || faults.dropAfter)) {
+    if (nonce && (faults.replace || faults.cut || faults.dropAfter)) {
       const expand = (value: string) => value.replaceAll('<N>', nonce)
       let pending = ''
       child.stdout.setEncoding('utf8')
@@ -526,10 +521,6 @@ if (isJump) {
         const n = pending.lastIndexOf('\n') + 1
         let lines = pending.slice(0, n)
         pending = pending.slice(n)
-        if (faults.inject) {
-          const key = `${nonce + faults.inject.after}\n`
-          lines = lines.replace(key, key + expand(faults.inject.bytes))
-        }
         if (faults.replace) lines = lines.replace(expand(faults.replace.from), expand(faults.replace.to))
         const cut = drop || (faults.cut && expand(faults.cut.at))
         if (cut && lines.includes(cut)) {
