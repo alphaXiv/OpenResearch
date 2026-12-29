@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@12.16.1",
   "scripts": {
-    "lint": "pnpm --dir ui lint:i18n && pnpm --dir ui generate && pnpm --dir e2e exec tsc --project .. && oxlint --deny-warnings . && node scripts/check-stylesheets.ts && ast-grep scan ui e2e",
+    "lint": "pnpm --dir ui lint:i18n && pnpm --dir ui generate && pnpm --dir e2e exec tsc --project .. && oxlint --deny-warnings . && node scripts/check-stylesheets.ts && node scripts/check-ui-layout.ts && ast-grep scan ui e2e",
     "lint:rust": "node scripts/check-clippy-exemptions.ts && ast-grep scan && cargo clippy --all-targets --locked -- -D warnings"
   },
   "devDependencies": {

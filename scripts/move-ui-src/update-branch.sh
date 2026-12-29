@@ -12,7 +12,7 @@ trap 'git worktree remove --force "$tools/before" 2>/dev/null || true; rm -rf "$
 git show "$move:scripts/move-ui-src/move.py" > "$tools/move.py"
 git show "$move:scripts/move-ui-src/map.tsv" > "$tools/map.tsv"
 
-git merge --no-edit "$before"
+git merge --no-edit "$before" || { echo "Resolve these conflicts, commit, then run this again." >&2; exit 1; }
 python3 "$tools/move.py" .
 git diff --cached --quiet || git commit -qm "chore: move ui/src into folders"
 

@@ -112,13 +112,14 @@ function baseline() {
     console.warn(message);
     return undefined;
   }
-  if (!git("ls-tree", "--name-only", baselineRef, "--", "src/api/api.schema.json").trim()) {
+  const shippedFile = git("ls-tree", "--name-only", "--full-name", baselineRef, "--", "src/api/api.schema.json", "src/api.schema.json").trim().split("\n")[0];
+  if (!shippedFile) {
     console.warn(`api-gen: ${baselineRef} has no ui/src/api/api.schema.json, so there are no shipped fields to check.`);
     return undefined;
   }
-  const shipped = parseSchema(isShippedApi, git("show", `${baselineRef}:ui/src/api/api.schema.json`), `${baselineRef}:ui/src/api/api.schema.json`);
+  const shipped = parseSchema(isShippedApi, git("show", `${baselineRef}:${shippedFile}`), `${baselineRef}:${shippedFile}`);
   if (!shipped.commands.length) {
-    throw new Error(`api-gen: ${baselineRef}:ui/src/api/api.schema.json must contain a nonempty commands array`);
+    throw new Error(`api-gen: ${baselineRef}:${shippedFile} must contain a nonempty commands array`);
   }
   return shipped;
 }

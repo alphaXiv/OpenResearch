@@ -22,6 +22,10 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - **Name functions so a reader knows what they do** without opening them.
 - **Say what you tested and what you didn't.**
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
+- **Put UI code where it belongs in `ui/src`:**
+  - `components/<area>/` holds only UI, by the area of the screen it appears in: `layout`, `sidebar`, `chat`, `runs`, `files`, `projects`, `settings`, `swarm`, or `ui` for shared controls. Import data and logic from the folders below.
+  - `hooks/` has one hook per file, `queries/` fetches data, `mutations/` changes it, `api/` talks to orx, and `utils/` holds logic with no UI.
+  - Import from another folder with `@/`, such as `@/hooks/useWorkspace`.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
 
 ## Running and checking
