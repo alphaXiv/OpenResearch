@@ -37,34 +37,54 @@ export function LogTerminal({ run, seek = null, onSeekTaken }: {
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
-    const mounted = mountTerminal(wrap, true);
-    const term = mounted.terminal;
-    const log = createLogFollower({
-      unstableMessage: m.log_generation_unstable(),
-      fetchPage: (span, ident) => fetchLogPage(runId, span.start, span.end, ident),
-      sink: {
-        reset: () => term.reset(),
-        write: (text) => term.write(text),
-        // xterm snaps back to the bottom unless its viewport has synced to the new rows, which takes a frame.
-        scrollToTop: () => term.write("", () => requestAnimationFrame(() => term.scrollToTop())),
-      },
-      publish: setView,
-      epoch: () => hostEpoch.current,
-    });
-    follower.current = log;
-    const unsubscribe = listen({
-      "run.log"(event) {
-        if (event.runId === runId) log.onLog(event);
-      },
-      resync: () => log.onReconnect(),
-    });
-    if (!seekRef.current) log.follow();
+    let disposed = false;
+    let cleanup: (() => void) | null = null;
+    void mountTerminal(wrap, true)
+      .then((mounted) => {
+        if (disposed) {
+          mounted.dispose();
+          return;
+        }
+        const term = mounted.terminal;
+        const log = createLogFollower({
+          unstableMessage: m.log_generation_unstable(),
+          fetchPage: (span, ident) => fetchLogPage(runId, span.start, span.end, ident),
+          sink: {
+            reset: () => term.reset(),
+            write: (text) => term.write(text),
+            // xterm snaps back to the bottom unless its viewport has synced to the new rows, which takes a frame.
+            scrollToTop: () => term.write("", () => requestAnimationFrame(() => term.scrollToTop())),
+          },
+          publish: setView,
+          epoch: () => hostEpoch.current,
+        });
+        follower.current = log;
+        const unsubscribe = listen({
+          "run.log"(event) {
+            if (event.runId === runId) log.onLog(event);
+          },
+          resync: () => log.onReconnect(),
+        });
+        if (seekRef.current) {
+          log.seek(seekRef.current);
+          onSeekTakenRef.current?.(seekRef.current);
+        } else {
+          log.follow();
+        }
+        cleanup = () => {
+          log.dispose();
+          follower.current = null;
+          unsubscribe();
+          mounted.dispose();
+        };
+      })
+      .catch((error: unknown) => {
+        console.error("Terminal failed to load", error);
+      });
 
     return () => {
-      log.dispose();
-      follower.current = null;
-      unsubscribe();
-      mounted.dispose();
+      disposed = true;
+      cleanup?.();
     };
   }, [runId, fetchLogPage, listen]);
 

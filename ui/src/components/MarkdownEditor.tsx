@@ -1,6 +1,5 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -9,7 +8,8 @@ import { fileNameOf } from "../download";
 import { confirmingFileDiscard } from "../fileSync";
 import { documentLivePreview, type LivePreviewSlot } from "../markdownLivePreview";
 import { citedFilePath, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
-import { highlight } from "../syntaxHighlight";
+import { getLoadedCodeLanguages, hasFencedCodeBlock, loadCodeLanguages } from "../codeMirrorLanguages";
+import { highlight, useSyntaxLanguage } from "../syntaxHighlight";
 import type { TabOpenIntent } from "../tabPreview";
 import { resolveSyntaxLanguage } from "../syntaxLanguage";
 import { FileChip } from "./FileReference";
@@ -51,6 +51,29 @@ function readOnlyExtensions(readOnly: boolean) {
       ? [EditorView.editorAttributes.of({ class: "cm-readonly" }), EditorView.contentAttributes.of({ tabindex: "0" })]
       : []),
   ];
+}
+
+function MarkdownCodeBlock({ code, lang }: { code: string; lang: string | null }) {
+  const resolved = lang ? resolveSyntaxLanguage(lang) : null;
+  useSyntaxLanguage(resolved);
+  return (
+    <div className="cm-lp-code-box">
+      {lang ? (
+        <div className="cm-lp-code-head">
+          <span className="cm-lp-code-lang">{lang}</span>
+          <CopyCodeButton code={code} className="shrink-0" />
+        </div>
+      ) : (
+        <CopyCodeButton code={code} className="cm-lp-code-copy" />
+      )}
+      <pre><code>{highlight(code, resolved)}</code></pre>
+    </div>
+  );
+}
+
+function markdownExtension() {
+  const codeLanguages = getLoadedCodeLanguages();
+  return markdown({ base: markdownLanguage, ...(codeLanguages ? { codeLanguages } : {}) });
 }
 
 export function MarkdownEditor({
@@ -113,6 +136,7 @@ export function MarkdownEditor({
   const slotKey = useRef(0);
 
   const [compartments] = useState(() => ({
+    markdown: new Compartment(),
     readOnly: new Compartment(),
     aria: new Compartment(),
   }));
@@ -120,11 +144,23 @@ export function MarkdownEditor({
   useLayoutEffect(() => {
     const parent = hostRef.current;
     if (!parent) return undefined;
+    let disposed = false;
+    const ensureCodeLanguages = (doc: string) => {
+      if (getLoadedCodeLanguages() || !hasFencedCodeBlock(doc)) return;
+      void loadCodeLanguages()
+        .then(() => {
+          if (disposed || !viewRef.current) return;
+          viewRef.current.dispatch({
+            effects: compartments.markdown.reconfigure(markdownExtension()),
+          });
+        })
+        .catch(() => {});
+    };
     const resizes = new ResizeObserver(() => viewRef.current?.requestMeasure());
     const state = EditorState.create({
       doc: initialValue.current,
       extensions: [
-        markdown({ base: markdownLanguage, codeLanguages: languages }),
+        compartments.markdown.of(markdownExtension()),
         history(),
         Prec.highest(keymap.of([
           {
@@ -177,6 +213,7 @@ export function MarkdownEditor({
           },
         }),
         EditorView.updateListener.of((update) => {
+          if (update.docChanged) ensureCodeLanguages(update.state.doc.toString());
           if (!update.docChanged || applyingExternal.current) return;
           latest.current.onChange?.(update.state.doc.toString());
         }),
@@ -185,6 +222,7 @@ export function MarkdownEditor({
     });
     const view = new EditorView({ state, parent });
     viewRef.current = view;
+    ensureCodeLanguages(initialValue.current);
 
     const scroller = view.scrollDOM;
     if (initialScroll.current) {
@@ -200,6 +238,7 @@ export function MarkdownEditor({
     scroller.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
+      disposed = true;
       resizes.disconnect();
       scroller.removeEventListener("scroll", onScroll);
       viewRef.current = null;
@@ -263,20 +302,7 @@ export function MarkdownEditor({
         }
 
         if (slot.kind === "code") {
-          const code = (
-            <div className="cm-lp-code-box">
-              {slot.lang ? (
-                <div className="cm-lp-code-head">
-                  <span className="cm-lp-code-lang">{slot.lang}</span>
-                  <CopyCodeButton code={slot.code} className="shrink-0" />
-                </div>
-              ) : (
-                <CopyCodeButton code={slot.code} className="cm-lp-code-copy" />
-              )}
-              <pre><code>{highlight(slot.code, slot.lang && resolveSyntaxLanguage(slot.lang))}</code></pre>
-            </div>
-          );
-          return createPortal(code, host, key);
+          return createPortal(<MarkdownCodeBlock code={slot.code} lang={slot.lang ?? null} />, host, key);
         }
 
         if (slot.kind === "file") {

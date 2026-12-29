@@ -13,7 +13,7 @@ import {
   parseDiff,
   tokenize,
 } from "react-diff-view";
-import { refractor } from "refractor";
+import { refractor, useSyntaxLanguage } from "../syntaxHighlight";
 import { detectSyntaxLanguageFromFilePath } from "../syntaxLanguage";
 import { fmtNumber } from "../api";
 const DIFF_CLASS_NAME = [
@@ -106,9 +106,8 @@ function formatDiffFilePath(file: FileData): string {
   }
 }
 
-function tokenizeDiffFile(file: FileData): HunkTokens {
+function tokenizeDiffFile(file: FileData, language: string | null): HunkTokens {
   const enhancers = [markEdits(file.hunks, { type: "line" })];
-  const language = detectSyntaxLanguageFromFilePath(getHighlightPath(file));
   if (language && refractor.registered(language)) {
     return tokenize(file.hunks, {
       enhancers,
@@ -175,14 +174,17 @@ function DiffFileCard({
   const [expanded, setExpanded] = useState(defaultExpanded);
   const { additions, deletions } = useMemo(() => countChanges(file), [file]);
   const shouldTokenize = expanded && additions + deletions <= HIGHLIGHT_MAX;
+  const language = shouldTokenize ? detectSyntaxLanguageFromFilePath(getHighlightPath(file)) : null;
+  const languageReady = useSyntaxLanguage(language);
+  const activeLanguage = languageReady ? language : null;
   const tokens = useMemo<HunkTokens | undefined>(() => {
     if (!shouldTokenize) return undefined;
     try {
-      return tokenizeDiffFile(file);
+      return tokenizeDiffFile(file, activeLanguage);
     } catch {
       return undefined; // tokenizing is best-effort
     }
-  }, [file, shouldTokenize]);
+  }, [file, shouldTokenize, activeLanguage]);
 
   return (
     <section className={`diff-file-card overflow-hidden border border-border rounded-md bg-background [&.expanded_.diff-file-header]:border-b [&.expanded_.diff-file-header]:border-b-border ${expanded ? "expanded" : ""}`}>

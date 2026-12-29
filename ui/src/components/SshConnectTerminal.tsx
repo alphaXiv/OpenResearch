@@ -180,8 +180,8 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
   errorRef.current = onError;
   closedRef.current = onClosed;
 
-  const session = useTerminalSession(wrapRef, JSON.stringify([path, command, awaitingApproval, palette, shellAfter]), (wrap) => {
-    const mounted = mountTerminal(wrap, awaitingApproval, true, palette);
+  const { session, ready } = useTerminalSession(wrapRef, JSON.stringify([path, command, awaitingApproval, palette, shellAfter]), async (wrap) => {
+    const mounted = await mountTerminal(wrap, awaitingApproval, true, palette);
     const { terminal } = mounted;
     if (awaitingApproval) {
       if (command) terminal.writeln(`$ ${command}`);
@@ -270,14 +270,14 @@ export function CommandTerminal({ path, label, command, heightClass = "h-40", fr
   });
 
   useEffect(() => {
-    const terminal = session.current?.mounted.terminal;
+    const terminal = session.current?.mounted?.terminal;
     if (!terminal) return;
     // Stays on while inactive: disabled stdin also drops xterm's replies, and Windows'
     // ConPTY holds the command's output until its cursor query is answered.
     terminal.options.disableStdin = awaitingApproval || error !== null;
     if (!awaitingApproval && active && error === null) terminal.focus();
     else terminal.blur();
-  }, [active, error, awaitingApproval, session]);
+  }, [active, error, awaitingApproval, ready, session]);
 
   return (
     <div className={frame === "card" ? "mt-3" : "contents"}>
@@ -299,9 +299,24 @@ export function SshTerminalTranscript({ host, transcript }: { host: string; tran
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
-    const mounted = mountTerminal(wrap, true, true);
-    mounted.terminal.write(transcript);
-    return () => mounted.dispose();
+    let disposed = false;
+    let mounted: Awaited<ReturnType<typeof mountTerminal>> | null = null;
+    void mountTerminal(wrap, true, true)
+      .then((next) => {
+        if (disposed) {
+          next.dispose();
+          return;
+        }
+        mounted = next;
+        next.terminal.write(transcript);
+      })
+      .catch((error: unknown) => {
+        console.error("Terminal failed to load", error);
+      });
+    return () => {
+      disposed = true;
+      mounted?.dispose();
+    };
   }, [transcript]);
 
   return (

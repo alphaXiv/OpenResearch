@@ -13,7 +13,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { resolveSyntaxLanguage } from "../syntaxLanguage";
-import { highlight } from "../syntaxHighlight";
+import { highlight, useSyntaxLanguage } from "../syntaxHighlight";
 import { remarkFigures } from "../remarkFigures";
 import { healKatexSource, rehypeKatexHealing, renderKatex } from "../katexHealing";
 import { looksLikeFilePath } from "../fileReferences";
@@ -106,6 +106,7 @@ export function CopyCodeButton({ code, className = "md-code-copy absolute top-1.
 }
 
 function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
+  useSyntaxLanguage(lang);
   return (
     <div className="md-code relative my-2.5 mx-0 [&_pre]:m-0 [&:hover_.md-code-copy]:opacity-100">
       <CopyCodeButton code={code} />

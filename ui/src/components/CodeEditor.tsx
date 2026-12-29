@@ -7,7 +7,7 @@ import {
   codeGutter,
 } from "../codeLayout";
 import { detectSyntaxLanguageFromFilePath } from "../syntaxLanguage";
-import { highlightLines, isBlankLine } from "../syntaxHighlight";
+import { highlightLines, isBlankLine, useSyntaxLanguage } from "../syntaxHighlight";
 
 export function CodeEditor({
   value,
@@ -34,9 +34,11 @@ export function CodeEditor({
   scrollPosition?: { top: number; left: number };
   onScrollPositionChange?: (position: { top: number; left: number }) => void;
 }) {
+  const language = detectSyntaxLanguageFromFilePath(path);
+  const languageReady = useSyntaxLanguage(language);
   const lines = useMemo(
-    () => highlightLines(value, detectSyntaxLanguageFromFilePath(path)),
-    [value, path],
+    () => highlightLines(value, languageReady ? language : null),
+    [value, language, languageReady],
   );
   const { ruleCh, codeCh } = codeGutter(lines.length);
 

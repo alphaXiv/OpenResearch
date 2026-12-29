@@ -52,7 +52,7 @@ import { FileFind } from "./FileFind";
 import { appHotkeys } from "../hotkeys";
 import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { MarkdownEditor } from "./MarkdownEditor";
-import { findArtifactEntry } from "./ArtifactsTab";
+import { findArtifactEntry } from "../artifactEntry";
 import type { TabOpenIntent } from "../tabPreview";
 import { CsvTable } from "./CsvTable";
 import { FileTypeIcon, isCsvFile, isHtmlFile, isLatexFile, isMarkdownFile } from "./FileTypeIcon";

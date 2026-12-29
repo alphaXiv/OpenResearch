@@ -28,6 +28,15 @@ type SetupProps = {
   onAuth?: (harness: Harness) => void;
 };
 
+export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undefined, command: string) {
+  if (!setup) return undefined;
+  const installsSameSource = setup.installUrl !== null && command.includes(setup.installUrl);
+  const action = command === setup.login ? "login" : command === setup.install ? "install" : command === setup.update ? "update" : installsSameSource ? "install" : null;
+  if (!action) return undefined;
+  if (action !== "install" && (!h.installed || h.installBroken)) return undefined;
+  return `${routePath("harnesses.setup", null)}?${new URLSearchParams({ harness: h.id, action, shell: "true" })}`;
+}
+
 export function useAgentSignIn() {
   const workspace = useWorkspace();
   const { data: commands } = useQuery(workspace.queries.getHarnessSetupCommandsQuery());

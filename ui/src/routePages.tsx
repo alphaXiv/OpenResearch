@@ -2,7 +2,7 @@ import { useWorkspace } from "./workspace";
 import { CancelledError, useQuery } from "@tanstack/react-query";
 
 import { useRouteContext, Link, useNavigate, type ErrorComponentProps } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { useRuntime } from "./RemoteRuntime";
 import { useMachines } from "./machineSelection";
@@ -10,10 +10,12 @@ import { useMachines } from "./machineSelection";
 import { clearReadDemoSessions } from "./demoSessionState";
 import { globalResumeLocation, needsOnboarding, projectResumeLocation } from "./routeResume";
 import { m } from "./paraglide/messages.js";
-import { Onboarding } from "./components/Onboarding";
+import { lazyView } from "./components/lazyView";
 import { ProjectsEmptyState } from "./components/ProjectsHome";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { Button, Spinner, showAlert } from "./components/ui";
+
+const Onboarding = lazyView(() => import("./components/Onboarding").then((mod) => ({ default: mod.Onboarding })), "Onboarding");
 
 export function RoutePending() {
   return <div className="flex flex-1 h-full items-center justify-center"><Spinner /></div>;
@@ -90,17 +92,21 @@ export function ProjectsPage() {
       {error && (!projects || !state) ? <RouteFailure error={error} reset={retry} />
         : !projects || !state ? <RoutePending />
           : agentSetup ? (
-            <Onboarding remote host={runtime.session.host} preferredAgent={state.preferredAgent}
-              onDone={(next) => queryClient.setQueryData(getUiStateQuery().queryKey, next)} />
+            <Suspense fallback={<RoutePending />}>
+              <Onboarding remote host={runtime.session.host} preferredAgent={state.preferredAgent}
+                onDone={(next) => queryClient.setQueryData(getUiStateQuery().queryKey, next)} />
+            </Suspense>
           ) : onboarding ? (
-            <Onboarding
-              remote={false}
-              preferredAgent={state.preferredAgent}
-              onDone={(project) => {
-                clearReadDemoSessions();
-                openProject(project.id);
-              }}
-            />
+            <Suspense fallback={<RoutePending />}>
+              <Onboarding
+                remote={false}
+                preferredAgent={state.preferredAgent}
+                onDone={(project) => {
+                  clearReadDemoSessions();
+                  openProject(project.id);
+                }}
+              />
+            </Suspense>
           ) : noProjects ? (
             <ProjectsEmptyState
               remote={runtime.kind === "ssh"}

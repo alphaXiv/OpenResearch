@@ -25,8 +25,8 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
   const [reconnecting, setReconnecting] = useState(false);
   const [generation, setGeneration] = useState(0);
 
-  const session = useTerminalSession(wrapRef, JSON.stringify([projectId, sessionId, terminalId, generation]), (wrap) => {
-    const mounted = mountTerminal(wrap, false, true, "app");
+  const { session, ready } = useTerminalSession(wrapRef, JSON.stringify([projectId, sessionId, terminalId, generation]), async (wrap) => {
+    const mounted = await mountTerminal(wrap, false, true, "app");
     const { terminal } = mounted;
     setEnded(null);
     setReconnecting(false);
@@ -118,11 +118,11 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
   useEffect(() => {
     if (!active || ended !== null) return undefined;
     const frame = requestAnimationFrame(() => {
-      session.current?.mounted.fit();
-      session.current?.mounted.terminal.focus();
+      session.current?.mounted?.fit();
+      session.current?.mounted?.terminal.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, ended, generation, session]);
+  }, [active, ended, generation, ready, session]);
 
   const status = ended?.message ?? (reconnecting ? m.workspace_terminal_reconnecting() : "");
   return (

@@ -58,7 +58,7 @@ import {
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "../acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "../modelSelection";
-import { useAgentSignIn } from "./HarnessSetupDialog";
+import { harnessSetupPath, useAgentSignIn } from "./HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "../queries/chatState";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -170,7 +170,7 @@ import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
 import { LimitBanner } from "./LimitBanner";
 import type { ShownRun } from "../runMonitor/types";
 import { PerTokenWarning } from "./PerTokenWarning";
-import { SettingsHeader, harnessSetupPath, type SettingsTab } from "./SettingsPage";
+import { SettingsHeader, type SettingsTab } from "./settingsShared";
 import { SkillMenu } from "./SkillMenu";
 import { MentionMenu, type MentionMatch } from "./MentionMenu";
 import { useDebouncedValue } from "./NewProjectForm";
