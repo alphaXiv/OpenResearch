@@ -160,7 +160,7 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { ModelPicker, OptionPicker } from "@/components/chat/ModelPicker";
 import { LIT_SOURCES, LitSourcesList, useProjectLitSources } from "@/components/chat/LitSourcesPicker";
 import { LIT_SOURCE_NAME } from "@/components/projects/LitSourceLogo";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";

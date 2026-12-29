@@ -104,7 +104,7 @@ import { SettingsCommandTerminal } from "@/components/settings/SshConnectTermina
 import { isWindowsDrivePath } from "@/utils/files/markdownTarget";
 import { projectLabel } from "@/components/projects/NoProject";
 import { ChatPanel } from "@/components/chat/ChatPanel";
-import { findPartById } from "@/components/chat/ToolRows";
+import { findPartById } from "@/utils/chat/chatRendering";
 import { spawnRowTitle } from "@/components/chat/SubagentTranscript";
 import type { FocusedMessage } from "@/components/chat/Transcript";
 import { OptionPicker, usePopover } from "@/components/chat/ModelPicker";

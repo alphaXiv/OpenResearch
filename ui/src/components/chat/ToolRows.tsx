@@ -7,7 +7,7 @@ import { autoDir, pluralMessage } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
 import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
 import type { FailureCause } from "@/api/api.gen";
-import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
+import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart, findPartById, isSignInFailure } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
 import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {
@@ -168,10 +168,6 @@ const FIX_LABEL: Partial<Record<FailureCause, () => string>> = {
   usage_limit: () => m.model_picker_choose_model(),
   context_full: () => m.usage_compact(),
 };
-
-export function isSignInFailure(part: ChatPart) {
-  return part.state?.input?.cause === "sign_in";
-}
 
 export function TurnStatusRow({
   part,
@@ -838,15 +834,6 @@ function isSpawnTool(tool: string | undefined): boolean {
 
 function isSubagentPart(part: ChatPart): boolean {
   return part.type === "tool" && (isParentUpdate(part) || isSpawnTool(part.tool) || part.state?.title === "subagent" || (part.children?.length ?? 0) > 0);
-}
-
-export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
-  for (const part of parts) {
-    if (part.id === id) return part;
-    const nested = part.children && findPartById(part.children, id);
-    if (nested) return nested;
-  }
-  return null;
 }
 
 export function AgentUpdateRow({ part }: { part: ChatPart }) {

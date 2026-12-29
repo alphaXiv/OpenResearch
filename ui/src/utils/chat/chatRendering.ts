@@ -400,3 +400,16 @@ export function isUsageLimitPart(part: ChatPart): boolean {
   if (part.state?.input?.errorKind === "claude_usage_limit") return true;
   return part.type === "text" && Boolean(part.text && isClaudeQuotaNotice(part.text));
 }
+
+export function isSignInFailure(part: ChatPart) {
+  return part.state?.input?.cause === "sign_in";
+}
+
+export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
+  for (const part of parts) {
+    if (part.id === id) return part;
+    const nested = part.children && findPartById(part.children, id);
+    if (nested) return nested;
+  }
+  return null;
+}
