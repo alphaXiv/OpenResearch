@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use compute::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
-use compute::jobs::BackendDescriptor;
 use store::Store;
 use system::error::{anyhow, Result};
 
@@ -67,32 +66,6 @@ fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
     Ok((batches, rejected))
 }
 
-fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
-    let mut digests = BTreeSet::new();
-    for run in RunsDb(store).list_engine_runs()? {
-        let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
-            continue;
-        };
-        let target = match compute::handle::is_engine_row(&run) {
-            true => RunsDb(store)
-                .engine_run_state(&run.id)?
-                .and_then(|state| state.launch)
-                .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
-                .and_then(|launch| launch.target),
-            false => descriptor
-                .namespace
-                .clone()
-                .filter(|_| matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job")),
-        };
-        if target.as_deref() == Some(host) {
-            digests.extend(descriptor.source_digest.filter(|digest| {
-                digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit())
-            }));
-        }
-    }
-    Ok(digests)
-}
-
 async fn clean(
     engine: &Runs,
     batches: Vec<HostBatch>,
@@ -103,7 +76,6 @@ async fn clean(
     for mut batch in batches {
         let had_runs = !batch.runs.is_empty();
         let candidates = std::mem::take(&mut batch.runs);
-        let host = batch.host.clone();
         let eligible = with_gated_store(moving, gate, move |store| {
             let mut runs = Vec::new();
             for run in candidates {
@@ -111,10 +83,10 @@ async fn clean(
                     runs.push(run);
                 }
             }
-            Ok((runs, active_source_digests(store, &host)?))
+            Ok(runs)
         })
         .await;
-        let (runs, keep_digests) = match eligible {
+        let runs = match eligible {
             Some(Ok(eligible)) => eligible,
             None => break,
             Some(Err(error)) => {
@@ -129,7 +101,7 @@ async fn clean(
         let slurm = batch.runs.iter().any(|run| run.slurm);
         let (outcomes, roots) = match engine.host_target(&batch.host, slurm) {
             Ok(target) => (
-                cleanup::clean_host(&target, &batch.runs, &batch.roots, &keep_digests).await,
+                cleanup::clean_host(&target, &batch.runs, &batch.roots).await,
                 batch.roots,
             ),
             Err(error) => (Err(error), BTreeSet::new()),

@@ -18,10 +18,10 @@
     "code": []
   },
   {
-    "protects": "Unfinished runs, their stored handles, server discovery and shared SSH connections",
-    "until": "current",
+    "protects": "Unfinished runs with a saved source archive, their stored handles, server discovery and shared SSH connections",
+    "until": "0.3.0",
     "tests": ["upgrade.spec.ts"],
-    "code": [],
+    "code": ["crates/compute/src/adapters/k8s.rs", "crates/compute/src/jobs/kubernetes.rs", "crates/compute/src/jobs/ssh/cleanup.rs", "crates/orx-host/src/wrapper.rs"],
     "release": {
       "version": "0.3.0",
       "sha256": {
@@ -125,6 +125,120 @@
         "repo",
         "run.sh",
         "source.tar",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "Hugging Face": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ],
+      "Kubernetes": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ],
+      "Ray": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ],
+      "Vercel": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ]
+    }
+  },
+  {
+    "protects": "Unfinished runs, their stored handles, server discovery and shared SSH connections",
+    "until": "current",
+    "tests": ["upgrade.spec.ts"],
+    "code": [],
+    "shape": {
+      "an SSH host": [
+        "handle .host .root .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "a Slurm cluster": [
+        "handle .host .job .root .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "job.sbatch",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "slurm.job",
+        "slurm.out",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock"
+      ],
+      "this computer": [
+        "handle .dir .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "a rented box": [
+        "handle .descriptor .descriptor.jobId .descriptor.kind .descriptor.namespace .descriptor.sshHost .descriptor.sshPort .descriptor.sshUser .descriptor.timeoutSecs .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "final_collected",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "rental.json .directory .rental .rental.apiUrl .rental.sandboxId .rental.token",
+        "repo",
+        "run.sh",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "Modal": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ],
+      "a Modal GPU": [
+        "handle .account .account.context .account.target .ids .provider .type"
+      ],
+      "this computer for Tinker": [
+        "handle .dir .type",
+        "exit.json .code .finished_at .outcome .outcome.kind .processes .reason .signal",
+        "launch.json .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "repo",
+        "run.sh",
+        "start.lock",
+        "started",
+        "wrapper.json .boot_id .node .pid .starttime",
+        "wrapper.lock",
+        "wrapper.log"
+      ],
+      "a container on an SSH host": [
+        "handle .host .root .type",
+        "cancel.sh",
+        "exit.json .code .finished_at .outcome .outcome.kind .outcome.unreadable .processes .reason .signal",
+        "launch.json .cancel_sh .digest .env .run .run_sh .source",
+        "launch.lock",
+        "log",
+        "run.sh",
         "start.lock",
         "started",
         "wrapper.json .boot_id .node .pid .starttime",

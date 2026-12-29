@@ -114,29 +114,19 @@ impl ContainerRun {
         )
     }
 
-    pub fn engine_run_sh(&self, exports: &str, script: &str, source: Option<&str>) -> String {
+    pub fn engine_run_sh(&self, exports: &str, script: &str) -> String {
         let dir = sh_quote(&self.run_dir);
         let id = sh_quote(&self.id);
         let check = sh_quote("{{.State.StartedAt}} {{.State.Status}}");
         let expected = sh_quote(&format!("{} running", self.started_at));
         let inner = sh_quote(&inner_script(self, exports, script));
         let write = sh_quote(&format!("umask 077; mkdir -p {dir} && cat > {dir}/run.sh"));
-        let mut run_sh = format!(
-            "set -e\nactual=$(docker container inspect --format {check} -- {id})\n[ \"$actual\" = {expected} ] || {{ echo 'Container generation or readiness changed before launch' >&2; exit 97; }}\nprintf '%s' {inner} | docker exec -i {id} bash -c {write}\n"
-        );
-        if let Some(source) = source {
-            let extract = sh_quote(&format!(
-                "umask 077; cd {dir} && rm -rf repo.part repo && mkdir repo.part && tar -xf - -C repo.part && mv repo.part repo"
-            ));
-            run_sh.push_str(&format!(
-                "docker exec -i {id} bash -c {extract} < {}\n",
-                sh_quote(source)
-            ));
-        }
-        run_sh.push_str(&format!(
-            "exec docker exec {id} setsid --wait bash {dir}/run.sh </dev/null\n"
+        let extract = sh_quote(&format!(
+            "umask 077; cd {dir} && rm -rf repo.part repo && mkdir repo.part && tar -xof - -C repo.part && mv repo.part repo"
         ));
-        run_sh
+        format!(
+            "set -eo pipefail\nactual=$(docker container inspect --format {check} -- {id})\n[ \"$actual\" = {expected} ] || {{ echo 'Container generation or readiness changed before launch' >&2; exit 97; }}\nprintf '%s' {inner} | docker exec -i {id} bash -c {write}\ntar -C repo -cf - . | docker exec -i {id} bash -c {extract}\nrm -rf repo\nexec docker exec {id} setsid --wait bash {dir}/run.sh </dev/null\n"
+        )
     }
 
     pub fn engine_cancel_sh(&self) -> String {
