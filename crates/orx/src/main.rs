@@ -178,11 +178,11 @@ enum Command {
     #[command(name = "remote-host", hide = true)]
     RemoteHost(RemoteHostArgs),
 
-    /// Internal: writes what orx gives agents as JSON, for `scripts/agent-surface.mjs`.
+    /// Internal: writes what orx gives agents as JSON, for `scripts/agent-surface.ts`.
     #[command(name = "agent-surface", hide = true)]
     AgentSurface { out: std::path::PathBuf },
 
-    /// Internal: prints the dashboard API's commands, events and errors as JSON Schema, for `ui/scripts/api-gen.mjs`.
+    /// Internal: prints the dashboard API's commands, events and errors as JSON Schema, for `ui/scripts/api-gen.ts`.
     #[command(name = "schema", hide = true)]
     Schema {
         /// Check the routes older clients call against crates/orx/src/commands/up/frozen.json, failing on a removed route, a changed method, or a removed or newly required field.

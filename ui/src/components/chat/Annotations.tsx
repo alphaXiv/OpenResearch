@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { EscapeScope } from "../EscapeScope";
-import { m } from "../../paraglide/messages.js";
+import { EscapeScope } from "@/components/ui/EscapeScope";
+import { m } from "@/paraglide/messages.js";
 import { MessageSquareQuote, X } from "lucide-react";
-import { fmtNumber } from "../../api";
-import type { ComposerAnnotation } from "../../composerStash";
-import { Md } from "../Md";
-import { usePopover } from "../ModelPicker";
+import { fmtNumber } from "@/api/api";
+import type { ComposerAnnotation } from "@/utils/chat/composerStash";
+import { Md } from "@/components/files/Md";
+import { usePopover } from "./ModelPicker";
 import {
   escapeMarkdownText,
   fencedCodeMarkdown,
@@ -16,8 +16,8 @@ import {
   listItemMarkdown,
   shouldRecoverLegacyMath,
   tableMarkdown,
-} from "../annotationMarkdown";
-import { IconButton, Tooltip } from "../ui";
+} from "@/utils/chat/annotationMarkdown";
+import { IconButton, Tooltip } from "@/components/ui";
 
 const SELECTION_ACTION_GAP_PX = 8;
 
@@ -61,7 +61,7 @@ function preservePartialInlineContext(range: Range, container: HTMLElement): voi
   const end = elementForNode(range.endContainer);
   if (Array.from(container.childNodes).every((node) => node.nodeType === Node.TEXT_NODE)) {
     let ancestor = elementForNode(range.startContainer);
-    while (ancestor && ancestor.matches(".md *") && ancestor.contains(end)) {
+    while (ancestor?.matches(".md *") && ancestor.contains(end)) {
       if (INLINE_MARKDOWN_TAGS.has(ancestor.tagName)) {
         const wrapper = ancestor.cloneNode(false);
         if (wrapper instanceof HTMLElement) {
@@ -354,7 +354,7 @@ export function useTranscriptSelection(
   }, [update, rootRef]);
 
   useEffect(() => {
-    if (!action) return;
+    if (!action) return undefined;
     const dismiss = (event: MouseEvent) => {
       const { target } = event;
       if (target instanceof Element && target.closest(".chat-selection-action")) return;
@@ -381,13 +381,13 @@ export function useTranscriptSelection(
 
 export function useAnnotationHighlights(annotations: ComposerAnnotation[], name: string) {
   useLayoutEffect(() => {
-    if (!("highlights" in CSS) || typeof Highlight === "undefined") return;
+    if (!("highlights" in CSS) || typeof Highlight === "undefined") return undefined;
     const ranges = annotations.flatMap((annotation) =>
       annotation.range ? [annotation.range] : [],
     );
     if (ranges.length === 0) {
       CSS.highlights.delete(name);
-      return;
+      return undefined;
     }
 
     const highlight = new Highlight(...ranges);

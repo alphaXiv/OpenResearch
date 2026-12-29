@@ -1,9 +1,9 @@
 import { TriangleAlert } from "lucide-react";
 import { useId } from "react";
-import { withoutAttachmentTokens, type ComposerStash, type SendAttempt } from "../../composerStash";
-import { m } from "../../paraglide/messages.js";
-import { getLocale } from "../../paraglide/runtime.js";
-import { Button } from "../ui";
+import { withoutAttachmentTokens, type ComposerStash, type SendAttempt } from "@/utils/chat/composerStash";
+import { m } from "@/paraglide/messages.js";
+import { getLocale } from "@/paraglide/runtime.js";
+import { Button } from "@/components/ui";
 
 function excerptOf({ draft, attachments, missing }: ComposerStash): string {
   const text = withoutAttachmentTokens(draft).replace(/\s+/g, " ").trim();

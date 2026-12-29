@@ -2,6 +2,7 @@ import type { Node } from './rule.ts'
 
 export function calledMethod({ callee }: Node<'CallExpression'>) {
   if (callee.type === 'MemberExpression' && callee.property.type === 'Identifier') return callee.property
+  return undefined
 }
 
 export function isDescribe(node: Node<'MemberExpression'>['object']) {

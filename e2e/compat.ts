@@ -1,20 +1,21 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { array, type Checked, object, optional, parse, present, record, string } from './src/shape.ts'
 
-type Format = {
-  protects: string
-  until: string
-  tests: string[]
-  code: string[]
-  release?: { version: string; sha256: Record<string, string> }
-  shape?: Record<string, string[]>
-}
+const format = object({
+  protects: string,
+  until: string,
+  tests: array(string),
+  code: array(string),
+  release: optional(object({ version: string, sha256: record(string) })),
+  shape: optional(record(array(string))),
+})
 
 const E2E = import.meta.dirname
 const ROOT = path.dirname(E2E)
-export const formats: Format[] = JSON.parse(readFileSync(path.join(E2E, 'older_supported_formats.json'), 'utf8'))
+export const formats: Checked<typeof format>[] = parse(array(format), readFileSync(path.join(E2E, 'older_supported_formats.json'), 'utf8'))
 export const releaseBinary = (version: string) => path.join(E2E, '.out', 'release', version, 'orx')
-export const version = /^version = "(.+)"$/m.exec(readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8'))![1]
+export const version = present(/^version = "(.+)"$/m.exec(readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8')), 'a version in Cargo.toml')[1]
 const released = /^\d+\.\d+\.\d+$/
 const newer = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }) > 0
 
@@ -23,14 +24,14 @@ const keys = (value: unknown, at = ''): string[] => {
   if (value === null || typeof value !== 'object') return []
   return Object.entries(value).flatMap(([key, item]) => [`${at}.${key}`, ...(key === 'env' ? [] : keys(item, `${at}.${key}`))])
 }
-export function shapeOf(handle: unknown, dir?: string) {
+export function shapeOf(handle: unknown, dir = '') {
   const files = dir ? readdirSync(dir).filter((name) => !name.includes('.tmp')).sort() : []
   const line = (name: string, value: unknown) => [name, ...new Set(keys(value).sort())].join(' ')
-  return [line('handle', handle), ...files.map((name) => line(name, name.endsWith('.json') ? JSON.parse(readFileSync(path.join(dir!, name), 'utf8')) : undefined))]
+  return [line('handle', handle), ...files.map((name) => line(name, name.endsWith('.json') ? JSON.parse(readFileSync(path.join(dir, name), 'utf8')) : undefined))]
 }
 
 const shaped = formats.filter(({ shape }) => shape)
-export const written = shaped.at(-1)!
+export const written = present(shaped.at(-1), 'a row with a "shape"')
 export const mayHaveShipped = !written.release && shaped.at(-2)?.until !== version
 if (mayHaveShipped && process.env.ORX_E2E_UNPINNED_RELEASE) written.release = { version, sha256: {} }
 export function changed(place: string, shape: string[]) {
@@ -50,10 +51,10 @@ if (written.until !== 'current') problems.push('e2e/older_supported_formats.json
 if (import.meta.main) {
   const at = process.argv.indexOf('--oldest')
   const oldest = process.argv[at + 1]
-  if (process.argv.length > 2 && (at !== 2 || !released.test(oldest ?? ''))) throw new Error('usage: node e2e/compat.ts [--oldest <version>, like 0.4.0]')
+  if (process.argv.length > 2 && (at !== 2 || !released.test(oldest))) throw new Error('usage: node e2e/compat.ts [--oldest <version>, like 0.4.0]')
   if (at < 0) console.table(formats.map(({ protects, tests, until }) => ({ tests: tests.join(', '), protects, 'last version': until })))
   else for (const { protects, until, tests, code } of formats.filter(({ until }) => until !== 'current' && newer(oldest, until))) {
-    console.log(`${protects} (until ${until}): delete its row in e2e/older_supported_formats.json, and what only it needs in`)
-    for (const file of [...tests.map((test) => `e2e/tests/${test}`), ...code]) console.log(`  ${file}`)
+    console.info(`${protects} (until ${until}): delete its row in e2e/older_supported_formats.json, and what only it needs in`)
+    for (const file of [...tests.map((test) => `e2e/tests/${test}`), ...code]) console.info(`  ${file}`)
   }
 }

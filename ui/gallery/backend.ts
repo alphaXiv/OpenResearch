@@ -1,7 +1,7 @@
-import type { QueryClient } from "@tanstack/react-query";
-import type { UiState } from "../src/api";
-import type { DiffView, HostView, LocalExperiment, LocalHardware } from "../src/api.gen";
-import { createWorkspace } from "../src/workspace";
+import { noop, type QueryClient } from "@tanstack/react-query";
+import type { UiState } from "@/api/api";
+import type { DiffView, HostView, LocalExperiment, LocalHardware } from "@/api/api.gen";
+import { createWorkspace } from "@/hooks/useWorkspace";
 import { now, readError, sessionId, specimenGroups, type Specimen } from "./fixtures/gallery";
 
 const prefix = "/gallery-fixture/";
@@ -33,7 +33,7 @@ function preferences(specimen: Specimen): UiState {
 }
 
 function experiments(specimen: Specimen): LocalExperiment[] {
-  const item = specimen.runs[0]?.item;
+  const item = specimen.runs.at(0)?.item;
   if (!item || !specimen.lineage) return [];
   const experiment = {
     id: item.run.experimentId,
@@ -86,7 +86,7 @@ export function galleryWorkspace(specimen: Specimen & { id: string }, client: Qu
     }
     if (specimen.lineage === "diff") client.setQueryData(queries.getRunDiffQuery(run.id).queryKey, diff);
     const flag = run.monitor?.flag;
-    const choice = specimen.choice;
+    const { choice } = specimen;
     if (flag && choice) client.setQueryData(queries.flagChoiceQuery(run.id, flag.id).queryKey, {
       sending: "sending" in choice ? choice.sending : null,
       requests: {},
@@ -95,7 +95,7 @@ export function galleryWorkspace(specimen: Specimen & { id: string }, client: Qu
   }
   if (specimen.read === "refresh-error") {
     const query = queries.getRunMonitorQuery(specimen.runs[0].item.run.id);
-    void client.prefetchQuery({ ...query, staleTime: 0 });
+    void client.query({ ...query, staleTime: 0 }).catch(noop);
   }
   return workspace;
 }
@@ -105,7 +105,7 @@ const error = (message: string, status = 503) => Response.json({ error: message 
 /** The standalone page's transport. Any request outside the fixture endpoints stops here. */
 export const galleryFetch: typeof fetch = async (input, init) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
-  const [id, path] = url.pathname.slice(prefix.length).split(/(?=\/api\/)/, 2);
+  const [id, path = ""] = url.pathname.slice(prefix.length).split(/(?=\/api\/)/, 2);
   const specimen = url.origin === location.origin && url.pathname.startsWith(prefix) ? specimens.get(id) : undefined;
   if (!specimen) return error("This request is outside the run gallery.", 404);
 
@@ -113,8 +113,8 @@ export const galleryFetch: typeof fetch = async (input, init) => {
   if (path === "/api/settings/ui-state") {
     const state = preferences(specimen);
     if (method === "POST") {
-      const patch = JSON.parse(String(init?.body)) as Pick<UiState, "runBanner">;
-      return Response.json({ ...state, runBanner: patch.runBanner });
+      const patch: unknown = JSON.parse(typeof init?.body === "string" ? init.body : "null");
+      return Response.json(typeof patch === "object" && patch !== null && "runBanner" in patch ? { ...state, runBanner: patch.runBanner } : state);
     }
     return Response.json(state);
   }
@@ -126,16 +126,17 @@ export const galleryFetch: typeof fetch = async (input, init) => {
   if (path === "/api/chat/active-runs") return Response.json(shownRuns(specimen).runs);
   if (path === "/api/compute/hosts") return Response.json(hosts(specimen));
   if (path === "/api/settings/local") return Response.json(local);
-  if (path?.endsWith("/experiments")) return Response.json({ experiments: experiments(specimen) });
+  if (path.endsWith("/experiments")) return Response.json({ experiments: experiments(specimen) });
 
-  const [, runId, kind] = /^\/api\/runs\/([^/]+)\/(monitor|diff)$/.exec(path ?? "") ?? [];
+  const [, runId, kind] = /^\/api\/runs\/([^/]+)\/(monitor|diff)$/.exec(path) ?? [];
   const run = specimen.runs.find(({ item }) => item.run.id === runId);
   if (!run) return error("This endpoint has no gallery fixture.", 404);
   if (kind === "diff") return specimen.lineage === "error" ? error("Changes could not be read.") : Response.json(diff);
   if (specimen.read === "loading") {
     const signal = init?.signal;
     signal?.throwIfAborted();
-    return new Promise<Response>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+    signal?.throwIfAborted();
   }
   return specimen.read === "error" || specimen.read === "refresh-error"
     ? error(readError)

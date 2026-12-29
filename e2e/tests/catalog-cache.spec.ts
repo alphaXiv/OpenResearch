@@ -1,17 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import type { Harness, HarnessQuery } from '../../ui/src/api/api.gen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
+import { array, object, parse, string } from '../src/shape.ts'
 import { composer, expect, send, test } from '../src/test.ts'
-
-type HarnessEntry = {
-  id: string
-  installed: boolean
-  agentReady: boolean
-  authState: string
-  catalogPending?: boolean
-  defaultModel?: string
-  models: { id: string }[]
-}
 
 const BUILTIN_MODELS = [
   ['antigravity', 'gemini-4-neon'],
@@ -159,17 +151,7 @@ exec '${process.execPath}' '${FAKE_AGENT}' "$@"`,
   }
 }
 
-async function api<T>(orx: Orx, route: string, body?: object, method?: string): Promise<T> {
-  const response = await fetch(`${orx.url}${route}`, {
-    method: method ?? (body ? 'POST' : 'GET'),
-    headers: { 'content-type': 'application/json', origin: orx.url },
-    body: body && JSON.stringify(body),
-  })
-  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-  return (await response.json()) as T
-}
-
-const getHarnesses = (orx: Orx, query = '') => api<{ harnesses: HarnessEntry[] }>(orx, `/api/harnesses${query}`).then((r) => r.harnesses)
+const getHarnesses = async (orx: Orx, query?: HarnessQuery) => (await orx.call('harnesses.list', null, query)).harnesses
 
 async function setupCachedHarnesses(orx: Orx, withAcp = true) {
   await expect
@@ -185,7 +167,7 @@ async function setupCachedHarnesses(orx: Orx, withAcp = true) {
     )
     .toBe(true)
   if (!withAcp) return ''
-  const { id } = await api<{ id: string }>(orx, '/api/harnesses/acp', {
+  const { id } = await orx.call('harnesses.acp.create', null, {
     name: 'E2E ACP',
     executable: path.join(orx.root, 'bin', 'fake-acp'),
     arguments: [],
@@ -202,7 +184,7 @@ async function setupCachedHarnesses(orx: Orx, withAcp = true) {
   return id
 }
 
-function expectModelsKept(harnesses: HarnessEntry[], acpId: string) {
+function expectModelsKept(harnesses: Harness[], acpId: string) {
   for (const [id, model] of [...BUILTIN_MODELS, [acpId, 'e2e'] as const]) {
     const entry = harnesses.find((h) => h.id === id)
     expect(entry, `${id} stays ready with cached models`).toMatchObject({ agentReady: true })
@@ -214,8 +196,8 @@ function expectModelsKept(harnesses: HarnessEntry[], acpId: string) {
 test('transient probe failures keep cached models and composer usable across all harnesses', async ({ page, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
   const acpId = await setupCachedHarnesses(orx)
-  await api(orx, '/api/onboarding/complete', { harness: 'antigravity', model: 'gemini-4-neon' })
-  await api(orx, '/api/settings/ui-state', { tourCompleted: true })
+  await orx.call('onboarding.complete', null, { harness: 'antigravity', model: 'gemini-4-neon' })
+  await orx.call('settings.uiState.set', null, { tourCompleted: true })
   const project = await orx.createProject('transient-cache')
   await project.open(page)
 
@@ -223,10 +205,10 @@ test('transient probe failures keep cached models and composer usable across all
   expect(existsSync(path.join(orx.data, 'harness-catalog.json'))).toBe(true)
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  expectModelsKept(await getHarnesses(orx, '?refresh=1'), acpId)
+  expectModelsKept(await getHarnesses(orx, { refresh: 1 }), acpId)
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'models-fail')
-  const claude = (await getHarnesses(orx, '?refresh=1&harness=claude-code')).find((h) => h.id === 'claude-code')
+  const claude = (await getHarnesses(orx, { refresh: 1, harness: 'claude-code' })).find((h) => h.id === 'claude-code')
   expect(claude).toMatchObject({ agentReady: true, authState: 'ready' })
   expect(claude?.models.map((m) => m.id)).toContain('claude-e2e')
 
@@ -241,14 +223,14 @@ test('transient probe failures keep cached models and composer usable across all
 test('restarting orx hydrates cached models from disk even while probes fail', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
   const acpId = await setupCachedHarnesses(orx)
-  await api(orx, '/api/onboarding/complete', { harness: 'antigravity', model: 'gemini-4-neon' })
-  await api(orx, '/api/settings/ui-state', { tourCompleted: true })
+  await orx.call('onboarding.complete', null, { harness: 'antigravity', model: 'gemini-4-neon' })
+  await orx.call('settings.uiState.set', null, { tourCompleted: true })
   const project = await orx.createProject('disk-cache-restart')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
   await orx.restart('SIGTERM')
   expectModelsKept(await getHarnesses(orx), acpId)
-  expectModelsKept(await getHarnesses(orx, '?refresh=1'), acpId)
+  expectModelsKept(await getHarnesses(orx, { refresh: 1 }), acpId)
 
   await project.open(page)
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
@@ -272,24 +254,22 @@ test('conclusive sign-out, uninstall, and new models update the catalog and disk
   const acpId = await setupCachedHarnesses(orx)
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'ambiguous-auth')
-  const ambiguous = await getHarnesses(orx, '?refresh=1')
+  const ambiguous = await getHarnesses(orx, { refresh: 1 })
   expect(ambiguous.find((h) => h.id === 'antigravity')).toMatchObject({ agentReady: true, authState: 'ready' })
   expect(ambiguous.find((h) => h.id === 'antigravity')?.models.map((m) => m.id)).toContain('gemini-4-neon')
   expect(ambiguous.find((h) => h.id === 'cursor')).toMatchObject({ agentReady: true, authState: 'ready' })
   expect(ambiguous.find((h) => h.id === 'cursor')?.models.map((m) => m.id)).toContain('cursor-e2e')
 
   const readDisk = () =>
-    JSON.parse(readFileSync(path.join(orx.data, 'harness-catalog.json'), 'utf8')) as {
-      entries: { id: string; models: { id: string }[] }[]
-    }
+    parse(object({ entries: array(object({ id: string, models: array(object({ id: string })) })) }), readFileSync(path.join(orx.data, 'harness-catalog.json'), 'utf8'))
 
   for (const mode of ['acp-auth-init', 'acp-auth-session'] as const) {
     writeFileSync(path.join(orx.root, 'probe-mode'), mode)
-    const acp = (await getHarnesses(orx, `?refresh=1&harness=${encodeURIComponent(acpId)}`)).find((h) => h.id === acpId)
+    const acp = (await getHarnesses(orx, { refresh: 1, harness: acpId })).find((h) => h.id === acpId)
     expect(acp, `${mode} evicts ACP`).toMatchObject({ agentReady: false, authState: 'needsLogin', models: [] })
     expect(readDisk().entries.map((entry) => entry.id)).not.toContain(acpId)
     writeFileSync(path.join(orx.root, 'probe-mode'), 'ok')
-    const restored = (await getHarnesses(orx, `?refresh=1&harness=${encodeURIComponent(acpId)}`)).find((h) => h.id === acpId)
+    const restored = (await getHarnesses(orx, { refresh: 1, harness: acpId })).find((h) => h.id === acpId)
     expect(restored).toMatchObject({ agentReady: true })
   }
 
@@ -297,7 +277,7 @@ test('conclusive sign-out, uninstall, and new models update the catalog and disk
   unlinkSync(path.join(orx.root, 'bin', 'claude'))
   chmodSync(path.join(orx.root, 'bin', 'fake-acp'), 0o644)
 
-  const after = await getHarnesses(orx, '?refresh=1')
+  const after = await getHarnesses(orx, { refresh: 1 })
   expect(after.find((h) => h.id === 'antigravity')).toMatchObject({ agentReady: false, authState: 'needsLogin', models: [] })
   expect(after.find((h) => h.id === 'cursor')).toMatchObject({ agentReady: false, authState: 'needsLogin', models: [] })
   expect(after.find((h) => h.id === 'claude-code')).toMatchObject({ installed: false, agentReady: false, models: [] })
@@ -312,26 +292,26 @@ test('conclusive sign-out, uninstall, and new models update the catalog and disk
   expect(diskIds).toContain('opencode')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  await api(orx, '/api/opencode/found-providers/ollama', undefined, 'DELETE')
+  await orx.call('opencode.foundProviders.remove', { id: 'ollama' })
   const afterPartial = (await getHarnesses(orx)).find((h) => h.id === 'opencode')
   expect(afterPartial).toMatchObject({ agentReady: true, defaultModel: 'lmstudio/llama-local' })
   expect(afterPartial?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
   expect(readDisk().entries.find((e) => e.id === 'opencode')?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'ok')
-  const afterRefresh = (await getHarnesses(orx, '?refresh=1&harness=opencode')).find((h) => h.id === 'opencode')
+  const afterRefresh = (await getHarnesses(orx, { refresh: 1, harness: 'opencode' })).find((h) => h.id === 'opencode')
   expect(afterRefresh).toMatchObject({ agentReady: true, defaultModel: 'lmstudio/llama-local' })
   expect(afterRefresh?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
   expect(readDisk().entries.find((e) => e.id === 'opencode')?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  await api(orx, '/api/opencode/found-providers/lmstudio', undefined, 'DELETE')
+  await orx.call('opencode.foundProviders.remove', { id: 'lmstudio' })
   const afterRemove = await getHarnesses(orx)
   expect(afterRemove.find((h) => h.id === 'opencode')).toMatchObject({ agentReady: false, models: [] })
   expect(readDisk().entries.map((entry) => entry.id)).not.toContain('opencode')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'updated')
-  const agy = (await getHarnesses(orx, '?refresh=1&harness=antigravity')).find((h) => h.id === 'antigravity')
+  const agy = (await getHarnesses(orx, { refresh: 1, harness: 'antigravity' })).find((h) => h.id === 'antigravity')
   expect(agy).toMatchObject({ agentReady: true, authState: 'ready' })
   expect(agy?.models.map((m) => m.id)).toEqual(['gemini-4-neon', 'gemini-4-pro'])
   expect(readDisk().entries.find((e) => e.id === 'antigravity')?.models.map((m) => m.id)).toEqual([

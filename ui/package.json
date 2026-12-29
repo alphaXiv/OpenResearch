@@ -11,8 +11,8 @@
     "routes:generate": "tsr generate",
     "generate": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate",
     "typecheck": "pnpm generate && tsc",
-    "lint:i18n": "node scripts/check-i18n.mjs",
-    "api:gen": "cargo run --quiet --manifest-path ../Cargo.toml --bin orx -- --no-telemetry schema > src/api.schema.json && node scripts/api-gen.mjs",
+    "lint:i18n": "node scripts/check-i18n.ts",
+    "api:gen": "cargo run --quiet --manifest-path ../Cargo.toml --bin orx -- --no-telemetry schema > src/api/api.schema.json && node scripts/api-gen.ts",
     "preview": "vite preview",
     "postinstall": "node scripts/link-skills.mjs"
   },

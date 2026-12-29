@@ -1,24 +1,24 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { useWorkspace } from "../../workspace";
-import { AgentMessageCard } from "../AgentMessageCard";
-import { DelegateCard } from "../DelegateCard";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { AgentMessageCard } from "./AgentMessageCard";
+import { DelegateCard } from "./DelegateCard";
 import { useQuery } from "@tanstack/react-query";
-import { m } from "../../paraglide/messages.js";
-import { fmtClock } from "../../i18n";
+import { m } from "@/paraglide/messages.js";
+import { fmtClock } from "@/utils/i18n";
 import { ChartSpline, ChevronDown, ChevronRight, FlaskConical, NotebookText } from "lucide-react";
-import { fmtNumber, fmtDuration, type ChatMessage, type ChatPart } from "../../api";
-import type { ArtifactEntry, RespondReq } from "../../api.gen";
-import { type splitResponseParts, partIsVisible, type QuestionReplies } from "../../chatRendering";
-import { LitSourceLogo } from "../LitSourceLogo";
-import { toolActivity } from "../../worklog/activity";
-import type { OpenTranscriptFile, OpenTranscriptTarget } from "../../worklog/ActivityLabel";
-import { FileScopeContext } from "../FileReference";
-import { FigureReveal, pluralMessage, SourceStrip, type ShelfPaper } from "../ResearchCards";
-import { discoveredPapers, linkedPapers, paperKey, type CitedPaper, type PaperMeta } from "../../researchActivity";
-import { Md } from "../Md";
-import type { TabOpenIntent } from "../../tabPreview";
-import { Boundary } from "../ui/Boundary";
-import { SwarmIcon } from "../swarm/SwarmIcon";
+import { fmtNumber, fmtDuration, type ChatMessage, type ChatPart } from "@/api/api";
+import type { ArtifactEntry, RespondReq } from "@/api/api.gen";
+import { type splitResponseParts, partIsVisible, type QuestionReplies } from "@/utils/chat/chatRendering";
+import { LitSourceLogo } from "@/components/projects/LitSourceLogo";
+import { toolActivity } from "@/utils/chat/worklog/activity";
+import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
+import { FileScopeContext } from "@/components/files/FileReference";
+import { FigureReveal, pluralMessage, SourceStrip, type ShelfPaper } from "./ResearchCards";
+import { discoveredPapers, linkedPapers, paperKey, type CitedPaper, type PaperMeta } from "@/utils/chat/researchActivity";
+import { Md } from "@/components/files/Md";
+import type { TabOpenIntent } from "@/utils/tabPreview";
+import { Boundary } from "@/components/ui/Boundary";
+import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import {
   TurnStatusRow,
   PlainToolRun,
@@ -30,7 +30,7 @@ import {
   type OpenSubagent,
 } from "./ToolRows";
 import { PromptCard } from "./PromptCard";
-import type { DelegateRow } from "../../delegates";
+import type { DelegateRow } from "@/utils/chat/delegates";
 import { SteerUserBubble } from "./MessageAttachments";
 
 export const USER_MESSAGE_BUBBLE_CLASS_NAME = "bg-panel rounded-2xl py-2.5 px-4 text-base leading-normal whitespace-pre-wrap wrap-anywhere";
@@ -227,7 +227,8 @@ function WorkFold({
   const hasOpened = opened || expanded;
   useLayoutEffect(() => {
     if (options.revealNonce === undefined) return;
-    if (options.revealPartId && !turns.some((turn) => containsPartId(turn.parts, options.revealPartId!))) return;
+    const { revealPartId } = options;
+    if (revealPartId && !turns.some((turn) => containsPartId(turn.parts, revealPartId))) return;
     options.expansionState?.set(foldKey, true);
     setOpened(true);
     setChosen(true);
@@ -326,7 +327,7 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
   const { artifactUrl } = useWorkspace().api;
   const projectId = useContext(FileScopeContext)?.projectId;
   useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return;
+    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return undefined;
     const timer = window.setInterval(() => tick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, [streaming, message.completedAt, work.length, checkinAt]);
@@ -514,7 +515,7 @@ export function renderParts(
         <Md
           key={part.id}
           partId={part.id}
-          text={part.text!}
+          text={part.text ?? ""}
           onOpenFile={onOpenFile}
           onOpenRun={onOpenRun}
           predict={predictTextTail && part.id === visibleTail?.id}

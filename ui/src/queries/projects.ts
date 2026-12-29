@@ -1,12 +1,14 @@
-import type { Api } from "../api";
-import { applyMonitorEvent, monitorBehind } from "../runMonitor/revision";
-import type { WorkspaceClient } from "./client";
-import type { Workspace } from "../workspace";
-import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer, type LiveUpdates } from "./live";
+import type { Api } from "@/api/api";
+import { applyMonitorEvent, monitorBehind } from "./runMonitorRevision";
+import type { LiveEventHandlers } from "@/api/events";
+import type { WorkspaceClient } from "@/api/client";
+import type { Workspace } from "@/hooks/useWorkspace";
+import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
 import { mutations } from "./mutations";
+import { emptyProjectWorkspace } from "@/utils/workspaceState";
 import { QueryObserver, queryOptions, skipToken } from "@tanstack/react-query";
-import type * as api from "../api";
-import type { CreateProjectReq, LocalExperiment } from "../api.gen";
+import type * as api from "@/api/api";
+import type { CreateProjectReq, LocalExperiment } from "@/api/api.gen";
 
 export function createProjectQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey } = client;
@@ -31,8 +33,9 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
 
   const getProjectUiStateQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("getProjectUiState", projectId),
-    queryFn: ({ signal }) => api.getProjectUiState(projectId, signal),
-    staleTime: 300_000,
+    queryFn: async ({ signal }) => (await api.getProjectUiState(projectId, signal)) ?? emptyProjectWorkspace(),
+    staleTime: "static",
+    gcTime: Infinity,
   });
 
   const getProjectPathStatusQuery = (path = "") => queryOptions({
@@ -135,20 +138,30 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
   };
 }
 
-export function projectLiveUpdates(ws: Workspace): LiveUpdates {
+export function projectLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient } = ws;
   const { invalidateFamilies } = ws.invalidation;
   const { listProjectsQuery, listExperimentsQuery, listRunsQuery, listChatShownRunsQuery, getRunMonitorQuery } = ws.queries;
   const scope = ws.workspaceScope();
+  const refreshActivitySoon = coalesce(() => invalidateFamilies(["listProjectActivity"], scope), 100);
 
   return {
-    project(project) {
+    resync({ cause }) {
+      if (cause !== "opened") refreshActivitySoon();
+    },
+    "chat.session": refreshActivitySoon,
+    "chat.session.deleted": refreshActivitySoon,
+    "chat.message": refreshActivitySoon,
+    "chat.busy": refreshActivitySoon,
+    "swarm.updated": refreshActivitySoon,
+    "project.updated"({ project }) {
+      refreshActivitySoon();
       const { queryKey } = listProjectsQuery();
       markLiveUpdate(queryClient, queryKey, project.id);
       queryClient.setQueryData(queryKey, (rows) => upsertNewer(rows, project));
     },
-    projectActivity: coalesce(() => invalidateFamilies(["listProjectActivity"], scope), 100),
-    experiment(experiment) {
+    "experiment.updated"({ experiment }) {
+      refreshActivitySoon();
       const { queryKey } = listExperimentsQuery(experiment.projectId);
       markLiveUpdate(queryClient, queryKey, experiment.id);
       queryClient.setQueryData(queryKey, (rows) => upsertNewer(rows, experiment));
@@ -157,7 +170,8 @@ export function projectLiveUpdates(ws: Workspace): LiveUpdates {
       const runs = queryClient.getQueryData(listRunsQuery(experiment.projectId).queryKey) ?? [];
       invalidateFamilies(["getRunDiff"], scope, (query) => runs.some((run) => run.experimentId === experiment.id && run.id === query.queryKey[3]));
     },
-    run(run) {
+    "run.updated"({ run }) {
+      refreshActivitySoon();
       const { queryKey } = listRunsQuery(run.projectId);
       const old = queryClient.getQueryData(queryKey)?.find((row) => row.id === run.id);
       markLiveUpdate(queryClient, queryKey, run.id);
@@ -166,7 +180,7 @@ export function projectLiveUpdates(ws: Workspace): LiveUpdates {
       invalidateFamilies(["getRunDiff"], scope, (query) => query.queryKey[3] === run.id);
       invalidateFamilies(["getExperimentDiff"], scope, (query) => query.queryKey[3] === run.experimentId);
     },
-    runMonitor(event) {
+    "run.monitor"(event) {
       const { queryKey } = getRunMonitorQuery(event.runId);
       markLiveUpdate(queryClient, queryKey);
       const cached = queryClient.getQueryData(queryKey);
@@ -175,7 +189,7 @@ export function projectLiveUpdates(ws: Workspace): LiveUpdates {
       if (next) queryClient.setQueryData(queryKey, next);
       else invalidateFamilies(["getRunMonitor"], scope, (query) => query.queryKey[3] === event.runId);
     },
-    artifacts(projectId) {
+    "files.updated"({ projectId }) {
       const projectRuns = queryClient.getQueryData(listRunsQuery(projectId).queryKey) ?? [];
       const shownRuns = queryClient.getQueryData(listChatShownRunsQuery().queryKey)?.runs ?? [];
       const runIds = new Set(projectRuns.map((run) => run.id));

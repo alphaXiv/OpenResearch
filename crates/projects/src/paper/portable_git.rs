@@ -52,6 +52,7 @@ pub async fn install() -> Result<()> {
 async fn verify(staging: &Path) -> Result<()> {
     let output = system::process::tokio_command(staging.join(r"cmd\git.exe"))
         .arg("--version")
+        .stdin(std::process::Stdio::null())
         .output()
         .await
         .context("Could not run the downloaded Git")?;

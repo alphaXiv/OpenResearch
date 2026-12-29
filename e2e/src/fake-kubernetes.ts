@@ -1,17 +1,21 @@
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { text } from 'node:stream/consumers'
 import { serveCommand } from './fake-command.ts'
 import { startJob, type Job } from './fake-job.ts'
+import { anything, array, type Checked, nullish, number, object, optional, parse, present, record, string } from './shape.ts'
 
-type Container = { name: string; command: string[]; env: { name: string; value: string }[] }
-type Manifest = {
-  kind: string
-  metadata: { name: string; namespace?: string; labels?: Record<string, string> }
-  spec: { activeDeadlineSeconds?: number; template: { metadata: { labels: object; annotations: object }; spec: { containers: Container[]; terminationGracePeriodSeconds?: number } } }
-}
+const container = object({ name: string, command: nullish(array(string)), env: nullish(array(object({ name: string, value: nullish(string) }))) })
+const manifestCheck = object({
+  metadata: object({ name: string, namespace: optional(string), labels: nullish(record(string)) }),
+  spec: object({ template: object({ metadata: object({ labels: nullish(object({})) }), spec: object({ containers: array(container), terminationGracePeriodSeconds: nullish(number) }) }) }),
+})
+const draft = object({ metadata: nullish(object({})) })
+const patch = object({ spec: anything })
+type Manifest = Checked<typeof manifestCheck>
 type Running = { manifest: Manifest; pod: string; files: string; job: Job; deletedAt?: Date }
 
 const SOURCE = '/tmp/orx-source'
@@ -21,17 +25,17 @@ const second = (time: Date) => `${time.toISOString().slice(0, 19)}Z`
 export async function startKubernetes() {
   const root = mkdtempSync(path.join(tmpdir(), 'fake-kubernetes-'))
   const jobs = new Map<string, Running>()
-  const inPod = (value: string, { files }: { files: string }) => value.replaceAll(SOURCE, files)
+  const inPod = (value: string, { files }: { files: string }) => value.replaceAll(SOURCE, `${files}/orx-source`).replaceAll('cd /tmp;', `cd ${files};`)
 
   function create(manifest: Manifest) {
     const { name } = manifest.metadata
     const files = path.join(root, name)
-    mkdirSync(files)
-    const [container] = manifest.spec.template.spec.containers
+    mkdirSync(path.join(files, 'orx-source'), { recursive: true })
+    const [{ command, env: variables }] = manifest.spec.template.spec.containers
     const env: Record<string, string> = {}
     const expand = (value: string) => value.replace(/\$(\$|\((\w+)\))/g, (reference: string, escaped: string, name: string) => escaped === '$' ? '$' : (env[name] ?? reference))
-    for (const { name, value } of container.env) env[name] = expand(inPod(value, { files }))
-    jobs.set(name, { manifest, pod: `${name}-x7k2p`, files, job: startJob(container.command, files, env) })
+    for (const { name, value } of present(variables, 'env')) env[name] = expand(inPod(present(value, `the value of ${name}`), { files }))
+    jobs.set(name, { manifest, pod: `${name}-x7k2p`, files, job: startJob(present(command, 'a command'), files, env) })
   }
 
   function jobObject({ manifest, job, deletedAt }: Running) {
@@ -93,8 +97,12 @@ export async function startKubernetes() {
       return 0
     }
     if (verb === 'create') {
-      const manifest = JSON.parse(await text(stdin)) as Manifest
-      if (args.includes('--dry-run=client')) return print({ ...manifest, metadata: { ...manifest.metadata, namespace: option('-n') } })
+      const input = await text(stdin)
+      if (args.includes('--dry-run=client')) {
+        const manifest = parse(draft, input)
+        return print({ ...manifest, metadata: { ...manifest.metadata, namespace: option('-n') } })
+      }
+      const manifest = parse(manifestCheck, input)
       if (jobs.has(manifest.metadata.name)) {
         reply.err(`Error from server (AlreadyExists): error when creating "STDIN": jobs.batch "${manifest.metadata.name}" already exists\n`)
         return 1
@@ -103,23 +111,30 @@ export async function startKubernetes() {
       reply.out(`job.batch/${manifest.metadata.name} created\n`)
       return 0
     }
-    if (verb === 'get' && subject === 'job' && option('-l')) {
-      const [label, value] = option('-l')!.split('=')
+    const selector = option('-l')
+    if (verb === 'get' && subject === 'job' && selector) {
+      const [label, value] = selector.split('=')
       return print({ apiVersion: 'v1', kind: 'List', items: [...jobs.values()].filter(({ manifest }) => manifest.metadata.labels?.[label] === value).map(jobObject) })
     }
-    if (verb === 'get' && subject === 'job') return jobs.has(name) ? print(jobObject(jobs.get(name)!)) : missing('jobs.batch', name)
-    if (verb === 'get' && subject === 'pod') return ofPod(name) ? print(podObject(ofPod(name)!)) : missing('pods', name)
+    if (verb === 'get' && subject === 'job') {
+      const running = jobs.get(name)
+      return running ? print(jobObject(running)) : missing('jobs.batch', name)
+    }
+    if (verb === 'get' && subject === 'pod') {
+      const running = ofPod(name)
+      return running ? print(podObject(running)) : missing('pods', name)
+    }
     if (verb === 'get' && subject === 'pods') {
-      const running = jobs.get(option('-l')!.replace('job-name=', ''))
+      const running = jobs.get(present(selector, '-l').replace('job-name=', ''))
       return print({ apiVersion: 'v1', kind: 'List', items: running ? [podObject(running)] : [] })
     }
     if (verb === 'patch' && subject === 'job') {
-      Object.assign(jobs.get(name)!.manifest.spec, JSON.parse(option('-p')!).spec)
+      Object.assign(present(jobs.get(name), name).manifest.spec, parse(patch, present(option('-p'), '-p')).spec)
       reply.out(`job.batch/${name} patched\n`)
       return 0
     }
     if (verb === 'cp') {
-      const [, pod, file] = /^[^/]+\/([^:]+):(.+)$/.exec(name)!
+      const [, pod, file] = present(/^[^/]+\/([^:]+):(.+)$/.exec(name), 'a pod and a file')
       const running = ofPod(pod)
       if (!running) return missing('pods', pod)
       if (running.job.queued()) return waiting(running)
@@ -133,12 +148,17 @@ export async function startKubernetes() {
       if (!running) return missing('pods', pod)
       if (running.job.queued()) return waiting(running)
       const [program, ...rest] = args.slice(separator + 1).map((arg) => inPod(arg, running))
-      const { status, stderr } = spawnSync(program, rest, { encoding: 'utf8' })
-      if (status) reply.err(`${stderr}command terminated with exit code ${status}\n`)
-      return status ?? 137
+      const child = spawn(program, rest)
+      stdin.pipe(child.stdin)
+      child.stdin.on('error', () => {})
+      child.stdout.on('data', reply.out)
+      child.stderr.on('data', reply.err)
+      await once(child, 'close')
+      if (child.exitCode) reply.err(`command terminated with exit code ${child.exitCode}\n`)
+      return child.exitCode ?? 137
     }
     if (verb === 'logs') {
-      const pod = args.find((arg) => arg.startsWith('pod/'))!.slice('pod/'.length)
+      const pod = present(args.find((arg) => arg.startsWith('pod/')), 'a pod').slice('pod/'.length)
       const running = ofPod(pod)
       if (!running) return missing('pods', pod)
       if (running.job.queued()) return waiting(running)

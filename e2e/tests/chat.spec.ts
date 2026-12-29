@@ -1,3 +1,4 @@
+import { present } from '../src/shape.ts'
 import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
@@ -76,7 +77,7 @@ test('a lost message that arrives late is no longer offered again, and the same 
   await expect(composer(page)).not.toContainText(prompt)
 
   agent.script(prompt, [{ say: 'First result.' }])
-  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })).toBeOK()
+  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() as unknown })).toBeOK()
   await expect(page.getByText('First result.')).toBeVisible()
   await expect(lost).toHaveCount(0)
 
@@ -108,7 +109,7 @@ test('a wide Mermaid reply can be zoomed and switched back to source', async ({ 
     '  D --> E[Generate embeddings] --> F[Train reranker] --> G[Evaluate on held-out queries] --> H[Publish metrics]',
     '  click A "https://example.com/" "View documents"',
   ].join('\n')
-  agent.script('Diagram the pipeline.', [{ say: '```mermaid\n' + source + '\n```' }, { hold: 'diagram' }])
+  agent.script('Diagram the pipeline.', [{ say: `\`\`\`mermaid\n${source}\n\`\`\`` }, { hold: 'diagram' }])
   await project.open(page)
   await send(page, 'Diagram the pipeline.')
 
@@ -330,7 +331,8 @@ test('a drag that starts beside a reply selects from the line it started on', as
   await page.mouse.up()
   const firstLine = await page.evaluate(() => {
     const selection = getSelection()
-    return selection?.rangeCount ? selection.getRangeAt(0).getClientRects()[0]?.toJSON() : undefined
+    const line = selection?.rangeCount ? selection.getRangeAt(0).getClientRects().item(0) : null
+    return line ? { top: line.top, bottom: line.bottom, left: line.left } : undefined
   })
   expect(firstLine?.top).toBeLessThanOrEqual(beside.y)
   expect(firstLine?.bottom).toBeGreaterThanOrEqual(beside.y)
@@ -350,11 +352,11 @@ test("a chat's hover card holds for a pointer crossing the rows below on its way
   await row.hover()
   await expect(card).toBeVisible()
 
-  const box = (await card.boundingBox())!
-  const title = await card.getAttribute('aria-label')
+  const box = present(await card.boundingBox(), 'the card on the page')
+  const title = present(await card.getAttribute('aria-label'), 'its label')
   await test.step('a diagonal path over the rows below reaches the card', async () => {
     await page.mouse.move(box.x + 20, box.y + box.height - 10, { steps: 12 })
-    await expect(card).toHaveAttribute('aria-label', title!)
+    await expect(card).toHaveAttribute('aria-label', title)
   })
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
   await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2, { steps: 4 })

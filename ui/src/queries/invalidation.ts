@@ -1,7 +1,7 @@
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceClient } from "@/api/client";
 import type { InfiniteData, Query, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
-import type { ChatSession, Run, SidebarChatPage } from "../api";
-import { commands, type Commands, type LocalExperiment } from "../api.gen";
+import type { ChatSession, Run, SidebarChatPage } from "@/api/api";
+import { commands, type Commands, type LocalExperiment } from "@/api/api.gen";
 
 import { markLiveUpdate } from "./live";
 

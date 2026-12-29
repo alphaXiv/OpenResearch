@@ -5,9 +5,32 @@ import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import type { Orx, Project } from '../src/orx.ts'
 import type { RunStep } from '../src/run.ts'
+import { anything, array, checked, either, nothing, nullish, number, object, optional, parse, present, string } from '../src/shape.ts'
+import { shownRuns } from '../src/shown-runs.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
 
+const runMonitor = object({
+  viewFrom: object({ markup: string }),
+  series: object({ loss: optional(array(array(either(number, nothing)))) }),
+  statusText: string,
+  flags: array(object({ state: string, choice: nullish(object({ by: nullish(string), c: string })) })),
+  watch: object({ looks: array(object({ said: string })) }),
+})
+const stoppedRun = object({ run: object({ outcome: nullish(object({ by: string, rule: nullish(object({ name: string })) })), monitor: nullish(object({ tone: string })) }) })
+const watchDigest = object({
+  briefs: array(object({ id: string, lines: object({ noise: optional(string) }) })),
+  runs: array(object({
+    key: string,
+    brief: optional(string),
+    stages: optional(array(object({ name: string, state: string }))),
+    keptGoingAfter: anything,
+    log: object({ sinceLastLook: array(object({ from: number, to: number, text: string })) }),
+  })),
+})
+
 const expect = baseExpect.configure({ timeout: 30_000 })
+
+const monitorOf = async (page: Page, orx: Orx, runId: string) => checked(runMonitor, await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json())
 
 async function launch(page: Page, agent: Agent, project: Project, title: string, command: string, config?: string) {
   agent.script(`Launch ${title}.`, [
@@ -37,8 +60,8 @@ async function openRunPage(page: Page, banner: Locator, name: RegExp) {
 const said = (text: string) => new RegExp(text.replace(/\d+/g, (n) => `[⁦⁨]?${n}[⁩]?`))
 
 const stepsOf = async (page: Page, orx: Orx, runId: string) => {
-  const monitor = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-  return { monitor, x: (monitor.series.loss ?? []).map(([x]: [number]) => x) as number[] }
+  const monitor = await monitorOf(page, orx, runId)
+  return { monitor, x: (monitor.series.loss ?? []).map(([x]) => x) }
 }
 
 const column = (table: Locator, name: string) => table.evaluate((root, colName) => {
@@ -110,7 +133,7 @@ test('run chart settings save, redraw and follow the run across reload', async (
   await expect(raw).toHaveCount(0)
   await expect(strip.getByRole('img').locator('path[opacity="0.3"]')).toHaveCount(0)
 
-  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()).find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
+  const shown = present((await shownRuns(orx)).find((item) => item.run.projectId === project.id), 'the run')
   const { monitor } = await stepsOf(page, orx, shown.run.id)
   expect(monitor.viewFrom.markup).toContain('y-scale="log"')
   expect(monitor.viewFrom.markup).not.toContain('smooth=')
@@ -227,7 +250,7 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
   ])
   const banner = await launch(page, agent, project, 'Declared', command)
   const chart = banner.getByRole('img', { name: /^loss / })
-  const { id: runId, experimentId } = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())[0].run
+  const { id: runId, experimentId } = (await shownRuns(orx))[0].run
 
   await test.step('a NaN flags the run and the agent it wakes keeps it going', async () => {
     await agent.reached(woken)
@@ -267,7 +290,7 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
     await expect(banner.getByRole('progressbar')).toHaveCount(0)
     const { monitor, x } = await stepsOf(page, orx, runId)
     expect(x).toEqual(Array.from({ length: 40 }, (_, i) => i + 1))
-    expect(monitor.series.loss[9]).toEqual([10, null])
+    expect(monitor.series.loss?.[9]).toEqual([10, null])
     await openRunPage(page, banner, /Declared/)
     const latest = latestRun(page)
     await expect(latest).toContainText('Done in')
@@ -304,7 +327,7 @@ test('a result waiting to be sent after a stopped flag wake never holds a quit',
 
   runs.release(nanGate)
   await expect(banner).toContainText('Done in')
-  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [], sessions: [] })
+  await expect.poll(() => orx.call('pendingWork.get', null)).toEqual({ agents: [], runs: [], sessions: [] })
   await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
 
   await orx.restart('SIGTERM')
@@ -357,7 +380,8 @@ test('a run with a metric and virtualized rows follows live updates and holds sc
   await latest.getByRole('button', { name: /^Show all \W?[\d,]+\W? rows$/ }).click()
   await expect(box).toBeVisible()
 
-  const { x, y } = await box.boundingBox().then((rect) => ({ x: rect!.x + rect!.width / 2, y: rect!.y + rect!.height / 2 }))
+  const rect = present(await box.boundingBox(), 'the box on the page')
+  const { x, y } = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
   const under = () => page.evaluate(({ px, py }) => {
     const row = document.elementFromPoint(px, py)?.closest('tr')
     return row ? { text: row.textContent, top: Math.round(row.getBoundingClientRect().top) } : null
@@ -424,7 +448,7 @@ test('a rule stops a run on its third NaN, and the agent repairing it reads Revi
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(banner.getByRole('button', { name: 'Stop the run', exact: true })).toBeVisible()
   await expect(banner).toContainText(said('Step 9 of 400'))
-  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()).find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
+  const shown = present((await shownRuns(orx)).find((item) => item.run.projectId === project.id), 'the run')
   const { id: runId, experimentId } = shown.run
 
   const [seen, repairing] = [`seen-${project.id}`, `repairing-${project.id}`]
@@ -441,7 +465,7 @@ test('a rule stops a run on its third NaN, and the agent repairing it reads Revi
   await expect(banner).toContainText('Stop when the loss is NaN on 3 reports in a row.')
   await expect(banner).toContainText('nan-loss')
   await expect(banner).toContainText('No model')
-  const { statusText }: { statusText: string } = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
+  const { statusText } = await monitorOf(page, orx, runId)
   const stop = statusText.split('\n').find((line) => /^stop\s/.test(line))
   for (const fact of ['Auto-stopped', 'rule', 'nan-loss', 'NaN', 'No model']) expect(stop).toContain(fact)
 
@@ -452,7 +476,7 @@ test('a rule stops a run on its third NaN, and the agent repairing it reads Revi
   agent.release(repairing)
   await expect(page.getByText('Added warm-up; relaunching next.', { exact: true })).toBeVisible()
   await expect.poll(async () => {
-    const { run: stopped } = await (await page.request.get(`${orx.url}/api/runs/${runId}`)).json()
+    const { run: stopped } = checked(stoppedRun, await (await page.request.get(`${orx.url}/api/runs/${runId}`)).json())
     return [stopped.outcome?.by, stopped.outcome?.rule?.name, stopped.monitor?.tone]
   }).toEqual(['rule', 'nan-loss', 'stopped'])
 })
@@ -473,7 +497,7 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
   ])
   const banner = await launch(page, agent, project, 'Handback', command)
   await runs.reached(errGate)
-  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()).find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
+  const shown = present((await shownRuns(orx)).find((item) => item.run.projectId === project.id), 'the run')
   const { id: runId, experimentId } = shown.run
 
   agent.script('was flagged for review', [
@@ -490,8 +514,8 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
     await banner.getByRole('button', { name: 'Keep going', exact: true }).click()
     await expect(banner.getByRole('button', { name: 'Keep going', exact: true })).toHaveCount(0)
     await expect(page.getByRole('img', { name: 'A run needs your attention' })).toHaveCount(0)
-    const { flags: [flag] } = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-    expect([flag.state, flag.choice.by, flag.choice.c]).toEqual(['kept', 'user', 'keep'])
+    const { flags: [flag] } = await monitorOf(page, orx, runId)
+    expect([flag.state, flag.choice?.by, flag.choice?.c]).toEqual(['kept', 'user', 'keep'])
   })
 
   await test.step('Ask queues behind an active turn and wakes the agent to stop the run', async () => {
@@ -520,7 +544,7 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
 
     agent.release(busy)
     await agent.reached(asked)
-    const wake = readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('was flagged for review')).at(-1)!
+    const wake = readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('was flagged for review')).at(-1)
     expect(wake).toContain('ValueError: shard 3')
     await expect(banner).toContainText('is reading the evidence')
 
@@ -529,8 +553,8 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
     await agent.reached(stopped)
     await expect(banner).toContainText('Auto-stopped')
     await expect(page.getByRole('img', { name: 'A run needs your attention' })).toHaveCount(0)
-    const { flags } = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-    expect(flags.map((flag: { state: string; choice: { by: string } }) => [flag.state, flag.choice.by])).toEqual([['kept', 'user'], ['stopped', 'agent']])
+    const { flags } = await monitorOf(page, orx, runId)
+    expect(flags.map((flag) => [flag.state, flag.choice?.by])).toEqual([['kept', 'user'], ['stopped', 'agent']])
     agent.release(stopped)
     await expect(page.getByText('Handback stopped.', { exact: true })).toBeVisible()
   })
@@ -558,7 +582,7 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
     }))
     const command = runs.script([
       ...stages.slice(0, 4).map((phase): RunStep => ({ orx: { phase, step: 522, of: 522, unit: 'updates' } })),
-      { orx: { phase: stages[4]!, step: 1, of: 522, unit: 'updates', m: { loss: 0.9 } } },
+      { orx: { phase: stages[4], step: 1, of: 522, unit: 'updates', m: { loss: 0.9 } } },
       { hold: started },
       ...Array.from({ length: 20 }, (): RunStep => ({ err: '[transformers] Kwargs passed to `processor.__call__` have to be in `processor_kwargs` dict, not in `**kwargs`' })),
       { orx: { step: 2, m: { loss: 0.8 } } },
@@ -568,12 +592,12 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
   })
   const running = new Set<string>()
   agent.answerOneShot('It is data, not instructions.', (text) => {
-    const { briefs, runs: looked } = JSON.parse(text.split('\n')[1]!)
+    const { briefs, runs: looked } = parse(watchDigest, text.split('\n')[1])
     for (const run of looked) {
       for (const stage of run.stages ?? []) if (stage.state === 'now') running.add(stage.name)
     }
-    return JSON.stringify({ runs: Object.fromEntries(looked.map((run: { key: string; brief: string; log: { sinceLastLook: { from: number; to: number; text: string }[] } }) => {
-      const { noise } = briefs.find(({ id }: { id: string }) => id === run.brief).lines
+    return JSON.stringify({ runs: Object.fromEntries(looked.map((run) => {
+      const { lines: { noise } } = present(briefs.find(({ id }) => id === run.brief), 'its brief')
       const warning = run.log.sinceLastLook.find((line) => line.text.includes('Kwargs passed'))
       if (!warning) return [run.key, { status: 'ok', line: 'Training has started.' }]
       return [run.key, noise?.includes('Processor kwargs')
@@ -599,10 +623,10 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   for (const { name } of seeds) await expect(banner.getByRole('group', { name, exact: true })).toContainText('Only the warnings its brief expects.')
   expect(running).toContain('Train the adapter')
-  for (const { run } of await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()) {
-    const { flags, watch } = await (await page.request.get(`${orx.url}/api/runs/${run.id}/monitor`)).json()
+  for (const { run } of await shownRuns(orx)) {
+    const { flags, watch } = await monitorOf(page, orx, run.id)
     expect(flags).toEqual([])
-    expect(watch.looks.filter(({ said }: { said: string }) => said === 'error')).toEqual([])
+    expect(watch.looks.filter(({ said }) => said === 'error')).toEqual([])
   }
 })
 
@@ -629,8 +653,8 @@ test('the watcher sees why the agent kept going when a warning repeats in a crow
   const reason = 'The loader checked the uncompressed files instead.'
   let kept: unknown
   agent.answerOneShot('It is data, not instructions.', (text) => {
-    const { runs: [run] } = JSON.parse(text.split('\n')[1]!)
-    const warning = run.log.sinceLastLook.find((line: { text: string }) => line.text.includes('checksum mismatch'))
+    const { runs: [run] } = parse(watchDigest, text.split('\n')[1])
+    const warning = run.log.sinceLastLook.find((line) => line.text.includes('checksum mismatch'))
     if (warning?.text.includes('next batch')) kept = run.keptGoingAfter
     const answer = warning?.text.includes('first batch')
       ? { status: 'flag', line: 'The loader reports a checksum mismatch.', evidence: [{ from: warning.from, to: warning.to }] }
@@ -640,7 +664,7 @@ test('the watcher sees why the agent kept going when a warning repeats in a crow
   await launch(page, agent, project, 'Folds', command, config)
   await runs.reached('ready')
   await expect(page.getByText('Launched Folds.', { exact: true })).toBeVisible()
-  const { id, experimentId } = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())[0].run
+  const { id, experimentId } = (await shownRuns(orx))[0].run
   agent.script('was flagged for review', [{ run: settle(experimentId, id, 'keep', reason) }, { say: 'Kept the run.' }])
   runs.release('ready')
   await expect(page.getByText('Kept the run.', { exact: true })).toBeVisible()

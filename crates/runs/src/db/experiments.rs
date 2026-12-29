@@ -240,7 +240,7 @@ impl RunsDb<'_> {
         validate_deleted_runs(&runs)?;
         self.validate_run_artifact_roots()?;
         for run in &runs {
-            self.orphan_fate(&run.id, true)?;
+            self.orphan_reclaimable(&run.id, true)?;
         }
         before_rows()?;
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;

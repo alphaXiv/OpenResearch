@@ -1,12 +1,13 @@
-import type { Api } from "../api";
-import type { WorkspaceClient } from "./client";
-import type { Workspace } from "../workspace";
+import type { Api } from "@/api/api";
+import type { WorkspaceClient } from "@/api/client";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { artifactFamilies, isCommit } from "./invalidation";
-import type { LiveUpdates } from "./live";
+import type { LiveEventHandlers } from "@/api/events";
 import { mutations } from "./mutations";
 import { queryOptions } from "@tanstack/react-query";
-import type * as api from "../api";
-import type { ArtifactEntry } from "../api.gen";
+import type * as api from "@/api/api";
+import { isRecord } from "@/utils/workspaceState";
+import type { ArtifactEntry } from "@/api/api.gen";
 
 export function createFileQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey } = client;
@@ -113,9 +114,9 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
   };
 }
 
-export function fileLiveUpdates(ws: Workspace): LiveUpdates {
+export function fileLiveUpdates(ws: Workspace): LiveEventHandlers {
   return {
-    artifacts: (projectId) =>
+    "files.updated": ({ projectId }) =>
       ws.invalidation.invalidateFamilies(artifactFamilies, ws.workspaceScope(), (query) => query.queryKey[3] === projectId),
   };
 }
@@ -198,8 +199,8 @@ export const mutSaveProjectFile = mutations.define({
     onSuccess(({ version }) => ws.queryClient.setQueriesData<api.ProjectFile>({
       queryKey: ws.workspaceKey("getProjectFile", projectId),
       predicate: ({ queryKey }) => {
-        const opts = queryKey[5] as api.CheckoutRef;
-        return opts.sessionId === sessionId && !opts.ref;
+        const opts = queryKey[5];
+        return isRecord(opts) && opts.sessionId === sessionId && !opts.ref;
       },
     }, (file) => file?.path === path ? { ...file, content, version } : file));
   },

@@ -34,7 +34,9 @@ const TOP = [0xfb, 0xf1, 0xf3], BOT = [0xff, 0xff, 0xff];
 // span is centered on the icons' artwork gap (213..420), not their 128px cells.
 const ARROW = { y: 150, x0: 253, shaftX1: 351, tipX: 387, shaftH: 13, headH: 42 };
 
+/** @type {(v: number, lo: number, hi: number) => number} */
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+/** @type {(a: number[], b: number[], t: number) => number[]} */
 const lerp = (a, b, t) => [
   Math.round(a[0] + (b[0] - a[0]) * t),
   Math.round(a[1] + (b[1] - a[1]) * t),
@@ -42,6 +44,7 @@ const lerp = (a, b, t) => [
 ];
 
 // --- arrow (rounded shaft + triangular head), logical coords ----------------
+/** @type {(lx: number, ly: number) => boolean} */
 function inArrow(lx, ly) {
   const { y, x0, shaftX1, tipX, shaftH, headH } = ARROW;
   // shaft with rounded caps
@@ -57,6 +60,7 @@ function inArrow(lx, ly) {
 }
 
 // --- compose ----------------------------------------------------------------
+/** @type {(px: number, py: number) => number[]} */
 function sample(px, py) {
   const lx = px / s, ly = py / s;
   const base = lerp(TOP, BOT, clamp(ly / LOGICAL_H, 0, 1));
@@ -86,6 +90,7 @@ for (let y = 0; y < H; y++) {
   }
 }
 
+/** @type {(type: string, data: Buffer) => Buffer} */
 function chunk(type, data) {
   const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
   const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
@@ -103,4 +108,4 @@ const png = Buffer.concat([
   chunk('IEND', Buffer.alloc(0)),
 ]);
 writeFileSync(out, png);
-console.log(`wrote ${out} (${W}x${H}, ${png.length} bytes)`);
+console.info(`wrote ${out} (${W}x${H}, ${png.length} bytes)`);
