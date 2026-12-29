@@ -22,7 +22,8 @@ function newest(entry: string): number {
 }
 
 if (!statSync(path.join(E2E, 'node_modules'), { throwIfNoEntry: false })) await run('pnpm', ['install', '--frozen-lockfile'], E2E)
-await import('./lint.ts')
+if (!statSync(path.join(ROOT, 'node_modules'), { throwIfNoEntry: false })) await run('pnpm', ['install', '--frozen-lockfile'])
+await run(path.join(ROOT, 'node_modules', '.bin', 'oxlint'), ['--deny-warnings', 'e2e'])
 
 const rebuildUi = newest(UI) > newest(path.join(UI, 'dist'))
 if (rebuildUi && !statSync(path.join(UI, 'node_modules'), { throwIfNoEntry: false })) {

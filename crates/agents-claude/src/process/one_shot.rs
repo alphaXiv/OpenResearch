@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::process::native::{find_claude, launch_settings, CLAUDE_ENTRYPOINT, SPEC};
 use agents_contract::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::prepare_env;
 use system::error::{anyhow, Result};
 
@@ -97,7 +97,7 @@ async fn claude_one_shot_output(
     cmd.env("CLAUDE_CODE_ENTRYPOINT", CLAUDE_ENTRYPOINT);
     let (home, name) = if let Some(profile) = request.profile {
         super::home::profile_home(profile)?;
-        let env = super::home::profile_login_env(profile)?;
+        let env = super::home::added_account_env(profile)?;
         let home = env
             .iter()
             .find(|(key, _)| *key == "CLAUDE_CONFIG_DIR")
@@ -110,10 +110,7 @@ async fn claude_one_shot_output(
             "CLAUDE_SECURESTORAGE_CONFIG_DIR",
             crate::process::native::claude_secure_storage_config_dir(),
         );
-        (
-            super::home::prepare_claude(NativeStore::Isolated)?,
-            "claude",
-        )
+        (super::home::prepare_claude(AgentHome::Isolated)?, "claude")
     };
     cmd.env(
         "CLAUDE_CONFIG_DIR",

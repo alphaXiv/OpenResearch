@@ -26,6 +26,8 @@ export interface MachineSelection {
   openMachineSettings: (host: string | null, section?: SettingsSection) => void;
   connectBackground: (host: string, href?: string) => Promise<RemoteSessionInfo>;
   open: (id: string, href: string, replace?: boolean) => Promise<void>;
+  updating: ReadonlySet<string>;
+  updateMachine: (session: RemoteSessionInfo) => Promise<void>;
 }
 
 export const MachineSelectionContext = createContext<MachineSelection | null>(

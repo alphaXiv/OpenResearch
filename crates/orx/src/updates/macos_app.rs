@@ -101,8 +101,10 @@ pub async fn update(
     };
 
     if !dry_run
-        && super::claim_install(target).is_some()
         && super::staged_release(&staged, current).is_some()
+        && (super::claim_install(target).is_some()
+            || required_dashboard_protocol.is_some()
+                && verify_staged(&staged, required_dashboard_protocol).is_ok())
     {
         ensure_replaceable(root).await?;
         let settled = super::settle_stage(

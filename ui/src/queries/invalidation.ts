@@ -44,6 +44,7 @@ export function createInvalidation(client: WorkspaceClient) {
   let repairing: Promise<void> | undefined;
   let repairAgain = false;
   function repairLiveQueries() {
+    invalidateFamilies(["picture"], workspaceScope(), undefined, true);
     repairAgain = true;
     repairing ??= (async () => {
       const scope = workspaceScope();
@@ -279,7 +280,6 @@ export function createInvalidation(client: WorkspaceClient) {
     "remote.disconnect": remote,
     "remote.reconnect": remote,
     "remote.removeHost": remote,
-    "remote.update": remote,
     "remote.updateHost": remote,
     "runs.abandon": runs,
     "runs.cancel": runs,

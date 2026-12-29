@@ -18,6 +18,7 @@ export async function copyToClipboard(text: string) {
 }
 
 async function pngOf(image: HTMLImageElement): Promise<Blob> {
+  if (image.getAttribute("aria-busy") === "true") throw new Error(m.image_copy_not_loaded());
   await image.decode().catch(() => { throw new Error(m.image_copy_not_loaded()); });
   const canvas = document.createElement("canvas");
   canvas.width = image.naturalWidth || image.width;

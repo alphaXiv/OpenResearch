@@ -106,6 +106,9 @@ impl Turns {
                 .as_deref()
                 .map(|id| agents::profiles::home(id, &ctx.harness))
                 .transpose();
+            if !resumed {
+                ctx.warn_unguarded_git().await;
+            }
             let result = match profile {
                 Err(error) => Err(agents::TurnFailure {
                     kind: "profile_removed",
@@ -305,6 +308,7 @@ impl Turns {
             return;
         }
         self.cancel_pending_permissions(session_id);
+        self.clear_bridge_prompted(session_id);
         let (session, delegator) = if let Ok(store) = Store::open() {
             let _ = TurnsDb(&store).touch_chat_session(self.owners, session_id);
             let session = self

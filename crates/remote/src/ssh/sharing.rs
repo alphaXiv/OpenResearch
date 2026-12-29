@@ -1,4 +1,4 @@
-use super::prepared::{probe_args, Publication};
+use super::prepared::{for_terminals, probe_args, Publication};
 use super::ROUTE_FIELDS;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::hosts::config_quote;
-use super::{control_dir, control_dir_for, resolved_control_path, SshTarget};
+use super::{control_dir, control_dir_for, control_path, SshTarget};
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
 
@@ -38,7 +38,7 @@ fn entry_id(entry: &Publication) -> String {
 
 fn fragment(default_dir: &Path, entries: &BTreeMap<String, Publication>) -> String {
     let mut contents = "# Managed by OpenResearch. Reuse existing connections only.\n".to_owned();
-    for entry in entries.values() {
+    for entry in entries.values().filter(|entry| !entry.host.contains('\'')) {
         let id = entry_id(entry);
         let scoped = format!("${{ORX_SSH_CONTROL_DIR}}/{}", entry.socket_name);
         let ordinary = default_dir.join(&entry.socket_name);
@@ -47,7 +47,7 @@ fn fragment(default_dir: &Path, entries: &BTreeMap<String, Publication>) -> Stri
             ("default", ordinary.to_string_lossy().into_owned()),
         ] {
             contents.push_str(&format!(
-                "Match final originalhost {} exec \"/bin/sh ~/.ssh/openresearch_match {id} {mode} %C\"\n  ControlPath {}\n",
+                "Match final originalhost {} exec \"/bin/sh ~/.ssh/openresearch_match {id} {mode} %C '%n'\"\n  ControlPath {}\n",
                 config_quote(&entry.host), config_quote(&path)
             ));
         }
@@ -63,9 +63,10 @@ fn predicate(default_dir: &Path, entries: &BTreeMap<String, Publication>) -> Str
     );
     for entry in entries.values() {
         contents.push_str(&format!(
-            "  {})\n    test \"$3\" = {} || exit 1\n    test -S \"$directory/{}\" || exit 1\n",
+            "  {})\n    test \"$3\" = {} || exit 1\n    test \"$4\" = {} || exit 1\n    test -S \"$directory/{}\" || exit 1\n",
             entry_id(entry),
             sh_quote(&entry.native_id),
+            sh_quote(&entry.host),
             if entry.socket_name == "%C" {
                 "$3"
             } else {
@@ -223,8 +224,11 @@ pub(crate) async fn publish_engine(
         return Ok(());
     }
     require_sharing().await?;
-    let connection = super::prepared::resolve(alias, config).await?;
-    let actual = connection.publication.queries[0]
+    let own = super::hosts::ssh_config();
+    let connection =
+        super::prepared::resolve(&SshTarget::alias(alias), config.unwrap_or(&own), false).await?;
+    let publication = for_terminals(connection.publication).await?;
+    let actual = publication.queries[0]
         .output
         .lines()
         .filter(|line| !line.starts_with("controlpath "))
@@ -238,8 +242,9 @@ pub(crate) async fn publish_engine(
             "SSH route changed while publishing connection sharing"
         ));
     }
-    let _master_lock = super::lock_master(&connection.path).await?;
-    let publication = connection.publication;
+    let Some(_master_lock) = super::try_lock_master(&connection.path)? else {
+        return Err(anyhow!("a sign-in to '{alias}' is still open"));
+    };
     let path = path.to_path_buf();
     super::prepare_control_dir()?;
     let home = home.to_path_buf();
@@ -315,7 +320,8 @@ pub async fn setup(target: &SshTarget) -> Result<()> {
     }
     require_sharing().await?;
     let default_dir = control_dir_for(&home.join(".config/openresearch"));
-    let publication = super::prepared::prepare(target, false).await?.publication;
+    let publication = for_terminals(super::prepared::prepare(target).await?.publication).await?;
+    let shell = publication.queries[0].args.clone();
     tokio::task::spawn_blocking(move || {
         update(&ssh_dir, &default_dir, |entries| {
             entries.insert(
@@ -329,8 +335,8 @@ pub async fn setup(target: &SshTarget) -> Result<()> {
 
     let mut command = system::process::tokio_command("ssh");
     command
-        .args(["-G", "--"])
-        .arg(&target.dest)
+        .arg("-G")
+        .args(shell)
         .env("ORX_SSH_CONTROL_DIR", control_dir())
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -343,7 +349,7 @@ pub async fn setup(target: &SshTarget) -> Result<()> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let expected = resolved_control_path(target).await?;
+    let expected = control_path(target);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let selected = stdout
         .lines()

@@ -306,12 +306,13 @@ impl Permissions<'_> {
         })
     }
 
-    pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
+    pub fn resolve_stale_prompts(&self, session_id: &str) -> Result<()> {
         let store = Store::open()?;
+        let held = |id: &str| self.0.pending_permissions.lock().unwrap().contains_key(id);
         let stale: Vec<_> = Turns::messages(&store, session_id)?
             .into_iter()
             .filter(|msg| msg.role == "assistant")
-            .filter(|msg| resolve_stale_prompts_in_parts(&mut stored_parts(msg), native_only))
+            .filter(|msg| resolve_stale_prompts_in_parts(&mut stored_parts(msg), &held))
             .map(|msg| msg.id)
             .collect();
         if stale.is_empty() {
@@ -324,7 +325,7 @@ impl Permissions<'_> {
                     continue;
                 };
                 let mut msg = stored_to_wire(&stored);
-                if resolve_stale_prompts_in_parts(&mut msg.parts, native_only) {
+                if resolve_stale_prompts_in_parts(&mut msg.parts, &held) {
                     messages.save(session_id, msg)?;
                 }
             }
@@ -333,16 +334,16 @@ impl Permissions<'_> {
     }
 }
 
-fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> bool {
+fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], held: &impl Fn(&str) -> bool) -> bool {
     let mut changed = false;
     for part in parts {
         if let Some(prompt) = part.prompt.as_mut() {
-            if !prompt.resolved && (!native_only || prompt.native_id.is_some()) {
+            if !prompt.resolved && prompt.native_id.is_some() && !held(&part.id) {
                 stamp_resolved(prompt, None);
                 changed = true;
             }
         }
-        changed |= resolve_stale_prompts_in_parts(&mut part.children, native_only);
+        changed |= resolve_stale_prompts_in_parts(&mut part.children, held);
     }
     changed
 }

@@ -1,28 +1,35 @@
 use std::collections::HashMap;
+use std::future::Future;
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, RequestExt as _, Router};
-use futures::TryStreamExt as _;
+use futures::stream::{try_unfold, TryStreamExt as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{watch, Mutex, RwLock};
+use tokio::fs::File;
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+use tokio::sync::{watch, Mutex, RwLock, Semaphore};
+use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
+use crate::events::relay::unless_silent;
 use crate::host::{
-    ControlResponse, HostDescriptor, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
+    ControlResponse, HostDescriptor, RestartReq, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
+    RESTART_REFUSED,
 };
 use crate::ssh::{HostKeyPolicy, SshTarget};
 use crate::BoxFuture;
 use base64::Engine as _;
-use session::{LinkFailure, Record, Reply, Session, LOGIN_PATH_LIMIT};
-use system::error::{anyhow, Context, Result};
+use session::{LinkFailure, Record, Refused, Reply, Session, LOGIN_PATH_LIMIT};
+use system::error::{anyhow, bail, Context, Error, Result};
 use system::process::sh_quote;
 
 mod session;
@@ -30,6 +37,15 @@ mod session;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const FILE_SILENT_TICKS: u32 = 10;
+const QUICK_ANSWER: Duration = Duration::from_secs(2);
+const PICTURES_AT_ONCE: usize = 6;
+const LATE_FILES_AT_ONCE: usize = 2;
+static LATE_FILES: Semaphore = Semaphore::const_new(LATE_FILES_AT_ONCE);
+const UPLOAD_PIECE: usize = 64 * 1024;
+const FIRST_ROUND: f64 = 256.0 * 1024.0;
+const ROUND_KEPT: Duration = Duration::from_secs(10);
+const QUESTION_LEAD: Duration = Duration::from_millis(5);
 pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
@@ -79,7 +95,11 @@ fn compare_build(laptop: &dyn Laptop, version: &str, build_id: Option<&str>) -> 
     }
 }
 
-pub fn keeps_matched(host: &str) -> bool {
+pub fn updates_itself(host: &str, binary: &str) -> bool {
+    keeps_matched(host) && !is_desktop_app_path(binary)
+}
+
+fn keeps_matched(host: &str) -> bool {
     match system::settings::read() {
         Ok(settings) => settings.matched_remotes.iter().any(|saved| saved == host),
         Err(error) => {
@@ -111,6 +131,13 @@ pub enum RemoteSessionStatus {
     Reconnecting,
     Restarting,
     Disconnected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum NeedsUser {
+    SignIn,
+    HostKeyChanged,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
@@ -155,11 +182,14 @@ pub struct RemoteSessionInfo {
     pub error: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub repair_command: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<NeedsUser>")]
+    pub needs_user: Option<NeedsUser>,
     #[schemars(schema_with = "system::schema::nullable::<RemoteInstallPathsInfo>")]
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,
     pub can_update: bool,
+    pub connections: u64,
 }
 
 impl RemoteSessionInfo {
@@ -167,12 +197,83 @@ impl RemoteSessionInfo {
         self.version = Some(version.into());
         self.build_id = build_id.map(Into::into);
     }
+
+    fn set_status(&mut self, status: RemoteSessionStatus, error: Option<String>) {
+        self.status = status;
+        self.error = error;
+        self.repair_command = None;
+        self.needs_user = None;
+    }
+
+    fn fail(&mut self, error: &system::error::Error) {
+        let status = if error.is::<RemoteNewer>() {
+            RemoteSessionStatus::NeedsLocalUpdate
+        } else {
+            RemoteSessionStatus::Disconnected
+        };
+        self.set_status(status, Some(error.to_string()));
+        self.repair_command = repair_command_for(error);
+        self.needs_user = error
+            .downcast_ref::<Refused>()
+            .and_then(|refused| refused.needs_user);
+    }
+}
+
+#[derive(Clone)]
+pub struct OverSocket;
+
+#[derive(Clone)]
+pub struct Upload {
+    pub file: Arc<Mutex<File>>,
+    pub sent: watch::Sender<u64>,
+}
+
+impl Upload {
+    fn body(&self) -> Body {
+        Body::from_stream(try_unfold((self.clone(), 0), |(upload, at)| async move {
+            upload.sent.send_replace(at);
+
+            let mut piece = vec![0; UPLOAD_PIECE];
+            let mut file = upload.file.lock().await;
+            file.seek(SeekFrom::Start(at)).await?;
+            let length = file.read(&mut piece).await?;
+            drop(file);
+
+            piece.truncate(length);
+            let next = (upload, at + length as u64);
+            Ok::<_, std::io::Error>((length > 0).then_some((piece, next)))
+        }))
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Contact {
+    #[default]
+    Heard,
+    Asked,
+    Silent,
 }
 
 #[derive(Clone)]
 pub(crate) struct UpstreamRoute {
     port: u16,
     token: String,
+    contact: Arc<watch::Sender<Contact>>,
+    round: Arc<Mutex<Option<UploadRound>>>,
+}
+
+struct UploadRound {
+    size: f64,
+    sent: f64,
+    used: Instant,
+    first_answer: JoinHandle<Result<Instant>>,
+}
+
+impl UpstreamRoute {
+    pub(crate) fn heard(&self) {
+        self.contact
+            .send_if_modified(|contact| std::mem::take(contact) != Contact::Heard);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -184,7 +285,7 @@ pub(crate) struct Upstream {
 
 struct ConnectionControl {
     cancel: watch::Sender<bool>,
-    task: tokio::task::JoinHandle<()>,
+    task: JoinHandle<()>,
 }
 
 pub struct RemoteSession {
@@ -192,10 +293,12 @@ pub struct RemoteSession {
     pub target: SshTarget,
     client: reqwest::Client,
     pub info: RwLock<RemoteSessionInfo>,
+    pub pictures: Arc<Semaphore>,
+    late_files: Semaphore,
     pub(crate) upstream: watch::Sender<Upstream>,
     operation: Mutex<()>,
     connection: Mutex<Option<ConnectionControl>>,
-    gateway_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    gateway_task: Mutex<Option<JoinHandle<()>>>,
     generation: AtomicU64,
     dev_origin: Option<String>,
     expected_instance: std::sync::RwLock<Option<String>>,
@@ -206,6 +309,14 @@ impl RemoteSession {
     pub async fn closed(&self) {
         let mut closed = self.closed.subscribe();
         let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    fn is_current(&self, route: &UpstreamRoute) -> bool {
+        let current = self.upstream.borrow();
+        current
+            .route
+            .as_ref()
+            .is_some_and(|current| current.token == route.token)
     }
 
     pub(crate) fn events_request(&self, route: &UpstreamRoute) -> reqwest::RequestBuilder {
@@ -233,14 +344,19 @@ struct SavedRemoteSession {
     host: String,
     instance: String,
     preferences: RemoteUiPreferences,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
 }
 
-fn saved_sessions_dir() -> std::path::PathBuf {
+pub(crate) fn saved_sessions_dir() -> std::path::PathBuf {
     system::paths::data_dir().join("remote-sessions")
 }
 
-async fn save_session(session: &RemoteSession) -> Result<()> {
-    let info = session.info.read().await;
+fn save_session(
+    session: &RemoteSession,
+    info: &RemoteSessionInfo,
+    refused: Option<String>,
+) -> Result<()> {
     let instance = session.expected_instance.read().unwrap().clone();
     let Some(instance) = instance else {
         return Ok(());
@@ -254,6 +370,7 @@ async fn save_session(session: &RemoteSession) -> Result<()> {
             host: info.host.clone(),
             instance,
             preferences: info.ui_preferences.clone(),
+            refused,
         })?,
         Some(0o600),
     )
@@ -369,7 +486,7 @@ impl RemoteSessionManager {
                 let reconnect = {
                     let mut info = session.info.write().await;
                     info.ui_preferences = preferences;
-                    matches!(info.status, RemoteSessionStatus::Disconnected)
+                    info.status == RemoteSessionStatus::Disconnected && info.needs_user.is_none()
                 };
                 let info = if reconnect {
                     reconnect_session(session).await
@@ -394,7 +511,7 @@ impl RemoteSessionManager {
             .as_ref()
             .map(|saved| saved.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let info = RemoteSessionInfo {
+        let mut info = RemoteSessionInfo {
             id: id.clone(),
             host: host.clone(),
             user: None,
@@ -404,21 +521,31 @@ impl RemoteSessionManager {
             gateway_url: format!("http://127.0.0.1:{port}"),
             error: None,
             repair_command: None,
+            needs_user: None,
             install_paths: None,
             ui_preferences: preferences,
             can_start_new_host: false,
             can_update: false,
+            connections: 0,
         };
+        let refused = saved.as_ref().and_then(|saved| saved.refused.clone());
+        if let Some(message) = refused {
+            info.fail(&system::error::Error::new(Refused::new(message)));
+        }
         let client = system::net::loopback_client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
-            .http1_only()
-            .build()?;
+            .http1_only();
+        #[cfg(target_os = "linux")]
+        let client = client.tcp_user_timeout(Duration::from_secs(120));
+        let client = client.build()?;
         let session = Arc::new(RemoteSession {
             laptop: self.laptop.clone(),
             target: parse_remote_target(&host),
             client,
             info: RwLock::new(info.clone()),
+            pictures: Arc::new(Semaphore::new(PICTURES_AT_ONCE)),
+            late_files: Semaphore::new(LATE_FILES_AT_ONCE),
             upstream: watch::Sender::default(),
             operation: Mutex::new(()),
             connection: Mutex::new(None),
@@ -445,11 +572,10 @@ impl RemoteSessionManager {
             }
         });
         *session.gateway_task.lock().await = Some(task);
-        let preparing = session.clone();
-        let generation = advance_generation(&session, false);
-        tokio::spawn(async move {
-            prepare_remote_session(preparing, generation).await;
-        });
+        if info.status == RemoteSessionStatus::Connecting {
+            let generation = advance_generation(&session, false);
+            tokio::spawn(prepare_remote_session(session, generation));
+        }
         Ok((true, info))
     }
 
@@ -508,12 +634,6 @@ impl RemoteSessionManager {
         Ok(reconnect_session(session).await)
     }
 
-    pub async fn update(&self, id: &str) -> Result<RemoteSessionInfo> {
-        let session = self.session(id).await?;
-        set_keeps_matched(&session.info.read().await.host, true)?;
-        update_session(session).await
-    }
-
     pub async fn update_saved_remotes(&self) {
         let marker = system::paths::data_dir().join("remotes-updated-to");
         let build = self.laptop.build_id();
@@ -559,7 +679,9 @@ impl RemoteSessionManager {
             }
             let laptop = self.laptop.clone();
             tokio::spawn(async move {
-                if let Err(error) = update_saved_remote(&*laptop, &host).await {
+                if let Err(error) =
+                    update_saved_remote(&*laptop, &host, None, RestartReq::default()).await
+                {
                     eprintln!("orx up: could not update OpenResearch on {host}; it updates when you next connect: {error:#}");
                 }
             });
@@ -576,14 +698,20 @@ impl RemoteSessionManager {
     pub async fn forget(&self, host: &str) -> Result<()> {
         let session = {
             let mut registry = self.registry.lock().await;
-            let Some(id) = registry.by_host.remove(host) else {
-                return Ok(());
-            };
-            registry.by_id.remove(&id)
+            let id = registry.by_host.remove(host);
+            id.and_then(|id| registry.by_id.remove(&id))
         };
-        match session {
+        let closed = match session {
             Some(session) => close_session(&session).await,
             None => Ok(()),
+        };
+        crate::ssh::forget_route(&parse_remote_target(host));
+
+        match tokio::fs::remove_dir_all(pictures().join(machine_key(host))).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("Couldn't delete the copied pictures of {host}"))
+            }
+            _ => closed,
         }
     }
 
@@ -598,6 +726,14 @@ impl RemoteSessionManager {
             }
         }
     }
+}
+
+pub fn pictures() -> std::path::PathBuf {
+    system::paths::cache_root().join("pictures")
+}
+
+pub fn machine_key(host: &str) -> String {
+    format!("{:x}", Sha256::digest(host))
 }
 
 async fn close_session(session: &Arc<RemoteSession>) -> Result<()> {
@@ -626,10 +762,7 @@ async fn set_session_state(
     status: RemoteSessionStatus,
     error: Option<String>,
 ) {
-    let mut info = session.info.write().await;
-    info.status = status;
-    info.error = error;
-    info.repair_command = None;
+    session.info.write().await.set_status(status, error);
 }
 
 async fn set_session_state_if_current(
@@ -638,12 +771,29 @@ async fn set_session_state_if_current(
     status: RemoteSessionStatus,
     error: Option<String>,
 ) -> bool {
+    update_session_if_current(session, generation, |info| info.set_status(status, error)).await
+}
+
+async fn fail_session_if_current(
+    session: &RemoteSession,
+    generation: u64,
+    error: &system::error::Error,
+    update: impl FnOnce(&mut RemoteSessionInfo),
+) {
     update_session_if_current(session, generation, |info| {
-        info.status = status;
-        info.error = error;
-        info.repair_command = None;
+        info.fail(error);
+        update(info);
+
+        if error.is::<Refused>() {
+            if let Err(failed) = save_session(session, info, Some(error.to_string())) {
+                eprintln!(
+                    "orx: could not record that {} refused the login: {failed:#}",
+                    info.host
+                );
+            }
+        }
     })
-    .await
+    .await;
 }
 
 async fn update_session_if_current(
@@ -747,13 +897,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     let (mut ssh, paths, found) = match discovery {
         Ok(result) => result,
         Err(error) => {
-            let repair_command = repair_command_for(&error);
-            update_session_if_current(&session, generation, |info| {
-                info.status = RemoteSessionStatus::Disconnected;
-                info.error = Some(error.to_string());
-                info.repair_command = repair_command;
-            })
-            .await;
+            fail_session_if_current(&session, generation, &error, |_| {}).await;
             return;
         }
     };
@@ -840,7 +984,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         } else {
             &attach
         };
-        let keep_matched = !newer && keeps_matched(&host);
+        let keep_matched = !newer && updates_itself(&host, &remote_orx.path);
         if !update_session_if_current(&session, generation, |info| {
             info.set_build(&newest.version, newest.build_id.as_deref());
             info.error = None;
@@ -868,7 +1012,8 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         if keep_matched {
             drop(operation);
             tokio::spawn(async move {
-                if let Err(error) = install_and_connect(session, None).await {
+                if let Err(error) = install_and_connect(session, None, RestartReq::default()).await
+                {
                     eprintln!("orx up: could not update OpenResearch on {host}: {error:#}");
                 }
             });
@@ -936,33 +1081,45 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     .await;
 }
 
-async fn update_connected(session: Arc<RemoteSession>) -> Result<()> {
+async fn update_connected(session: Arc<RemoteSession>, stops: RestartReq) -> Result<()> {
+    let generation = session.generation.load(Ordering::SeqCst);
     let _operation = session.operation.lock().await;
-    let (host, generation) = {
+    if session.generation.load(Ordering::SeqCst) != generation {
+        return Ok(());
+    }
+    let (host, outdated) = {
         let mut info = session.info.write().await;
-        if !info.can_update {
-            return Ok(());
-        }
-        info.can_update = false;
-        (info.host.clone(), session.generation.load(Ordering::SeqCst))
+        (info.host.clone(), std::mem::take(&mut info.can_update))
     };
-    let updated = update_saved_remote(&*session.laptop, &host).await;
+
+    let expected = session.expected_instance.read().unwrap().clone();
+    let updated = if outdated {
+        update_saved_remote(&*session.laptop, &host, expected.as_deref(), stops).await
+    } else {
+        update_desktop_app(&session.target, &host, expected.as_deref(), stops)
+            .await
+            .map(|()| true)
+    };
     match updated {
         Ok(true) => recheck_session(session.clone(), generation).await,
         Ok(false) => {}
         Err(_) => {
-            update_session_if_current(&session, generation, |info| info.can_update = true).await;
+            update_session_if_current(&session, generation, |info| info.can_update = outdated)
+                .await;
         }
     }
     updated.map(|_| ())
 }
 
-async fn update_session(session: Arc<RemoteSession>) -> Result<RemoteSessionInfo> {
-    if session.info.read().await.can_update {
-        update_connected(session.clone()).await?;
+async fn update_session(
+    session: Arc<RemoteSession>,
+    stops: RestartReq,
+) -> Result<RemoteSessionInfo> {
+    if session.info.read().await.status == RemoteSessionStatus::Connected {
+        update_connected(session.clone(), stops).await?;
         return Ok(session.info.read().await.clone());
     }
-    install_and_connect(session, None).await
+    install_and_connect(session, None, stops).await
 }
 
 async fn install_matching_build(
@@ -971,6 +1128,7 @@ async fn install_matching_build(
     paths: &RemoteInstallPaths,
     expected_instance: Option<&str>,
     installed: Option<RemoteOrx>,
+    stops: RestartReq,
 ) -> Result<RemoteOrx> {
     let host = ssh.host.clone();
     if dev_remote_registry().is_some() {
@@ -1053,73 +1211,15 @@ async fn install_matching_build(
             }
         };
         if staged {
-            let before_restart = remote_orx.clone();
-            let Some(live) = remote_host_status(ssh, &remote_orx.path, paths).await? else {
-                return Err(anyhow!(
-                    "An update for the OpenResearch desktop app on '{host}' was staged and is \
-                     waiting for OpenResearch on '{host}' to restart. Restart OpenResearch on \
-                     '{host}', then reconnect."
-                ));
-            };
-            if expected_instance.is_some_and(|expected| expected != live.instance_id) {
-                return Err(anyhow!(
-                    "A different OpenResearch host is running on {}. Start a new connection \
-                     explicitly.",
-                    live.hostname
-                ));
-            }
-            let manual = || anyhow!(
-                "An update for the OpenResearch desktop app on '{host}' was staged, but the \
-                 older running host cannot install it on restart. Restart OpenResearch on \
-                 '{host}', then reconnect."
-            );
-            if !live.applies_staged_updates {
-                return Err(manual());
-            }
-            restart_host_for_protocol(
+            remote_orx = restart_into_staged_update(
                 ssh,
-                &remote_orx,
                 paths,
-                &live.instance_id,
-                Some(DASHBOARD_PROTOCOL),
+                remote_orx,
+                expected_instance,
                 use_canary_channel.then_some("canary"),
+                stops,
             )
-            .await
-            .map_err(|error| {
-                let text = error.to_string();
-                if text.contains("failed (exit 2)")
-                    && (text.contains("--require-dashboard-protocol") || text.contains("--channel"))
-                {
-                    manual()
-                } else {
-                    error
-                }
-            })?;
-            ensure_remote_host(ssh, &remote_orx.path, paths, Some(&live.instance_id)).await?;
-            match probe_remote_orx_path(ssh, &remote_orx.path).await? {
-                RemoteOrxProbe::Trusted(updated) => {
-                    if updated.version == before_restart.version
-                        && updated.build_id == before_restart.build_id
-                    {
-                        return Err(anyhow!(
-                            "An update for the OpenResearch desktop app on '{host}' was staged, \
-                             but the older running host did not install it on restart. Restart \
-                             OpenResearch on '{host}', then reconnect."
-                        ));
-                    }
-                    remote_orx = updated;
-                }
-                RemoteOrxProbe::Rejected(rejection) => {
-                    return Err(remote_orx_rejection_error(&host, &rejection));
-                }
-                RemoteOrxProbe::Missing => {
-                    return Err(anyhow!(
-                        "After restarting to install the desktop app update, no working \
-                         OpenResearch binary was found at {} on '{host}'.",
-                        remote_orx.path
-                    ));
-                }
-            }
+            .await?;
         }
         let build = compare_build(laptop, &remote_orx.version, remote_orx.build_id.as_deref());
         if !compatible(build, remote_orx.protocol) {
@@ -1131,6 +1231,120 @@ async fn install_matching_build(
             ));
         }
         Ok(remote_orx)
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))?
+}
+
+async fn restart_into_staged_update(
+    ssh: &mut Session,
+    paths: &RemoteInstallPaths,
+    before: RemoteOrx,
+    expected_instance: Option<&str>,
+    channel: Option<&str>,
+    stops: RestartReq,
+) -> Result<RemoteOrx> {
+    let host = ssh.host.clone();
+    let Some(live) = remote_host_status(ssh, &before.path, paths).await? else {
+        return Err(anyhow!(
+            "An update for the OpenResearch desktop app on '{host}' was staged and is waiting for \
+             OpenResearch on '{host}' to restart. Restart OpenResearch on '{host}', then reconnect."
+        ));
+    };
+    if expected_instance.is_some_and(|expected| expected != live.instance_id) {
+        return Err(anyhow!(
+            "A different OpenResearch host is running on {}. Start a new connection explicitly.",
+            live.hostname
+        ));
+    }
+    let manual = || {
+        anyhow!(
+            "An update for the OpenResearch desktop app on '{host}' was staged, but the older \
+             running host cannot install it on restart. Restart OpenResearch on '{host}', then \
+             reconnect."
+        )
+    };
+    if !live.applies_staged_updates {
+        return Err(manual());
+    }
+
+    restart_host_for_protocol(
+        ssh,
+        &before,
+        paths,
+        &live.instance_id,
+        Some(DASHBOARD_PROTOCOL),
+        channel,
+        stops,
+    )
+    .await
+    .map_err(|error| {
+        let text = error.to_string();
+        if text.contains("failed (exit 2)")
+            && (text.contains("--require-dashboard-protocol") || text.contains("--channel"))
+        {
+            manual()
+        } else {
+            error
+        }
+    })?;
+    ensure_remote_host(ssh, &before.path, paths, Some(&live.instance_id)).await?;
+
+    match probe_remote_orx_path(ssh, &before.path).await? {
+        RemoteOrxProbe::Trusted(updated)
+            if updated.version == before.version && updated.build_id == before.build_id =>
+        {
+            Err(anyhow!(
+                "An update for the OpenResearch desktop app on '{host}' was staged, but the older \
+                 running host did not install it on restart. Restart OpenResearch on '{host}', \
+                 then reconnect."
+            ))
+        }
+        RemoteOrxProbe::Trusted(updated) => Ok(updated),
+        RemoteOrxProbe::Rejected(rejection) => Err(remote_orx_rejection_error(&host, &rejection)),
+        RemoteOrxProbe::Missing => Err(anyhow!(
+            "After restarting to install the desktop app update, no working OpenResearch binary \
+             was found at {} on '{host}'.",
+            before.path
+        )),
+    }
+}
+
+async fn update_desktop_app(
+    target: &SshTarget,
+    host: &str,
+    expected_instance: Option<&str>,
+    stops: RestartReq,
+) -> Result<()> {
+    let (mut ssh, paths, orx) = tokio::time::timeout(PREPARE_TIMEOUT, async {
+        let mut ssh = Session::open(target, host, None, PREPARE_TIMEOUT).await?;
+        let (mut paths, found) = discover(&mut ssh, true).await?;
+        let orx = found
+            .filter(|orx| is_desktop_app_path(&orx.path))
+            .ok_or_else(|| anyhow!("OpenResearch on '{host}' is already up to date."))?;
+        paths.binary = orx.path.clone();
+        Ok::<_, system::error::Error>((ssh, paths, orx))
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out checking OpenResearch on '{host}'."))??;
+
+    tokio::time::timeout(INSTALL_TIMEOUT, async {
+        let (orx, staged) = update_desktop_remote_orx(&mut ssh, &paths, &orx.path, false).await?;
+        if staged {
+            restart_into_staged_update(&mut ssh, &paths, orx, expected_instance, None, stops)
+                .await?;
+            return ssh.quit().await;
+        }
+
+        let running = remote_host_status(&mut ssh, &orx.path, &paths)
+            .await?
+            .filter(|running| {
+                orx.protocol == Some(DASHBOARD_PROTOCOL) && candidate_is_newer(&orx, running)
+            })
+            .ok_or_else(|| anyhow!("OpenResearch on '{host}' found no update it can install."))?;
+        let instance = expected_instance.unwrap_or(&running.instance_id);
+        restart_host(&mut ssh, &orx, &paths, instance, stops).await?;
+        ssh.quit().await
     })
     .await
     .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))?
@@ -1193,13 +1407,25 @@ impl std::fmt::Display for RemoteNewer {
 
 impl std::error::Error for RemoteNewer {}
 
+#[derive(Debug)]
+struct RestartRefused(String);
+
+impl std::fmt::Display for RestartRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RestartRefused {}
+
 async fn restart_host(
     ssh: &mut Session,
     remote_orx: &RemoteOrx,
     paths: &RemoteInstallPaths,
     instance: &str,
+    stops: RestartReq,
 ) -> Result<HostDescriptor> {
-    restart_host_for_protocol(ssh, remote_orx, paths, instance, None, None).await?;
+    restart_host_for_protocol(ssh, remote_orx, paths, instance, None, None, stops).await?;
     let running = ensure_remote_host(ssh, &remote_orx.path, paths, Some(instance)).await?;
     if running.instance_id != instance || running.dashboard_protocol != DASHBOARD_PROTOCOL {
         return Err(anyhow!(
@@ -1217,6 +1443,7 @@ async fn restart_host_for_protocol(
     instance: &str,
     required_protocol: Option<u32>,
     channel: Option<&str>,
+    stops: RestartReq,
 ) -> Result<()> {
     let mut operation = format!(
         "restart --expected-instance {}",
@@ -1231,15 +1458,34 @@ async fn restart_host_for_protocol(
             system::process::sh_quote(channel)
         ));
     }
+    if stops.stop_agents {
+        operation.push_str(" --stop-agents");
+    }
+    if stops.stop_sessions {
+        operation.push_str(" --stop-sessions");
+    }
+
     ssh.run(
         Record::Restart,
         &remote_host_cmd(&remote_orx.path, paths, &operation)?,
     )
-    .await?;
-    Ok(())
+    .await
+    .map(drop)
+    .map_err(|error| {
+        let text = error.to_string();
+        match text.find(RESTART_REFUSED) {
+            Some(at) => system::error::Error::new(RestartRefused(text[at..].to_string())),
+            None => error,
+        }
+    })
 }
 
-async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
+async fn update_saved_remote(
+    laptop: &dyn Laptop,
+    host: &str,
+    expected_instance: Option<&str>,
+    stops: RestartReq,
+) -> Result<bool> {
     let target = parse_remote_target(host);
     let (mut ssh, mut paths, before) = tokio::time::timeout(PREPARE_TIMEOUT, async {
         let mut ssh = Session::open(&target, host, None, PREPARE_TIMEOUT).await?;
@@ -1248,13 +1494,15 @@ async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
     })
     .await
     .map_err(|_| anyhow!("Timed out checking OpenResearch on '{host}'."))??;
-    let Some(before) = before else {
+    let Some(before) = before.filter(|orx| !is_desktop_app_path(&orx.path)) else {
         ssh.quit().await?;
         return Ok(false);
     };
     paths.binary = before.path.clone();
     let after =
-        match install_matching_build(laptop, &mut ssh, &paths, None, Some(before.clone())).await {
+        match install_matching_build(laptop, &mut ssh, &paths, None, Some(before.clone()), stops)
+            .await
+        {
             Err(error) if error.is::<RemoteNewer>() => {
                 ssh.quit().await?;
                 return Ok(false);
@@ -1265,7 +1513,8 @@ async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
     tokio::time::timeout(PREPARE_TIMEOUT, async {
         let running = outdated_host(laptop, &mut ssh, &after, &paths).await?;
         if let Some(ref live) = running {
-            restart_host(&mut ssh, &after, &paths, &live.instance_id).await?;
+            let instance = expected_instance.unwrap_or(&live.instance_id);
+            restart_host(&mut ssh, &after, &paths, instance, stops).await?;
         }
         ssh.quit().await?;
         Ok(changed || running.is_some())
@@ -1277,6 +1526,7 @@ async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
 async fn install_and_connect(
     session: Arc<RemoteSession>,
     requested: Option<RemoteInstallPathsInfo>,
+    stops: RestartReq,
 ) -> Result<RemoteSessionInfo> {
     let _operation = session.operation.lock().await;
     let (previous, gated_binary, host) = {
@@ -1321,6 +1571,7 @@ async fn install_and_connect(
             &paths,
             expected.as_deref(),
             None,
+            stops,
         )
         .await?;
         Ok::<_, system::error::Error>((ssh, paths, remote_orx))
@@ -1329,28 +1580,19 @@ async fn install_and_connect(
     let (mut ssh, paths, remote_orx) = match result {
         Ok(result) => result,
         Err(error) => {
-            let repair_command = repair_command_for(&error);
-            let newer = error.downcast_ref::<RemoteNewer>().is_some();
-            update_session_if_current(&session, generation, |info| {
-                info.status = if newer {
-                    RemoteSessionStatus::NeedsLocalUpdate
+            let refused = error.downcast_ref::<RestartRefused>().is_some();
+            fail_session_if_current(&session, generation, &error, |info| {
+                if refused {
+                    info.status = RemoteSessionStatus::NeedsUpdate;
                 } else {
-                    RemoteSessionStatus::Disconnected
-                };
-                info.install_paths = None;
-                info.error = Some(error.to_string());
-                info.repair_command = repair_command;
+                    info.install_paths = None;
+                }
             })
             .await;
             return Err(error);
         }
     };
-    if !update_session_if_current(&session, generation, |info| {
-        info.set_build(&remote_orx.version, remote_orx.build_id.as_deref());
-        info.install_paths = None;
-    })
-    .await
-    {
+    if !update_session_if_current(&session, generation, |info| info.install_paths = None).await {
         return Ok(session.info.read().await.clone());
     }
     let result = tokio::time::timeout(PREPARE_TIMEOUT, async {
@@ -1365,7 +1607,7 @@ async fn install_and_connect(
             )
             .await;
             let instance = expected.as_deref().unwrap_or(&running.instance_id);
-            restart_host(&mut ssh, &remote_orx, &paths, instance).await?
+            restart_host(&mut ssh, &remote_orx, &paths, instance, stops).await?
         } else {
             ensure_remote_host(&mut ssh, &remote_orx.path, &paths, expected.as_deref()).await?
         };
@@ -1379,8 +1621,14 @@ async fn install_and_connect(
         Ok(descriptor) => descriptor,
         Err(error) => {
             let error_text = error.to_string();
+            let refused = error.downcast_ref::<RestartRefused>().is_some();
             update_session_if_current(&session, generation, |info| {
-                info.status = RemoteSessionStatus::Disconnected;
+                info.status = if refused {
+                    RemoteSessionStatus::NeedsUpdate
+                } else {
+                    RemoteSessionStatus::Disconnected
+                };
+                info.install_paths = refused.then(|| (&paths).into());
                 info.can_start_new_host = can_start_new_host(&error_text, expected.is_some());
                 info.error = Some(error_text);
             })
@@ -1391,6 +1639,10 @@ async fn install_and_connect(
     if !set_expected_instance_if_current(&session, generation, descriptor.instance_id.clone()) {
         return Ok(session.info.read().await.clone());
     }
+    update_session_if_current(&session, generation, |info| {
+        info.set_build(&descriptor.version, descriptor.build_id.as_deref());
+    })
+    .await;
     start_connection(
         session.clone(),
         remote_orx,
@@ -1430,7 +1682,8 @@ async fn start_connection(
         return;
     }
     let (cancel, cancelled) = watch::channel(false);
-    if let Err(error) = save_session(&session).await {
+    let saved = save_session(&session, &*session.info.read().await, None);
+    if let Err(error) = saved {
         set_session_state_if_current(
             &session,
             generation,
@@ -1491,23 +1744,42 @@ async fn reconnect_session_inner(
     session: Arc<RemoteSession>,
     clear_expected_instance: bool,
 ) -> RemoteSessionInfo {
-    let generation = {
+    let (generation, stalled_login) = {
         let mut info = session.info.write().await;
-        if !matches!(
-            info.status,
-            RemoteSessionStatus::Disconnected
-                | RemoteSessionStatus::NeedsInstall
-                | RemoteSessionStatus::NeedsUpdate
-                | RemoteSessionStatus::NeedsLocalUpdate
-        ) {
+        let stalled_login =
+            info.status == RemoteSessionStatus::Reconnecting && info.needs_user.is_some();
+        if !stalled_login
+            && !matches!(
+                info.status,
+                RemoteSessionStatus::Disconnected
+                    | RemoteSessionStatus::NeedsInstall
+                    | RemoteSessionStatus::NeedsUpdate
+                    | RemoteSessionStatus::NeedsLocalUpdate
+            )
+        {
             return info.clone();
         }
-        info.status = RemoteSessionStatus::Connecting;
-        info.error = None;
-        advance_generation(&session, clear_expected_instance)
+        info.set_status(RemoteSessionStatus::Connecting, None);
+        (
+            advance_generation(&session, clear_expected_instance),
+            stalled_login,
+        )
     };
     let reconnecting = session.clone();
     tokio::spawn(async move {
+        if stalled_login {
+            let mut connection = reconnecting.connection.lock().await;
+            if let Some(control) = connection.take() {
+                stop_connection(control).await;
+            }
+            if reconnecting.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if let Err(error) = crate::ssh::abandon_login(&reconnecting.target).await {
+                fail_session_if_current(&reconnecting, generation, &error, |_| {}).await;
+                return;
+            }
+        }
         prepare_remote_session(reconnecting, generation).await;
     });
     session.info.read().await.clone()
@@ -1534,18 +1806,18 @@ async fn supervise_connection(
     mut update_when_connected: bool,
 ) {
     const BACKOFF: [u64; 5] = [1, 2, 5, 10, 20];
+    let route = crate::ssh::route(&session.target);
     let mut retry = 0_usize;
+    let mut needs_user = None;
     loop {
         if *cancelled.borrow() || session.generation.load(Ordering::SeqCst) != generation {
             return;
         }
         if retry > 0
-            && !set_session_state_if_current(
-                &session,
-                generation,
-                RemoteSessionStatus::Reconnecting,
-                None,
-            )
+            && !update_session_if_current(&session, generation, |info| {
+                info.set_status(RemoteSessionStatus::Reconnecting, None);
+                info.needs_user = needs_user;
+            })
             .await
         {
             return;
@@ -1558,6 +1830,7 @@ async fn supervise_connection(
             cancelled.clone(),
             Attempt {
                 generation,
+                route: route.as_deref(),
                 retrying: retry > 0,
                 update: &mut update_when_connected,
             },
@@ -1570,26 +1843,29 @@ async fn supervise_connection(
                 return;
             }
             ConnectionEnd::Terminal(error) => {
-                update_session_if_current(&session, generation, |info| {
-                    info.status = RemoteSessionStatus::Disconnected;
-                    info.can_start_new_host = can_start_new_host(&error, true);
-                    info.error = Some(error);
+                fail_session_if_current(&session, generation, &error, |info| {
+                    info.can_start_new_host = can_start_new_host(&error.to_string(), true);
                 })
                 .await;
                 return;
             }
             ConnectionEnd::Retryable(error) => error,
-            ConnectionEnd::Dropped(error) | ConnectionEnd::Stalled(error) => {
+            ConnectionEnd::Dropped(error) => {
                 retry = 0;
+                needs_user = None;
+                error
+            }
+            ConnectionEnd::Stalled(error) => {
+                retry = 0;
+                needs_user = typed_login(&session).await.then_some(NeedsUser::SignIn);
                 error
             }
         };
-        if !set_session_state_if_current(
-            &session,
-            generation,
-            RemoteSessionStatus::Reconnecting,
-            (!error.is_empty()).then_some(error),
-        )
+        if !update_session_if_current(&session, generation, |info| {
+            let error = (!error.is_empty()).then_some(error);
+            info.set_status(RemoteSessionStatus::Reconnecting, error);
+            info.needs_user = needs_user;
+        })
         .await
         {
             return;
@@ -1606,6 +1882,18 @@ async fn supervise_connection(
     }
 }
 
+async fn typed_login(session: &RemoteSession) -> bool {
+    crate::ssh::signed_in(&session.target)
+        .await
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "orx: could not check the SSH login to {}: {error:#}",
+                session.target.dest
+            );
+            true
+        })
+}
+
 async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
     session
         .upstream
@@ -1615,8 +1903,7 @@ async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
         if session.generation.load(Ordering::SeqCst) != generation {
             return;
         }
-        info.status = RemoteSessionStatus::Connecting;
-        info.error = None;
+        info.set_status(RemoteSessionStatus::Connecting, None);
         advance_generation(&session, false)
     };
     tokio::spawn(prepare_remote_session(session, next));
@@ -1628,11 +1915,12 @@ enum ConnectionEnd {
     Retryable(String),
     Dropped(String),
     Stalled(String),
-    Terminal(String),
+    Terminal(system::error::Error),
 }
 
 struct Attempt<'a> {
     generation: u64,
+    route: Option<&'a std::path::Path>,
     retrying: bool,
     update: &'a mut bool,
 }
@@ -1647,7 +1935,7 @@ async fn connect_once(
 ) -> ConnectionEnd {
     let local_port = match reserve_loopback_port() {
         Ok(port) => port,
-        Err(error) => return ConnectionEnd::Terminal(error.to_string()),
+        Err(error) => return ConnectionEnd::Terminal(error),
     };
     let forward = forward_spec(local_port, expected.port);
     let host = session.info.read().await.host.clone();
@@ -1664,10 +1952,18 @@ async fn connect_once(
             let mut master = Session::open(&session.target, &host, None, PREPARE_TIMEOUT).await?;
             master.quit().await?;
         }
+        let reuse_login = retrying && typed_login(session).await;
         requested = true;
-        let mut ssh =
-            Session::open(&session.target, &host, Some(&forward), PREPARE_TIMEOUT).await?;
+        let forward = crate::ssh::Forward {
+            spec: &forward,
+            reuse_login,
+        };
+        let mut ssh = Session::open(&session.target, &host, Some(forward), PREPARE_TIMEOUT).await?;
         opened = true;
+        if crate::ssh::route(&session.target).as_deref() != attempt.route {
+            ssh.quit().await?;
+            return Ok(ConnectionEnd::Recheck);
+        }
         let descriptor = ensure_remote_host(
             &mut ssh,
             &remote_orx.path,
@@ -1726,7 +2022,7 @@ async fn connect_once(
                 let detail = text
                     .split_once("): ")
                     .map_or(text.as_str(), |(_, said)| said);
-                ConnectionEnd::Terminal(format!(
+                ConnectionEnd::Terminal(anyhow!(
                     "SSH closed before the remote dashboard became ready: {detail}"
                 ))
             } else if dropped
@@ -1737,7 +2033,7 @@ async fn connect_once(
             {
                 ConnectionEnd::Retryable(text)
             } else {
-                ConnectionEnd::Terminal(text)
+                ConnectionEnd::Terminal(error)
             }
         }
     };
@@ -1792,6 +2088,7 @@ async fn attach(
         generation,
         retrying,
         update,
+        ..
     }: Attempt<'_>,
 ) -> ConnectionEnd {
     use tokio::io::AsyncReadExt as _;
@@ -1814,11 +2111,11 @@ async fn attach(
         Ok(Ok(true))
     );
     if !ready {
-        let error = "SSH closed before the remote dashboard became ready.".into();
+        let error = "SSH closed before the remote dashboard became ready.";
         return if retrying {
-            ConnectionEnd::Retryable(error)
+            ConnectionEnd::Retryable(error.into())
         } else {
-            ConnectionEnd::Terminal(error)
+            ConnectionEnd::Terminal(anyhow!(error))
         };
     }
     let host = session.info.read().await.host.clone();
@@ -1839,16 +2136,23 @@ async fn attach(
         let mut sink = tokio::io::sink();
         let _ = tokio::io::copy(&mut reader.into_inner().into_inner(), &mut sink).await;
     });
+    let route = UpstreamRoute {
+        port: local_port,
+        token: token.clone(),
+        contact: Arc::default(),
+        round: Arc::default(),
+    };
+    let route = &route;
     session.upstream.send_modify(|upstream| {
-        upstream.route = Some(UpstreamRoute {
-            port: local_port,
-            token: token.clone(),
-        });
+        upstream.route = Some(route.clone());
         upstream.instance.clone_from(&descriptor.instance_id);
     });
-    if !set_session_state_if_current(session, generation, RemoteSessionStatus::Connected, None)
-        .await
-    {
+    let connected = update_session_if_current(session, generation, |info| {
+        info.set_status(RemoteSessionStatus::Connected, None);
+        info.connections += 1;
+    })
+    .await;
+    if !connected {
         return ConnectionEnd::Cancelled;
     }
 
@@ -1856,7 +2160,7 @@ async fn attach(
         let session = session.clone();
         let host = host.clone();
         tokio::spawn(async move {
-            if let Err(error) = update_connected(session).await {
+            if let Err(error) = update_connected(session, RestartReq::default()).await {
                 eprintln!("orx up: could not update OpenResearch on {host}; it updates when you next connect: {error:#}");
             }
         });
@@ -1875,7 +2179,10 @@ async fn attach(
                 (system::clock::paced(Duration::from_secs(20)), String::new())
             };
             let failure = match tokio::time::timeout(deadline, health()).await {
-                Ok(Ok(())) => continue,
+                Ok(Ok(())) => {
+                    route.heard();
+                    continue;
+                }
                 Ok(Err(ConnectionEnd::Retryable(error))) => error,
                 Ok(Err(end)) => break end,
                 Err(_) => match crate::ssh::forward_responds(&session.target).await {
@@ -2020,7 +2327,7 @@ async fn authenticated_health(
     if health.get("instanceId").and_then(serde_json::Value::as_str)
         != Some(expected.instance_id.as_str())
     {
-        return Err(ConnectionEnd::Terminal(format!(
+        return Err(ConnectionEnd::Terminal(anyhow!(
             "A different OpenResearch host is running on {host}. Start a new connection explicitly."
         )));
     }
@@ -2066,18 +2373,22 @@ async fn gateway_install(
     State(session): State<Arc<RemoteSession>>,
     Json(paths): Json<RemoteInstallPathsInfo>,
 ) -> Response {
-    match install_and_connect(session, Some(paths)).await {
+    match install_and_connect(session, Some(paths), RestartReq::default()).await {
         Ok(info) => Json(serde_json::json!(info)).into_response(),
         Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
 }
 
-async fn gateway_update(State(session): State<Arc<RemoteSession>>) -> Response {
+async fn gateway_update(
+    State(session): State<Arc<RemoteSession>>,
+    stops: Option<Json<Option<RestartReq>>>,
+) -> Response {
     let host = session.info.read().await.host.clone();
     if let Err(error) = set_keeps_matched(&host, true) {
         return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
-    match update_session(session).await {
+    let stops = stops.and_then(|Json(stops)| stops).unwrap_or_default();
+    match update_session(session, stops).await {
         Ok(info) => Json(serde_json::json!(info)).into_response(),
         Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
@@ -2203,7 +2514,11 @@ async fn remote_stop_context(
     RemoteOrx,
     RemoteInstallPaths,
 )> {
-    let host = session.info.read().await.host.clone();
+    let info = session.info.read().await.clone();
+    if info.status == RemoteSessionStatus::Disconnected && info.needs_user.is_some() {
+        return Err(anyhow!("{}", info.error.unwrap_or_default()));
+    }
+    let host = info.host;
     let mut ssh = Session::open(&session.target, &host, None, HEALTH_TIMEOUT).await?;
     let (paths, remote_orx) = discover(&mut ssh, true).await?;
     let remote_orx =
@@ -2220,48 +2535,322 @@ pub fn gateway_error(status: StatusCode, error: String) -> Response {
 
 async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Request) -> Response {
     let path = request.uri().path();
-    if path == "/api" || path.starts_with("/api/") {
-        let unavailable = || {
-            gateway_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The remote OpenResearch connection is unavailable.".into(),
-            )
+    if path != "/api" && !path.starts_with("/api/") {
+        let Some(origin) = &session.dev_origin else {
+            return session.laptop.spa(request.uri().clone()).await;
         };
-        let Some(route) = session.upstream.borrow().route.clone() else {
+        let build_id = session.laptop.build_id();
+        return proxy_request(&session.client, build_id, request, origin, None)
+            .await
+            .unwrap_or_else(|error| gateway_error(StatusCode::BAD_GATEWAY, error.to_string()));
+    }
+
+    let unavailable = || {
+        gateway_error(
+            StatusCode::BAD_GATEWAY,
+            "The remote OpenResearch connection is unavailable.".into(),
+        )
+    };
+    let upload = request.extensions().get::<Upload>().cloned();
+    let streams_up = matches!(path, "/api/projects/import" | "/api/chat/attachments");
+    let over_socket = request.extensions().get::<OverSocket>().is_some();
+    let file = request.method() == Method::GET && !over_socket && serves_file(path);
+    let read = matches!(*request.method(), Method::GET | Method::HEAD)
+        && !request.headers().contains_key(header::UPGRADE);
+    let request = if streams_up {
+        request
+    } else {
+        request.with_limited_body()
+    };
+    let (parts, mut body) = request.into_parts();
+    loop {
+        let upstream = session.upstream.borrow().clone();
+        let Some(route) = &upstream.route else {
             return unavailable();
         };
-        let response = proxy_request(
+        let origin = format!("http://127.0.0.1:{}", route.port);
+        let body = match &upload {
+            Some(upload) => upload.body(),
+            None => std::mem::take(&mut body),
+        };
+        let body = if streams_up {
+            in_rounds(session.clone(), upstream.clone(), body)
+        } else {
+            body
+        };
+        let sent = proxy_request(
             &session.client,
             session.laptop.build_id(),
-            request,
-            &format!("http://127.0.0.1:{}", route.port),
+            Request::from_parts(parts.clone(), body),
+            &origin,
             Some(&route.token),
-        )
-        .await;
-        if response.status() == StatusCode::UNAUTHORIZED
-            && (response.headers().contains_key(header::WWW_AUTHENTICATE)
-                || session
-                    .upstream
-                    .borrow()
-                    .route
-                    .as_ref()
-                    .is_none_or(|current| current.token != route.token))
-        {
-            return unavailable();
+        );
+        let answer = if streams_up {
+            Ok(sent.await.inspect(|_| route.heard()))
+        } else if file && *route.contact.borrow() == Contact::Silent {
+            drop(sent);
+            Err(anyhow!("it still answers nothing"))
+        } else {
+            let crowded = LATE_FILES.available_permits() == 0
+                && session.late_files.available_permits() < LATE_FILES_AT_ONCE;
+            let patience = if crowded { 0 } else { FILE_SILENT_TICKS };
+            unless_stuck(&session, &upstream, file.then_some(patience), sent).await
+        };
+
+        if upload.is_some() && matches!(answer, Ok(Err(_))) && !session.is_current(route) {
+            use RemoteSessionStatus::{Connected, Connecting, Reconnecting};
+            let deadline = Instant::now() + HEALTH_TIMEOUT;
+            while Instant::now() < deadline
+                && session.upstream.borrow().route.is_none()
+                && matches!(
+                    session.info.read().await.status,
+                    Connected | Connecting | Reconnecting
+                )
+            {
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(250))).await;
+            }
         }
-        return response;
+
+        let (status, error) = match answer {
+            Ok(Ok(response)) => {
+                if response.status() == StatusCode::UNAUTHORIZED
+                    && (response.headers().contains_key(header::WWW_AUTHENTICATE)
+                        || !session.is_current(route))
+                {
+                    return unavailable();
+                }
+                if streams_up || response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                    return response;
+                }
+                let cut = file || !read && !over_socket;
+                let patience = cut.then_some(FILE_SILENT_TICKS);
+                let (head, body) = response.into_parts();
+                let source = (session, upstream, body.into_data_stream());
+                let body = try_unfold(source, move |(session, upstream, mut data)| async move {
+                    let next =
+                        unless_stuck(&session, &upstream, patience, data.try_next()).await??;
+                    Ok::<_, Error>(next.map(|chunk| (chunk, (session, upstream, data))))
+                });
+                return Response::from_parts(head, Body::from_stream(body));
+            }
+            Ok(Err(_))
+                if (upload.is_some() || read && !file)
+                    && session
+                        .upstream
+                        .borrow()
+                        .route
+                        .as_ref()
+                        .is_some_and(|current| current.token != route.token) =>
+            {
+                continue
+            }
+            Ok(Err(error)) => (StatusCode::BAD_GATEWAY, error.into()),
+            Err(_) if read && !file => continue,
+            Err(error) => (StatusCode::GATEWAY_TIMEOUT, error),
+        };
+        let host = &session.info.read().await.host;
+        eprintln!("orx: a request to {host} failed: {error:#}");
+        let text = if file && status == StatusCode::GATEWAY_TIMEOUT {
+            if *route.contact.borrow() == Contact::Silent {
+                format!("{host} isn't answering. Try again in a moment.")
+            } else {
+                format!("This file is taking too long to load from {host}. Try again in a moment.")
+            }
+        } else if read || upload.is_some() {
+            format!("The connection to {host} dropped. Try again.")
+        } else {
+            format!("The connection to {host} dropped before it answered. Check there before you try again.")
+        };
+        return gateway_error(status, text);
     }
-    if let Some(origin) = &session.dev_origin {
-        return proxy_request(
-            &session.client,
-            session.laptop.build_id(),
-            request,
-            origin,
-            None,
-        )
-        .await;
+}
+
+fn in_rounds(session: Arc<RemoteSession>, upstream: Upstream, body: Body) -> Body {
+    let start = (session, upstream, body.into_data_stream(), Bytes::new());
+    let pieces = try_unfold(
+        start,
+        |(session, upstream, mut data, mut rest)| async move {
+            while rest.is_empty() {
+                let Some(next) = data.try_next().await? else {
+                    return Ok(None);
+                };
+                rest = next;
+            }
+            let piece = rest.split_to(rest.len().min(UPLOAD_PIECE));
+
+            join_round(&session, &upstream, piece.len() as f64).await?;
+            Ok::<_, Error>(Some((piece, (session, upstream, data, rest))))
+        },
+    );
+    Body::from_stream(pieces)
+}
+
+async fn join_round(session: &Arc<RemoteSession>, upstream: &Upstream, piece: f64) -> Result<()> {
+    let route = upstream.route.as_ref().context("it is not connected")?;
+    let mut round = route.round.lock().await;
+    if !session.is_current(route) {
+        bail!("its SSH connection was replaced");
     }
-    session.laptop.spa(request.uri().clone()).await
+
+    let mut size = FIRST_ROUND;
+    let recent = round.as_mut().filter(|it| it.used.elapsed() < ROUND_KEPT);
+    if let Some(recent) = recent {
+        if recent.sent < recent.size {
+            recent.sent += piece;
+            recent.used = Instant::now();
+            return Ok(());
+        }
+
+        size = 0.0;
+        tokio::task::yield_now().await;
+        if let Ok(last) = ask_health(session, upstream).await {
+            if let Ok(Ok(first)) = (&mut recent.first_answer).await {
+                let per_second = recent.sent / (last - first).as_secs_f64();
+                size = per_second.min(2.0 * recent.sent);
+            }
+        }
+    }
+
+    let (asking, upstream) = (session.clone(), upstream.clone());
+    *round = Some(UploadRound {
+        size,
+        sent: piece,
+        used: Instant::now(),
+        first_answer: tokio::spawn(async move { ask_health(&asking, &upstream).await }),
+    });
+    tokio::time::sleep(QUESTION_LEAD).await;
+    if !session.is_current(route) {
+        bail!("its SSH connection was replaced");
+    }
+    Ok(())
+}
+
+async fn unless_stuck<T, E>(
+    session: &Arc<RemoteSession>,
+    upstream: &Upstream,
+    patience: Option<u32>,
+    read: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<std::result::Result<T, E>> {
+    let stuck = async {
+        let take_place = || {
+            let shared = LATE_FILES.try_acquire().ok()?;
+            Some((shared, session.late_files.try_acquire().ok()?))
+        };
+        let mut patience = patience;
+        let mut place = None;
+        let mut waited = false;
+        loop {
+            still_answers(session, upstream, patience).await?;
+            patience = Some(FILE_SILENT_TICKS);
+            place = place.or_else(take_place);
+            if place.is_some() {
+                continue;
+            }
+
+            let quick = system::clock::paced(QUICK_ANSWER);
+            tokio::time::sleep(quick).await;
+            let asked = tokio::time::Instant::now();
+            let answer = ask_health(session, upstream).await;
+            if answer.is_err() {
+                patience = Some(0);
+            }
+            let is_line_quick = answer.is_ok() && asked.elapsed() < quick;
+            place = take_place();
+            if place.is_none() && (is_line_quick || waited) {
+                bail!("two late files are already waiting");
+            }
+            waited = true;
+        }
+    };
+    tokio::select! {
+        biased;
+        read = unless_silent(session, upstream, None, read) => read,
+        stuck = stuck, if patience.is_some() => stuck,
+    }
+}
+
+async fn still_answers(
+    session: &Arc<RemoteSession>,
+    upstream: &Upstream,
+    patience: Option<u32>,
+) -> Result<()> {
+    let silence = std::future::pending::<Result<()>>();
+    let _ = unless_silent(session, upstream, patience, silence).await;
+
+    let route = upstream.route.as_ref().context("it is not connected")?;
+    if !session.is_current(route) {
+        bail!("its connection ended");
+    }
+    let asks = route.contact.send_if_modified(|contact| {
+        let asks = *contact == Contact::Heard;
+        if asks {
+            *contact = Contact::Asked;
+        }
+        asks
+    });
+    let mut contact = route.contact.subscribe();
+    if asks {
+        let (session, upstream) = (session.clone(), upstream.clone());
+        let (route, mut heard) = (route.clone(), contact.clone());
+        tokio::spawn(async move {
+            let answer = tokio::select! {
+                biased;
+                _ = heard.changed() => return,
+                answer = ask_health(&session, &upstream) => answer,
+            };
+            if answer.is_err() {
+                route.contact.send_if_modified(|contact| {
+                    let silent =
+                        *contact == Contact::Asked && matches!(heard.has_changed(), Ok(false));
+                    if silent {
+                        *contact = Contact::Silent;
+                    }
+                    silent
+                });
+            }
+        });
+    }
+    let contact = contact.wait_for(|contact| *contact != Contact::Asked);
+    if *contact.await? == Contact::Silent {
+        bail!("it stopped answering");
+    }
+    Ok(())
+}
+
+async fn ask_health(session: &RemoteSession, upstream: &Upstream) -> Result<Instant> {
+    let route = upstream
+        .route
+        .as_ref()
+        .filter(|route| session.is_current(route))
+        .context("it is not connected")?;
+    let answer = async {
+        let request = session
+            .client
+            .get(format!("http://127.0.0.1:{}/api/health", route.port))
+            .bearer_auth(&route.token)
+            .timeout(HEALTH_TIMEOUT);
+        let sent = tokio::spawn(request.send()).await;
+        if !matches!(sent, Ok(Ok(answer)) if answer.status().is_success()) {
+            std::future::pending::<()>().await;
+        }
+        Ok::<_, Error>(Instant::now())
+    };
+    unless_silent(session, upstream, Some(FILE_SILENT_TICKS), answer).await?
+}
+
+fn serves_file(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    matches!(
+        parts[..],
+        ["projects", _, "file", "raw"]
+            | ["projects", _, "files", "file"]
+            | ["projects", _, "file", "overleaf", "upload"]
+            | ["projects", _, "view", ..]
+            | ["files", "abs", "raw"]
+            | ["files", "abs", "view", ..]
+            | ["chat", "attachments", _, ..]
+            | ["runs", _, "media"]
+    )
 }
 
 async fn proxy_request(
@@ -2270,7 +2859,7 @@ async fn proxy_request(
     mut request: Request,
     origin: &str,
     bearer: Option<&str>,
-) -> Response {
+) -> reqwest::Result<Response> {
     let browser_origin = request
         .headers()
         .get(header::HOST)
@@ -2290,14 +2879,7 @@ async fn proxy_request(
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
-    let (parts, body) = if matches!(
-        path.split('?').next(),
-        Some("/api/projects/import" | "/api/chat/attachments")
-    ) {
-        request.into_parts()
-    } else {
-        request.with_limited_body().into_parts()
-    };
+    let (parts, body) = request.into_parts();
     let mut headers = sanitized_request_headers(parts.headers, origin, bearer, build_id);
     if websocket {
         headers.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
@@ -2307,25 +2889,18 @@ async fn proxy_request(
     if !websocket {
         upstream = upstream.body(reqwest::Body::wrap_stream(body.into_data_stream()));
     }
-    let response = match upstream.send().await {
-        Ok(response) => response,
-        Err(error) => {
-            return gateway_error(
-                StatusCode::BAD_GATEWAY,
-                format!("Remote request failed: {error}"),
-            )
-        }
-    };
-    if websocket {
-        return proxy_websocket(
+    let response = upstream.send().await?;
+    Ok(if websocket {
+        proxy_websocket(
             response,
             downstream_upgrade.expect("upgrade present"),
             &browser_origin,
             origin,
         )
-        .await;
-    }
-    proxy_http_response(response, &browser_origin, origin)
+        .await
+    } else {
+        proxy_http_response(response, &browser_origin, origin)
+    })
 }
 
 fn connection_header_names(headers: &HeaderMap) -> Vec<HeaderName> {

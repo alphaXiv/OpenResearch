@@ -1,17 +1,11 @@
 import { Check } from "lucide-react";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ChatPart } from "../api";
 import type { RespondReq } from "../api.gen";
+import { EMPTY_COMPOSER_STASH, type ComposerState } from "../composerStash";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { ResizeHandle } from "./ResizeHandle";
-
-interface Answer {
-  picked: string[];
-  note: string;
-}
-
-const UNANSWERED: Answer = { picked: [], note: "" };
 
 const ADVANCE_DELAY_MS = 200;
 
@@ -25,8 +19,7 @@ const MIN_QUESTION_HEIGHT = 110;
 /** Of the panel, so a long question cannot push the options out of view on its own. */
 const QUESTION_FRACTION = 0.4;
 
-export function useQuestions(scope: string | null, pending: ChatPart[], respond: (answer: RespondReq) => Promise<boolean>) {
-  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+export function useQuestions(scope: string | null, pending: ChatPart[], respond: (answer: RespondReq) => Promise<boolean>, composers: ComposerState) {
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [delivered, setDelivered] = useState<ReadonlySet<string>>(new Set());
   const [delivering, setDelivering] = useState<ChatPart[] | null>(null);
@@ -36,7 +29,6 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
   const [shownScope, setShownScope] = useState(scope);
   if (shownScope !== scope) {
     setShownScope(scope);
-    setAnswers({});
     setCurrentId(null);
     setDelivering(null);
   }
@@ -44,24 +36,18 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
   const open = delivering ?? pending.filter((part) => !delivered.has(part.id));
   const index = Math.max(0, open.findIndex((part) => part.id === currentId));
   const part = open.at(index) ?? null;
-  const answer = (part && answers[part.id]) ?? UNANSWERED;
-  const answered = answer.picked.length > 0 || answer.note.trim() !== "";
-
-  const latestAnswers = useRef(answers);
-  latestAnswers.current = answers;
-  const edit = (next: Answer) => {
-    if (!part) return;
-    latestAnswers.current = { ...latestAnswers.current, [part.id]: next };
-    setAnswers(latestAnswers.current);
-  };
+  const keyOf = (question: ChatPart) => `question:${scope}:${question.id}`;
+  const key = part && keyOf(part);
+  const answer = useSyncExternalStore(composers.subscribe, () => composers.stashOf(key ?? ""));
+  const answered = answer.picked.length > 0 || answer.draft.trim() !== "";
 
   const deliver = async () => {
-    const all = latestAnswers.current;
+    const batch = open.map((question) => ({ question, key: keyOf(question), answer: composers.stashOf(keyOf(question)) }));
     setDelivering(open);
     try {
-      for (const question of open) {
-        const { picked, note } = all[question.id] ?? UNANSWERED;
-        const text = note.trim();
+      for (const { question, key, answer } of batch) {
+        const { picked } = answer;
+        const text = answer.draft.trim();
         const sent = await respond(
           picked.length > 0 || text
             ? { promptId: question.id, answers: picked, note: text || undefined }
@@ -72,6 +58,7 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
           return;
         }
         setDelivered((ids) => new Set(ids).add(question.id));
+        if (composers.stashOf(key) === answer) composers.edit(key, EMPTY_COMPOSER_STASH);
       }
     } finally {
       setDelivering(null);
@@ -87,6 +74,7 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
 
   return {
     part,
+    key,
     index,
     total: open.length,
     last: index === open.length - 1,
@@ -94,15 +82,14 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
     answered,
     busy: delivering !== null,
     show: setCurrentId,
-    setNote: (note: string) => edit({ ...answer, note }),
     pick: (label: string) => {
-      if (!part || delivering) return;
+      if (!part || !key || delivering) return;
       if (part.prompt?.multiSelect) {
         const picked = answer.picked.includes(label) ? answer.picked.filter((item) => item !== label) : [...answer.picked, label];
-        edit({ ...answer, picked });
+        composers.edit(key, { picked });
         return;
       }
-      edit({ ...answer, picked: [label] });
+      composers.edit(key, { picked: [label] });
       window.clearTimeout(advanceTimer.current);
       advanceTimer.current = window.setTimeout(() => advance(part), ADVANCE_DELAY_MS);
     },
@@ -110,8 +97,8 @@ export function useQuestions(scope: string | null, pending: ChatPart[], respond:
       if (part && !delivering && answered) advance(part);
     },
     skip: () => {
-      if (!part || delivering) return;
-      edit(UNANSWERED);
+      if (!part || !key || delivering) return;
+      composers.edit(key, EMPTY_COMPOSER_STASH);
       advance(part);
     },
     back: () => {

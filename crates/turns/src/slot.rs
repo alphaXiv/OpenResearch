@@ -261,6 +261,9 @@ impl Reservation {
             let next = self
                 .host
                 .pass_slot(&mut turns, &self.session_id, drains, held.as_deref());
+            if !matches!(next, SlotHolder::HeldReply(_)) {
+                self.host.clear_bridge_prompted(&self.session_id);
+            }
             self.host.emit_busy(
                 &self.session_id,
                 !matches!(next, SlotHolder::None),

@@ -92,6 +92,7 @@ pub struct AgentSpec {
     pub caps: AgentCaps,
     pub options: fn() -> HarnessOptions,
     pub session_skills_dir: &'static str,
+    pub unsupported_skills: &'static [&'static str],
     pub skill_shim: Option<&'static str>,
     pub login: Option<CliCommand>,
     pub update: Option<CliCommand>,
@@ -117,6 +118,7 @@ impl AgentSpec {
         name: &'static str,
         options: fn() -> HarnessOptions,
         session_skills_dir: &'static str,
+        unsupported_skills: &'static [&'static str],
     ) -> Self {
         Self {
             id,
@@ -124,6 +126,7 @@ impl AgentSpec {
             caps: AgentCaps::NONE,
             options,
             session_skills_dir,
+            unsupported_skills,
             skill_shim: None,
             login: None,
             update: None,
@@ -568,7 +571,6 @@ pub trait TurnHost: Send {
     fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
     fn permission_pending(&self) -> bool;
     fn prompted(&self) -> bool;
-    fn take_prompted(&mut self) -> bool;
     fn answers(&self) -> PromptAnswers;
 }
 
@@ -781,7 +783,7 @@ pub trait Account: Send + Sync {
         None
     }
 
-    fn profile_login_env(&self, _profile: &str) -> Result<Vec<(&'static str, OsString)>> {
+    fn prepare_login_env(&self, _profile: Option<&str>) -> Result<Vec<(&'static str, OsString)>> {
         Ok(Vec::new())
     }
 
@@ -823,6 +825,8 @@ pub trait Account: Send + Sync {
     }
 
     fn sign_in_finished(&self, _profile: Option<&str>) {}
+
+    async fn login_changed(&self, _profile: Option<&str>) {}
 
     fn model_override(&self) -> Option<String> {
         None

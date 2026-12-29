@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
@@ -218,6 +218,153 @@ test('a message sent after switching a running Claude chat to Plan mode waits fo
   agent.release('sweeping')
   await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
   expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+})
+
+test('a refused /plan message still asks for a plan when it is sent again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-plan-again')
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  agent.script('Plan the ablation.', [{ say: 'Here is the ablation plan.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.route('**/api/chat/sessions/*/message', (route) => route.continue({ url: route.request().url().replace(/sessions\/[^/]+/, 'sessions/missing') }), { times: 1 })
+  await send(page, '/plan Plan the ablation.')
+  await expect(page.getByText(/^Message not sent/)).toBeVisible()
+  await expect(composer(page)).toHaveText('Plan Plan the ablation.')
+  await composer(page).press('Enter')
+  await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+})
+
+test('a new chat set to Plan still plans after a reload, before or while the chat is created', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-plan-reload')
+  agent.script('Plan the ablation.', [{ say: 'Here is the ablation plan.' }])
+  const planned = page.getByRole('button', { name: 'Exit plan mode' })
+  await composer(page).pressSequentially('/plan Plan the ablation.')
+  await expect(planned).toBeVisible()
+  await page.reload()
+  await expect(composer(page)).toHaveText('Plan the ablation.')
+  await expect(planned).toBeVisible()
+
+  const creating = Promise.withResolvers<void>()
+  await page.route('**/api/chat/sessions', (route) => route.request().method() === 'POST' ? creating.resolve() : route.continue())
+  await composer(page).press('Enter')
+  await creating.promise
+  await page.reload()
+  await page.unroute('**/api/chat/sessions')
+  await expect(planned).toBeHidden()
+  await page.getByRole('button', { name: 'Put back Plan the ablation.' }).click()
+  await expect(planned).toBeVisible()
+  await composer(page).press('Enter')
+  await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+})
+
+test('a lost message comes back with the model picked for it, and not with an older permission', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-model-reload')
+  const permissions = page.getByRole('button', { name: /^Permissions:/ })
+  const allow = async (mode: RegExp) => {
+    await permissions.click()
+    await page.getByRole('menuitemradio', { name: mode }).click()
+  }
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  agent.script('Run the sweep.', [{ say: 'The sweep is running.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  await allow(/^Bypass permissions(?:\s|$)/)
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'), { times: 1 })
+  await send(page, 'Run the sweep.')
+  const putBack = page.getByRole('button', { name: 'Put back Run the sweep.' })
+  await expect(putBack).toBeVisible()
+  await allow(/^Accept edits(?:\s|$)/)
+  await page.reload()
+  await putBack.click()
+  await expect(composer(page)).toHaveText('Run the sweep.')
+  await composer(page).press('Enter')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+  const { argv } = residents(orx).at(-1)!
+  expect(argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-4-6']))
+  expect(argv).toEqual(expect.arrayContaining(['--permission-mode', 'acceptEdits']))
+})
+
+test('a model picked after a message was lost runs that message when it had none of its own', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-model-after-loss')
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  agent.script('Run the sweep.', [{ say: 'The sweep is running.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Accept edits(?:\s|$)/ }).click()
+  await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'), { times: 1 })
+  await send(page, 'Run the sweep.')
+  const putBack = page.getByRole('button', { name: 'Put back Run the sweep.' })
+  await expect(putBack).toBeVisible()
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  await putBack.click()
+  await composer(page).press('Enter')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-4-6']))
+})
+
+test('a message lost before its chat changed agents comes back for the new agent', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, codex: true })
+  await openClaude(orx, page, 'claude-lost-then-codex')
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  agent.script('Run the sweep.', [{ say: 'The sweep is running.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'), { times: 1 })
+  await send(page, 'Run the sweep.')
+  const putBack = page.getByRole('button', { name: 'Put back Run the sweep.' })
+  await expect(putBack).toBeVisible()
+
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('GPT E2E')
+  await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
+  const codex = page.getByRole('button', { name: /Agent and model for this chat: GPT E2E/ })
+  await expect(codex).toBeVisible()
+  const harness = async () => (await (await page.request.get(`${orx.url}/api/chat/sessions/${path.basename(new URL(page.url()).pathname)}`)).json()).session.harness
+  await expect.poll(harness).toBe('codex')
+  await putBack.click()
+  await expect(codex).toBeVisible()
+  await composer(page).press('Enter')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+  expect(await harness()).toBe('codex')
+  expect(residents(orx)).toHaveLength(1)
+})
+
+test('an agent picked again runs the model picked with it, not one picked earlier', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, codex: true })
+  await openClaude(orx, page, 'claude-codex-claude')
+  agent.script('Size the sweep.', [{ say: 'Eight seeds.' }])
+  await send(page, 'Size the sweep.')
+  await expect(page.getByText('Eight seeds.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  const picker = page.getByRole('button', { name: /Agent and model for this chat/ })
+  await composer(page).fill('Run the sweep.')
+  for (const model of ['Sonnet 4.6', 'GPT E2E', 'Claude E2E']) {
+    await picker.click()
+    await page.getByRole('textbox', { name: /Search models/i }).fill(model)
+    await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
+    await expect(picker).toHaveAccessibleName(new RegExp(model))
+    await expect(picker).toBeEnabled()
+  }
+  await page.reload()
+  await expect(composer(page)).toHaveText('Run the sweep.')
+  await expect(picker).toHaveAccessibleName(/Claude E2E/)
 })
 
 test.fail('a Claude steer the agent reads only after its turn ended is recorded once and never sent again (bug: the continuation turn never records it and it stays "steering" in the queue)', async ({ page, agent, launchOrx }) => {
@@ -445,6 +592,92 @@ test('a signed-out failure stays where it happened when Claude wakes and keeps w
   await expect(rows.last()).toContainText('The count is ready.')
   await expect(rows.last()).not.toContainText(/signed out/i)
   await expect(rows.filter({ hasText: /signed out/i })).toContainText('echo counting')
+})
+
+for (const { asks, early, mode, step, button, result } of [
+  { asks: 'question', early: false, mode: /^Manual(?:\s|$)/, step: { question: 'Which split?', options: ['Train', 'Test'] }, button: /Test/, result: JSON.stringify({ 'Which split?': 'Test' }) },
+  { asks: 'Plan mode permission', early: true, mode: /^Plan(?:\s|$)/, step: { permission: 'rm -rf checkpoints/stale' }, button: /^Allow$/, result: 'approved' },
+]) {
+  test(`a ${asks} Claude asks as soon as it wakes on its own ${early ? 'can be answered before the turn starts' : 'waits for the answer'}`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx({ claude: true })
+    await openClaude(orx, page, 'claude-woken')
+    await page.getByRole('button', { name: /^Permissions:/ }).click()
+    await page.getByRole('menuitemradio', { name: mode }).click()
+    agent.script('Count the tokens.', [{ fail: 'Out of memory', wake: 'counted' }])
+    agent.script('counted', [{ hold: 'asking' }, step, { say: 'The count is ready.' }])
+    await send(page, 'Count the tokens.')
+    await agent.reached('counted')
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible()
+
+    writeFileSync(path.join(orx.root, 'bin', 'git'), '#!/bin/sh\n[ "$2" = --git-common-dir ] && curl -s "$ORX_E2E_AGENT/hold/starting"\nexec /usr/bin/git "$@"\n', { mode: 0o755 })
+    agent.release('counted')
+    await agent.reached('starting')
+    await agent.reached('asking')
+    agent.release('asking')
+    const card = page.getByRole('button', { name: button })
+    await expect(card).toBeVisible()
+    if (early) {
+      await card.click()
+      await expect(card).toBeHidden()
+    }
+    agent.release('starting')
+    if (!early) {
+      await expect.poll(async () => (await chatState(page)).messages.flatMap(({ parts }) => parts).some(({ state }) => state?.status === 'running')).toBe(true)
+      await expect(card).toBeVisible()
+      await card.click()
+    }
+    await expect(page.getByText('The count is ready.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Revise…' })).toBeHidden()
+    const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string }) => block.type === 'tool_result')
+    expect(answered).toMatchObject([{ content: result, is_error: false }])
+  })
+}
+
+test('a plan another window asked for can be answered while a file is still uploading', async ({ page, context, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-upload-plan')
+  agent.script('Count the tokens.', [{ say: 'Forty tokens.' }])
+  await send(page, 'Count the tokens.')
+  await expect(page.getByText('Forty tokens.')).toBeVisible()
+  const other = await context.newPage()
+  await other.goto(page.url())
+  await expect(other.getByText('Forty tokens.')).toBeVisible()
+
+  const uploading = Promise.withResolvers<Route>()
+  await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+  await composer(page).fill('Read the seeds.')
+  await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'seeds.csv', mimeType: 'text/csv', buffer: Buffer.from('seed,loss\n1,0.4\n') })
+  const upload = await uploading.promise
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('progressbar', { name: /upload/i })).toBeVisible()
+
+  agent.script('Plan the sweep.', [{ plan: 'Sweep five learning rates.' }, { say: 'One rate it is.' }])
+  await send(other, '/plan Plan the sweep.')
+  await page.getByRole('button', { name: 'Reject', exact: true }).click()
+  await expect(page.getByText('One rate it is.')).toBeVisible()
+
+  agent.script('Read the seeds.', [{ say: 'Three seeds.' }])
+  await upload.continue()
+  await expect(page.getByText('Three seeds.')).toBeVisible()
+
+  await test.step('and is gone once this window answers it with a file', async () => {
+    agent.script('Plan it again.', [{ say: 'Sweep three learning rates.' }])
+    await send(page, '/plan Plan it again.')
+    const revise = page.getByRole('button', { name: 'Revise…' })
+    await expect(revise).toBeVisible()
+    const uploading = Promise.withResolvers<Route>()
+    await page.route('**/api/chat/attachments*', (route) => uploading.resolve(route), { times: 1 })
+    await composer(page).fill('Use these rates.')
+    await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'rates.csv', mimeType: 'text/csv', buffer: Buffer.from('rate\n0.1\n') })
+    const upload = await uploading.promise
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('progressbar', { name: /upload/i })).toBeVisible()
+    await expect(revise).toBeHidden()
+    agent.script('Use these rates.', [{ say: 'Three rates it is.' }])
+    await upload.continue()
+    await expect(page.getByText('Three rates it is.').first()).toBeVisible()
+  })
 })
 
 test('a Claude turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {

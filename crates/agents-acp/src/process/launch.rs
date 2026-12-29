@@ -568,6 +568,12 @@ pub(super) async fn connect(
             }
         };
         drop(stop_receiver);
+        let failure = if task_wire.keeper.sent_oversized_message() {
+            task_wire.report_output_limit_hit(&launch.id);
+            Some(anyhow!(keep::OversizedMessage))
+        } else {
+            failure
+        };
         closed_sender.send_replace(Some(match &failure {
             Some(error) => format!("{} {error}.", launch.name),
             None => format!("{} was stopped.", launch.name),

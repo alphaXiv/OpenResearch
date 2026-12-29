@@ -50,7 +50,7 @@ impl Account for OpenCode {
 
     async fn sign_in_lease(&self) -> Result<Option<agents_contract::SignInLease>> {
         let binary = resolve_binary().await?;
-        let db = prepare_opencode(agents_shared::native_store::NativeStore::Isolated)?;
+        let db = prepare_opencode(agents_shared::agent_home::AgentHome::Isolated)?;
         let lease = prepare_database(&binary, &db).await?;
         let env = ("OPENCODE_DB", lease.path().as_os_str().to_owned());
         Ok(Some(agents_contract::SignInLease::new(env, lease)))

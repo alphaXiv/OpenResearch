@@ -9,19 +9,20 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use remote::gateway::{
-    gateway_error, keeps_matched, laptop_outdated, RemoteSession, RemoteSessionManager,
+    gateway_error, laptop_outdated, updates_itself, RemoteSession, RemoteSessionManager,
     RemoteSessionStatus, RemoteUiPreferences,
 };
 use remote::BoxFuture;
+use serde::Deserialize;
 
 use crate::commands::up::api_v2::EventClients;
 use crate::commands::up::event_socket;
+use crate::commands::up::pty::{send_ws_error, ssh_run_to_target};
 use crate::{browser, UpArgs};
 use system::error::{anyhow, Result};
 
 #[derive(Default)]
 pub(crate) struct Orx {
-    pub(crate) runs: Option<Arc<::runs::Runs>>,
     pub(crate) event_clients: EventClients,
 }
 
@@ -77,10 +78,6 @@ impl remote::gateway::Laptop for Orx {
     }
 
     fn workspace_routes(&self, session: Arc<RemoteSession>) -> Router {
-        let runs = self.runs.clone();
-        let ssh_connect = get(move |session, headers, ws, query| {
-            gateway_ssh_connect(runs.clone(), session, headers, ws, query)
-        });
         Router::new()
             .route(
                 "/api/account/openresearch",
@@ -118,7 +115,7 @@ impl remote::gateway::Laptop for Orx {
                     },
                 ),
             )
-            .route("/_orx/ssh/connect", ssh_connect)
+            .route("/_orx/ssh/connect", get(gateway_ssh_connect))
             .route("/_orx/ssh/repair", get(gateway_ssh_repair))
             .with_state(session)
     }
@@ -135,22 +132,24 @@ impl remote::gateway::Laptop for Orx {
     }
 }
 
+#[derive(Deserialize)]
+struct SignIn {
+    session: Option<String>,
+}
+
 async fn gateway_ssh_connect(
-    runs: Option<Arc<::runs::Runs>>,
     State(session): State<Arc<RemoteSession>>,
+    Query(shown): Query<SignIn>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
-    Query(req): Query<crate::commands::up::pty::SshConnectReq>,
 ) -> Response {
-    let expected_host = session.info.read().await.host.clone();
-    if req.host.trim() != expected_host {
-        return gateway_error(
-            StatusCode::BAD_REQUEST,
-            "SSH host does not match this session.".into(),
-        );
+    if shown.session.as_ref() != Some(&session.info.read().await.id) {
+        return ws.on_upgrade(|mut socket| async move {
+            let error = "This page is out of date. Reload it to sign in.".into();
+            send_ws_error(&mut socket, error).await;
+        });
     }
-    crate::commands::up::pty::ssh_connect_to_target(runs, headers, ws, req, session.target.clone())
-        .await
+    ssh_run_to_target(headers, ws, session, None).await
 }
 
 async fn gateway_ssh_repair(
@@ -158,18 +157,14 @@ async fn gateway_ssh_repair(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let (host, command) = {
-        let info = session.info.read().await;
-        (info.host.clone(), info.repair_command.clone())
-    };
+    let command = session.info.read().await.repair_command.clone();
     let Some(command) = command else {
         return gateway_error(
             StatusCode::BAD_REQUEST,
             "No repair is pending for this session.".into(),
         );
     };
-    crate::commands::up::pty::ssh_run_to_target(headers, ws, host, session.target.clone(), command)
-        .await
+    ssh_run_to_target(headers, ws, session, Some(command)).await
 }
 
 #[derive(Clone, Copy)]
@@ -339,7 +334,16 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
                     current.user.as_deref().unwrap_or("the selected user")
                 ));
             }
-            RemoteSessionStatus::NeedsUpdate if !keeps_matched(host) => {
+            RemoteSessionStatus::NeedsUpdate if current.error.is_none() => {
+                let updating = current
+                    .install_paths
+                    .as_ref()
+                    .is_some_and(|paths| updates_itself(host, &paths.binary));
+                if updating {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+
                 return Err(anyhow!(
                     "'{host}' runs OpenResearch {}, older than this computer's {}. Open the local dashboard (`orx up`), reconnect it and choose Update; its running work is kept.",
                     current
@@ -358,7 +362,8 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
                     current.version.as_deref().unwrap_or("unknown"),
                 )));
             }
-            RemoteSessionStatus::Disconnected => {
+            RemoteSessionStatus::Disconnected if current.needs_user.is_some() => break current,
+            RemoteSessionStatus::NeedsUpdate | RemoteSessionStatus::Disconnected => {
                 return Err(anyhow!(
                     "Could not open {host}: {}",
                     current

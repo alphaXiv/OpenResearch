@@ -11,6 +11,7 @@ type Turn = { id: string; threadId: string; items: Item[]; abort: AbortControlle
 const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: Message) => void>()
+const folders = new Map<string, string>()
 const turns = new Map<string, Turn>()
 let nextId = 0
 let active: Turn | undefined
@@ -50,7 +51,7 @@ function stream(turn: Turn, type: 'agentMessage' | 'reasoning', text: string) {
 async function command(turn: Turn, line: string) {
   const id = `command-${nextId++}`
   started(turn, { id, type: 'commandExecution', command: line, status: 'inProgress' })
-  const child = spawn('/bin/sh', ['-c', line], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn('/bin/sh', ['-c', line], { cwd: folders.get(turn.threadId), stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', (chunk) => {
     output += chunk
@@ -238,13 +239,19 @@ async function handle(message: Message) {
       const dir = process.env.CODEX_HOME + '/sessions'
       mkdirSync(dir, { recursive: true })
       writeFileSync(`${dir}/rollout-${id}.jsonl`, JSON.stringify({ type: 'session_meta', payload: { id, cwd: message.params.cwd } }) + '\n')
+      folders.set(id, message.params.cwd)
       return reply({ thread: { id }, model: model.model })
     }
-    case 'thread/resume':
-      return reply({ thread: { id: message.params.threadId }, model: model.model })
-    case 'thread/read': {
+    case 'thread/resume': {
+      folders.set(message.params.threadId, message.params.cwd)
+      const { padding } = await faultFor('thread/resume')
+      const result = { thread: { id: message.params.threadId }, model: model.model }
+      if (padding) return void process.stdout.write(JSON.stringify({ id: message.id, result, padding: 'x'.repeat(padding) }) + '\n')
+      return reply(result)
+    }
+    case 'thread/turns/list': {
       const owned = [...turns.values()].filter((turn) => turn.threadId === message.params.threadId)
-      return reply({ thread: { id: message.params.threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
+      return reply({ data: owned.reverse().slice(0, message.params.limit).map((turn) => ({ id: turn.id, items: turn.items })) })
     }
     case 'thread/compact/start':
       return void compact(message)
