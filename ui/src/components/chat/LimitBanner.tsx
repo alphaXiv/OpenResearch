@@ -5,7 +5,7 @@ import { fmtDuration, type PlanUsage } from "@/api/api";
 import type { PlanResets } from "@/api/api.gen";
 import { fmtClock } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import { mutSetChatLimitTimer } from "@/queries/chat";
+import { mutSetChatLimitTimer } from "@/mutations/chat";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useSpendReset } from "@/components/settings/Usage";
 import { Button } from "@/components/ui";

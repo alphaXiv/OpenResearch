@@ -25,8 +25,8 @@ import { chatSearchRanges } from "@/utils/chat/chatSearch";
 import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";
 import { LibraryPicker } from "./LibraryPicker";
 import { PendingProjectMove, showCreateProject } from "@/components/projects/NoProject";
-import { mutCreateScratchProject, mutUpdateProject } from "@/queries/projects";
-import { mutSetChatLitSources, mutClearUsageLimit } from "@/queries/settings";
+import { mutCreateScratchProject, mutUpdateProject } from "@/mutations/projects";
+import { mutSetChatLitSources, mutClearUsageLimit } from "@/mutations/settings";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
@@ -34,6 +34,7 @@ import { delegateStatus, delegatesOf, parentChat, type DelegateRow } from "@/uti
 import { taskLocation } from "@/utils/workspaceState";
 import { useShell } from "@/components/sidebar/Shell";
 import { markLiveUpdate } from "@/queries/live";
+import { syncChatSessions } from "@/queries/chat";
 import {
   mutCancelQueuedMessage,
   mutCompactChatSession,
@@ -54,8 +55,7 @@ import {
   mutSteerQueuedMessage,
   mutStopResearch,
   mutEditQueuedMessage,
-  syncChatSessions,
-} from "@/queries/chat";
+} from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "@/utils/chat/modelSelection";

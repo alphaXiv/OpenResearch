@@ -21,8 +21,8 @@ import type { RemoteInstallPathsInfo, RemoteSessionInfo, RemoteSessionStatus } f
 import { autoDir, ltr } from "@/utils/i18n";
 import { setLocale, useLocale } from "@/utils/locale";
 import { m } from "@/paraglide/messages.js";
-import { mutCreateScratchProject } from "@/queries/projects";
-import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost } from "@/queries/settings";
+import { mutCreateScratchProject } from "@/mutations/projects";
+import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost } from "@/mutations/settings";
 import { isLocale } from "@/paraglide/runtime.js";
 import { setThemePreference } from "@/utils/theme";
 import { taskLocation } from "@/utils/workspaceState";

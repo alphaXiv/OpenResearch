@@ -1,6 +1,8 @@
 import { defineConfig } from "oxlint";
 
 // alphaxiv.org's rules, minus its local JS-plugin rules, overrides and app-specific import bans.
+const componentValues = { group: ["**/components/**"], allowTypeImports: true };
+
 export default defineConfig({
   $schema: "./node_modules/oxlint/configuration_schema.json",
   options: { typeAware: true },
@@ -151,8 +153,12 @@ export default defineConfig({
     },
     {
       files: ["ui/src/{api,hooks,mutations,queries,utils}/**"],
+      rules: { "no-restricted-imports": ["error", { patterns: [componentValues] }] },
+    },
+    {
+      files: ["ui/src/queries/**"],
       rules: {
-        "no-restricted-imports": ["error", { patterns: [{ group: ["**/components/**"], allowTypeImports: true }] }],
+        "no-restricted-imports": ["error", { patterns: [componentValues, { group: ["**/mutations/**", "@clo/react-mutation"] }] }],
       },
     },
     {
