@@ -10,23 +10,8 @@ import {
   type ShellInvocation,
   type ShellSegment,
 } from "./shell";
-import {
-  baseName,
-  fileGlyph,
-  fileLike,
-  fileTarget,
-  IMAGE_FILE,
-  optionValue,
-  phrases,
-  plain,
-  plainTarget,
-  RANK,
-  type ActivityFile,
-  type Step,
-  type StepContext,
-  type Target,
-  type ToolActivityKind,
-} from "./stepVocabulary";
+import { phrases, plain, RANK, type ActivityFile, type Step, type StepContext, type Target, type ToolActivityKind } from "./step";
+import { baseName, fileGlyph, fileLike, fileTarget, IMAGE_FILE, optionValue, plainTarget } from "./stepTargets";
 import { githubStep, vcsStep } from "./versionControlSteps";
 
 export interface ShellSummary {

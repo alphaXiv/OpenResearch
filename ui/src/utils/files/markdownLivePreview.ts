@@ -1,9 +1,10 @@
 import { indentLess, indentMore, insertNewlineAndIndent, insertTab } from "@codemirror/commands";
 import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
-import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { tags as t } from "@lezer/highlight";
 import { decorationField } from "./livePreviewDecorations";
 import {
   editorFocused,
@@ -13,7 +14,6 @@ import {
   setEditorFocused,
   type DocumentLivePreviewOptions,
 } from "./livePreviewState";
-import { codeHighlightStyle, documentPreviewTheme, livePreviewTheme } from "./livePreviewThemes";
 
 function stepIntoBlock(view: EditorView, forward: boolean): boolean {
   const { state } = view;
@@ -111,6 +111,26 @@ function toggleInlineMark(view: EditorView, mark: string): boolean {
   return true;
 }
 
+const codeHighlightStyle = HighlightStyle.define([
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docString], class: "text-syntax-comment italic" },
+  {
+    tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword, t.self],
+    class: "text-syntax-purple",
+  },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], class: "text-syntax-blue" },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character, t.escape], class: "text-syntax-green" },
+  { tag: [t.number, t.integer, t.float, t.bool, t.atom, t.null], class: "text-syntax-orange" },
+  { tag: [t.className, t.typeName, t.namespace], class: "text-syntax-yellow" },
+  {
+    tag: [t.operator, t.derefOperator, t.compareOperator, t.arithmeticOperator, t.logicOperator],
+    class: "text-syntax-cyan",
+  },
+  {
+    tag: [t.punctuation, t.separator, t.bracket, t.squareBracket, t.paren, t.brace, t.angleBracket],
+    class: "text-syntax-text",
+  },
+]);
+
 export const livePreview: Extension = [
   pointerSelection,
   decorationField,
@@ -125,7 +145,6 @@ export const livePreview: Extension = [
     { key: "Mod-i", run: (view) => toggleInlineMark(view, "*") },
   ])),
   syntaxHighlighting(codeHighlightStyle),
-  livePreviewTheme,
 ];
 
 const documentLinkHandler = EditorView.domEventHandlers({
@@ -170,7 +189,5 @@ export function documentLivePreview(options: DocumentLivePreviewOptions): Extens
       { key: "Mod-Shift-x", run: (view) => toggleInlineMark(view, "~~") },
     ])),
     syntaxHighlighting(codeHighlightStyle),
-    livePreviewTheme,
-    documentPreviewTheme,
   ];
 }

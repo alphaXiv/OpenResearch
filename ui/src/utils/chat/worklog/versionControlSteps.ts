@@ -2,19 +2,8 @@ import { ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import type { Glyph } from "@/components/chat/glyphs";
 import type { ShellInvocation, ShellSegment } from "./shell";
-import {
-  baseName,
-  fileGlyph,
-  fileLike,
-  fileTarget,
-  optionValue,
-  phrases,
-  plain,
-  plainTarget,
-  RANK,
-  type Step,
-  type StepContext,
-} from "./stepVocabulary";
+import { phrases, plain, RANK, type Step, type StepContext } from "./step";
+import { baseName, fileGlyph, fileLike, fileTarget, optionValue, plainTarget } from "./stepTargets";
 
 function messageLine(message: string | undefined): string | null {
   const line = message?.split("\n").map((value) => value.trim()).find(Boolean);

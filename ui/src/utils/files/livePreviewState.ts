@@ -140,9 +140,21 @@ export function revealedLines(state: EditorState, from: number, to: number): boo
   );
 }
 
+export const INLINE_CODE_CLASS_NAME = "rounded-xs border border-border-variant bg-surface px-[0.3em] py-[0.1em] font-mono text-code";
+export const LINK_CLASS_NAME = "cursor-pointer text-accent-blue-strong underline decoration-(color:--link-underline) underline-offset-2";
+
 export const DELIMITED: Record<string, { mark: string; className: string } | undefined> = {
-  StrongEmphasis: { mark: "EmphasisMark", className: "cm-lp-strong" },
-  Emphasis: { mark: "EmphasisMark", className: "cm-lp-em" },
-  Strikethrough: { mark: "StrikethroughMark", className: "cm-lp-strike" },
-  InlineCode: { mark: "CodeMark", className: "cm-lp-code" },
+  StrongEmphasis: { mark: "EmphasisMark", className: "font-semibold" },
+  Emphasis: { mark: "EmphasisMark", className: "italic" },
+  Strikethrough: { mark: "StrikethroughMark", className: "line-through" },
+  InlineCode: { mark: "CodeMark", className: INLINE_CODE_CLASS_NAME },
 };
+
+export function isSafeLinkHref(href: string): boolean {
+  const trimmed = href.trim();
+  if (!trimmed) return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    return /^(?:https?|mailto):/i.test(trimmed);
+  }
+  return !trimmed.startsWith("//");
+}

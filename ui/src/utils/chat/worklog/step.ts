@@ -1,7 +1,6 @@
-import { containsShellGlob } from "./orxCommand";
 import { m } from "@/paraglide/messages.js";
 import type { Glyph } from "@/components/chat/glyphs";
-import { segmentFilePath, type ShellSegment } from "./shell";
+import type { ShellSegment } from "./shell";
 
 export type ToolActivityKind = "skill" | "read" | "search" | "edit" | "web" | "agent" | "project" | "run" | "log" | "command";
 
@@ -57,34 +56,6 @@ export const RANK = {
   info: 10,
 } as const;
 
-export const IMAGE_FILE = /\.(?:apng|avif|bmp|gif|heic|ico|jpe?g|png|svg|tiff?|webp)$/i;
-
-export function baseName(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  return trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1) || trimmed;
-}
-
-export function optionValue(args: string[], ...flags: string[]): string | undefined {
-  const at = args.findIndex((arg) => flags.includes(arg));
-  return at < 0 ? undefined : args[at + 1];
-}
-
-export function plainTarget(value: string | undefined): string | null {
-  const target = value?.replace(/[)'"]+$/, "");
-  if (!target || target === "-" || /^\d+$/.test(target) || /[$`]/.test(target) || containsShellGlob(target)) return null;
-  return target;
-}
-
-export function fileLike(value: string | undefined): string | null {
-  const target = plainTarget(value);
-  if (!target) return null;
-  const name = baseName(target);
-  return target.includes("/") || target.startsWith(".") || /\.[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)
-    || /^(?:Dockerfile|Makefile|README|LICENSE|NOTICE|CHANGELOG|Cargo\.lock)$/i.test(name)
-    ? target
-    : null;
-}
-
 export const phrases = {
   read: { done: (target: string) => m.activity_read_target({ target }), doing: (target: string) => m.activity_reading_target({ target }) },
   viewed: { done: (target: string) => m.activity_viewed_target({ target }), doing: (target: string) => m.activity_viewing_target({ target }) },
@@ -113,17 +84,4 @@ export const plain = (kind: ToolActivityKind, icon: Glyph, rank: number, label: 
 export interface StepContext {
   segments: ShellSegment[];
   workdir: string | null;
-}
-
-export function fileTarget(target: string, at: number, context: StepContext, ref?: string): Target {
-  const path = segmentFilePath(target, context.segments, at, context.workdir);
-  return path ? { name: baseName(target), file: { name: baseName(target), path, ...(ref ? { ref } : {}) } } : { name: baseName(target) };
-}
-
-export function fileGlyph(name: string): Glyph {
-  if (IMAGE_FILE.test(name)) return "image";
-  if (/\.(?:md|markdown|mdx|txt|rst|tex|log|out|err|pdf)$/i.test(name)) return "file-text";
-  if (/\.(?:json|jsonl|ya?ml|toml|ini|cfg|conf|lock)$/i.test(name)) return "file-braces";
-  if (/\.(?:csv|tsv|xlsx?|parquet)$/i.test(name)) return "file-spreadsheet";
-  return "file-code";
 }

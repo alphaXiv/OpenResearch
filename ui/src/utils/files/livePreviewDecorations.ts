@@ -2,7 +2,8 @@ import { syntaxTree } from "@codemirror/language";
 import { StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { DELIMITED, livePreviewConfig, revealChanged, revealedLines, revealedSpan } from "./livePreviewState";
+import { DELIMITED, LINK_CLASS_NAME, livePreviewConfig, revealChanged, revealedLines, revealedSpan } from "./livePreviewState";
+import { parseTableData, TableWidget } from "./livePreviewTable";
 import {
   bulletWidget,
   CodeBlockWidget,
@@ -11,9 +12,7 @@ import {
   ImageWidget,
   KatexWidget,
   NetworkImageLinkWidget,
-  parseTableData,
   softBreakWidget,
-  TableWidget,
   TaskCheckboxWidget,
 } from "./livePreviewWidgets";
 import { isFileHref, isNetworkImage, splitLineSuffix } from "./markdownTarget";
@@ -40,7 +39,7 @@ function decorateDelimited(
   const innerTo = close ? close.from : node.to;
   if (innerTo > innerFrom) ranges.push(Decoration.mark({ class: className }).range(innerFrom, innerTo));
   const decoration = revealedSpan(state, node.from, node.to)
-    ? Decoration.mark({ class: "cm-lp-mark" })
+    ? Decoration.mark({ class: "text-muted" })
     : Decoration.replace({});
   if (open) ranges.push(decoration.range(open.from, open.to));
   if (close && close !== open) ranges.push(decoration.range(close.from, close.to));
@@ -49,7 +48,7 @@ function decorateDelimited(
 function linkMark(state: EditorState, href: string, title: string): Decoration {
   const anchor = state.readOnly && state.facet(livePreviewConfig).documentMode && /^(?:https?|mailto):/i.test(href.trim());
   return Decoration.mark({
-    class: "cm-lp-link",
+    class: LINK_CLASS_NAME,
     ...(anchor ? { tagName: "a" } : {}),
     attributes: { "data-lp-href": href, title, ...(anchor ? { href } : {}) },
   });
@@ -65,6 +64,27 @@ function findFrontmatterEnd(docText: string): number | null {
   return match ? match[0].length : null;
 }
 
+const CODE_LINE_CLASS_NAME = "border-x border-border-variant bg-surface px-3! font-mono text-menu/[inherit]";
+const HEADING_MARK_CLASS_NAME = "leading-0 font-normal text-muted";
+const HIDDEN_HEADING_MARK_CLASS_NAME = `cm-lp-headermark-hidden text-collapsed ${HEADING_MARK_CLASS_NAME}`;
+const QUOTE_INDENT_CLASS_NAMES = ["", "ml-3", "ml-6", "ml-9"];
+const DRAFT_HEADING_CLASS_NAMES = [
+  "text-heading-1 font-semibold",
+  "text-heading-2 font-semibold",
+  "text-heading-3 font-semibold",
+  "font-semibold",
+  "font-semibold",
+  "font-semibold",
+];
+const DOCUMENT_HEADING_CLASS_NAMES = [
+  "pt-[0.5em]! pb-[0.2em]! text-heading-1/[1.25] font-semibold",
+  "pt-[0.45em]! pb-[0.15em]! text-heading-2/[1.3] font-semibold",
+  "pt-[0.35em]! pb-[0.1em]! text-heading-3/[1.35] font-semibold",
+  "pt-[0.25em]! text-heading-4/[1.4] font-semibold",
+  "font-semibold",
+  "text-heading-6 font-semibold text-subtext",
+];
+
 function collectFormatting(
   state: EditorState,
   tree: Tree,
@@ -76,6 +96,7 @@ function collectFormatting(
 ): void {
   const { doc } = state;
   const config = state.facet(livePreviewConfig);
+  const headingClassNames = config.documentMode ? DOCUMENT_HEADING_CLASS_NAMES : DRAFT_HEADING_CLASS_NAMES;
   const quoteDepthByLine = new Map<number, number>();
   const softBreaks: BlockRange[] = [];
 
@@ -85,12 +106,12 @@ function collectFormatting(
     for (let n = 1; n <= lastFmLine; n++) {
       const line = doc.line(n);
       if (revealed) {
-        ranges.push(Decoration.line({ class: "cm-lp-frontmatter-source" }).range(line.from));
+        ranges.push(Decoration.line({ class: "font-mono text-code text-subtext" }).range(line.from));
       } else {
-        let cls = "cm-lp-frontmatter";
-        if (n === 1) cls += " cm-lp-frontmatter-top";
-        if (n === lastFmLine) cls += " cm-lp-frontmatter-bottom";
-        if (n === 1 || n === lastFmLine) cls += " cm-lp-frontmatter-delim";
+        let cls = "border-l-2 border-l-border bg-surface px-3! font-mono text-menu/[inherit] text-muted";
+        if (n === 1) cls += " rounded-t-xs pt-[0.35rem]!";
+        if (n === lastFmLine) cls += " rounded-b-xs pb-[0.35rem]!";
+        if (n === 1 || n === lastFmLine) cls += " opacity-60";
         ranges.push(Decoration.line({ class: cls }).range(line.from));
       }
     }
@@ -110,7 +131,7 @@ function collectFormatting(
         // Backslashes inside math, including \( \) \[ \] delimiters, belong to the TeX source.
         if (nodeRef.to - nodeRef.from === 2 && !overlapsAny(nodeRef.from, nodeRef.to, mathTokens)) {
           if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.from + 1));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.from + 1));
           } else {
             ranges.push(Decoration.replace({}).range(nodeRef.from, nodeRef.from + 1));
           }
@@ -148,9 +169,9 @@ function collectFormatting(
           : revealedSpan(state, nodeRef.from, nodeRef.to);
         if (isRevealed) {
           for (const mark of linkMarks) {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(mark.from, mark.to));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(mark.from, mark.to));
           }
-          ranges.push(Decoration.mark({ class: "cm-lp-url" }).range(urlNode.from, urlNode.to));
+          ranges.push(Decoration.mark({ class: "font-mono text-code-source text-muted" }).range(urlNode.from, urlNode.to));
           return undefined;
         }
         if (isNetworkImage(rawSrc)) {
@@ -203,10 +224,10 @@ function collectFormatting(
         if (textTo > textFrom) ranges.push(linkMark(state, href, title).range(textFrom, textTo));
         if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
           for (const mark of linkMarks) {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(mark.from, mark.to));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(mark.from, mark.to));
           }
-          ranges.push(Decoration.mark({ class: "cm-lp-url" }).range(urlNode.from, urlNode.to));
-          if (titleNode) ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(titleNode.from, titleNode.to));
+          ranges.push(Decoration.mark({ class: "font-mono text-code-source text-muted" }).range(urlNode.from, urlNode.to));
+          if (titleNode) ranges.push(Decoration.mark({ class: "text-muted" }).range(titleNode.from, titleNode.to));
           return undefined;
         }
         if (textFrom > nodeRef.from) ranges.push(Decoration.replace({}).range(nodeRef.from, textFrom));
@@ -222,7 +243,7 @@ function collectFormatting(
         const revealed = revealedSpan(state, nodeRef.from, nodeRef.to);
         for (const mark of marks) {
           ranges.push(
-            (revealed ? Decoration.mark({ class: "cm-lp-mark" }) : Decoration.replace({})).range(mark.from, mark.to),
+            (revealed ? Decoration.mark({ class: "text-muted" }) : Decoration.replace({})).range(mark.from, mark.to),
           );
         }
         return false;
@@ -236,7 +257,7 @@ function collectFormatting(
       }
       if (name.startsWith("ATXHeading")) {
         const level = name.slice("ATXHeading".length);
-        ranges.push(Decoration.line({ class: `cm-lp-h${level}` }).range(doc.lineAt(nodeRef.from).from));
+        ranges.push(Decoration.line({ class: headingClassNames[Number(level) - 1] }).range(doc.lineAt(nodeRef.from).from));
         const marks = nodeRef.node.getChildren("HeaderMark");
         const mark = marks.at(0);
         if (!mark) return undefined;
@@ -245,13 +266,13 @@ function collectFormatting(
         // baseline, so toggling it would shift the heading vertically.
         const revealed = revealedLines(state, nodeRef.from, nodeRef.to);
         ranges.push(
-          Decoration.mark({ class: revealed ? "cm-lp-headermark" : "cm-lp-headermark-hidden" }).range(mark.from, end),
+          Decoration.mark({ class: revealed ? HEADING_MARK_CLASS_NAME : HIDDEN_HEADING_MARK_CLASS_NAME }).range(mark.from, end),
         );
         if (marks.length > 1) {
           const trailing = marks[marks.length - 1];
           const trailingStart = doc.sliceString(trailing.from - 1, trailing.from) === " " ? trailing.from - 1 : trailing.from;
           ranges.push(
-            Decoration.mark({ class: revealed ? "cm-lp-headermark" : "cm-lp-headermark-hidden" }).range(trailingStart, trailing.to),
+            Decoration.mark({ class: revealed ? HEADING_MARK_CLASS_NAME : HIDDEN_HEADING_MARK_CLASS_NAME }).range(trailingStart, trailing.to),
           );
         }
         return undefined;
@@ -262,24 +283,24 @@ function collectFormatting(
         const firstLine = doc.lineAt(nodeRef.from).number;
         const markLine = mark ? doc.lineAt(mark.from).number : doc.lineAt(nodeRef.to).number + 1;
         for (let n = firstLine; n < markLine; n++) {
-          ranges.push(Decoration.line({ class: `cm-lp-h${level}` }).range(doc.line(n).from));
+          ranges.push(Decoration.line({ class: headingClassNames[Number(level) - 1] }).range(doc.line(n).from));
         }
         if (mark) {
           const revealed = revealedLines(state, nodeRef.from, nodeRef.to);
           if (revealed) {
-            ranges.push(Decoration.mark({ class: "cm-lp-headermark" }).range(mark.from, mark.to));
+            ranges.push(Decoration.mark({ class: HEADING_MARK_CLASS_NAME }).range(mark.from, mark.to));
           } else {
-            ranges.push(Decoration.line({ class: "cm-lp-setext-hidden" }).range(doc.line(markLine).from));
-            ranges.push(Decoration.mark({ class: "cm-lp-headermark-hidden" }).range(mark.from, mark.to));
+            ranges.push(Decoration.line({ class: "h-0 overflow-hidden leading-0" }).range(doc.line(markLine).from));
+            ranges.push(Decoration.mark({ class: HIDDEN_HEADING_MARK_CLASS_NAME }).range(mark.from, mark.to));
           }
         }
         return undefined;
       }
       if (name === "HorizontalRule") {
         if (revealedLines(state, nodeRef.from, nodeRef.to)) {
-          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+          ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         } else {
-          ranges.push(Decoration.line({ class: "cm-lp-hr-line" }).range(doc.lineAt(nodeRef.from).from));
+          ranges.push(Decoration.line({ class: "py-2!" }).range(doc.lineAt(nodeRef.from).from));
           ranges.push(Decoration.replace({ widget: horizontalRuleWidget }).range(nodeRef.from, nodeRef.to));
         }
         return false;
@@ -290,7 +311,7 @@ function collectFormatting(
         blockRanges.push({ from: startLine.from, to: lastLine.to });
         if (revealedLines(state, startLine.from, lastLine.to)) {
           for (let n = startLine.number; n <= lastLine.number; n++) {
-            ranges.push(Decoration.line({ class: "cm-lp-table-source" }).range(doc.line(n).from));
+            ranges.push(Decoration.line({ class: "font-mono text-code" }).range(doc.line(n).from));
           }
           return undefined;
         }
@@ -304,7 +325,7 @@ function collectFormatting(
         return false;
       }
       if (name === "TableDelimiter") {
-        ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+        ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         return undefined;
       }
       if (name === "Blockquote") {
@@ -317,7 +338,7 @@ function collectFormatting(
       }
       if (name === "QuoteMark") {
         if (revealedLines(state, nodeRef.from, nodeRef.to)) {
-          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+          ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         } else {
           const after = doc.sliceString(nodeRef.to, nodeRef.to + 1) === " " ? nodeRef.to + 1 : nodeRef.to;
           ranges.push(Decoration.replace({}).range(nodeRef.from, after));
@@ -335,14 +356,14 @@ function collectFormatting(
             const after = doc.sliceString(nodeRef.to, nodeRef.to + 1) === " " ? nodeRef.to + 1 : nodeRef.to;
             ranges.push(Decoration.replace({}).range(nodeRef.from, after));
           } else {
-            ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+            ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
           }
           return undefined;
         }
         ranges.push(
           unordered
             ? Decoration.replace({ widget: bulletWidget }).range(nodeRef.from, nodeRef.to)
-            : Decoration.mark({ class: "cm-lp-listmark" }).range(nodeRef.from, nodeRef.to),
+            : Decoration.mark({ class: "text-subtext" }).range(nodeRef.from, nodeRef.to),
         );
         return undefined;
       }
@@ -350,7 +371,7 @@ function collectFormatting(
         const raw = doc.sliceString(nodeRef.from, nodeRef.to);
         const checked = raw.length >= 2 && (raw[1] === "x" || raw[1] === "X");
         if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
-          ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.to));
+          ranges.push(Decoration.mark({ class: "text-muted" }).range(nodeRef.from, nodeRef.to));
         } else {
           ranges.push(
             Decoration.replace({ widget: new TaskCheckboxWidget(checked, state.readOnly) }).range(nodeRef.from, nodeRef.to),
@@ -382,27 +403,27 @@ function collectFormatting(
         for (let n = first; n <= last; n++) {
           const lineFrom = doc.line(n).from;
           if (fenced && n === first) {
-            ranges.push(Decoration.line({ class: "cm-lp-codeblock cm-lp-codeblock-top cm-lp-codehdr" }).range(lineFrom));
+            ranges.push(Decoration.line({ class: `${CODE_LINE_CLASS_NAME} rounded-t-md border-y py-0.5!` }).range(lineFrom));
           } else if (closed && n === last) {
-            ranges.push(Decoration.line({ class: "cm-lp-codefoot" }).range(lineFrom));
+            ranges.push(Decoration.line({ class: "pl-3! font-mono text-menu leading-[0.85rem]" }).range(lineFrom));
           } else {
-            let className = "cm-lp-codeblock";
-            if (!fenced && n === first) className += " cm-lp-codeblock-top";
-            if (n === codeLast) className += " cm-lp-codeblock-bottom";
+            let className = CODE_LINE_CLASS_NAME;
+            if (!fenced && n === first) className += " rounded-t-md border-t";
+            if (n === codeLast) className += " rounded-b-md border-b pb-1!";
             ranges.push(Decoration.line({ class: className }).range(lineFrom));
           }
         }
         const revealed = revealedLines(state, nodeRef.from, nodeRef.to);
         const info = fenced ? nodeRef.node.getChild("CodeInfo") : null;
-        if (info) ranges.push(Decoration.mark({ class: "cm-lp-code-lang" }).range(info.from, info.to));
+        if (info) ranges.push(Decoration.mark({ class: "text-code-mark text-subtext" }).range(info.from, info.to));
         if (marks[0]) {
           ranges.push(
-            Decoration.mark({ class: revealed ? "cm-lp-fencemark" : "cm-lp-fencemark-hidden" }).range(marks[0].from, marks[0].to),
+            Decoration.mark({ class: revealed ? "align-middle text-code-mark text-muted" : "text-collapsed" }).range(marks[0].from, marks[0].to),
           );
         }
         const close = marks.at(-1);
         if (closed && close) {
-          const className = revealed ? "cm-lp-fencemark-foot cm-lp-fencemark-foot-shown" : "cm-lp-fencemark-foot";
+          const className = `text-code-mark text-muted ${revealed ? "" : "opacity-0"}`;
           ranges.push(Decoration.mark({ class: className }).range(close.from, close.to));
         }
         return false;
@@ -413,7 +434,7 @@ function collectFormatting(
 
   for (const [lineNum, depth] of quoteDepthByLine) {
     const clamped = Math.min(depth, 4);
-    const cls = clamped > 1 ? `cm-lp-quote cm-lp-quote-d${clamped}` : "cm-lp-quote";
+    const cls = `border-l-[3px] border-l-border pl-3! text-subtext ${QUOTE_INDENT_CLASS_NAMES[clamped - 1]}`;
     ranges.push(Decoration.line({ class: cls }).range(doc.line(lineNum).from));
   }
 
@@ -428,7 +449,7 @@ const TEX_TOKEN = /\\[a-zA-Z]+|\\.|[{}]|\$\$?/g;
 function highlightTex(source: string, offset: number, ranges: Range<Decoration>[]): void {
   for (const match of source.matchAll(TEX_TOKEN)) {
     const start = offset + match.index;
-    const className = match[0].startsWith("$") ? "cm-tex-dollar" : match[0].startsWith("\\") ? "cm-tex-cmd" : "cm-tex-brace";
+    const className = match[0].startsWith("$") ? "text-syntax-red" : match[0].startsWith("\\") ? "text-syntax-purple" : "text-syntax-text";
     ranges.push(Decoration.mark({ class: className }).range(start, start + match[0].length));
   }
 }
@@ -454,7 +475,7 @@ function collectMath(
       blockRanges.push({ from: startLine.from, to: lastLine.to });
       if (revealedLines(state, startLine.from, lastLine.to)) {
         for (let n = startLine.number; n <= lastLine.number; n++) {
-          ranges.push(Decoration.line({ class: "cm-lp-math-source" }).range(doc.line(n).from));
+          ranges.push(Decoration.line({ class: "font-mono text-code-source" }).range(doc.line(n).from));
         }
         highlightTex(doc.sliceString(token.from, token.to), token.from, ranges);
         continue;
@@ -466,7 +487,7 @@ function collectMath(
         Decoration.replace({ widget: new KatexWidget(token.latex, true), block: true }).range(startLine.from, to),
       );
     } else if (revealedSpan(state, token.from, token.to)) {
-      ranges.push(Decoration.mark({ class: "cm-lp-math-source" }).range(token.from, token.to));
+      ranges.push(Decoration.mark({ class: "font-mono text-code-source" }).range(token.from, token.to));
       highlightTex(doc.sliceString(token.from, token.to), token.from, ranges);
     } else {
       ranges.push(Decoration.replace({ widget: new KatexWidget(token.latex, false) }).range(token.from, token.to));
