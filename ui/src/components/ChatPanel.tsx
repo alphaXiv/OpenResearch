@@ -53,6 +53,7 @@ import {
   mutSteerQueuedMessage,
   mutStopResearch,
   mutEditQueuedMessage,
+  syncChatSessions,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "../acp";
@@ -553,7 +554,6 @@ export function ChatPanel({
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
   const { listen } = useWorkspace().events;
-  const { removeSession: removeCachedSession } = useWorkspace().invalidation;
 
   const navigate = useNavigate();
   const { data: sidebarProjects = [] } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
@@ -635,7 +635,8 @@ export function ChatPanel({
       : seededPrompt;
   const prefillScopesRef = useRef(new Map<string, string>());
   const canAnchorPrefill = activeId !== null || seededPrompt !== null;
-  if (composerPrefillOffer !== null && !prefillScopesRef.current.has(projectId) && canAnchorPrefill) {
+  const prefillAnchor = prefillScopesRef.current.get(projectId);
+  if (composerPrefillOffer !== null && (prefillAnchor === undefined || deletedSessionIds.has(prefillAnchor)) && canAnchorPrefill) {
     prefillScopesRef.current.set(projectId, stashKey);
   }
   useEffect(() => {
@@ -675,8 +676,6 @@ export function ChatPanel({
   // Tombstones: a turn finishing in the same instant as a delete can emit its
   // final chat.session upsert *after* chat.session.deleted; ignoring upserts
   // for known-deleted ids keeps the ghost row from coming back.
-  // Render-fresh mirror of `sessions` for callbacks memoized on projectId
-  // alone (syncSessionList snapshots it before fetching).
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
@@ -1403,47 +1402,15 @@ export function ChatPanel({
     composerRef.current?.setText(next.text, next.cursor);
   }
 
-  const forgetSession = useCallback((sessionId: string) => {
-    removeCachedSession(sessionId);
-    composers.forget(sessionId);
-    if (prefillScopesRef.current.get(projectId) === sessionId) prefillScopesRef.current.delete(projectId);
-    if (composerScopeRef.current.projectId === projectId
-      && composerScopeRef.current.activeId === sessionId
-      && composerScopeRef.current.mainView === "chat") {
-      onActiveSessionChangeRef.current(null, { replace: true });
-    }
-    workspace.unread.forget(sessionId);
-  }, [removeCachedSession, composers, projectId, workspace.unread]);
-
-  const syncSessionList = useCallback(async (force = false): Promise<ChatSession[] | null> => {
-    // Snapshot BEFORE the fetch: a session created while the request is in
-    // flight is absent from the response but also absent here, so it can
-    // never be mistaken for deleted (forgetSession tombstones — a false
-    // positive would kill a live session for good).
-    const visit = projectVisitRef.current;
-    if (visit.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return null;
-    const before = (queryClient.getQueryData(sessionsOptions.queryKey) ?? []).map((s) => s.id);
-    try {
-      const response = await queryClient.fetchQuery({ ...sessionsOptions, ...(force ? { staleTime: 0 } : {}) });
-      if (projectVisitRef.current !== visit || !isCurrentScope(sessionsOptions.queryKey)) return null;
-      const list = response.filter((s) => !deletedSessionIds.has(s.id));
-      const ids = new Set(list.map((s) => s.id));
-      for (const id of before) if (!ids.has(id)) forgetSession(id);
-      return list;
-    } catch {
-      return null;
-    }
-  }, [projectId, isCurrentScope, sessionsOptions, queryClient, deletedSessionIds, forgetSession]);
-
   const reseedSession = useCallback(
     async (sessionId: string) => {
       if (projectVisitRef.current.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return;
       await Promise.all([
         queryClient.fetchQuery({ ...getChatMessagesQuery(sessionId), staleTime: 0 }),
-        syncSessionList(true),
+        syncChatSessions(workspace, projectId, true),
       ]).catch(() => {});
     },
-    [projectId, isCurrentScope, sessionsOptions.queryKey, queryClient, getChatMessagesQuery, syncSessionList],
+    [projectId, isCurrentScope, sessionsOptions.queryKey, queryClient, getChatMessagesQuery, workspace],
   );
 
   useEffect(() => {
@@ -1452,12 +1419,12 @@ export function ChatPanel({
       workspace.unread.mark([DEMO_FIGURE_SESSION_ID, DEMO_LITERATURE_SESSION_ID].filter((sessionId) => !readDemoSessions.has(sessionId)));
     }
     setDemoHintDismissed(false);
-    void syncSessionList();
+    void syncChatSessions(workspace, projectId);
     const visit = projectVisitRef.current;
     return () => {
       if (projectVisitRef.current === visit) projectVisitRef.current = { projectId };
     };
-  }, [projectId, syncSessionList, workspace.unread]);
+  }, [projectId, workspace]);
 
   useEffect(() => listen({
     "chat.session"({ session }) {
@@ -1465,11 +1432,11 @@ export function ChatPanel({
         onActiveSessionChangeRef.current(session.id, { projectId: session.projectId, replace: true });
       }
     },
-    "chat.session.deleted": ({ sessionId }) => forgetSession(sessionId),
-    resync({ cause }) {
-      if (cause !== "opened") void syncSessionList(true);
+    "chat.session.deleted"({ sessionId }) {
+      const open = composerScopeRef.current;
+      if (sessionId === open.activeId && open.mainView === "chat") onActiveSessionChangeRef.current(null, { replace: true });
     },
-  }), [projectId, listen, forgetSession, syncSessionList]);
+  }), [projectId, listen]);
 
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
@@ -2157,7 +2124,7 @@ export function ChatPanel({
     const here = session.projectId === projectId;
     if (here && isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit) {
       setSessions((cur) => [session, ...cur.filter((row) => row.id !== session.id)]);
-      if (!queryClient.getQueryData(sessionsOptions.queryKey)) void syncSessionList(true);
+      if (!queryClient.getQueryData(sessionsOptions.queryKey)) void syncChatSessions(workspace, projectId, true);
     }
     if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
       const typed = composers.stashOf(stashKey);
@@ -2664,7 +2631,6 @@ export function ChatPanel({
         const active = session.id === activeSessionId;
         if (active && !lastOfUnnamed) onActiveSessionChangeRef.current(null, { replace: true });
         mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
-          forgetSession(session.id);
           if (!lastOfUnnamed) return;
           target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
           target.invalidation.removeProject(session.projectId);

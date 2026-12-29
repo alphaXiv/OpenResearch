@@ -425,6 +425,20 @@ export function markFinishedChatsUnread({ queryClient, isCurrentScope, unread }:
   });
 }
 
+export async function syncChatSessions({ queryClient, isCurrentScope, events, queries }: Workspace, projectId: string, force = false) {
+  const options = queries.listChatSessionsQuery(projectId);
+  // Snapshot BEFORE the fetch: a session created while the request is in
+  // flight is absent from the response but also absent here, so it can
+  // never be mistaken for deleted.
+  const before = queryClient.getQueryData(options.queryKey) ?? [];
+  try {
+    const rows = await queryClient.fetchQuery({ ...options, ...(force ? { staleTime: 0 } : {}) });
+    if (!isCurrentScope(options.queryKey) || !queryClient.getQueryCache().find(options)?.isActive()) return;
+    const ids = new Set(rows.map((row) => row.id));
+    for (const { id } of before) if (!ids.has(id)) events.emit("chat.session.deleted", { sessionId: id });
+  } catch {}
+}
+
 export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient, deletedSessionIds, unread } = ws;
   const { invalidateFamilies, removeSession } = ws.invalidation;
@@ -468,6 +482,10 @@ export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
   }
 
   return {
+    resync({ cause }) {
+      if (cause === "opened") return;
+      for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: sessionLists, type: "active" })) void syncChatSessions(ws, String(queryKey[3]), true);
+    },
     "experiment.updated": refreshSessionExperiments,
     "run.updated"({ run }) {
       refreshSessionExperiments();

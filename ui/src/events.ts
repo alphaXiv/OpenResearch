@@ -81,5 +81,5 @@ export function createEvents({ url, isCurrentScope, workspaceScope }: WorkspaceC
     };
   }
 
-  return { listen, connect, onConnectionChange, isConnected: () => connected };
+  return { listen, emit, connect, onConnectionChange, isConnected: () => connected };
 }
