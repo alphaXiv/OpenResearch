@@ -1385,6 +1385,9 @@ test('a chart that has not changed is not sent again when its machine comes back
   await expect(chart).toBeVisible()
   runs.release('charted')
   await expect(page.getByText('Loss is 0.25.')).toBeVisible({ timeout: 60_000 })
+  const charts = () => window.frames(remote.id).flatMap((frame) => (frame.type === 'event' && frame.event === 'run.monitor' ? [frame.data] : []))
+  await expect.poll(() => charts().at(-1), { message: 'the page has the finished run’s last chart', timeout: 30_000 })
+    .toMatchObject({ availability: { state: 'live' }, statusText: expect.stringContaining('  done  ') })
 
   const reads = () => window.toMachines.filter(({ path }) => path.endsWith('/monitor')).map(({ status }) => status)
   await expect.poll(window.waiting).toBe(0)
