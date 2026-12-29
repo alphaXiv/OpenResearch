@@ -260,7 +260,7 @@ function runsQuery(machine: AgentMachine, enabled: boolean) {
   });
 }
 
-function usageQuery(machine: AgentMachine, enabled: boolean) {
+export function usageQuery(machine: AgentMachine, enabled: boolean) {
   return queryOptions({
     queryKey: [...machine.workspace.workspaceScope(), "machineUsage"],
     queryFn: async ({ signal }) => {
