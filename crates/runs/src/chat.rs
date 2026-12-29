@@ -157,12 +157,13 @@ impl Runs {
         store: &Store,
         session_id: &str,
         run_id: &str,
+        confirm_unconfirmed: bool,
     ) -> std::result::Result<(), ApiError> {
         if owners.chats.get_chat_session(store, session_id)?.is_none() {
             return Err(not_found("chat"));
         }
         crate::resolve::resolve_run(store, run_id)?;
-        match RunsDb(store).dismiss_chat_run(owners, session_id, run_id)? {
+        match RunsDb(store).dismiss_chat_run(owners, session_id, run_id, confirm_unconfirmed)? {
             RunDismissal::Dismissed => Ok(()),
             RunDismissal::NotAssociated => Err(not_found("run in this chat")),
             RunDismissal::Refused(reason) => Err(ApiError(StatusCode::CONFLICT, reason.into())),

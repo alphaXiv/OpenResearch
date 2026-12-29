@@ -12,6 +12,23 @@ export function Controls({ model, expanded, onToggle, expandable = true }: { mod
   const dismiss = useMutate(mutDismissShownRun);
   const toggle = expanded ? m.run_show_less() : m.run_show_more();
   const stop = () => confirmStop(workspace.dialogs, model.name, () => mutCancelRun.runAsHeadlessPromise(workspace, model.run, {}));
+  const unconfirmed = model.notice?.kind === "cancelled_unconfirmed";
+  const dismissRun = () => {
+    if (!unconfirmed) {
+      dismiss.run(workspace, model.sessionId, model.run.id);
+      return;
+    }
+    workspace.dialogs.showConfirmDialog({
+      title: m.run_dismiss_title(),
+      description: m.run_dismiss_warning(),
+      confirmLabel: m.run_dismiss_anyway(),
+      destructive: true,
+      onConfirm: async () => {
+        await mutDismissShownRun.runAsHeadlessPromise(workspace, model.sessionId, model.run.id, true, {});
+      },
+      onCancel: "close",
+    });
+  };
   return (
     <div className="flex shrink-0 items-center">
       {model.canStop && (
@@ -23,7 +40,7 @@ export function Controls({ model, expanded, onToggle, expandable = true }: { mod
       )}
       {model.canDismiss && (
         <Tooltip interactive content={m.run_dismiss()}>
-          <IconButton size="small" aria-label={m.run_dismiss()} onClick={() => dismiss.run(workspace, model.sessionId, model.run.id)}>
+          <IconButton size="small" aria-label={m.run_dismiss()} aria-haspopup={unconfirmed ? "dialog" : undefined} onClick={dismissRun}>
             <X size={14} />
           </IconButton>
         </Tooltip>

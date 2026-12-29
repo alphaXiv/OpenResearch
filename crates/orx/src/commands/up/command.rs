@@ -562,6 +562,7 @@ commands![
     agents::commands::models::DiscoverLocalModels,
     account::commands::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
+    chats::commands::DismissUnconfirmedShownRun,
     agents::commands::profiles::EditAgent,
     chats::commands::EditQueuedChat,
     projects::routes::git::EnableProjectGithub,

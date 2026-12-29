@@ -71,8 +71,6 @@ export interface RunModel {
 
 const PAGE_ONLY: ReadonlySet<RunNotice["kind"]> = new Set(["log_pending", "log_failed", "notice_failed"]);
 
-const UNDISMISSABLE: ReadonlySet<RunNotice["kind"]> = new Set(["not_fully_stopped", "cancelled_unconfirmed"]);
-
 const STATUS_TONE: Record<RunStatus, Tone> = {
   submitting: "starting",
   starting: "starting",
@@ -417,7 +415,7 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
     notice,
     stale,
     canStop: runStoppable(run) && tone !== "revising",
-    canDismiss: shown && !live && tone !== "revising" && !(notice && UNDISMISSABLE.has(notice.kind)),
+    canDismiss: shown && !live && tone !== "revising" && notice?.kind !== "not_fully_stopped",
   };
 }
 

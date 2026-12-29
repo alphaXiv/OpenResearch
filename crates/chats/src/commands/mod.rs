@@ -505,6 +505,25 @@ pub struct Dismissed {
     dismissed: bool,
 }
 
+async fn dismiss_shown_run(
+    cx: Cx,
+    path: ShownRunPath,
+    confirm_unconfirmed: bool,
+) -> std::result::Result<Dismissed, ApiError> {
+    let owners = cx.chat.owners;
+    blocking_api(move || {
+        runs::Runs::dismiss_shown(
+            owners,
+            &Store::open()?,
+            &path.id,
+            &path.run_id,
+            confirm_unconfirmed,
+        )?;
+        Ok(Dismissed { dismissed: true })
+    })
+    .await
+}
+
 pub struct DismissShownRun;
 
 impl Command for DismissShownRun {
@@ -519,18 +538,31 @@ impl Command for DismissShownRun {
 
     async fn handle(
         cx: Cx,
-        ShownRunPath {
-            id: session_id,
-            run_id,
-        }: ShownRunPath,
+        path: ShownRunPath,
         (): (),
     ) -> std::result::Result<Dismissed, ApiError> {
-        let owners = cx.chat.owners;
-        blocking_api(move || {
-            runs::Runs::dismiss_shown(owners, &Store::open()?, &session_id, &run_id)?;
-            Ok(Dismissed { dismissed: true })
-        })
-        .await
+        dismiss_shown_run(cx, path, false).await
+    }
+}
+
+pub struct DismissUnconfirmedShownRun;
+
+impl Command for DismissUnconfirmedShownRun {
+    const NAME: &'static str = "chats.dismissUnconfirmedShownRun";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss-unconfirmed";
+    type Path = ShownRunPath;
+    type Input = ();
+    type Output = Dismissed;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        path: ShownRunPath,
+        (): (),
+    ) -> std::result::Result<Dismissed, ApiError> {
+        dismiss_shown_run(cx, path, true).await
     }
 }
 

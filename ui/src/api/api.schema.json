@@ -735,6 +735,27 @@
       }
     },
     {
+      "name": "chats.dismissUnconfirmedShownRun",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss-unconfirmed",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ShownRunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Dismissed"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.endResearch",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/end-research",

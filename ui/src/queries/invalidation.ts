@@ -187,6 +187,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.create": chat("getProjectStarterPrompts", "listProjectActivity"),
     "chats.delete": chat(),
     "chats.dismissShownRun": chat(),
+    "chats.dismissUnconfirmedShownRun": chat(),
     "chats.endResearch": chat(),
     "chats.fork": chat(),
     "chats.interrupt": chat(),

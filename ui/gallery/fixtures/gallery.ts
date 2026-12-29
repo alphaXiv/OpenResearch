@@ -331,6 +331,10 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     }),
   ] },
   { name: "Several runs", specimens: [
+    { label: "Unconfirmed stop in a group", runs: [
+      sample("Public BAxUS and AdaScale TuRBO comparison", plain, { ...stopped, cancelUnconfirmed: [], outcome: { by: "agent", at: now - 90_000 } }),
+      sample("ResNet baseline", plain, {}, "r2"),
+    ] },
     { label: "2 runs · one leader in a shared label group", runs: batch(2, sweepNames), level: "line" },
     { label: "2 runs · watcher summary", runs: watchedBatch, level: "line" },
     { label: "2 runs · counted Setup takes priority", runs: [

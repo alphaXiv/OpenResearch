@@ -1311,6 +1311,12 @@ export interface Commands {
     output: Dismissed;
     error: ApiError;
   };
+  "chats.dismissUnconfirmedShownRun": {
+    params: ShownRunPath;
+    input: null;
+    output: Dismissed;
+    error: ApiError;
+  };
   "chats.endResearch": {
     params: SessionPath;
     input: null;
@@ -2942,6 +2948,7 @@ export const commands = {
   "chats.create": { method: "POST", path: "/api/chat/sessions" },
   "chats.delete": { method: "DELETE", path: "/api/chat/sessions/{id}" },
   "chats.dismissShownRun": { method: "POST", path: "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss" },
+  "chats.dismissUnconfirmedShownRun": { method: "POST", path: "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss-unconfirmed" },
   "chats.endResearch": { method: "POST", path: "/api/chat/sessions/{id}/end-research" },
   "chats.experiments": { method: "GET", path: "/api/chat/sessions/{id}/experiments" },
   "chats.fork": { method: "POST", path: "/api/chat/sessions/{id}/fork" },
