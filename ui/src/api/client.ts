@@ -1,6 +1,6 @@
 import { QueryClient, type QueryFilters, type QueryKey, type DataTag } from "@tanstack/react-query";
 
-import { apiPrefix } from "./api.gen";
+import { apiPrefix, type RuntimeInfo } from "./api.gen";
 import { requestOverSocket, type SocketUpload } from "./eventSocket";
 import { m } from "@/paraglide/messages.js";
 
@@ -63,7 +63,7 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
   const request = (path: string, init: RequestInit = {}) => connected(init.signal, async (signal) => {
     const target = url(path);
     const { body = null, keepalive } = init;
-    if (isOnMachine(target) && !keepalive && (body === null || typeof body === "string")) {
+    if (isSentToMachine(target) && !keepalive && (body === null || typeof body === "string")) {
       const response = await requestOverSocket(target, { ...init, body, signal });
       if (response) return response;
     }
@@ -79,6 +79,10 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
   });
 
   const isOnMachine = (target: string) => basePath !== "" && target.startsWith(`${basePath}/`);
+
+  const isMachinePage = () => queryClient.getQueryData<RuntimeInfo>(workspaceKey("getRuntime"))?.kind === "ssh";
+
+  const isSentToMachine = (target: string) => isOnMachine(target) || (target.startsWith(apiPrefix) && isMachinePage());
 
   async function pictureAddress(src: string, signal: AbortSignal) {
     const response = await requestOverSocket(src, { signal: AbortSignal.any([signal, lifetime.signal]) }, { keep: true });
