@@ -28,9 +28,13 @@ export function delegatesOf(sessions: ChatSession[], parentId: string): ChatSess
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
-export function parentChat(sessions: ChatSession[], session: ChatSession | undefined): ChatSession | undefined {
+export function parentChatId(session: ChatSession | undefined) {
   if (!session || session.swarmId) return undefined;
-  const parentId = session.delegate?.parentId ?? session.sideParentSessionId;
+  return session.delegate?.parentId ?? session.sideParentSessionId;
+}
+
+export function parentChat(sessions: ChatSession[], session: ChatSession | undefined): ChatSession | undefined {
+  const parentId = parentChatId(session);
   return parentId ? sessions.find((row) => row.id === parentId) : undefined;
 }
 

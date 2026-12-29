@@ -511,11 +511,7 @@ function Sidebar({
   const isOpen = (machine: SidebarMachine | null, sessionId: string) =>
     (machine?.id ?? "local") === openRoute.machine && sessionId === railActiveId;
   const openWorkspace = machineSelection.machines.find((machine) => machine.id === openRoute.machine)?.workspace ?? workspace;
-  const openSessions = useQuery({
-    ...openWorkspace.queries.listChatSessionsQuery(openDestination?.projectId ?? ""),
-    enabled: Boolean(openDestination?.projectId && railActiveId),
-  }).data;
-  const openSession = openSessions?.find((session) => session.id === railActiveId);
+  const openSession = useQuery(openWorkspace.queries.getChatSessionQuery(openDestination?.projectId ?? "", railActiveId ?? "")).data;
   const otherProjectGroups = sidebarGrouping === "projects"
     ? sidebarMachines.flatMap((machine, index) => {
         const otherIndex = visibleOtherIndexes[index];
@@ -725,7 +721,7 @@ function Sidebar({
   const listedChats = (listed: readonly ChatSession[], archived: boolean | null, machine: SidebarMachine | null = null): InboxChat[] => {
     const byId = new Map(listed.map((session) => [session.id, session]));
     const selected = (machine?.id ?? "local") === openRoute.machine ? openSession : undefined;
-    if (selected && sidebarListed(selected) && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
+    if (selected && selected.projectId === openDestination?.projectId && sidebarListed(selected) && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
     const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
     const projects = machine?.projects ?? sidebarProjects;
     const shown = (session: ChatSession) => !deleted.has(session.id) && (!filteredProject || session.projectId === filteredProject.id);

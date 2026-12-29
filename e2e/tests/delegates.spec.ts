@@ -56,6 +56,7 @@ test('a side chat and its sub-agent open in tabs beside the main chat', async ({
   })
 
   await test.step("the sub-agent's own address opens the same view", async () => {
+    await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
     await page.goto(`/projects/${project.id}/tasks/${sessionId}`)
     await expect(subAgent.getByText('Warmup is stable.')).toBeVisible()
     await expectMainChat()

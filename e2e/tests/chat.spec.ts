@@ -32,6 +32,85 @@ test('a reply streams in as the agent writes it and is still there after a reloa
   })
 })
 
+test('an open chat stays usable while its project chat list is pending or unavailable', async ({ page, project, agent }) => {
+  agent.script('Inspect the baseline.', [{ say: 'Inspecting the baseline.' }, { hold: 'inspect' }, { say: ' Results ready.' }])
+  await project.open(page)
+  await send(page, 'Inspect the baseline.')
+  await agent.reached('inspect')
+  const list = '**/api/chat/sessions?projectId=*'
+  const held = Promise.withResolvers<undefined>()
+  await page.route(list, async (route) => {
+    await held.promise
+    await route.abort('connectionfailed')
+  })
+  const requested = page.waitForRequest(list)
+  await page.reload()
+  await requested
+  try {
+    await expect(page.getByText('Inspecting the baseline.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+    await composer(page).fill('Keep this draft.')
+  } finally {
+    held.resolve(undefined)
+    agent.release('inspect')
+  }
+  await expect(page.getByText('Inspecting the baseline. Results ready.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(composer(page)).toHaveText('Keep this draft.')
+})
+
+test('resuming a project, switching chats and sending do not wait for the project chat list', async ({ page, project, agent, orx }) => {
+  agent.script('Plan the sweep.', [{ say: 'Sweep planned.' }])
+  agent.script('Run the baseline.', [{ say: 'Baseline started.' }])
+  agent.script('Add a trial.', [{ say: 'Trial added.' }])
+  await project.open(page)
+  await send(page, 'Plan the sweep.')
+  await expect(page.getByText('Sweep planned.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await send(page, 'Run the baseline.')
+  await expect(page.getByText('Baseline started.', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await orx.call('projects.uiState.get', { id: project.id }))?.lastLocation).toBe(new URL(page.url()).pathname)
+
+  const list = '**/api/chat/sessions?projectId=*'
+  const held = Promise.withResolvers<undefined>()
+  await page.route(list, async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  const requested = page.waitForRequest(list)
+  await project.open(page)
+  await requested
+  try {
+    await expect(page.getByText('Baseline started.', { exact: true })).toBeVisible()
+    await page.getByRole('complementary').getByRole('button', { name: /^Plan the sweep/ }).click()
+    await expect(page.getByText('Sweep planned.', { exact: true })).toBeVisible()
+    await send(page, 'Add a trial.')
+    await expect(page.getByText('Trial added.', { exact: true })).toBeVisible()
+  } finally {
+    held.resolve(undefined)
+  }
+  await expect(page.getByRole('textbox', { name: 'Session title' })).toHaveValue('Plan the sweep.')
+})
+
+test('a failed chat lookup can be retried without opening another chat', async ({ page, project, agent }) => {
+  agent.script('Check the split.', [{ say: 'The split is balanced.' }])
+  await project.open(page)
+  await send(page, 'Check the split.')
+  await expect(page.getByText('The split is balanced.', { exact: true })).toBeVisible()
+  const chat = page.url()
+  const sessionId = present(new URL(chat).pathname.split('/').at(-1), 'chat id')
+  const session = `**/api/chat/sessions/${sessionId}`
+  await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
+  await page.route(session, (route) => route.abort('connectionfailed'))
+  await page.reload()
+  const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  await page.unroute(session)
+  await retry.click()
+  await expect(page.getByText('The split is balanced.', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(chat)
+})
+
 test('a send confirmed while another chat is open leaves an identical follow-up free to run', async ({ page, project, agent }) => {
   agent.script('Begin the run.', [{ say: 'Ready.' }])
   await project.open(page)

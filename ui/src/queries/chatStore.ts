@@ -38,6 +38,9 @@ export function createChatStore(
 
   function dispatchChat(projectId: string, action: Action, existingOnly = false) {
     if (action.type === "busy") {
+      const detail = queries.getChatSessionQuery(projectId, action.sessionId).queryKey;
+      markLiveUpdate(queryClient, detail);
+      queryClient.setQueryData(detail, (row) => row && { ...row, busy: action.busy });
       markLiveUpdate(queryClient, listChatSessionsQuery(projectId).queryKey, action.sessionId);
       queryClient.setQueryData(listChatSessionsQuery(projectId).queryKey, (rows) => rows?.map((row) => row.id === action.sessionId ? { ...row, busy: action.busy } : row));
       return;
@@ -51,7 +54,6 @@ export function createChatStore(
       messagesBySession: previous ? { [action.sessionId]: previous.messages } : {},
       queuedBySession: previous ? { [action.sessionId]: previous.queued } : {},
       activeLeafBySession: previous ? { [action.sessionId]: previous.activeLeafId } : {},
-      busySessions: new Set(),
     };
     const next = reducer(state, action);
     const snapshot: Snapshot = {
@@ -65,14 +67,11 @@ export function createChatStore(
   function useChatState(projectId: string, activeId: string | null) {
     const enabled = Boolean(activeId) && !deletedSessionIds.has(activeId ?? "");
     const history = useQuery({ ...getChatMessagesQuery(activeId ?? ""), enabled, subscribed: enabled });
-    const sessions = useQuery(listChatSessionsQuery(projectId));
-    const busySessions = useMemo(() => new Set(sessions.data?.filter((session) => session.busy).map((session) => session.id)), [sessions.data]);
     const state = useMemo<ChatState>(() => ({
       messagesBySession: activeId && history.data ? { [activeId]: history.data.messages } : {},
       queuedBySession: activeId && history.data ? { [activeId]: history.data.queued } : {},
       activeLeafBySession: activeId && history.data ? { [activeId]: history.data.activeLeafId } : {},
-      busySessions,
-    }), [activeId, history.data, busySessions]);
+    }), [activeId, history.data]);
     const generation = workspaceScope()[1];
     const dispatch = useCallback((action: Action) => {
       if (isCurrentScope(["workspace", generation])) dispatchChat(projectId, action);

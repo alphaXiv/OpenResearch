@@ -4,6 +4,7 @@ import { downloadFile } from "@/utils/download";
 import { flushSync } from "react-dom";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -30,11 +31,10 @@ import { mutSetChatLitSources, mutClearUsageLimit } from "@/mutations/settings";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
-import { delegateStatus, delegatesOf, parentChat, type DelegateRow } from "@/utils/chat/delegates";
+import { delegateStatus, delegatesOf, parentChatId, type DelegateRow } from "@/utils/chat/delegates";
 import { taskLocation } from "@/utils/workspaceState";
 import { useShell } from "@/components/sidebar/Shell";
-import { markLiveUpdate } from "@/queries/live";
-import { syncChatSessions } from "@/queries/chat";
+import { saveChatSession, syncChatSessions } from "@/queries/chat";
 import {
   mutCancelQueuedMessage,
   mutCompactChatSession,
@@ -212,6 +212,7 @@ import { EnvRequestDock } from "./EnvRequestCard";
 import { PaperTitle } from "@/components/projects/PaperTitle";
 import type { SwarmDetail, SwarmMember, SwarmQuestion } from "@/api/api";
 import { AgentShapeMark } from "@/components/swarm/AgentShapeMark";
+import { SwarmBoardContext } from "@/components/swarm/SwarmBoardContext";
 import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import { SwarmProposalDock, type SwarmLaunchRequest } from "@/components/swarm/SwarmProposalDock";
 import { asAgentShape, memberToneClasses } from "@/utils/swarmConfig";
@@ -393,8 +394,8 @@ export function ChatPanel({
   projectId,
   projectName,
   contentLoading = false,
-  contentError = null,
-  onRetryContent,
+  contentError: routeError = null,
+  onRetryContent: retryRoute,
   contentInert = false,
   onImportProject,
   mainView,
@@ -521,7 +522,6 @@ export function ChatPanel({
     listChatSessionsQuery,
     listSidebarChatSessionsQuery,
     listChatShownRunsQuery,
-    listProjectSwarmsQuery,
     getHarnessesQuery,
     getUiStateQuery,
     getSkillsQuery,
@@ -566,24 +566,11 @@ export function ChatPanel({
   const pickerActivity = useQueries({
     queries: pickerMachines.map((machine, index) => ({ ...machine.workspace.queries.listProjectActivityQuery(), enabled: pickerReachable[index] })),
   });
-  const { data: projectSwarms } = useQuery({ ...listProjectSwarmsQuery(projectId), enabled: !embedded });
-  const swarmHostId = projectSwarms?.find((swarm) => swarm.companionSessionId === activeSessionId)?.sessionId ?? null;
+  const swarm = useContext(SwarmBoardContext)?.detail.swarm;
+  const swarmHostId = swarm?.companionSessionId === activeSessionId ? swarm.sessionId : null;
   const currentProject = sidebarProjects.find((project) => project.id === projectId);
   const sessionsOptions = useMemo(() => listChatSessionsQuery(projectId), [listChatSessionsQuery, projectId]);
   const { data: sessions = EMPTY_SESSIONS, isSuccess: sessionsLoaded } = useQuery(sessionsOptions);
-  const setSessions = useCallback((value: React.SetStateAction<ChatSession[]>) => {
-    setScopedQueryData(sessionsOptions.queryKey, (current) => {
-      if (!current) return undefined;
-      const next = typeof value === "function" ? value(current) : value;
-      const previous = new Map(current.map((row) => [row.id, row]));
-      for (const row of next) {
-        if (previous.get(row.id) !== row) markLiveUpdate(queryClient, sessionsOptions.queryKey, row.id);
-        previous.delete(row.id);
-      }
-      for (const id of previous.keys()) markLiveUpdate(queryClient, sessionsOptions.queryKey, id);
-      return next;
-    });
-  }, [setScopedQueryData, queryClient, sessionsOptions]);
   const activeId = activeSessionId;
   const delegatesRef = useRef<DelegateRow[]>(EMPTY_DELEGATES);
   const chatLinks = useMemo<ChatLinks | null>(
@@ -906,7 +893,8 @@ export function ChatPanel({
     })();
   }
 
-  const openSession = sessions.find((s) => s.id === activeId);
+  const sessionQuery = useQuery(workspace.queries.getChatSessionQuery(projectId, activeId ?? ""));
+  const openSession = sessionQuery.data?.projectId === projectId ? sessionQuery.data : undefined;
   const assistantLabel = openSession ? harnessLabel(openSession.harness, openSession.harnessName) : m.chat_the_agent();
 
   const allMessages = activeId ? (state.messagesBySession[activeId] ?? NO_MESSAGES) : NO_MESSAGES;
@@ -934,7 +922,7 @@ export function ChatPanel({
   const standing = attempts.filter((attempt) => attempt.status === "unconfirmed" || attempt.status === "refused");
   const creatingChat = !activeId && attempts.some((attempt) => attempt.status === "sending");
 
-  const serverBusy = activeId ? state.busySessions.has(activeId) : false;
+  const serverBusy = Boolean(openSession?.busy);
   const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
   const paused = !busy && Boolean(openSession?.paused);
   const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
@@ -1336,7 +1324,7 @@ export function ChatPanel({
     try {
       const session = await mutImportNativeChat.runAsHeadlessPromise(workspace, projectId, chat, {});
       if (projectVisitRef.current !== visit) return;
-      setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)]);
+      saveChatSession(workspace, session);
       onActiveSessionChange(session.id, { projectId: session.projectId });
     } catch (err) {
       if (projectVisitRef.current !== visit) return;
@@ -1416,7 +1404,7 @@ export function ChatPanel({
       if (projectVisitRef.current.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return;
       await Promise.all([
         queryClient.query({ ...getChatMessagesQuery(sessionId), staleTime: 0 }),
-        syncChatSessions(workspace, projectId, true),
+        queryClient.query({ ...workspace.queries.getChatSessionQuery(projectId, sessionId), staleTime: 0 }),
       ]).catch(() => {});
     },
     [projectId, isCurrentScope, sessionsOptions.queryKey, queryClient, getChatMessagesQuery, workspace],
@@ -1495,7 +1483,7 @@ export function ChatPanel({
       setPlanModeOverride(null);
     }
   }, [queued]);
-  const historyLoading = !!activeId && historyQuery.isPending;
+  const historyLoading = !!activeId && (sessionQuery.isPending || historyQuery.isPending);
   const pendingNativePrompts = busy ? messages.flatMap((message) => message.parts.flatMap((part) =>
     part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId ? [part.prompt] : [],
   )) : [];
@@ -1523,8 +1511,9 @@ export function ChatPanel({
   const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
   const activeSession = openSession;
   const savesProject = !embedded && Boolean(activeSession?.pendingProject || currentProject?.scratch);
-  const parent = embedded ? parentChat(sessions, activeSession) : undefined;
-  const parentTab = parentChat(sessions, parent) && parent;
+  const parentId = embedded ? parentChatId(activeSession) : undefined;
+  const parent = useQuery(workspace.queries.getChatSessionQuery(projectId, parentId ?? "")).data;
+  const parentTab = parent?.projectId === projectId && parentChatId(parent) ? parent : undefined;
   const backLabel = m.side_chat_back({ title: autoDir(parentTab?.title?.trim() || m.side_chat_open()) });
   const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
     || messages.some((message) => message.parts.some((part) =>
@@ -1588,11 +1577,11 @@ export function ChatPanel({
   const revisingPlan = revising?.sessionId === activeId ? revising : null;
   useEffect(() => {
     if (!revising) return;
-    const stillBusy = state.busySessions.has(revising.sessionId);
+    const stillBusy = revising.sessionId === activeId ? serverBusy : sessions.some((row) => row.id === revising.sessionId && row.busy);
     const replaced =
       revising.sessionId === activeId && pendingPlan && pendingPlan.promptId !== revising.promptId;
     if (!stillBusy || replaced) setRevising(null);
-  }, [revising, pendingPlan, state.busySessions, activeId]);
+  }, [revising, pendingPlan, serverBusy, sessions, activeId]);
 
   const canSteerTurn =
     busy &&
@@ -1681,6 +1670,9 @@ export function ChatPanel({
 
   const starterHarness = composerSelection?.harness ?? null;
   const starterModel = composerSelection?.model ?? null;
+  const sessionError = mainView === "chat" && activeId && !openSession && !sessionQuery.isPending;
+  const contentError = routeError ?? (sessionError ? sessionQuery.error?.message ?? m.model_picker_unavailable() : null);
+  const onRetryContent = routeError ? retryRoute : () => void sessionQuery.refetch();
   const historyError = !historyQuery.data ? historyQuery.error : null;
   const setNewProject = useCallback(
     (name: string | null, target = projectId) => composers.edit(`${target}:new`, { newProject: name }),
@@ -2030,7 +2022,7 @@ export function ChatPanel({
           }
           if (goalRequested) {
             const session = await patchChatSession(targetSessionId, { goal: text });
-            setSessions((current) => current.map((candidate) => candidate.id === session.id ? session : candidate));
+            saveChatSession(workspace, session);
           }
           assertNotCancelled(signal);
           markSubmitted();
@@ -2122,7 +2114,7 @@ export function ChatPanel({
     }
     const here = session.projectId === projectId;
     if (here && isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit) {
-      setSessions((cur) => [session, ...cur.filter((row) => row.id !== session.id)]);
+      saveChatSession(workspace, session);
       if (!queryClient.getQueryData(sessionsOptions.queryKey)) void syncChatSessions(workspace, projectId, true);
     }
     if (isCurrentScope(sessionsOptions.queryKey) && projectVisitRef.current === visit && composerScopeRef.current === scope) {
@@ -2664,6 +2656,10 @@ export function ChatPanel({
       try {
         const session = await getChatSession(sessionId);
         if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
+        if (!session) {
+          showAlert(m.model_picker_unavailable(), "error");
+          return;
+        }
         onOpenDelegate?.(sessionId, session.projectId);
       } catch (error) {
         if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
@@ -3064,7 +3060,7 @@ export function ChatPanel({
               onOpenRunPage={onOpenRunPage}
             />
           )}
-          {!busy && activeId && <BackgroundTaskBanner sessionId={activeId} background={activeSession?.background} />}
+          {!busy && activeId && <BackgroundTaskBanner sessionId={activeId} background={sessions.find((session) => session.id === activeId)?.background} />}
           {/* Inside the composer so the composer's popovers (mode/model pickers,
             z 50 within this stacking context) layer above the strip — as a
             sibling, the composer's own z-index: 4 capped them below it. */}

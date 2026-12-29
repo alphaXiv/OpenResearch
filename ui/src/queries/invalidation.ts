@@ -26,7 +26,7 @@ export function isImmutableQuery(query: Query) {
 const fileBodies = ["getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
-export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getDataDir", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
+export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatSession", "getChatMessages", "getHarnesses", "getDataDir", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
 type WriteCommand = { [K in keyof typeof commands]: (typeof commands)[K]["method"] extends "GET" ? never : K }[keyof typeof commands];
 type Params = Record<string, unknown> | null;
@@ -80,12 +80,21 @@ export function createInvalidation(client: WorkspaceClient) {
     }
   }
 
+  function projectSessionIds(projectId: string, scope: ReturnType<typeof workspaceScope>) {
+    const sessions = queryClient.getQueryData<ChatSession[]>([...scope, "listChatSessions", projectId]);
+    const ids = new Set(sessions?.map((row) => row.id));
+    for (const [, session] of queryClient.getQueriesData<ChatSession | null>({ queryKey: [...scope, "getChatSession"] })) {
+      if (session?.projectId === projectId) ids.add(session.id);
+    }
+    return ids;
+  }
+
   function invalidateProjectFiles(
     projectId: string,
     scope = workspaceScope(),
     cancelReads = false,
   ) {
-    const sessions = queryClient.getQueryData<ChatSession[]>([...scope, "listChatSessions", projectId]) ?? [];
+    const sessions = projectSessionIds(projectId, scope);
     const runs = queryClient.getQueryData<Run[]>([...scope, "listRuns", projectId]) ?? [];
     const experiments = queryClient.getQueryData<LocalExperiment[]>([...scope, "listExperiments", projectId]) ?? [];
     invalidateFamilies(
@@ -105,7 +114,7 @@ export function createInvalidation(client: WorkspaceClient) {
         const family = query.queryKey[2];
         if (family === "getRunDiff") return runs.some((run) => run.id === query.queryKey[3]);
         if (family === "getExperimentDiff") return experiments.some((experiment) => experiment.id === query.queryKey[3]);
-        if (family === "getSessionWorktree") return sessions.some((session) => session.id === query.queryKey[3]);
+        if (family === "getSessionWorktree") return sessions.has(String(query.queryKey[3]));
         return query.queryKey[3] === projectId;
       },
       cancelReads,
@@ -117,13 +126,12 @@ export function createInvalidation(client: WorkspaceClient) {
     deletedSessionIds.add(sessionId);
     markLiveUpdate(queryClient, [...scope, "listChatSessions"], sessionId);
     queryClient.setQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] }, (rows) => rows?.filter((row) => row.id !== sessionId));
-    for (const family of ["getChatMessages", "getSessionWorktree", "getSessionExperiments"]) void cancelAndRemove({ queryKey: [...scope, family, sessionId] });
+    for (const family of ["getChatSession", "getChatMessages", "getSessionWorktree", "getSessionExperiments"]) void cancelAndRemove({ queryKey: [...scope, family, sessionId] });
   }
 
   function removeProject(projectId: string) {
     const scope = workspaceScope();
-    const sessions = queryClient.getQueryData<ChatSession[]>([...scope, "listChatSessions", projectId]);
-    for (const session of sessions ?? []) removeSession(session.id);
+    for (const id of projectSessionIds(projectId, scope)) removeSession(id);
     void cancelAndRemove({ queryKey: scope, predicate: (query) => query.queryKey.slice(3).includes(projectId) });
   }
 

@@ -1,9 +1,8 @@
 import type { AgentSelection, Api, ChatSession, ChatSessionPatch, HarnessId, NativeChat, TurnOptions } from "@/api/api";
 import type { RespondReq } from "@/api/api.gen";
-import { markLiveUpdate } from "@/queries/live";
 import { mutations } from "./client";
 import type { Workspace } from "@/hooks/useWorkspace";
-import { type PendingWrite, pendingWrites, putSidebarRow, shiftCounts, editSidebarLists, findSidebarRow } from "@/queries/chat";
+import { type PendingWrite, pendingWrites, putSidebarRow, shiftCounts, editSidebarLists, findSidebarRow, saveChatSession } from "@/queries/chat";
 
 type ChatTurn = ReturnType<Workspace["chat"]["reserve"]>;
 const heldTurns = new Map<string, ChatTurn[]>();
@@ -44,10 +43,9 @@ export const mutPatchChatSession = mutations.define({
     const options = ws.queries.listChatSessionsQuery(session.projectId);
     const { agent: _agent, notifyParent, ...fields }: ChatSessionPatch = changes === "stop-and-archive" ? { archived: true } : changes;
     const shown: Partial<ChatSession> = notifyParent === false ? { ...fields, delegate: null } : fields;
-    cache.arrayUpdate(options, {
-      filter: (row) => row.id === session.id,
-      update: (row) => ({ ...row, ...shown }),
-    });
+    const update = (row: ChatSession) => ({ ...row, ...shown });
+    cache.updateExisting(ws.queries.getChatSessionQuery(session.projectId, session.id), (row) => row && update(row));
+    cache.arrayUpdate(options, { filter: (row) => row.id === session.id, update });
 
     const family = ws.queries.listSidebarChatSessionsQuery("all").queryKey.slice(0, -1);
     const known = findSidebarRow(ws.queryClient, family, session.id);
@@ -78,8 +76,7 @@ export const mutPatchChatSession = mutations.define({
 
     onSuccess((saved) => {
       settle();
-      markLiveUpdate(ws.queryClient, options.queryKey, saved.id);
-      ws.setScopedQueryData(options.queryKey, (rows) => rows?.map((row) => row.id === saved.id ? saved : row));
+      saveChatSession(ws, saved);
     });
   },
   key: ({ args: [ws, session] }) => [ws.identity, session.id],
@@ -159,13 +156,12 @@ export const mutSetChatConfiguration = mutations.define({
   optimistic({ helpers, args: [ws, session, optionId, value], onSuccess, onRestore }) {
     holdChatTurn("chat/session/configuration", ws, session.id, onRestore);
     const options = ws.queries.listChatSessionsQuery(session.projectId);
-    helpers(ws.queryClient).arrayUpdate(options, {
-      filter: (row) => row.id === session.id,
-      update: (row) => ({ ...row, nativeConfiguration: withNativeValue(row.nativeConfiguration, optionId, value) }),
-    });
+    const cache = helpers(ws.queryClient);
+    const update = (row: ChatSession) => ({ ...row, nativeConfiguration: withNativeValue(row.nativeConfiguration, optionId, value) });
+    cache.updateExisting(ws.queries.getChatSessionQuery(session.projectId, session.id), (row) => row && update(row));
+    cache.arrayUpdate(options, { filter: (row) => row.id === session.id, update });
     onSuccess((saved) => {
-      markLiveUpdate(ws.queryClient, options.queryKey, saved.id);
-      ws.setScopedQueryData(options.queryKey, (rows) => rows?.map((row) => row.id === saved.id ? saved : row));
+      saveChatSession(ws, saved);
     });
   },
   key: ({ args: [ws, session] }) => [ws.identity, session.id],
@@ -254,7 +250,9 @@ export const mutForkChatTurn = mutations.define({
     inChatTurn("chat/turn/fork", ws, session.id, () => ws.api.forkChatTurn(session.id, messageId, text)),
   optimistic({ helpers, args: [ws, session], onRestore }) {
     holdChatTurn("chat/turn/fork", ws, session.id, onRestore);
-    helpers(ws.queryClient).arrayUpdate(ws.queries.listChatSessionsQuery(session.projectId), {
+    const cache = helpers(ws.queryClient);
+    cache.updateExisting(ws.queries.getChatSessionQuery(session.projectId, session.id), (row) => row && { ...row, busy: true });
+    cache.arrayUpdate(ws.queries.listChatSessionsQuery(session.projectId), {
       filter: (row) => row.id === session.id,
       update: (row) => ({ ...row, busy: true }),
     });
@@ -349,6 +347,7 @@ export const mutRespondChat = mutations.define({
   optimistic({ helpers, args: [ws, session], onRestore }) {
     holdChatTurn("chat/respond", ws, session.id, onRestore);
     const cache = helpers(ws.queryClient);
+    cache.updateExisting(ws.queries.getChatSessionQuery(session.projectId, session.id), (row) => row && { ...row, busy: true });
     cache.arrayUpdate(ws.queries.listChatSessionsQuery(session.projectId), {
       filter: (row) => row.id === session.id,
       update: (row) => ({ ...row, busy: true }),
