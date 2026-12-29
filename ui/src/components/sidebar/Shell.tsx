@@ -181,7 +181,7 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
 
   return (
     <ShellContext value={layout}>
-      <div ref={rootRef} className="app relative flex h-full flex-col">
+      <div ref={rootRef} className="app relative flex h-full flex-col max-md:pt-[env(safe-area-inset-top)]">
         {sidebarShown && <div className="titlebar-sidebar-toggle absolute start-titlebar-toggle top-0 z-10 hidden h-[calc(44px/min(1,var(--desktop-page-zoom,1)))] items-center mac-titlebar:flex">
           <SidebarToggle open={railVisible} onClick={toggleSidebar} />
         </div>}

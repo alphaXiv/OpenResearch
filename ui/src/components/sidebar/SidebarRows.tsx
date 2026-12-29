@@ -169,7 +169,7 @@ function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
 
 export function TitleReveal({ title, animate }: { title: string; animate: boolean }) {
   if (!animate) return <>{title}</>;
-  return <span className="title-reveal">{title}</span>;
+  return <span className="block overflow-hidden [text-overflow:inherit] motion-safe:animate-[title-reveal_700ms_cubic-bezier(0.4,0,0.2,1)_backwards]">{title}</span>;
 }
 
 function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }) {

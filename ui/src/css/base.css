@@ -8,6 +8,9 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  @variant max-md {
+    height: 100dvh;
+  }
 }
 
 body {
