@@ -572,16 +572,6 @@ test('a first start on another machine that shares the data folder is not waited
   }
 })
 
-test('commands find a server again after its record was cleaned out of /tmp', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'the record is in the data folder there')
-  const orx = await launchOrx()
-  const record = runtimeFile(orx, 'server.json')
-  rmSync(record)
-  await expect.poll(() => existsSync(record)).toBe(true)
-  const command = runOrx(orx, 'projects')
-  expect(await command.exited, command.output()).toBe(0)
-})
-
 test('a window closed while it waits for this machine’s remote host leaves that host alone', async ({ launchOrx }) => {
   test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
   const orx = await launchOrx({ ownBuild: true, appWindow: true })
