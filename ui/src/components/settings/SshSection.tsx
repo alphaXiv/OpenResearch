@@ -12,8 +12,8 @@ import { fmtClock, ltr } from "@/utils/i18n";
 import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
+import { ConnectingBadge, NotCheckedBadge } from "./ConnectionBadge";
 import { Badge, Button, LoadingRow, Spinner } from "@/components/ui";
-import { CONNECTION_BADGE_IDLE_CLASS, CONNECTION_BADGE_CONNECTING_CLASS } from "./settingsClassNames";
 import { useSshHostConnections } from "@/hooks/useSshHostConnections";
 
 function EngineHostCell({ host }: { host: HostView }) {
@@ -44,10 +44,10 @@ function HostTestCell({ test, connecting, masterRunning, containerFailed = false
   if (connecting)
     return (
       <span role="status">
-        <Badge className={CONNECTION_BADGE_CONNECTING_CLASS}>{m.settings_connecting()}</Badge>
+        <ConnectingBadge />
       </span>
     );
-  if (test === undefined) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
+  if (test === undefined) return <NotCheckedBadge />;
   const { missingTools } = test;
   const disconnected = test.reachable && test.toolsFound && masterRunning === false;
   const badge = !test.reachable || containerFailed ? (

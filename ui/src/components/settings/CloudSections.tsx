@@ -14,10 +14,11 @@ import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { OptionPicker } from "@/components/chat/ModelPicker";
 import { Badge, Button, ButtonLink, DialogActions, Input, LoadingRow, Spinner, Tooltip } from "@/components/ui";
-import { COMPUTE_DIAGNOSTIC_CLASS_NAME, SETTINGS_NOTE_CLASS_NAME } from "./settingsClassNames";
 import { useBackendCredentials } from "@/hooks/useBackendCredentials";
 import { useHfSettingsForm } from "@/hooks/useHfSettingsForm";
 import { useVercelSetup } from "@/hooks/useVercelSetup";
+import { SettingsNote } from "./SettingsNote";
+import { ComputeDiagnostic } from "./ComputeDiagnostic";
 import { useCommandRun } from "@/hooks/useCommandRun";
 import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 
@@ -122,8 +123,8 @@ export function VercelSection() {
           )}
         </dd>
       </dl>
-      {locked && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_env_override()}</p>}
-      {!locked && s.oidc && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_replaces_oidc()}</p>}
+      {locked && <SettingsNote>{m.settings_vercel_env_override()}</SettingsNote>}
+      {!locked && s.oidc && <SettingsNote>{m.settings_vercel_replaces_oidc()}</SettingsNote>}
       <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void setup.save(); }}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s.maskedToken ? m.settings_replace_token() : m.settings_vercel_access_token()}
@@ -269,27 +270,27 @@ export function OpenResearchSection({ remote }: { remote: boolean }) {
           {!remote && !signedOut && s?.loggedIn && s.sshKeyToAdd && <OpenResearchSshKey sshKey={s.sshKeyToAdd} />}
           {remote && s?.loggedIn && s.sshKeyStatus === "none_registered" &&
             (s.sshKeyPath ? (
-              <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
+              <SettingsNote dir="auto">
                 {m.settings_page_add_one_with()} <code>orx ssh-key add {s.sshKeyPath}</code>.
-              </p>
+              </SettingsNote>
             ) : (
-              <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
+              <SettingsNote dir="auto">
                 {m.settings_page_no_key_on_this_computer_yet_create_one()}{" "}
                 <code>ssh-keygen -t ed25519</code>{m.settings_page_then_add_it_with()}{" "}
                 <code>orx ssh-key add</code>.
-              </p>
+              </SettingsNote>
             ))}
           {remote && s?.loggedIn && s.sshKeyStatus === "no_local_match" &&
             (s.sshKeyPath ? (
-              <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
+              <SettingsNote dir="auto">
                 {m.settings_register_computer_help({ register: ltr(`orx ssh-key add ${s.sshKeyPath}`), load: ltr("ssh-add") })}
-              </p>
+              </SettingsNote>
             ) : (
-              <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
+              <SettingsNote dir="auto">
                 {m.settings_page_no_key_on_this_computer_to_register_load()}{" "}
                 <code>ssh-add</code>{m.settings_page_or_create_one_with()}{" "}
                 <code>ssh-keygen -t ed25519</code>.
-              </p>
+              </SettingsNote>
             ))}
           {!busy && (expired || accountError || loadError || s?.error) && <p role="status" dir="auto" className="mt-4 mb-0 text-sm text-accent-red whitespace-pre-wrap break-words">{expired ? m.account_sign_in_expired() : accountError || loadError || s?.error}</p>}
         </>
@@ -456,9 +457,9 @@ export function HfSection({ remote }: { remote: boolean }) {
               )}
           </dl>
           {settings.validationStatus === "unreachable" && settings.validationError && (
-            <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{settings.validationError}</p>
+            <ComputeDiagnostic>{settings.validationError}</ComputeDiagnostic>
           )}
-          {settings.namespaceError && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{settings.namespaceError}</p>}
+          {settings.namespaceError && <ComputeDiagnostic>{settings.namespaceError}</ComputeDiagnostic>}
           {personalNamespace && (
             <Button
               type="button"
@@ -470,23 +471,24 @@ export function HfSection({ remote }: { remote: boolean }) {
             </Button>
           )}
           {settings.namespaceSource === "env" && (
-            <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_hf_namespace_env_override()}</p>
+            <SettingsNote>{m.settings_hf_namespace_env_override()}</SettingsNote>
           )}
           {settings.sourceStaging === null && settings.sourceStagingError && (
-            <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{settings.sourceStagingError}</p>
+            <ComputeDiagnostic>{settings.sourceStagingError}</ComputeDiagnostic>
           )}
           {settings.source === "env" && (
-            <p className={SETTINGS_NOTE_CLASS_NAME}>
+            <SettingsNote>
               {m.settings_page_hf_token_is_set_in_the_environment_and()}
-            </p>
+            </SettingsNote>
           )}
           {settings.validationStatus === "valid" && settings.jobsWrite === null && !settings.namespaceError && (
-            <RunnableNote
-              note={m.settings_hf_token_help({ login: "`hf auth login`", url: ltr("huggingface.co/settings/tokens") })}
-              className={SETTINGS_NOTE_CLASS_NAME}
-              disabled={remote}
-              onRun={login.start}
-            />
+            <SettingsNote>
+              <RunnableNote
+                note={m.settings_hf_token_help({ login: "`hf auth login`", url: ltr("huggingface.co/settings/tokens") })}
+                disabled={remote}
+                onRun={login.start}
+              />
+            </SettingsNote>
           )}
           <CommandRunTerminal run={login.run} onComplete={reload} onClose={login.clear} />
         </>

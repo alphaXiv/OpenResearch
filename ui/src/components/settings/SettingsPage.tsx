@@ -35,7 +35,9 @@ import { getLocale } from "@/paraglide/runtime.js";
 import { Menu } from "@base-ui/react/menu";
 import { Button, MENU_POPUP, MENU_SEPARATOR, MenuItem, Spinner } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
-import { SETTINGS_CARD_CLASS_NAME, SETTINGS_STACK_SECTION_CLASS_NAME } from "./settingsClassNames";
+import { errorText } from "@/utils/errorText";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsSection } from "./SettingsSection";
 import { AgentsTab } from "./AgentsTab";
 import { OpenResearchSection } from "./CloudSections";
 import { ComputeTab } from "./ComputeTab";
@@ -283,14 +285,14 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
       const shown = await machines.connectBackground(host);
       if (machineStatus(shown).action) showRemoteHostDialog(workspace.dialogs, { shown });
     } catch (error) {
-      showAlert(error instanceof Error ? error.message : String(error), "error");
+      showAlert(errorText(error), "error");
     } finally {
       setConnecting(false);
     }
   };
 
   return (
-    <div className={SETTINGS_CARD_CLASS_NAME}>
+    <SettingsCard>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-md border border-border bg-surface text-subtext">
@@ -311,7 +313,7 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
           {status.action ?? m.settings_connect()}
         </Button>
       </div>
-    </div>
+    </SettingsCard>
   );
 }
 
@@ -381,19 +383,19 @@ export function SettingsView({
     <div className="settings-view max-w-readable my-0 mx-auto pt-4 px-8 pb-15 [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-1.5 [&_h1]:text-3xl [&_>_.error]:text-accent-red [&_>_.error]:text-base [&_>_.error]:whitespace-pre-wrap [&_>_.error]:mt-0 [&_>_.error]:mx-0 [&_>_.error]:mb-3">
       {showsGeneral && (
         <ScopedSettingsWorkspace workspace={!machines.oneMachine ? machines.owner : activeWorkspace}>
-          <div className="settings-stack">
+          <div>
             {!ownerIsRemote && (
-              <section ref={tab === "storage" ? sectionRef : undefined} className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+              <SettingsSection ref={tab === "storage" ? sectionRef : undefined} title={m.settings_page_storage()}>
                 <StorageTab />
-              </section>
+              </SettingsSection>
             )}
-            <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+            <SettingsSection title={m.settings_page_usage_analytics()}>
               <TelemetryTab />
-            </section>
+            </SettingsSection>
             {!ownerIsRemote && (
-              <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+              <SettingsSection title={m.settings_page_updates()}>
                 <UpdatesTab />
-              </section>
+              </SettingsSection>
             )}
           </div>
         </ScopedSettingsWorkspace>
@@ -413,28 +415,27 @@ export function SettingsView({
               {tab === "agents" && (
                 <>
                   <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_agents_intro()}</p>
-                  <div className="settings-stack mt-4.5">
-                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                  <div className="mt-4.5">
+                    <SettingsSection>
                       <AgentsTab remote={targetRemote} />
-                    </section>
-                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-                      <h2>{m.skills_tab_customize()}</h2>
+                    </SettingsSection>
+                    <SettingsSection title={m.skills_tab_customize()}>
                       <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.skills_overview_description()}</p>
                       <SkillsTab />
-                    </section>
+                    </SettingsSection>
                   </div>
                 </>
               )}
               {tab === "integrations" && (
                 <>
                   <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_integrations_intro()}</p>
-                  <div className="settings-stack mt-4.5">
-                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                  <div className="mt-4.5">
+                    <SettingsSection title={m.settings_page_git_hub_publishing()}>
                       <GithubSettings remote={targetRemote} />
-                    </section>
-                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                    </SettingsSection>
+                    <SettingsSection title={m.settings_page_overleaf()}>
                       <OverleafCard />
-                    </section>
+                    </SettingsSection>
                   </div>
                 </>
               )}

@@ -26,6 +26,7 @@ import { Button, DialogActions, DialogActionsSlot, DialogContent, DialogDescript
 import { cn } from "@/components/ui/cn";
 import { sortHarnesses, opencodeVersion, opencodeMajor } from "@/utils/harnesses";
 import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, CODEX_KEY, CODEX, LABS, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, NATIVE_LOGOS, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
+import { errorText } from "@/utils/errorText";
 import { KeyField, SignedIn, MethodList, SignInQuestions, OAuthPanel, AgentSignIn } from "./AgentSignInPanels";
 import { TileMark, type Choice, ChoiceGrid } from "./AgentTiles";
 import { useDatacenterWarning } from "./ClaudeDatacenterWarning";
@@ -49,7 +50,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   onAdding?: (key: string | null) => void;
 }) {
   const workspace = useWorkspace();
-  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, refreshHarness } = workspace.queries;
+  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, listAcpPresetsQuery, refreshHarness } = workspace.queries;
   const { workspaceKey, api } = workspace;
   const { showCustomDialog } = workspace.dialogs;
 
@@ -58,7 +59,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
 
   const harnessQuery = useQuery(getHarnessesQuery());
   const definitions = useQuery(listAcpHarnessesQuery());
-  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: api.listAcpPresets });
+  const presets = useQuery(listAcpPresetsQuery());
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
   const providers = useQuery(getOpenCodeProvidersQuery());
   const endpoints = useQuery(getLocalModelsQuery());
@@ -226,7 +227,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     setStep(target);
   };
   const leave = (target: Step | "choices" | "close") => {
-    if (fromEnv || !signedIn || !saved || !discards(target)) { go(target).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))); return; }
+    if (fromEnv || !signedIn || !saved || !discards(target)) { go(target).catch((cause: unknown) => setError(errorText(cause))); return; }
     showCustomDialog({ component: DiscardDialog, props: { trigger: target === "close" ? "close" : "back" }, onConfirm: () => go(target), onCancel: "close" });
   };
   const back = () => {

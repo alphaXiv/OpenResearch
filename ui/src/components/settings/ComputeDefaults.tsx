@@ -1,13 +1,14 @@
 import { CUSTOM_FLAVOR_ID, DEFAULT_TARGET_ID, useDestinationDraft } from "@/hooks/useDestinationDraft";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { cn } from "@/components/ui/cn";
 import { mutUpdateProjectSettings, mutSetComputeDefault } from "@/mutations/settings";
 import { ChevronDown } from "lucide-react";
 import type { ComputeSettings, ComputeDefault, ComputeTargetId, Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { OptionPicker } from "@/components/chat/ModelPicker";
-import { SETTINGS_CARD_CLASS_NAME, SETTINGS_NOTE_CLASS_NAME, PROJECT_DEFAULT_ROW_CLASS_NAME } from "./settingsClassNames";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
+import { SettingsNote } from "./SettingsNote";
 import { machineDefault, computeLabel } from "@/utils/computeTargets";
 import { useTargetLabel, TargetLogo } from "./TargetLogo";
 import { ProjectSettingRow } from "./ProjectSettingRow";
@@ -41,18 +42,18 @@ export function DefaultComputeSection({ settings, project }: { settings: Compute
   return (
     <section className="mb-8">
       <h2 className="mt-0 mx-0 mb-2 text-lg">{m.settings_page_default_destination()}</h2>
-      <div className={SETTINGS_CARD_CLASS_NAME}>
+      <SettingsCard>
         {project && <ProjectComputeDefault settings={settings} project={project} title={project.name} />}
-        <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "items-start")}>
+        <SettingsRow className="items-start">
           <div className="min-w-0">
-            <div className="project-default-title text-base font-medium">{m.settings_compute_all_projects()}</div>
-            <p>{m.settings_compute_all_projects_note()}</p>
+            <div className="text-base font-medium">{m.settings_compute_all_projects()}</div>
+            <SettingsRowDescription>{m.settings_compute_all_projects_note()}</SettingsRowDescription>
           </div>
           <div className="flex min-w-0 shrink-0 justify-end">
             <DestinationPicker settings={settings} value={machineDefault(settings)} label={m.settings_compute_all_projects()} onSave={saveMachine} />
           </div>
-        </div>
-      </div>
+        </SettingsRow>
+      </SettingsCard>
     </section>
   );
 }
@@ -167,15 +168,15 @@ function DestinationPicker({
             </div>
           )}
         </form>
-        {error && <div className="error mt-2.5">{error}</div>}
+        {error && <div className="mt-2.5">{error}</div>}
         {target && !target.configured && (
-          <p className={SETTINGS_NOTE_CLASS_NAME}>
+          <SettingsNote className="mt-1 text-sm leading-relaxed text-text">
             {m.settings_page_this_saved_destination_is_not_configured_set_it()}
-          </p>
+          </SettingsNote>
         )}
       </div>
-      {helperText && <p className="mt-2 mb-0 text-sm leading-relaxed text-subtext">{helperText}</p>}
-      {usage && <p className="mt-1 mb-0 text-sm leading-relaxed text-subtext">{usage()}</p>}
+      {helperText && <SettingsRowDescription>{helperText}</SettingsRowDescription>}
+      {usage && <SettingsRowDescription>{usage()}</SettingsRowDescription>}
     </div>
   );
 }
