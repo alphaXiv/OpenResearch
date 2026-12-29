@@ -35,7 +35,7 @@ export function RunSummary({ models, context, parts, firstDone, open, onToggle }
   const workspace = useWorkspace();
   const dismiss = useMutate(mutDismissShownRun);
   const toggle = open ? m.run_show_less() : m.run_show_each();
-  const dismissable = models.every((model) => model.canDismiss);
+  const dismissable = models.every((model) => model.canDismiss && model.notice?.kind !== "cancelled_unconfirmed");
 
   const [content, { width }] = useBoxSize<HTMLDivElement>();
   const whole = useRef<HTMLSpanElement>(null);

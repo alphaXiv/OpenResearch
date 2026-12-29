@@ -503,14 +503,22 @@ pub struct Dismissed {
     dismissed: bool,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DismissShownRunQuery {
+    #[serde(default)]
+    confirm_unconfirmed: bool,
+}
+
 pub struct DismissShownRun;
 
 impl Command for DismissShownRun {
     const NAME: &'static str = "chats.dismissShownRun";
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss";
+    const QUERY: bool = true;
     type Path = ShownRunPath;
-    type Input = ();
+    type Input = DismissShownRunQuery;
     type Output = Dismissed;
     type Error = ApiError;
     type Cx = Cx;
@@ -521,11 +529,17 @@ impl Command for DismissShownRun {
             id: session_id,
             run_id,
         }: ShownRunPath,
-        (): (),
+        query: DismissShownRunQuery,
     ) -> std::result::Result<Dismissed, ApiError> {
         let owners = cx.chat.owners;
         blocking_api(move || {
-            runs::Runs::dismiss_shown(owners, &Store::open()?, &session_id, &run_id)?;
+            runs::Runs::dismiss_shown(
+                owners,
+                &Store::open()?,
+                &session_id,
+                &run_id,
+                query.confirm_unconfirmed,
+            )?;
             Ok(Dismissed { dismissed: true })
         })
         .await

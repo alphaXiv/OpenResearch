@@ -250,6 +250,8 @@ export type DiscoveredModels = { models: string[]; ownedBy?: string | null };
 
 export type DismissReq = { id: string };
 
+export type DismissShownRunQuery = { confirmUnconfirmed?: boolean };
+
 export type Dismissed = { dismissed: boolean };
 
 export type Done = { ok: boolean };
@@ -1297,7 +1299,7 @@ export interface Commands {
   };
   "chats.dismissShownRun": {
     params: ShownRunPath;
-    input: null;
+    input: DismissShownRunQuery;
     output: Dismissed;
     error: ApiError;
   };
@@ -2937,7 +2939,7 @@ export const commands = {
   "chats.configure": { method: "POST", path: "/api/chat/sessions/{id}/configuration" },
   "chats.create": { method: "POST", path: "/api/chat/sessions" },
   "chats.delete": { method: "DELETE", path: "/api/chat/sessions/{id}" },
-  "chats.dismissShownRun": { method: "POST", path: "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss" },
+  "chats.dismissShownRun": { method: "POST", path: "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss", query: true },
   "chats.endResearch": { method: "POST", path: "/api/chat/sessions/{id}/end-research" },
   "chats.experiments": { method: "GET", path: "/api/chat/sessions/{id}/experiments" },
   "chats.fork": { method: "POST", path: "/api/chat/sessions/{id}/fork" },

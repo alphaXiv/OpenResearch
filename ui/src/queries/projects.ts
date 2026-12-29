@@ -349,7 +349,7 @@ export const mutCancelRun = mutations.define({
 
 export const mutDismissShownRun = mutations.define({
   id: "chat/shown-run-dismiss",
-  mutate: (ws: Workspace, sessionId: string, runId: string) => ws.api.dismissShownRun(sessionId, runId),
+  mutate: (ws: Workspace, sessionId: string, runId: string, confirmUnconfirmed?: boolean) => ws.api.dismissShownRun(sessionId, runId, confirmUnconfirmed),
   optimistic({ helpers, args: [ws, sessionId, runId] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.listChatShownRunsQuery(), (shown) => ({
       ...shown,

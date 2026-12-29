@@ -2106,8 +2106,8 @@ export function createApi(
   const lookNow = (runId: string) =>
     call("runs.look", { id: runId }, null);
 
-  const dismissShownRun = (sessionId: string, runId: string) =>
-    call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);
+  const dismissShownRun = (sessionId: string, runId: string, confirmUnconfirmed?: boolean) =>
+    call("chats.dismissShownRun", { id: sessionId, run_id: runId }, { confirmUnconfirmed });
 
   const getSubagentTranscript = (sessionId: string, partId: string, signal?: AbortSignal) =>
     call("chats.subagent", { id: sessionId }, { partId }, signal) as Promise<ChatPart | null>;

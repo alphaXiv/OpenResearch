@@ -580,11 +580,12 @@
         "tool": null,
         "cli": false
       },
+      "query": true,
       "params": {
         "$ref": "#/$defs/ShownRunPath"
       },
       "input": {
-        "type": "null"
+        "$ref": "#/$defs/DismissShownRunQuery"
       },
       "output": {
         "$ref": "#/$defs/Dismissed"
@@ -9818,6 +9819,15 @@
       "required": [
         "id"
       ]
+    },
+    "DismissShownRunQuery": {
+      "type": "object",
+      "properties": {
+        "confirmUnconfirmed": {
+          "type": "boolean",
+          "default": false
+        }
+      }
     },
     "Dismissed": {
       "type": "object",

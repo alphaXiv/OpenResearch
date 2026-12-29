@@ -227,15 +227,21 @@ impl RunsDb<'_> {
             .collect::<BTreeSet<_>>();
         let found = runs::table
             .filter(runs::id.eq_any(&candidate_runs))
-            .select(RunRow::as_select())
-            .load::<RunRow>(conn)?
+            .select((
+                RunRow::as_select(),
+                json_extract_string(runs::contact, "$.type"),
+            ))
+            .load::<(RunRow, Option<String>)>(conn)?
             .into_iter()
-            .map(StoredRun::from)
-            .map(|run| (run.id.clone(), run))
+            .map(|(row, contact)| {
+                let run = StoredRun::from(row);
+                let stopping = contact.as_deref() == Some("stopping");
+                (run.id.clone(), (run, stopping))
+            })
             .collect::<HashMap<_, _>>();
         let experiment_ids = found
             .values()
-            .map(|run| run.experiment_id.clone())
+            .map(|(run, _)| run.experiment_id.clone())
             .collect::<BTreeSet<_>>();
         let mut siblings = BTreeMap::<String, Vec<(i64, String, Option<String>)>>::new();
         for (experiment, created_at, id, chat) in runs::table
@@ -293,9 +299,15 @@ impl RunsDb<'_> {
         };
         let mut shown = Vec::new();
         for (chat, id) in candidates {
-            let Some(run) = found.get(&id) else {
+            let Some((run, stopping)) = found.get(&id) else {
                 continue;
             };
+            if is_terminal_status(&run.status)
+                && !stopping
+                && dismissed.contains(&(chat.clone(), id))
+            {
+                continue;
+            }
             let siblings = siblings
                 .get(&run.experiment_id)
                 .map(Vec::as_slice)
@@ -303,7 +315,6 @@ impl RunsDb<'_> {
             let position = (run.created_at, run.id.as_str());
             let kept = || {
                 followed(&chat, &run.id, run.chat_session_id.as_deref())
-                    && !dismissed.contains(&(chat.clone(), run.id.clone()))
                     && !siblings.iter().any(|(created_at, id, owner)| {
                         (*created_at, id.as_str()) > position
                             && followed(&chat, id, owner.as_deref())
@@ -340,6 +351,7 @@ impl RunsDb<'_> {
         owners: store::Owners,
         session_id: &str,
         run_id: &str,
+        confirm_unconfirmed: bool,
     ) -> Result<RunDismissal> {
         use schema::chat_runs;
         let tx = self.begin_immediate()?;
@@ -382,7 +394,7 @@ impl RunsDb<'_> {
         if matches!(contact, Some(Contact::Stopping { .. })) {
             return Ok(RunDismissal::Refused("This run has processes that are still stopping. Wait for them to stop before dismissing it."));
         }
-        if cancel_unconfirmed.is_some() {
+        if cancel_unconfirmed.is_some() && (status != "cancelled" || !confirm_unconfirmed) {
             return Ok(RunDismissal::Refused(
                 "This run's stop is not confirmed. Check its processes before dismissing it.",
             ));
