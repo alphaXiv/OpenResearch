@@ -16,8 +16,11 @@ const app = spawn(path.resolve('target/debug/orx.exe'), ['app'], { env, stdio: '
 app.on('exit', (code) => say(`app exited ${code}`))
 const uia = (...args: string[]) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'trial/uia.ps1', ...args], { encoding: 'utf8' }); say(`uia ${args.join(' ')} -> ${r.status}\n${r.stdout}${r.stderr}`) }
 uia('OpenResearch stopped')
+say(await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.text(), String))
 rmSync(db)
 uia('OpenResearch stopped', 'Restart')
+await new Promise((r) => setTimeout(r, 8000))
+say(spawnSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name='orx.exe'\" | Select-Object -ExpandProperty CommandLine; netstat -ano | Select-String LISTENING"], { encoding: 'utf8' }).stdout)
 let browser
 for (let i = 0; i < 100 && !browser; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`) } catch (error) { if (i === 99) say(String(error)); await new Promise((r) => setTimeout(r, 300)) } }
 if (browser) {
