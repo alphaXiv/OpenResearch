@@ -1,8 +1,5 @@
-import { useState } from "react";
-import { useWorkspace } from "@/hooks/useWorkspace";
-import { useQuery } from "@tanstack/react-query";
-import { moveDataDir, type DataDirMove } from "@/queries/settings";
-import type { DataDirSettings, DataDirValidation } from "@/api/api.gen";
+import { useDataDirMove } from "@/hooks/useDataDirMove";
+import type { DataDirSettings } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -25,62 +22,8 @@ const MOVE_PHASE_LABELS: Partial<Record<string, () => string>> = {
 const movePhaseLabel = (phase: string) => MOVE_PHASE_LABELS[phase]?.() ?? phase;
 
 export function StorageTab() {
-  const workspace = useWorkspace();
-  const { showConfirmDialog } = workspace.dialogs;
-  const { getDataDirQuery, dataDirMoveQuery } = workspace.queries;
-  const { validateDataDir } = workspace.api;
-
-  const settingsOptions = getDataDirQuery();
-  const settingsQuery = useQuery(settingsOptions);
-  const settings = settingsQuery.data ?? null;
-  const loadError = settings ? null : settingsQuery.error?.message ?? null;
-  const [path, setPath] = useState("");
-  const [checking, setChecking] = useState(false);
-  const [validation, setValidation] = useState<DataDirValidation | null>(null);
-  const move: DataDirMove = useQuery(dataDirMoveQuery()).data ?? { kind: "idle" };
-  const [shownCurrent, setShownCurrent] = useState<string | null>(null);
-  const [shownMove, setShownMove] = useState(move.kind);
-  const [error, setError] = useState<string | null>(null);
-
-  if (settings && settings.current !== shownCurrent) {
-    setShownCurrent(settings.current);
-    setPath(settings.current);
-  }
-  if (move.kind !== shownMove) {
-    setShownMove(move.kind);
-    if (move.kind === "done") setValidation(null);
-  }
-
+  const { settings, loadError, path, changePath, movable, checking, validation, move, error, check, confirmMove } = useDataDirMove();
   const envForced = settings?.source === "env";
-  const trimmed = path.trim();
-  const unchanged = trimmed === settings?.current;
-
-  async function check() {
-    if (checking || !trimmed) return;
-    setChecking(true);
-    setError(null);
-    setValidation(null);
-    try {
-      setValidation(await validateDataDir(trimmed));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setChecking(false);
-    }
-  }
-
-  function startMove(e: React.SubmitEvent) {
-    e.preventDefault();
-    if (move.kind === "moving" || !trimmed || unchanged) return;
-    setError(null);
-    showConfirmDialog({
-      title: m.storage_move_here(),
-      description: m.storage_move_confirm({ path: ltr(trimmed) }),
-      confirmLabel: m.storage_move_here(),
-      onCancel: "close",
-      onConfirm: () => moveDataDir(workspace, trimmed, validation && "treeBytes" in validation ? validation.treeBytes : 0),
-    });
-  }
 
   return (
     <>
@@ -109,17 +52,14 @@ export function StorageTab() {
           </div>
 
           {!envForced && (
-            <form className={FORM_CLASS_NAME} onSubmit={startMove}>
+            <form className={FORM_CLASS_NAME} onSubmit={(e) => { e.preventDefault(); confirmMove(); }}>
               <label>
                 {m.settings_page_new_location()}
                 <input
                   className="text-sm"
                   type="text"
                   value={path}
-                  onChange={(e) => {
-                    setPath(e.target.value);
-                    setValidation(null);
-                  }}
+                  onChange={(e) => changePath(e.target.value)}
                   placeholder="/absolute/path/to/openresearch"
                   autoComplete="off"
                   spellCheck={false}
@@ -171,14 +111,14 @@ export function StorageTab() {
                   type="button"
 
                   onClick={() => void check()}
-                  disabled={checking || !trimmed || unchanged || move.kind === "moving"}
+                  disabled={checking || !movable}
                 >
                   {checking ? m.common_checking() : m.settings_check()}
                 </Button>
                 <Button variant="primary"
                   type="submit"
 
-                  disabled={!trimmed || unchanged || move.kind === "moving"}
+                  disabled={!movable}
                 >
                   {move.kind === "moving" ? m.storage_moving() : m.storage_move_here()}
                 </Button>

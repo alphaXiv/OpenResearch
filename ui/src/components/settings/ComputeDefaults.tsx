@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { CUSTOM_FLAVOR_ID, DEFAULT_TARGET_ID, useDestinationDraft } from "@/hooks/useDestinationDraft";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
 import { mutSetComputeDefault, mutUpdateProjectSettings } from "@/queries/settings";
@@ -13,38 +13,12 @@ import { useTargetLabel, TargetLogo } from "./TargetLogo";
 import { ProjectSettingRow } from "./ProjectSettingRow";
 import { showSaveError } from "@/utils/showAlert";
 
-const FLAVORED_TARGETS: ComputeTargetId[] = [
-  "hf",
-  "modal",
-  "slurm",
-  "ray",
-  "vercel",
-  "openresearch",
-];
-const FLAVOR_REQUIRED: ComputeTargetId[] = ["hf", "modal", "openresearch"];
-
-const FLAVOR_SUGGESTIONS: Partial<Record<ComputeTargetId, string[]>> = {
-  hf: ["cpu-basic", "t4-small", "a10g-small", "a10g-large", "a100-large", "h100", "h200"],
-  modal: ["cpu", "t4", "l4", "a10g", "a100", "a100-80gb", "l40s", "h100", "h100:2"],
-  slurm: ["cpu", "gpu", "h100:1", "h100:2", "a100:4"],
-  ray: ["cpu", "cpu:2", "gpu", "gpu:1", "gpu:1,cpu:4", "gpu:1,mem:8GiB"],
-  vercel: ["cpu", "cpu-1", "cpu-4", "cpu-8", "cpu-16", "cpu-32"],
-  openresearch: ["h100_sxm", "h100_sxm:2", "cpu5c", "cpu5g", "cpu5m"],
-};
-
 const TARGET_USAGE: Partial<Record<ComputeTargetId, () => string>> = {
   tinker: m.compute_usage_tinker,
   hf: m.compute_usage_hf,
   modal: m.compute_usage_modal,
   openresearch: m.compute_usage_openresearch,
 };
-
-const CUSTOM_FLAVOR_ID = "__custom__";
-
-function isCustomFlavor(backend: ComputeTargetId | typeof DEFAULT_TARGET_ID, flavor: string) {
-  const suggestions = backend === DEFAULT_TARGET_ID ? undefined : FLAVOR_SUGGESTIONS[backend];
-  return Boolean(flavor && !(suggestions ?? []).includes(flavor));
-}
 
 export function ProjectComputeDefault({ settings, project, title }: { settings: ComputeSettings; project: Project; title: string }) {
   const workspace = useWorkspace();
@@ -83,8 +57,6 @@ export function DefaultComputeSection({ settings, project }: { settings: Compute
   );
 }
 
-const DEFAULT_TARGET_ID = "__default__";
-
 function DestinationPicker({
   settings,
   value,
@@ -98,90 +70,26 @@ function DestinationPicker({
   label: string;
   onSave: (target: ComputeDefault | null) => Promise<unknown>;
 }) {
-  const savedBackend: ComputeTargetId | typeof DEFAULT_TARGET_ID = value?.backend ?? DEFAULT_TARGET_ID;
-  const savedFlavor = value?.flavor ?? "";
-  const [backend, setBackend] = useState(savedBackend);
-  const [flavor, setFlavor] = useState(savedFlavor);
-  const [customFlavor, setCustomFlavor] = useState(isCustomFlavor(savedBackend, savedFlavor));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const draft = useDestinationDraft({ settings, value, onSave });
+  const { backend, picked, saving, error, flavor } = draft;
   const targetLabel = useTargetLabel();
   const target = settings.targets.find((candidate) => candidate.id === backend);
   const targetChoices = settings.targets
-    .filter((candidate) => candidate.configured || candidate.id === savedBackend)
+    .filter((candidate) => candidate.configured || candidate.id === (value?.backend ?? DEFAULT_TARGET_ID))
     .map((choice) => ({ id: choice.id, label: targetLabel(choice.id) }));
   const choices = fallback
     ? [{ id: DEFAULT_TARGET_ID, label: m.project_setting_default_choice({ value: computeLabel(fallback, targetLabel) }) }, ...targetChoices]
     : targetChoices;
-  const picked = backend === DEFAULT_TARGET_ID ? null : backend;
-  const flavored = picked !== null && FLAVORED_TARGETS.includes(picked);
-  const flavorRequired = picked !== null && FLAVOR_REQUIRED.includes(picked);
-  const flavorSuggestions = picked ? FLAVOR_SUGGESTIONS[picked] ?? [] : [];
-  const unchanged =
-    backend === savedBackend && (!flavored || flavor.trim() === savedFlavor);
   const destination = picked ? targetLabel(picked) : "";
   const usage = picked ? TARGET_USAGE[picked] : undefined;
   const helperText =
     saving
       ? m.settings_updating_default_destination()
-      : flavorRequired && !flavor.trim()
+      : flavor.required && !flavor.value.trim()
         ? m.settings_flavor_unsaved({ destination })
         : backend === "ssh"
           ? m.settings_new_runs_use_ssh()
           : null;
-
-  useEffect(() => {
-    setBackend(savedBackend);
-    setFlavor(savedFlavor);
-    setCustomFlavor(isCustomFlavor(savedBackend, savedFlavor));
-  }, [savedBackend, savedFlavor]);
-
-  async function save(nextBackend: ComputeTargetId | typeof DEFAULT_TARGET_ID, nextFlavor: string) {
-    if (saving) return;
-    const target = nextBackend === DEFAULT_TARGET_ID
-      ? null
-      : { backend: nextBackend, flavor: FLAVORED_TARGETS.includes(nextBackend) ? nextFlavor.trim() || null : null };
-    if (target && FLAVOR_REQUIRED.includes(target.backend) && !target.flavor) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave(target);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setBackend(savedBackend);
-      setFlavor(savedFlavor);
-      setCustomFlavor(isCustomFlavor(savedBackend, savedFlavor));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function changeBackend(id: string) {
-    if (id === DEFAULT_TARGET_ID) {
-      setBackend(DEFAULT_TARGET_ID);
-      setFlavor("");
-      setCustomFlavor(false);
-      if (savedBackend !== DEFAULT_TARGET_ID) void save(DEFAULT_TARGET_ID, "");
-      return;
-    }
-    const next = settings.targets.find((candidate) => candidate.id === id);
-    if (!next) return;
-    setBackend(next.id);
-    const nextFlavor = next.id === savedBackend ? savedFlavor : "";
-    setFlavor(nextFlavor);
-    setCustomFlavor(isCustomFlavor(next.id, nextFlavor));
-    if (!FLAVOR_REQUIRED.includes(next.id)) void save(next.id, nextFlavor);
-  }
-
-  function changeFlavor(id: string) {
-    if (id === CUSTOM_FLAVOR_ID) {
-      setCustomFlavor(true);
-      return;
-    }
-    setCustomFlavor(false);
-    setFlavor(id);
-    if (!flavorRequired || id) void save(backend, id);
-  }
 
   return (
     <div className="w-72 max-w-full">
@@ -191,7 +99,7 @@ function DestinationPicker({
           className="flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!unchanged) void save(backend, flavor);
+            draft.saveEdits();
           }}
         >
           <OptionPicker
@@ -204,27 +112,18 @@ function DestinationPicker({
               const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : settings.targets.find((target) => target.id === choice.id)?.id;
               return id ? <TargetLogo id={id} size={16} /> : null;
             }}
-            onSelect={changeBackend}
+            onSelect={draft.changeBackend}
           />
-          {flavored && (
+          {flavor.offered && (
             <div>
-              {customFlavor ? (
+              {flavor.custom ? (
                 <div className="relative">
                   <input
                     className="h-9 w-full rounded-md border border-border bg-background py-0 pe-10 ps-3 font-sans text-sm text-text outline-none focus:border-focus-border focus:ring-3 focus:ring-focus-ring"
                     type="text"
-                    value={flavor}
-                    onChange={(event) => setFlavor(event.target.value)}
-                    onBlur={() => {
-                      if (flavorRequired && !flavor.trim()) {
-                        if (backend === savedBackend) {
-                          setFlavor(savedFlavor);
-                          setCustomFlavor(isCustomFlavor(savedBackend, savedFlavor));
-                        }
-                        return;
-                      }
-                      if (!unchanged) void save(backend, flavor);
-                    }}
+                    value={flavor.value}
+                    onChange={(event) => flavor.type(event.target.value)}
+                    onBlur={flavor.leaveCustom}
                     placeholder={m.settings_page_custom_flavor()}
                     autoFocus
                     autoComplete="off"
@@ -237,7 +136,7 @@ function DestinationPicker({
                     aria-label={m.settings_page_choose_a_preset_flavor()}
                     title={m.settings_page_choose_a_preset_flavor()}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setCustomFlavor(false)}
+                    onClick={flavor.closeCustom}
                   >
                     <ChevronDown size={12} />
                   </button>
@@ -247,22 +146,22 @@ function DestinationPicker({
                   choices={[
                     {
                       id: "",
-                      label: flavorRequired ? m.settings_choose_flavor() : m.settings_no_default_flavor(),
+                      label: flavor.required ? m.settings_choose_flavor() : m.settings_no_default_flavor(),
                     },
-                    ...(flavor && !flavorSuggestions.includes(flavor)
-                      ? [{ id: flavor, label: m.settings_custom_value({ value: ltr(flavor) }) }]
+                    ...(flavor.value && !flavor.suggestions.includes(flavor.value)
+                      ? [{ id: flavor.value, label: m.settings_custom_value({ value: ltr(flavor.value) }) }]
                       : []),
-                    ...flavorSuggestions.map((suggestion) => ({
+                    ...flavor.suggestions.map((suggestion) => ({
                       id: suggestion,
                       label: suggestion,
                     })),
                     { id: CUSTOM_FLAVOR_ID, label: m.settings_page_custom_flavor_1c8a207() },
                   ]}
-                  value={flavor}
+                  value={flavor.value}
                   variant="field"
                   dropDown
                   disabled={saving}
-                  onSelect={changeFlavor}
+                  onSelect={flavor.change}
                 />
               )}
             </div>

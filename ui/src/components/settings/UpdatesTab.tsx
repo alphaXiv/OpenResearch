@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
-import { mutApplyUpdate, mutInstallCli, mutSetAutoUpdate, mutSetReleaseChannel, mutSetBugReports } from "@/queries/settings";
+import { mutSetBugReports } from "@/queries/settings";
+import { useCliInstall } from "@/hooks/useCliInstall";
+import { useUpdateActions, type UpdateActionRunner } from "@/hooks/useUpdateActions";
 import type { InstallChannel } from "@/api/api";
-import type { InstalledCli } from "@/api/api.gen";
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "@/components/layout/UpdateBanner";
 import { bugReportsOffered } from "@/utils/bugReport";
 import { useRuntime } from "@/components/layout/RemoteRuntime";
@@ -31,13 +32,10 @@ const MANUAL_UPDATE_HINT: Partial<Record<InstallChannel, () => string>> = {
 };
 
 export function UpdatesTab() {
-  const workspace = useWorkspace();
-  const { showConfirmDialog } = workspace.dialogs;
-
   const { status, error: loadError } = useUpdateStatus();
   const runtime = useRuntime();
-  const [busy, setBusy] = useState<"apply" | "cli" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const actions = useUpdateActions();
+  const { busy, error } = actions;
   const channelGroupRef = useRef<HTMLDivElement>(null);
   const restart = useRestartApp(status);
   const locked = busy !== null || restart.restarting;
@@ -59,42 +57,17 @@ export function UpdatesTab() {
     );
   }
 
-  const run = async (which: "apply" | "cli", action: () => Promise<unknown>) => {
-    setBusy(which);
-    setError(null);
-    try {
-      await action();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
+  const changeChannel = (channel: "stable" | "canary") => {
+    if (locked || status.releaseChannel === channel) return;
+    if (channel === "canary") {
+      actions.confirmCanary();
+      return;
     }
-  };
-
-  const showError = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-
-  const applyChannel = (channel: "stable" | "canary") => {
-    setError(null);
-    mutSetReleaseChannel.runWithOptions(workspace, channel, { onError: showError });
+    actions.switchToStable();
     requestAnimationFrame(() => {
       const group = channelGroupRef.current;
       if (group?.contains(document.activeElement)) group.querySelector<HTMLButtonElement>(`[data-channel="${channel}"]`)?.focus();
     });
-  };
-
-  const changeChannel = (channel: "stable" | "canary") => {
-    if (locked || status.releaseChannel === channel) return;
-    if (channel === "canary") showConfirmDialog({
-      title: m.settings_canary_confirm_title(),
-      description: m.settings_canary_confirm_description(),
-      confirmLabel: m.settings_canary_confirm_action(),
-      onCancel: "close",
-      onConfirm: async () => {
-        setError(null);
-        await mutSetReleaseChannel.runAsHeadlessPromise(workspace, "canary", {});
-      },
-    });
-    else applyChannel(channel);
   };
 
   return <>{(
@@ -178,10 +151,7 @@ export function UpdatesTab() {
                 checked={status.autoUpdate}
                 aria-label={m.settings_page_install_updates_automatically()}
                 disabled={locked}
-                onClick={() => {
-                  setError(null);
-                  mutSetAutoUpdate.runWithOptions(workspace, !status.autoUpdate, { onError: showError });
-                }}
+                onClick={() => actions.setAutoUpdate(!status.autoUpdate)}
               />
             </div>
             <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
@@ -206,7 +176,7 @@ export function UpdatesTab() {
                 type="button"
 
                 disabled={locked}
-                onClick={() => void run("apply", () => mutApplyUpdate.runAsHeadlessPromise(workspace, {}))}
+                onClick={() => void actions.applyUpdate()}
               >
                 {busy === "apply"
                   ? m.chat_working()
@@ -231,7 +201,7 @@ export function UpdatesTab() {
         )}
 
         {status.channel === "app-bundle" && (
-          <InstallCliRow busy={busy} disabled={locked} run={run} />
+          <InstallCliRow busy={busy} disabled={locked} run={actions.run} />
         )}
         {bugReportsOffered(runtime, status) && <BugReportsRow />}
         {error && <div className="error">{error}</div>}
@@ -273,26 +243,9 @@ function InstallCliRow({
 }: {
   busy: "apply" | "cli" | null;
   disabled: boolean;
-  run: (which: "cli", action: () => Promise<unknown>) => Promise<void>;
+  run: UpdateActionRunner;
 }) {
-  const workspace = useWorkspace();
-
-  const [result, setResult] = useState<InstalledCli | null>(null);
-  const [needsForce, setNeedsForce] = useState(false);
-
-  const install = (force: boolean) =>
-    void run("cli", () =>
-      mutInstallCli.runAsHeadlessPromise(workspace, force, {})
-        .then((r) => {
-          setResult(r);
-          setNeedsForce(false);
-        })
-        .catch((e: unknown) => {
-          const message: unknown = typeof e === "object" && e !== null && "message" in e ? e.message : undefined;
-          setNeedsForce(!force && String(message ?? e).includes("--force"));
-          throw e;
-        }),
-    );
+  const { result, needsForce, install } = useCliInstall(run);
 
   return (
     <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>

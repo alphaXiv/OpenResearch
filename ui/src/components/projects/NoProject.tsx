@@ -9,7 +9,8 @@ import { m } from "@/paraglide/messages.js";
 import { mutMoveChatToProject } from "@/queries/projects";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
+import { defaultProjectPath } from "./NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 

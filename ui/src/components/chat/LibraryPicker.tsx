@@ -10,7 +10,7 @@ import { m } from "@/paraglide/messages.js";
 import { useSignIn } from "@/components/sidebar/AccountChip";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { LitSourceLogo } from "@/components/projects/LitSourceLogo";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Button, IconButton, Input, SEGMENTED_CLASS_NAME, Spinner, Tooltip } from "@/components/ui";
 
 const STATE_CLASS_NAME =

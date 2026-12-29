@@ -10,9 +10,6 @@ import {
   type AgentIcon,
   type HarnessId,
   type HarnessModel,
-  type OpenCodeAnswer,
-  type OpenCodeFormField,
-  type OpenCodeSignIn,
 } from "@/api/api";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { fmtNumber } from "@/utils/i18n";
@@ -23,33 +20,21 @@ import { HarnessLogo, logoMark, ModelMark } from "./HarnessLogo";
 import { HarnessSetup } from "./HarnessSetupDialog";
 import { EndpointMark, LocalModelGuide, useLocalModelForm } from "./LocalModelSetup";
 import { renderNote } from "@/components/chat/agentNote";
-import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
+import { RefreshAgents } from "./RefreshAgents";
+import { useAgentRefresh } from "@/hooks/useAgentRefresh";
 import { Button, DialogActions, DialogActionsSlot, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { sortHarnesses, opencodeVersion, opencodeMajor } from "@/utils/harnesses";
 import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, CODEX_KEY, CODEX, LABS, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, NATIVE_LOGOS, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
-import { KeyField, SignedIn, MethodList, askedFields, SignInQuestions, OAuthPanel, AgentSignIn } from "./AgentSignInPanels";
+import { KeyField, SignedIn, MethodList, SignInQuestions, OAuthPanel, AgentSignIn } from "./AgentSignInPanels";
 import { TileMark, type Choice, ChoiceGrid } from "./AgentTiles";
 import { useDatacenterWarning } from "./ClaudeDatacenterWarning";
 import { StepBar } from "./StepBar";
-
-function freeName(base: string, taken: string[]) {
-  const names = new Set(taken.map((name) => name.toLowerCase()));
-  let name = base;
-  for (let n = 2; names.has(name.toLowerCase()); n++) name = `${base} ${n}`;
-  return name;
-}
+import { useNewAgentRecord, type EnvAgentSeed } from "@/hooks/useNewAgentRecord";
+import { useOpenCodeOAuth } from "@/hooks/useOpenCodeOAuth";
 
 type Step = "provider" | "signin" | "name";
 const STEPS: Step[] = ["provider", "signin", "name"];
-
-type Saved =
-  | { kind: "profile"; id: string; name: string }
-  | { kind: "own"; name: string }
-  | { kind: "provider"; id: string; name: string; replaced?: boolean }
-  | { kind: "endpoint"; id: string; model: string; name: string; replaced: boolean };
-
-export type EnvAgentSeed = { provider: string; envKey: string; projectId?: string };
 
 export type AddedAgent = { harness: HarnessId; profile?: string; provider?: string; name?: string };
 
@@ -82,20 +67,13 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const [tile, setTile] = useState<AgentTile | null>(seedTile);
   const [method, setMethod] = useState<SignIn | null>(seedMethod);
   const [key, setKey] = useState("");
-  const [saved, setSaved] = useState<Saved | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [held, setHeld] = useState(Boolean(fromEnv));
   const [runner, setRunner] = useState<"codex" | "opencode" | null>(null);
-  const [oauth, setOauth] = useState<(OpenCodeSignIn & { replaced: boolean }) | null>(null);
-  const [questions, setQuestions] = useState<{ signIn: OAuthSignIn; from: AgentTile; fields: OpenCodeFormField[] } | null>(null);
-  const [answers, setAnswers] = useState<Partial<Record<string, OpenCodeAnswer>>>({});
-  const [name, setName] = useState("");
   const [icon, setIcon] = useState<AgentIcon | null>(null);
   const [pinnedLogo, setPinnedLogo] = useState<string | null>(null);
   const [hideFreeModels, setHideFreeModels] = useState(true);
   const [checking, setChecking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [localFound, setLocalFound] = useState(false);
@@ -107,6 +85,8 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const moreId = useId();
   const harnesses = sortHarnesses(harnessQuery.data ?? []);
   const opencode = harnesses.find((h) => h.id === "opencode");
+  const record = useNewAgentRecord({ harnesses, providers: providers.data, endpoints: endpoints.data, fromEnv });
+  const { saved, name, setName, busy, error, setError, run } = record;
   const acpAvailable = definitions.data !== undefined && !definitions.isError;
   const disabled = busy || isDisabled;
 
@@ -117,6 +97,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     enabled: opencodeReady && (expanded || method?.kind === "opencode" || method?.kind === "oauth"),
     staleTime: 60_000,
   });
+  const oauth = useOpenCodeOAuth({ integrations: integrations.data, run, freeNameFor: record.freeNameFor, onNamed: setName });
   const listing = tile?.methods.find((signIn) => signIn.kind === "opencode");
   const entry = listing && integrations.data?.find((item) => item.id === listing.id);
   const ways: (OAuthSignIn | KeySignIn)[] = entry && tile ? [
@@ -163,11 +144,6 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const profileEntry = saved?.kind === "profile" ? harnesses.find((h) => h.profile?.id === saved.id) : undefined;
   const agentEntry = saved?.kind === "profile" ? profileEntry : methodHarness;
   const modelsReady = !checking && (backedByOpenCode ? opencodeReady && !opencode?.catalogPending : Boolean(agentEntry?.agentReady));
-  const takenNames = (except?: string) => [
-    ...harnesses.flatMap((h) => h.profile ? [h.profile.name] : (h.id === "claude-code" || h.id === "codex") && (h.agentReady || h.authenticated || h.catalogPending) ? [h.label?.name ?? h.name] : []),
-    ...(providers.data ?? []).filter((provider) => provider.id !== except).map((provider) => provider.name),
-    ...(endpoints.data ?? []).filter((connection) => connection.id !== except).map((connection) => connection.name),
-  ];
 
   useEffect(() => {
     const target = bodyRef.current?.querySelector<HTMLElement>("input:not([type=hidden]), [data-autofocus]") ?? bodyRef.current;
@@ -184,41 +160,6 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     return () => { current = false; };
   }, [step, opencodeReady, refreshHarness]);
 
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try { await action(); }
-    catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-    finally { setBusy(false); }
-  };
-
-  const addProfile = async (harness: "claude-code" | "codex", fallbackName: string) => {
-    const agentName = harnesses.find((h) => h.id === harness && !h.profile)?.name ?? fallbackName;
-    const profileName = freeName(agentName, takenNames());
-    const { id } = await api.createAgentProfile({ harness, name: profileName });
-    setSaved({ kind: "profile", id, name: profileName });
-    setName(profileName);
-    return id;
-  };
-  const createProfile = (signIn: Extract<SignIn, { kind: "profile" }>, from: AgentTile) => run(async () => { await addProfile(signIn.harness, from.name); });
-  const startOAuth = (signIn: OAuthSignIn, from: AgentTile, answer?: Record<string, OpenCodeAnswer>) => run(async () => {
-    const known = integrations.data ?? await api.getOpenCodeIntegrations();
-    const target = known.find((item) => item.id === signIn.integration);
-    const found = target?.methods.find((item) => item.type === "oauth" && (!signIn.method || item.id === signIn.method));
-    const methodId = signIn.method ?? (found?.type === "oauth" ? found.id : undefined);
-    if (!methodId) throw new Error(m.add_agent_oauth_unavailable({ name: from.name }));
-    const fields = found?.type === "oauth" ? found.form : undefined;
-    if (fields?.length && !answer) {
-      setAnswers(Object.fromEntries(fields.flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]])));
-      setQuestions({ signIn, from, fields });
-      return;
-    }
-    const recordName = freeName(from.name, takenNames(signIn.integration));
-    setOauth({ ...await api.startOpenCodeSignIn({ integration: signIn.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
-    setName(recordName);
-  });
   const begin = (signIn: SignIn | null, from: AgentTile, canSignIn = opencodeReady) => {
     if (signIn?.kind === "profile") {
       const own = harnesses.find((h) => h.id === signIn.harness && !h.profile);
@@ -226,14 +167,14 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       const start = ownSignIn
         ? () => {
           const name = own.label?.name ?? own.name;
-          setSaved({ kind: "own", name });
+          record.setSaved({ kind: "own", name });
           setName(name);
         }
-        : () => createProfile(signIn, from);
+        : () => record.createProfile(signIn.harness, from.name);
       if (signIn.harness === "claude-code") void warnFirst(start, () => leave("provider"));
       else start();
     }
-    if (signIn?.kind === "oauth" && canSignIn) void startOAuth(signIn, from);
+    if (signIn?.kind === "oauth" && canSignIn) void oauth.start(signIn, from);
   };
   const choose = (signIn: SignIn | null, from = tile) => {
     setMethod(signIn);
@@ -242,8 +183,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     setSignedIn(false);
     setHeld(false);
     setRunner(null);
-    setOauth(null);
-    setQuestions(null);
+    oauth.clear();
     setError(null);
     if (from) begin(signIn, from);
   };
@@ -269,12 +209,9 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   };
   useLayoutEffect(() => { chooseOnlyWay.current(); }, [method, ways.length]);
   const discard = async () => {
-    if (oauth && !signedIn) await api.cancelOpenCodeSignIn(oauth.attempt).catch(() => {});
-    if (saved?.kind === "profile") await api.removeAgentProfile(saved.id);
-    if (saved?.kind === "provider" && !saved.replaced) await api.removeOpenCodeProvider(saved.id);
-    if (saved?.kind === "endpoint" && !saved.replaced) await api.removeLocalModel(saved.id, saved.model);
-    setSaved(null);
-    setOauth(null);
+    if (!signedIn) await oauth.cancel();
+    await record.remove();
+    oauth.clear();
     setIcon(null);
     setPinnedLogo(null);
   };
@@ -300,49 +237,20 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     else leave("provider");
   };
 
-  const saveKey = (signIn: KeySignIn) => run(async () => {
-    if (!signIn.harness && saved?.kind === "profile") {
-      await api.removeAgentProfile(saved.id);
-      setSaved(null);
-    }
-    const envSource = fromEnv && { envKey: fromEnv.envKey, projectId: fromEnv.projectId };
-    if (signIn.harness) {
-      const id = saved?.kind === "profile" ? saved.id : await addProfile(signIn.harness, tile?.name ?? signIn.platform);
-      await (envSource ? api.setAgentProfileKeyFromEnv(id, envSource) : api.setAgentProfileKey(id, key.trim()));
-    } else if (saved?.kind === "provider") await api.replaceOpenCodeProviderKey(saved.id, key.trim());
-    else {
-      const recordName = freeName(tile?.name ?? signIn.platform, takenNames());
-      const { id } = await (envSource
-        ? api.addOpenCodeProviderFromEnv({ provider: signIn.id, ...envSource, name: recordName })
-        : api.addOpenCodeProvider({ provider: signIn.id, apiKey: key.trim(), name: recordName }));
-      setSaved({ kind: "provider", id, name: recordName });
-      setName(recordName);
-    }
+  const saveKey = (signIn: KeySignIn) => record.saveKey(signIn, key, tile?.name ?? signIn.platform, () => {
     setSignedIn(true);
     setHeld(false);
     setStep("name");
   });
-  const connectEndpoint = () => run(async () => {
-    const { request } = endpoint;
-    if (!request) return;
-    const { model, created } = await api.connectLocalModel(request);
-    const id = model.slice(0, model.indexOf("/"));
-    const previous = saved?.kind === "endpoint" ? saved : null;
-    const same = previous?.id === id && previous.model === request.model;
-    if (previous && !same && !previous.replaced) await api.removeLocalModel(previous.id, previous.model);
-    const connectionName = endpoints.data?.find((connection) => connection.id === id)?.name ?? request.name;
-    const recordName = previous?.id === id ? name : freeName(connectionName, takenNames(id));
-    setSaved({ kind: "endpoint", id, model: request.model, name: connectionName, replaced: previous && same ? previous.replaced : !created });
-    setName(recordName);
-    setSignedIn(true);
-    setStep("name");
-  });
+  const connectEndpoint = async () => {
+    if (endpoint.request) await record.connectEndpoint(endpoint.request, () => {
+      setSignedIn(true);
+      setStep("name");
+    });
+  };
   const finish = () => run(async () => {
     const trimmed = name.trim();
-    if (saved && (trimmed !== saved.name || icon || pinnedLogo)) {
-      const changes = { ...(trimmed !== saved.name ? { name: trimmed } : {}), ...(icon ? { icon } : {}), ...(pinnedLogo ? { logo: pinnedLogo } : {}) };
-      await api.updateAgent(saved.kind === "profile" ? saved.id : saved.kind === "own" ? methodHarness?.id ?? "" : `opencode:${saved.id}`, changes);
-    }
+    await record.saveLabel(methodHarness?.id ?? "", { icon, logo: pinnedLogo });
     const hiddenAgents = uiState.data?.hiddenAgents ?? [];
     const turnedOn = method?.kind === "agent" || method?.kind === "native" || saved?.kind === "own" ? methodHarness?.id : undefined;
     if (turnedOn && hiddenAgents.includes(turnedOn)) mutUpdateUiState.run(workspace, { hiddenAgents: hiddenAgents.filter((id) => id !== turnedOn) });
@@ -538,35 +446,32 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       <KeyField method={method} name={tile.name} value={key} disabled={disabled} onChange={setKey} />
     </form>;
     primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !signedIn) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
-  } else if (step === "signin" && method?.kind === "oauth" && questions && !oauth) {
-    const shown = askedFields(questions.fields, answers);
-    const answered = Object.fromEntries(shown.flatMap((field) => {
-      const answer = answers[field.key];
-      return answer === undefined || answer === "" ? [] : [[field.key, answer]];
-    }));
-    body = <SignInQuestions formId={formId} fields={shown} answers={answers} disabled={disabled}
-      onAnswer={(key, value) => setAnswers((current) => ({ ...current, [key]: value }))}
-      onSubmit={() => void startOAuth(questions.signIn, questions.from, answered)} />;
-    primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && !(field.key in answered)) || disabled}>
+  } else if (step === "signin" && method?.kind === "oauth" && oauth.questions && !oauth.signIn) {
+    const { fields, answers, complete, answer, submit } = oauth.questions;
+    body = <SignInQuestions formId={formId} fields={fields} answers={answers} disabled={disabled}
+      onAnswer={answer}
+      onSubmit={() => void submit()} />;
+    primary = <Button type="submit" form={formId} variant="primary" disabled={!complete || disabled}>
       {busy && <Spinner />}{m.onboarding_continue()}
     </Button>;
   } else if (step === "signin" && method?.kind === "oauth") {
-    body = signedIn ? <SignedIn /> : oauth ? (
+    const { signIn } = oauth;
+    body = signedIn ? <SignedIn /> : signIn ? (
       <OAuthPanel
-        key={oauth.attempt}
-        signIn={oauth}
+        key={signIn.attempt}
+        signIn={signIn}
         disabled={disabled}
         onComplete={() => {
-          setSaved({ kind: "provider", id: method.integration, name, replaced: oauth.replaced });
+          record.setSaved({ kind: "provider", id: method.integration, name, replaced: signIn.replaced });
           setSignedIn(true);
           setStep("name");
         }}
-        onRetry={() => void startOAuth(method, tile)}
+        onRetry={() => void oauth.start(method, tile)}
       />
     ) : busy ? (
       <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.harness_setup_signin_starting()}</p>
     ) : null;
-    retry = oauth || signedIn ? null : () => void startOAuth(method, tile);
+    retry = signIn || signedIn ? null : () => void oauth.start(method, tile);
     primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method?.kind === "endpoint" && method.guide && !localFound) {
     body = <LocalModelGuide disabled={disabled} onFound={(found) => { endpoint.adopt(found); setLocalFound(true); }} />;
@@ -598,7 +503,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
             onReady={() => { setSignedIn(true); setStep("name"); }}
           />
         ) : busy ? starting : null;
-    retry = saved ? null : () => void createProfile(method, tile);
+    retry = saved ? null : () => void record.createProfile(method.harness, tile.name);
     primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method && methodHarness) {
     const ready = signedIn || (methodHarness.agentReady && !methodHarness.authCheckFailed);

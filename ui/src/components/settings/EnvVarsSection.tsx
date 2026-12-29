@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { mutDeleteEnvVar, mutSetEnvVar } from "@/queries/settings";
+import { useEnvVarWrites } from "@/hooks/useEnvVarWrites";
 import { Bot, Plus, Trash2, X } from "lucide-react";
 import type { Project } from "@/api/api";
 import type { EnvVarView, TrackioPreflight } from "@/api/api.gen";
@@ -32,13 +32,8 @@ function HfHintRow() {
 
 const RECOMMENDED_ENV_KEYS = ["TINKER_API_KEY", "HF_TOKEN", "WANDB_API_KEY"];
 
-function showEnvError(name: string, err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
-  showAlert(message.includes(name) ? message : `${name}: ${message}`, "error");
-}
-
 function EnvDescription({ name, description, projectId }: { name: string; description: string; projectId?: string }) {
-  const workspace = useWorkspace();
+  const { saveDescription } = useEnvVarWrites(projectId);
 
   const [value, setValue] = useState(description);
   // Reset during render: an effect would also rerun when a hidden machine is shown and erase the edit.
@@ -50,9 +45,7 @@ function EnvDescription({ name, description, projectId }: { name: string; descri
 
   function save() {
     if (value.trim() === description) return;
-    mutSetEnvVar.runWithOptions(workspace, { key: name, description: value.trim(), projectId }, {
-      onError: (err) => { setValue(description); showEnvError(name, err); },
-    });
+    saveDescription(name, value.trim(), () => setValue(description));
   }
 
   return (
@@ -90,7 +83,7 @@ function EnvRow({
   const plain = entry?.value != null;
   const stored = entry?.value ?? "";
   const [value, setValue] = useState(stored);
-  const [saving, setSaving] = useState(false);
+  const { saving, saveValue, remove } = useEnvVarWrites(projectId);
   // Reset during render: an effect would also rerun when a hidden machine is shown and erase the edit.
   const [shownStored, setShownStored] = useState(stored);
   if (shownStored !== stored) {
@@ -99,24 +92,13 @@ function EnvRow({
   }
   const dirty = value.trim() !== stored;
 
-  async function save() {
+  function save() {
     // An unchanged plain row shows a cleaned value; resaving it would drop a token in the stored URL.
-    if (!value.trim() || saving || (plain && !dirty)) return;
-    setSaving(true);
-    try {
-      const saved = await mutSetEnvVar.runAsHeadlessPromise(workspace, { key: name, value: value.trim(), projectId }, {});
+    if (!value.trim() || (plain && !dirty)) return;
+    void saveValue(name, value.trim(), (saved) => {
       const vars = projectId ? saved.projectVars : saved.vars;
       setValue(plain ? vars?.find((v) => v.key === name)?.value ?? "" : "");
-    } catch (err) {
-      showEnvError(name, err);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function remove() {
-    if (saving) return;
-    mutDeleteEnvVar.runWithOptions(workspace, name, projectId, { onError: (err) => showEnvError(name, err) });
+    });
   }
 
   function addAsAgent() {
@@ -159,7 +141,7 @@ function EnvRow({
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  void save();
+                  save();
                 }
                 if (e.key === "Escape" && !saving) setValue(stored);
               }}
@@ -190,7 +172,7 @@ function EnvRow({
                 <IconButton
                   className="[&:hover:not(:disabled)]:text-accent-red"
                   aria-label={m.a11y_delete_item({ name: ltr(name) })}
-                  onClick={remove}
+                  onClick={() => remove(name)}
                   disabled={saving}
                 >
                   <Trash2 size={14} />
@@ -199,7 +181,7 @@ function EnvRow({
             </>
           ) : (
             value.trim() && (
-              <Button size="small" onClick={() => void save()} disabled={saving}>
+              <Button size="small" onClick={save} disabled={saving}>
                 {saving ? m.common_saving() : m.common_save()}
               </Button>
             )
@@ -212,29 +194,20 @@ function EnvRow({
 }
 
 function AddVarRow({ projectId, onDone }: { projectId?: string; onDone: () => void }) {
-  const workspace = useWorkspace();
+  const { saving, saveValue } = useEnvVarWrites(projectId);
 
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
-  const [saving, setSaving] = useState(false);
 
-  async function save() {
-    if (!key.trim() || !value.trim() || saving) return;
-    setSaving(true);
-    try {
-      await mutSetEnvVar.runAsHeadlessPromise(workspace, { key: key.trim(), value: value.trim(), projectId }, {});
-      onDone();
-    } catch (err) {
-      showEnvError(key.trim(), err);
-    } finally {
-      setSaving(false);
-    }
+  function save() {
+    if (!key.trim() || !value.trim()) return;
+    void saveValue(key.trim(), value.trim(), onDone);
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      void save();
+      save();
     }
     if (e.key === "Escape" && !saving) onDone();
   };
@@ -274,7 +247,7 @@ function AddVarRow({ projectId, onDone }: { projectId?: string; onDone: () => vo
         </td>
         <td>
           <Button size="small"
-            onClick={() => void save()}
+            onClick={save}
             disabled={saving || !key.trim() || !value.trim()}
           >
             {saving ? m.common_saving() : m.common_save()}

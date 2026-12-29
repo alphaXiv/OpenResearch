@@ -1,19 +1,17 @@
-import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { useWorkspace } from "@/hooks/useWorkspace";
-import { useQuery } from "@tanstack/react-query";
-import { mutSaveK8sSettings, mutSaveRaySettings, mutSaveSlurmSettings } from "@/queries/settings";
 import { RefreshCw } from "lucide-react";
-import { type SlurmSettings, FieldErrors } from "@/api/api";
-import type { K8sSettings, RayPreflight, RaySettings, SlurmPreflight } from "@/api/api.gen";
+import type { K8sSettings, SlurmPreflight } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { OptionPicker } from "@/components/chat/ModelPicker";
 import { SshConnectTerminal } from "./SshConnectTerminal";
 import { Badge, Button, DialogActions, Input, LoadingRow, Spinner, Switch, Textarea } from "@/components/ui";
-import { showAlert } from "@/utils/showAlert";
 import { COMPUTE_DIAGNOSTIC_CLASS_NAME, FORM_CLASS_NAME, CONNECTION_BADGE_IDLE_CLASS, CONNECTION_BADGE_CONNECTING_CLASS } from "./settingsClassNames";
-import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
+import { useK8sSettingsForm } from "@/hooks/useK8sSettingsForm";
+import { useRaySettingsForm } from "@/hooks/useRaySettingsForm";
+import { useSlurmConnection } from "@/hooks/useSlurmConnection";
+import { useSlurmSettingsForm } from "@/hooks/useSlurmSettingsForm";
 import { PreflightBadge } from "./PreflightBadge";
 
 function K8sHealthBadge({ s }: { s: K8sSettings }) {
@@ -30,69 +28,13 @@ export function K8sSection({
 }: {
   onEditState?: (state: { dirty: boolean; saving: boolean }) => void;
 }) {
-  const workspace = useWorkspace();
-  const { getK8sSettingsQuery } = workspace.queries;
-  const { queryClient } = workspace;
   const formId = useId();
-
-  const settingsQuery = useQuery(getK8sSettingsQuery());
-  const settings = settingsQuery.data ?? null;
-  const loadError = settings ? null : settingsQuery.error?.message ?? null;
-  const [context, setContext] = useState("");
-  const [namespace, setNamespace] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const previousSettings = useRef<K8sSettings | null>(null);
-  useEffect(() => {
-    const previous = previousSettings.current;
-    previousSettings.current = settings;
-    if (settings && (!previous || (
-      context === (previous.context ?? "") && namespace.trim() === previous.namespace
-    ))) {
-      setContext(settings.context ?? "");
-      setNamespace(settings.namespace);
-    }
-  }, [settings, context, namespace]);
-
-  const unchanged =
-    settings !== null &&
-    context === (settings.context ?? "") &&
-    namespace.trim() === settings.namespace;
+  const { settings, loadError, context, setContext, namespace, setNamespace, unchanged, checking, saving, error, checkAgain, save } = useK8sSettingsForm();
   const dirty = settings !== null && !unchanged;
 
   useEffect(() => {
     onEditState?.({ dirty, saving });
   }, [dirty, saving, onEditState]);
-
-  async function checkAgain() {
-    if (checking || saving || !unchanged) return;
-    setChecking(true);
-    try {
-      await queryClient.query({ ...getK8sSettingsQuery(), staleTime: 0 });
-    } catch (err) {
-      showAlert(err instanceof Error ? err.message : String(err), "error");
-    } finally {
-      setChecking(false);
-    }
-  }
-
-  async function submit(e: React.SubmitEvent) {
-    e.preventDefault();
-    if (saving || checking) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const saved = await mutSaveK8sSettings.runAsHeadlessPromise(workspace, { context, namespace: namespace.trim() }, {});
-      setContext(saved.context ?? "");
-      setNamespace(saved.namespace);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
     <>
@@ -119,7 +61,7 @@ export function K8sSection({
           {unchanged && !checking && !saving && settings.preflight.error && (
             <p className={`${COMPUTE_DIAGNOSTIC_CLASS_NAME} break-words`}>{settings.preflight.error}</p>
           )}
-          <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+          <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
               {m.settings_page_context()}
               <OptionPicker
@@ -178,59 +120,19 @@ function SlurmTestBadge({ test, connecting, masterRunning }: { test: SlurmPrefli
   return <Badge className="rounded-sm" variant="success">{m.settings_page_ready()}</Badge>;
 }
 
-const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
-
 const SBATCH_OPTION_EXAMPLE = "--rsc p=1:g=1";
 
 export function SlurmSection() {
   const formId = useId();
   const { id: elementId } = useContext(WorkspaceDomContext);
+  const { settings, loadError, form, edit, fieldErrors, clearFieldError, launchOptions, unchanged, saving, error, save } = useSlurmSettingsForm();
+  const { host, partition, account, qos, timeLimit, cpusPerTask, mem, sbatchArgs, requestOneTask } = form;
+  const connection = useSlurmConnection(host);
+  const { test, connecting } = connection;
 
-  const workspace = useWorkspace();
-
-  const settingsQuery = useQuery(workspace.queries.getSlurmSettingsQuery());
-  const settings = settingsQuery.data ?? null;
-  const loadError = settings ? null : settingsQuery.error?.message ?? null;
-  const [host, setHost] = useState("");
-  const [partition, setPartition] = useState("");
-  const [account, setAccount] = useState("");
-  const [qos, setQos] = useState("");
-  const [timeLimit, setTimeLimit] = useState("");
-  const [cpusPerTask, setCpusPerTask] = useState("");
-  const [mem, setMem] = useState("");
-  const [sbatchArgs, setSbatchArgs] = useState("");
-  const [requestOneTask, setRequestOneTask] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<string, string[]>>>({});
-  const [test, setTest] = useState<SlurmPreflight | null>(null);
-  const [connecting, setConnecting] = useState(false);
-  const [connectionFailed, setConnectionFailed] = useState(false);
-  const [connectionAttempt, setConnectionAttempt] = useState(0);
-  const readyHost = host && test?.reachable && test.slurmFound && test.toolsFound ? [host] : [];
-  const [masterRunning, markMasterRunning] = useSshMasterStatuses(readyHost);
-
-  function connect() {
-    setConnectionFailed(false);
-    setConnectionAttempt((attempt) => attempt + 1);
-    setConnecting(true);
-  }
-
-  const showSaved = (s: SlurmSettings) => {
-    setHost(s.host ?? "");
-    setPartition(s.partition ?? "");
-    setAccount(s.account ?? "");
-    setQos(s.qos ?? "");
-    setTimeLimit(s.timeLimit ?? "");
-    setCpusPerTask(s.cpusPerTask === null ? "" : String(s.cpusPerTask));
-    setMem(s.mem ?? "");
-    setSbatchArgs(s.sbatchArgs.join("\n"));
-    setRequestOneTask(s.requestOneTask);
-  };
-  const sbatchArgList = sbatchArgs.split("\n").map((line) => line.trim()).filter(Boolean);
-  const edited = (field: string, set: (value: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    set(e.target.value);
-    setFieldErrors(({ [field]: _, ...rest }) => rest);
+  const edited = (field: "qos" | "timeLimit" | "mem" | "sbatchArgs") => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    edit({ [field]: e.target.value });
+    clearFieldError(field);
   };
   const errorId = (field: string) => elementId(`slurm-${field}-error`);
   const fieldError = (field: string) =>
@@ -243,55 +145,6 @@ export function SlurmSection() {
     "aria-invalid": fieldErrors[field] ? true : undefined,
     "aria-describedby": [fieldErrors[field] && errorId(field), hint].filter(Boolean).join(" ") || undefined,
   });
-  const matchesSaved = (s: SlurmSettings) =>
-    host === (s.host ?? "")
-    && partition.trim() === (s.partition ?? "")
-    && account.trim() === (s.account ?? "")
-    && qos.trim() === (s.qos ?? "")
-    && timeLimit.trim() === (s.timeLimit ?? "")
-    && cpusPerTask.trim() === (s.cpusPerTask === null ? "" : String(s.cpusPerTask))
-    && mem.trim() === (s.mem ?? "")
-    && sbatchArgList.join("\n") === s.sbatchArgs.join("\n")
-    && requestOneTask === s.requestOneTask;
-  const launchOptions = settings?.sbatchArgs !== undefined;
-
-  const previousSettings = useRef<SlurmSettings | null>(null);
-  const editsMatch = useEffectEvent(matchesSaved);
-  useEffect(() => {
-    const previous = previousSettings.current;
-    previousSettings.current = settings;
-    if (settings && (!previous || editsMatch(previous))) showSaved(settings);
-  }, [settings]);
-
-  const unchanged = settings !== null && matchesSaved(settings);
-
-  async function submit(e: React.SubmitEvent) {
-    e.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setError(null);
-    setFieldErrors({});
-    try {
-      showSaved(await mutSaveSlurmSettings.runAsHeadlessPromise(workspace, {
-        host,
-        partition: partition.trim(),
-        account: account.trim(),
-        timeLimit: timeLimit.trim(),
-        cpusPerTask: Number(cpusPerTask.trim()) || 0,
-        mem: mem.trim(),
-        ...(launchOptions && { qos: qos.trim(), sbatchArgs: sbatchArgList, requestOneTask }),
-      }, {}));
-    } catch (err) {
-      if (err instanceof FieldErrors) {
-        setFieldErrors(err.fields);
-        if (Object.keys(err.fields).some((field) => !SLURM_FIELDS_WITH_ERRORS.includes(field))) setError(err.message);
-        return;
-      }
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
     <>
@@ -304,7 +157,7 @@ export function SlurmSection() {
       ) : (
         <>
           {!connecting && test?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{test.error}</p>}
-          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => { e.preventDefault(); void save(); }}>
             <div className="max-w-xl">
               <label>
                 {m.settings_page_login_node()}
@@ -321,10 +174,8 @@ export function SlurmSection() {
                   dropDown
                   disabled={saving || connecting}
                   onSelect={(id) => {
-                    setHost(id);
-                    setTest(null); // a badge earned by cluster A must not vouch for cluster B
-                    setConnecting(false);
-                    setConnectionFailed(false);
+                    edit({ host: id });
+                    connection.reset();
                   }}
                 />
               </label>
@@ -333,18 +184,14 @@ export function SlurmSection() {
               <Button
                 type="button"
                 onClick={() => {
-                  if (connecting && !connectionFailed) {
-                    setConnectionFailed(false);
-                    setConnecting(false);
-                  } else {
-                    connect();
-                  }
+                  if (connecting && !connection.failed) connection.cancel();
+                  else connection.connect();
                 }}
                 disabled={!host}
                 aria-describedby={!host ? elementId("slurm-login-node-hint") : undefined}
               >
                 {connecting
-                  ? connectionFailed
+                  ? connection.failed
                     ? m.app_retry()
                     : m.settings_page_cancel()
                   : test
@@ -355,8 +202,8 @@ export function SlurmSection() {
               <span role="status">
                 <SlurmTestBadge
                   test={test}
-                  connecting={connecting && !connectionFailed}
-                  masterRunning={masterRunning[host]}
+                  connecting={connecting && !connection.failed}
+                  masterRunning={connection.masterRunning}
                 />
               </span>
             </div>
@@ -368,7 +215,7 @@ export function SlurmSection() {
                     type="text"
                     list={elementId("slurm-partitions")}
                     value={partition}
-                    onChange={(e) => setPartition(e.target.value)}
+                    onChange={(e) => edit({ partition: e.target.value })}
                     placeholder={m.settings_page_cluster_default()}
                     autoComplete="off"
                     spellCheck={false}
@@ -382,7 +229,7 @@ export function SlurmSection() {
                   <Input
                     type="text"
                     value={account}
-                    onChange={(e) => setAccount(e.target.value)}
+                    onChange={(e) => edit({ account: e.target.value })}
                     placeholder={m.settings_page_cluster_default()}
                     autoComplete="off"
                     spellCheck={false}
@@ -396,7 +243,7 @@ export function SlurmSection() {
                     <Input
                       type="text"
                       value={qos}
-                      onChange={edited("qos", setQos)}
+                      onChange={edited("qos")}
                       placeholder={m.settings_page_cluster_default()}
                       autoComplete="off"
                       spellCheck={false}
@@ -410,7 +257,7 @@ export function SlurmSection() {
                   <Input
                     type="text"
                     value={timeLimit}
-                    onChange={edited("timeLimit", setTimeLimit)}
+                    onChange={edited("timeLimit")}
                     placeholder={m.settings_page_cluster_default_e_g_4h_30m()}
                     autoComplete="off"
                     spellCheck={false}
@@ -426,7 +273,7 @@ export function SlurmSection() {
                     type="number"
                     min={1}
                     value={cpusPerTask}
-                    onChange={(e) => setCpusPerTask(e.target.value)}
+                    onChange={(e) => edit({ cpusPerTask: e.target.value })}
                     placeholder={m.settings_slurm_cpus_placeholder()}
                     autoComplete="off"
                   />
@@ -436,7 +283,7 @@ export function SlurmSection() {
                   <Input
                     type="text"
                     value={mem}
-                    onChange={edited("mem", setMem)}
+                    onChange={edited("mem")}
                     placeholder={m.settings_slurm_memory_placeholder()}
                     autoComplete="off"
                     spellCheck={false}
@@ -453,7 +300,7 @@ export function SlurmSection() {
                       className="font-mono"
                       rows={Math.max(2, sbatchArgs.split("\n").length)}
                       value={sbatchArgs}
-                      onChange={edited("sbatchArgs", setSbatchArgs)}
+                      onChange={edited("sbatchArgs")}
                       placeholder={SBATCH_OPTION_EXAMPLE}
                       autoComplete="off"
                       spellCheck={false}
@@ -477,8 +324,8 @@ export function SlurmSection() {
                       aria-labelledby={elementId("slurm-one-task")}
                       aria-describedby={elementId("slurm-one-task-hint")}
                       onClick={() => {
-                        setRequestOneTask(!requestOneTask);
-                        setFieldErrors(({ sbatchArgs: _, ...rest }) => rest);
+                        edit({ requestOneTask: !requestOneTask });
+                        clearFieldError("sbatchArgs");
                       }}
                     />
                   </div>
@@ -494,26 +341,11 @@ export function SlurmSection() {
           </form>
           {connecting && (
             <SshConnectTerminal
-              key={connectionAttempt}
+              key={connection.attempt}
               host={host}
               backend="slurm"
-              onComplete={(complete) => {
-                if (complete.backend !== "slurm") return;
-                setTest(complete.result);
-                markMasterRunning(host);
-                setConnectionFailed(false);
-                setConnecting(false);
-              }}
-              onError={(error) => {
-                setConnectionFailed(true);
-                setTest({
-                  reachable: false,
-                  slurmFound: false,
-                  toolsFound: false,
-                  partitions: [],
-                  error,
-                });
-              }}
+              onComplete={(complete) => { if (complete.backend === "slurm") connection.complete(complete.result); }}
+              onError={connection.fail}
             />
           )}
         </>
@@ -524,57 +356,8 @@ export function SlurmSection() {
 
 export function RaySection() {
   const formId = useId();
-  const workspace = useWorkspace();
-  const { rayPreflight } = workspace.api;
-
-  const settingsQuery = useQuery(workspace.queries.getRaySettingsQuery());
-  const settings = settingsQuery.data ?? null;
-  const loadError = settings ? null : settingsQuery.error?.message ?? null;
-  const [address, setAddress] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [test, setTest] = useState<"testing" | RayPreflight | null>(null);
+  const { settings, loadError, address, changeAddress, unchanged, saving, error, save, test, runPreflight } = useRaySettingsForm();
   const preflight = test !== null && test !== "testing" ? test : null;
-
-  const previousSettings = useRef<RaySettings | null>(null);
-  useEffect(() => {
-    const previous = previousSettings.current;
-    previousSettings.current = settings;
-    if (settings && (!previous || (address === (previous.address ?? "")))) {
-      setAddress(settings.address ?? "");
-    }
-  }, [settings, address]);
-
-  const unchanged = settings !== null && address === (settings.address ?? "");
-
-  async function submit(e: React.SubmitEvent) {
-    e.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const saved = await mutSaveRaySettings.runAsHeadlessPromise(workspace, { address }, {});
-      setAddress(saved.address ?? "");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function runPreflight() {
-    setTest("testing");
-    try {
-      setTest(await rayPreflight(address.trim() || undefined));
-    } catch (err) {
-      setTest({
-        reachable: false,
-        address: address.trim() || "(unknown)",
-        rayVersion: null,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
 
   return (
     <>
@@ -587,16 +370,13 @@ export function RaySection() {
       ) : (
         <>
           {preflight?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{preflight.error}</p>}
-          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => { e.preventDefault(); void save(); }}>
             <label>
               {m.settings_page_jobs_dashboard_url()}
               <Input
                 type="text"
                 value={address}
-                onChange={(e) => {
-                  setAddress(e.target.value);
-                  setTest(null);
-                }}
+                onChange={(e) => changeAddress(e.target.value)}
                 placeholder="http://127.0.0.1:8265"
                 autoComplete="off"
                 spellCheck={false}
