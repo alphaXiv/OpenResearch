@@ -1509,5 +1509,5 @@ export function documentLivePreview(options: DocumentLivePreviewOptions): Extens
       { key: "Mod-Shift-x", run: (view) => toggleInlineMark(view, "~~") },
     ])),
     syntaxHighlighting(codeHighlightStyle),
-    ];
+  ];
 }
