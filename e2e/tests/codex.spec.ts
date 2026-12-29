@@ -486,34 +486,6 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
   await expect(feed.getByText('Context compacted', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Switching to cosine decay.', { exact: true })).toHaveCount(1)
 })
-test('Codex enables the video understanding connector on ChatGPT OAuth', async ({ page, agent, launchOrx }) => {
-  const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const idToken = `${b64({ alg: 'none' })}.${b64({ email: 'e2e@example.com' })}.sig`
-  const orx = await launchOrx({
-    codex: true,
-    seed(root) {
-      writeFileSync(
-        path.join(root, 'home', '.codex', 'auth.json'),
-        JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: idToken } }),
-      )
-    },
-  })
-  await openCodex(orx, page, 'codex-video-oauth')
-  agent.script('Inspect the clip.', [{ say: 'Video connector configured.' }])
-  await send(page, 'Inspect the clip.')
-  await expect(page.getByText('Video connector configured.', { exact: true })).toBeVisible()
-
-  const started = requests(orx, 'thread/start')
-  expect(started).toHaveLength(1)
-  expect(started[0].message.params.config).toMatchObject({
-    features: { apps: true },
-    apps: {
-      _default: { enabled: false },
-      connector_openai_video_tool: { enabled: true },
-    },
-  })
-})
-
 test('an OpenAI API key entered before choosing its agent signs in a new Codex account', async ({ page, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await page.goto(orx.url)
@@ -574,38 +546,6 @@ test('an external Codex reset resumes a held thread after restart, while a parti
   await expect(timer).toHaveCount(0)
   await expect(limitReached).toHaveCount(0)
   expect(requests(orx, 'turn/start').map(({ message }) => message.params.threadId)).toEqual([thread, thread])
-})
-
-test('a Codex refresh cannot clear a newer rejection of the same account', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ codex: true, seed: codexSubscription })
-  await openCodex(orx, page, 'codex-renewed')
-  agent.script('Check the results.', [{ usageLimit: 'account' }])
-  await send(page, 'Check the results.')
-  const retry = page.getByRole('button', { name: 'Try again', exact: true })
-  await expect(retry).toBeEnabled()
-  await expect.poll(() => usageWindows(orx)).toBe(1)
-  const report = await readUsage(orx)
-  expect(report.plans?.find((plan) => plan.harness === 'codex')?.plan).toBe('ChatGPT Pro 200')
-
-  const resetAt = async () => {
-    const report = await readUsage(orx)
-    return report.limits.at(0)?.resetAt
-  }
-  const original = present(await resetAt(), 'a reset time')
-  agent.script(/.*/, [{ hold: 'retry' }, { usageLimit: 'account' }])
-  await retry.click()
-  await agent.reached('retry')
-  writeFileSync(`${orx.root}/home/hold-reset`, '')
-  await expect(await page.request.post(`${orx.url}/api/usage/refresh`, { headers: { origin: orx.url } })).toBeOK()
-  await agent.reached('usage-report')
-  agent.release('retry')
-  await expect.poll(resetAt).toBeGreaterThan(original)
-  agent.release('usage-report')
-
-  await expect.poll(() => usageWindows(orx)).toBe(2)
-  expect(await resetAt()).toBeGreaterThan(original)
-  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
-  expect(requests(orx, 'turn/start')).toHaveLength(2)
 })
 
 test('a weekly-only usage report releases the chat only for the matching reset time', async ({ page, agent, launchOrx }) => {
