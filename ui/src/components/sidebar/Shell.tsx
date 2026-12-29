@@ -19,7 +19,7 @@ import { RuntimeContext, usable } from "@/components/layout/RemoteRuntime";
 import type { ShownRun } from "@/api/runMonitorTypes";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarMachine, type SidebarRow } from "@/utils/sidebarLayout";
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "@/utils/sidebarPrefs";
-import { useTitleReveals } from "@/utils/chat/titleReveals";
+import { useTitleReveals } from "@/hooks/useTitleReveals";
 import { useWorkspace, WorkspaceContext } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { getTaskWorkspace, parseDestination, taskLocation } from "@/utils/workspaceState";
@@ -340,7 +340,7 @@ function Sidebar({
   const settingsOpen = openDestination?.kind === "skills" || (openDestination?.kind === "settings" && openDestination.section !== "project");
   const chatOpen = openDestination?.kind === "task";
   const tourCompleted = useQuery(getUiStateQuery()).data?.tourCompleted;
-  const titleReveals = useTitleReveals(workspace.events.listen);
+  const titleReveals = useTitleReveals();
 
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
   const { data: projectActivity = [] } = useQuery(listProjectActivityQuery());

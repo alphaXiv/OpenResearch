@@ -5,10 +5,16 @@ import type { WorkspaceClient } from "@/api/client";
 import { markLiveUpdate, readLiveSnapshot } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "@/hooks/useWorkspace";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type * as api from "@/api/api";
 import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "@/api/api.gen";
+
+export type DataDirMove =
+  | { kind: "idle" }
+  | { kind: "moving"; phase: string; copied: number; total: number }
+  | { kind: "done"; oldPathLeft?: string | null }
+  | { kind: "error"; message: string };
 
 export function createSettingsQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
@@ -148,6 +154,11 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
     queryKey: workspaceKey("getDataDir"),
     queryFn: ({ signal }) => api.getDataDir(signal),
     staleTime: 300_000,
+  });
+
+  const dataDirMoveQuery = () => queryOptions<DataDirMove>({
+    queryKey: workspaceKey("dataDirMove"),
+    queryFn: skipToken,
   });
 
   const getSshSettingsQuery = () => queryOptions({
@@ -402,6 +413,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
     useTrackioRuns,
     getTrackioRunMetricsQuery,
     getDataDirQuery,
+    dataDirMoveQuery,
     getSshSettingsQuery,
     getEngineHostsQuery,
     setEngineHost,
@@ -445,12 +457,19 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient } = ws;
   const { invalidateFamilies } = ws.invalidation;
-  const { getEngineHostsQuery, getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
+  const { dataDirMoveQuery, getEngineHostsQuery, getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
   const scope = ws.workspaceScope();
+  const { queryKey: moveKey } = dataDirMoveQuery();
+  const shownMove = () => queryClient.getQueryData(moveKey);
+  const showMove = (move: DataDirMove) => { queryClient.setQueryData(moveKey, move); };
 
   return {
     resync({ cause }) {
       if (cause === "interrupted") void refreshHarnesses(true).catch(() => {});
+      if (shownMove()?.kind === "moving") {
+        showMove({ kind: "idle" });
+        invalidateFamilies(["getDataDir"], scope);
+      }
     },
     "host.updated"(host) {
       const { queryKey } = getEngineHostsQuery();
@@ -460,7 +479,15 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
       queryClient.setQueryData(queryKey, (hosts) => hosts && upsertEngineHost(hosts, host), { updatedAt });
     },
     "usage.changed": () => invalidateFamilies(["getUsage"], scope),
-    "datadir.move.done": () => invalidateFamilies(["getDataDir"], scope),
+    "datadir.move.progress": ({ phase, copiedBytes, totalBytes }) => {
+      const move = shownMove();
+      showMove({ kind: "moving", phase, copied: copiedBytes, total: totalBytes || (move?.kind === "moving" ? move.total : 0) });
+    },
+    "datadir.move.done": ({ oldPathLeft }) => {
+      showMove({ kind: "done", oldPathLeft });
+      invalidateFamilies(["getDataDir"], scope);
+    },
+    "datadir.move.error": ({ error }) => showMove({ kind: "error", message: error }),
     "harness.auth": ({ harness }) => { void refreshHarness(harness).catch(() => {}); },
     // The catalog fill already ran server-side; a plain read serves the
     // updated cache — forcing a refresh here would spawn a second sweep. The
@@ -472,6 +499,17 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
       queryClient.setQueryData(queryKey, status);
     },
   };
+}
+
+export async function moveDataDir(ws: Workspace, path: string, totalBytes: number) {
+  const { queryKey } = ws.queries.dataDirMoveQuery();
+  ws.setScopedQueryData(queryKey, { kind: "moving", phase: "preparing", copied: 0, total: totalBytes });
+  try {
+    await ws.api.moveDataDir(path);
+  } catch (error) {
+    ws.setScopedQueryData(queryKey, { kind: "idle" });
+    throw error;
+  }
 }
 
 type UiStatePatch = Parameters<Api["updateUiState"]>[0];
