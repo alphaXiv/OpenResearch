@@ -381,15 +381,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
     refetchInterval: 600_000,
   });
 
-  const reportLocaleQuery = (locale: string) => queryOptions({
-    queryKey: workspaceKey("reportLocale", locale),
-    queryFn: ({ signal }) => api.reportLocale(locale, signal),
-    staleTime: 0,
-    retry: 3,
-    retryDelay: 1_000,
-    refetchOnWindowFocus: false,
-  });
-
   return {
     getFileManagerQuery,
     getHfSettingsQuery,
@@ -449,7 +440,6 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
     getOpenCodeProvidersQuery,
     getModelFeedQuery,
     getAnnouncementQuery,
-    reportLocaleQuery,
   };
 }
 

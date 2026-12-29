@@ -753,3 +753,19 @@ export const mutStopRemoteHost = mutations.define({
   describe: "stop the remote host",
   describeResult: null,
 });
+
+export async function reportLocale(ws: Workspace, locale: string, signal: AbortSignal) {
+  for (let retries = 3; ; retries--) {
+    try {
+      await ws.api.reportLocale(locale, signal);
+      return;
+    } catch (error) {
+      if (signal.aborted) return;
+      if (retries === 0) {
+        console.error("Could not report the language", error);
+        return;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+}
