@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { m } from "@/paraglide/messages.js";
-import { mutPatchChatSession, mutSetChatConfiguration } from "@/queries/chat";
+import { mutSetChatConfiguration, mutPatchChatSession } from "@/mutations/chat";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";

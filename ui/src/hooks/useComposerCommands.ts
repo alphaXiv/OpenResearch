@@ -2,7 +2,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { NativeChat } from "@/api/api";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import { m } from "@/paraglide/messages.js";
-import { mutCompactChatSession, mutImportNativeChat, mutPatchChatSession } from "@/queries/chat";
+import { mutPatchChatSession, mutImportNativeChat, mutCompactChatSession } from "@/mutations/chat";
 import { lastResponseText, transcriptFileName, transcriptMarkdown } from "@/utils/chat/chatRendering";
 import {
   effectiveCommandPlanMode,

@@ -2,7 +2,7 @@ import { useRef, type Dispatch, type SetStateAction } from "react";
 import { RejectedResponseError, UnconfirmedSendError, type FirstActionSurface } from "@/api/api";
 import type { AttachmentRef } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
-import { mutCompactChatSession } from "@/queries/chat";
+import { mutCompactChatSession } from "@/mutations/chat";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/queries/chatState";
 import { effectiveCommandPlanMode, parseComposerCommand, takesArgument } from "@/utils/chat/composerCommands";
 import { citedAttachments, EMPTY_COMPOSER_STASH, PendingSendCancelled } from "@/utils/chat/composerStash";

@@ -1,6 +1,6 @@
 import { useCallback, useRef } from "react";
 import type { RespondReq } from "@/api/api.gen";
-import { mutRespondChat } from "@/queries/chat";
+import { mutRespondChat } from "@/mutations/chat";
 import { findPartById } from "@/utils/chat/chatRendering";
 import { showAlert } from "@/utils/showAlert";
 import type { ActiveChat } from "./useActiveChat";

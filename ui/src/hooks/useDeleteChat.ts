@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type { ChatSession, Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import { mutDeleteChatSession } from "@/queries/chat";
+import { mutDeleteChatSession } from "@/mutations/chat";
 import { autoDir } from "@/utils/i18n";
 import { useWorkspace } from "./useWorkspace";
 

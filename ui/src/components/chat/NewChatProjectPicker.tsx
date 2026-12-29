@@ -6,7 +6,7 @@ import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { useMachines, type MachineSelection } from "@/hooks/useMachines";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutCreateScratchProject } from "@/queries/projects";
+import { mutCreateScratchProject } from "@/mutations/projects";
 import { showAlert } from "@/utils/showAlert";
 import { taskLocation } from "@/utils/workspaceState";
 import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";

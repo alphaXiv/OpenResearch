@@ -17,9 +17,9 @@ import { navigateKeyboardList } from "@/utils/keyboardNavigation";
 import { chatSearchRanges } from "@/utils/chat/chatSearch";
 
 import { useQuery } from "@tanstack/react-query";
-import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/queries/projects";
-import { mutUpdateUiState } from "@/queries/settings";
-import { mutDeleteChatSession, mutPatchChatSession } from "@/queries/chat";
+import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/mutations/projects";
+import { mutUpdateUiState } from "@/mutations/settings";
+import { mutDeleteChatSession, mutPatchChatSession } from "@/mutations/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 

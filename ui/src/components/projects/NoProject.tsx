@@ -6,7 +6,7 @@ import type { ChatSession, Project } from "@/api/api";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import { mutMoveChatToProject } from "@/queries/projects";
+import { mutMoveChatToProject } from "@/mutations/projects";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";

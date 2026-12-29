@@ -11,7 +11,7 @@ import type { ComposerDraft } from "@/hooks/useComposerDraft";
 import type { PlanMode } from "@/hooks/usePlanMode";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutPatchChatSession, mutSetChatConfiguration } from "@/queries/chat";
+import { mutSetChatConfiguration, mutPatchChatSession } from "@/mutations/chat";
 import { withoutBashPrefix } from "@/utils/chat/bashCommand";
 import { paperToken } from "@/utils/chat/fileMentions";
 import { withAutoReviewer } from "@/utils/chat/modelSelection";

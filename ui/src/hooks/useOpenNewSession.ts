@@ -1,9 +1,10 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import type { AgentSelection as ModelSelection, ChatMessage, ChatSession } from "@/api/api";
-import { mutCreateChatSession, mutOpenSideChat, syncChatSessions } from "@/queries/chat";
-import { mutCreateScratchProject, mutUpdateProject } from "@/queries/projects";
-import { mutSetChatLitSources } from "@/queries/settings";
+import { syncChatSessions } from "@/queries/chat";
+import { mutOpenSideChat, mutCreateChatSession } from "@/mutations/chat";
+import { mutUpdateProject, mutCreateScratchProject } from "@/mutations/projects";
+import { mutSetChatLitSources } from "@/mutations/settings";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 import { showAlert } from "@/utils/showAlert";
 import type { ChatLaunch } from "./useChatLaunch";

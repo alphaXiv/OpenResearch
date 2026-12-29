@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { m } from "@/paraglide/messages.js";
-import { mutInterruptChat, mutResumeChat, mutStopResearch } from "@/queries/chat";
+import { mutStopResearch, mutResumeChat, mutInterruptChat } from "@/mutations/chat";
 import { autoDir, ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";

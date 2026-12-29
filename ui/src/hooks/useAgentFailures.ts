@@ -2,7 +2,7 @@ import { useMutate } from "@clo/react-mutation";
 import { harnessModelLabel, type Harness } from "@/api/api";
 import type { FailureActions, FailureInput } from "@/components/chat/ToolRows";
 import { m } from "@/paraglide/messages.js";
-import { mutClearUsageLimit } from "@/queries/settings";
+import { mutClearUsageLimit } from "@/mutations/settings";
 import { isSignInFailure } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction } from "@/utils/chat/chatRecovery";
 import { harnessDisplayName, harnessKey, selectionHarness } from "@/utils/chat/modelSelection";

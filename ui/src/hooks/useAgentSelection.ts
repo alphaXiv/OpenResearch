@@ -4,7 +4,7 @@ import { useMutate } from "@clo/react-mutation";
 import type { AgentSelection as ModelSelection, Harness } from "@/api/api";
 import type { QueuedMessage } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
-import { mutPatchChatSession, mutSetChatConfiguration } from "@/queries/chat";
+import { mutSetChatConfiguration, mutPatchChatSession } from "@/mutations/chat";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
 import { deriveComposerSelection, keepsUnlistedModel, selectionHarness } from "@/utils/chat/modelSelection";

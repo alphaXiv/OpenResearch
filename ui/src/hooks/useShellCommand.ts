@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { RejectedResponseError } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import { mutRunShellCommand } from "@/queries/chat";
+import { mutRunShellCommand } from "@/mutations/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { effectiveCommandPlanMode } from "@/utils/chat/composerCommands";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";

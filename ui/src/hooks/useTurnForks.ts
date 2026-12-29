@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { m } from "@/paraglide/messages.js";
-import { mutForkChatTurn, mutSelectChatBranch } from "@/queries/chat";
+import { mutSelectChatBranch, mutForkChatTurn } from "@/mutations/chat";
 import { ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";

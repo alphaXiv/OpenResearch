@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { m } from "@/paraglide/messages.js";
-import { mutRecoverChatTurn } from "@/queries/chat";
+import { mutRecoverChatTurn } from "@/mutations/chat";
 import { recoveryTurnOptions } from "@/utils/chat/chatRecovery";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
 import { ltr } from "@/utils/i18n";

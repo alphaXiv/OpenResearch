@@ -18,7 +18,7 @@ import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
 import { ChatSearch } from "./ChatSearch";
 import { PendingProjectMove, showCreateProject } from "@/components/projects/NoProject";
 import { useShell } from "@/components/sidebar/Shell";
-import { mutPatchChatSession } from "@/queries/chat";
+import { mutPatchChatSession } from "@/mutations/chat";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
 import { useQueries, useQuery } from "@tanstack/react-query";

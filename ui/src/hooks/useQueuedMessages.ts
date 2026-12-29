@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from "react";
 import type { QueuedMessage } from "@/api/api.gen";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import { m } from "@/paraglide/messages.js";
-import { mutCancelQueuedMessage, mutEditQueuedMessage, mutRetryQueuedMessage, mutSteerQueuedMessage } from "@/queries/chat";
+import { mutSteerQueuedMessage, mutRetryQueuedMessage, mutEditQueuedMessage, mutCancelQueuedMessage } from "@/mutations/chat";
 import { ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import { useWorkspace } from "./useWorkspace";
