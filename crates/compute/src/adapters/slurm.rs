@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orx_host_proto::*;
+use run_core::messages::*;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
@@ -258,7 +258,7 @@ impl Backend for Slurm {
                     }
                     let mut observed = observations(name.clone(), &summary);
                     if matches!(&summary.state, RunState::Exited { receipt }
-                        if receipt.reason != orx_host_proto::ExitReason::Cancelled)
+                        if receipt.reason != run_core::messages::ExitReason::Cancelled)
                     {
                         observed.retain(|(_, observation)| {
                             !matches!(observation, Observation::Lingering { .. })

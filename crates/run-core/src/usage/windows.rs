@@ -2,7 +2,7 @@ use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::GetSystemTimes;
 
-use crate::{MachineUsage, Run, Ticks};
+use super::{MachineUsage, Run, Ticks};
 
 pub(crate) fn ticks() -> Option<Ticks> {
     let filetime_u64 =
@@ -44,5 +44,5 @@ pub(crate) fn fill(run: &Run, usage: &mut MachineUsage) {
         ));
     }
 
-    crate::nvidia::fill(run, usage);
+    super::nvidia::fill(run, usage);
 }

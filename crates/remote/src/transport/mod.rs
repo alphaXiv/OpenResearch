@@ -5,7 +5,7 @@ pub use host_binary::Unsupported;
 pub use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
-use orx_host_proto::{Message, Request, Response};
+use run_core::messages::{Message, Request, Response};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -790,7 +790,7 @@ impl Actor {
                         || pending.values().any(|call| now >= call.deadline) {
                         disconnect = Some("Connection timed out".into());
                     } else if let Some(current) = session.as_mut().filter(|_| now >= last_reply + system::clock::paced(Duration::from_secs(15)) && !pending.values().any(|call| matches!(call.reply, Reply::Probe))) {
-                        let body = Request::Hello { proto: orx_host_proto::PROTOCOL_VERSION };
+                        let body = Request::Hello { proto: run_core::messages::PROTOCOL_VERSION };
                         let remaining = (last_reply + deadline()).saturating_sub(now);
                         let result = tokio::time::timeout(remaining, ssh::write(&mut current.input, &Message { id, body })).await;
                         if matches!(result, Ok(Ok(()))) {

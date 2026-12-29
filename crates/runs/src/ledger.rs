@@ -153,7 +153,7 @@ fn kept_page(
     let kept = super::logs::kept_ranges(data_dir, run)?;
     if range.start > len {
         return Ok(LogPage::Reset {
-            info: Some(orx_host_proto::LogInfo { ident, len }),
+            info: Some(run_core::messages::LogInfo { ident, len }),
         });
     }
     match super::logs::kept_page(&kept, &range, expected)? {

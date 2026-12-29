@@ -101,7 +101,7 @@ const DRAIN_STREAM_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 pub const STREAM_IDLE: Duration = Duration::from_secs(120);
 
 pub fn spool_path(directory: &Path, run: &str) -> Result<PathBuf> {
-    super::local::signals::validate_run(run)?;
+    run_core::messages::validate_run(run)?;
     Ok(directory.join(format!("{run}.spool.log")))
 }
 
@@ -489,72 +489,73 @@ impl<A: Account + 'static> Backend for Adapter<A> {
         let now = self.clock.wall_ms();
         let run_id = run.id.clone();
         let held = previous.cloned();
-        let scanned = tokio::task::spawn_blocking(move || -> Result<orx_signals::Snapshot> {
-            use super::local::signals::{configured, load, note_replaced, resumes, scan};
-            let spool = lock(&log.spool);
-            if let Some(error) = &spool.error {
-                return Err(anyhow!("Run {run_id} provider log: {error}"));
-            }
-            let data = spools
-                .parent()
-                .ok_or_else(|| anyhow!("Spool root has no data directory"))?;
-            let path = data.join("run-signals").join(format!("{run_id}.json"));
-            let info = match super::local::log::read(
-                &spool.path,
-                None,
-                &ByteRange { start: 0, end: 0 },
-                None,
-            )? {
-                LogPage::Data { ident, len, .. } => len.map(|len| (ident, len)),
-                LogPage::Reset { info } => info.map(|info| (info.ident, info.len)),
-            };
-            let hash = configured(&path)?.0.hash();
-            let reconfigured = held.as_ref().is_some_and(|held| held.config_hash != hash);
-            let mut rebuild = false;
-            if let (Some((ident, len)), Some(held)) = (&info, &held) {
-                rebuild =
-                    held.has_signals() && !resumes(held, &run_id, &spool.path, ident, *len, &hash)?;
-                let staged = match rebuild.then(|| load(&path.with_extension("replay"))) {
-                    Some(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => None,
-                    staged => staged.transpose()?.flatten(),
-                };
-                let continued = staged.as_ref().unwrap_or(held);
-                let identity = String::from(ident.clone());
-                let cut = continued.cursor.ident == identity && *len < continued.cursor.offset;
-                if cut && !(terminal && spool.complete) {
-                    return Err(anyhow!(
-                        "Run {run_id}'s provider log is being fetched again: it has {len} of \
-                         the {} bytes already read",
-                        continued.cursor.offset
-                    ));
+        let scanned =
+            tokio::task::spawn_blocking(move || -> Result<run_core::signals::Snapshot> {
+                use run_core::signals::{configured, load, note_replaced, resumes, scan};
+                let spool = lock(&log.spool);
+                if let Some(error) = &spool.error {
+                    return Err(anyhow!("Run {run_id} provider log: {error}"));
                 }
-            }
-            let target = if rebuild {
-                path.with_extension("replay")
-            } else {
-                path
-            };
-            let scanned = scan(
-                &spool.path,
-                &target,
-                &run_id,
-                terminal && spool.complete,
-                now,
-                None,
-            )?;
-            let Some(mut snapshot) = scanned else {
-                return Err(anyhow!(
-                    "Run {run_id}'s provider log spool {} is missing",
-                    spool.path.display()
-                ));
-            };
-            if rebuild && !reconfigured {
-                let read = snapshot.cursor.offset;
-                note_replaced(&mut snapshot, read);
-            }
-            Ok(snapshot)
-        })
-        .await??;
+                let data = spools
+                    .parent()
+                    .ok_or_else(|| anyhow!("Spool root has no data directory"))?;
+                let path = data.join("run-signals").join(format!("{run_id}.json"));
+                let info = match run_core::log::read(
+                    &spool.path,
+                    None,
+                    &ByteRange { start: 0, end: 0 },
+                    None,
+                )? {
+                    LogPage::Data { ident, len, .. } => len.map(|len| (ident, len)),
+                    LogPage::Reset { info } => info.map(|info| (info.ident, info.len)),
+                };
+                let hash = configured(&path)?.0.hash();
+                let reconfigured = held.as_ref().is_some_and(|held| held.config_hash != hash);
+                let mut rebuild = false;
+                if let (Some((ident, len)), Some(held)) = (&info, &held) {
+                    rebuild = held.has_signals()
+                        && !resumes(held, &run_id, &spool.path, ident, *len, &hash)?;
+                    let staged = match rebuild.then(|| load(&path.with_extension("replay"))) {
+                        Some(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => None,
+                        staged => staged.transpose()?.flatten(),
+                    };
+                    let continued = staged.as_ref().unwrap_or(held);
+                    let identity = String::from(ident.clone());
+                    let cut = continued.cursor.ident == identity && *len < continued.cursor.offset;
+                    if cut && !(terminal && spool.complete) {
+                        return Err(anyhow!(
+                            "Run {run_id}'s provider log is being fetched again: it has {len} of \
+                         the {} bytes already read",
+                            continued.cursor.offset
+                        ));
+                    }
+                }
+                let target = if rebuild {
+                    path.with_extension("replay")
+                } else {
+                    path
+                };
+                let scanned = scan(
+                    &spool.path,
+                    &target,
+                    &run_id,
+                    terminal && spool.complete,
+                    now,
+                    None,
+                )?;
+                let Some(mut snapshot) = scanned else {
+                    return Err(anyhow!(
+                        "Run {run_id}'s provider log spool {} is missing",
+                        spool.path.display()
+                    ));
+                };
+                if rebuild && !reconfigured {
+                    let read = snapshot.cursor.offset;
+                    note_replaced(&mut snapshot, read);
+                }
+                Ok(snapshot)
+            })
+            .await??;
         Ok(Some((scanned, None)))
     }
 
@@ -589,7 +590,7 @@ impl<A: Account + 'static> Backend for Adapter<A> {
                 return Err(anyhow!("{error}"));
             }
             if len > 0 || complete {
-                return Ok(super::local::log::read(&path, ident, &range, None)?);
+                return Ok(run_core::log::read(&path, ident, &range, None)?);
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(anyhow!(

@@ -6,7 +6,9 @@ use serde::{
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+mod checkpoint;
 mod patterns;
+pub use checkpoint::{configure, configured, load, note_replaced, publish, resumes, scan};
 pub use patterns::{Config, Hit, Pattern, PatternError, Patterns, Tally};
 
 pub const MAX_FRAME: usize = 64 * 1024;

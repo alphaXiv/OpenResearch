@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 
-use crate::{first_line, GpuProcess, MachineUsage, Run, Ticks};
+use super::{first_line, GpuProcess, MachineUsage, Run, Ticks};
 
 const COMMAND_CHARS: usize = 160;
 
@@ -95,8 +95,8 @@ pub(crate) fn fill(run: &Run, usage: &mut MachineUsage) {
         (nums.len() == 3).then(|| [nums[0], nums[1], nums[2]])
     });
 
-    crate::fill_unix(run, usage, "-eo");
-    crate::nvidia::fill(run, usage);
+    super::fill_unix(run, usage, "-eo");
+    super::nvidia::fill(run, usage);
 }
 
 pub(crate) fn describe(run: &Run, mut processes: Vec<GpuProcess>) -> Vec<GpuProcess> {
@@ -113,7 +113,7 @@ pub(crate) fn describe(run: &Run, mut processes: Vec<GpuProcess>) -> Vec<GpuProc
             let line = String::from_utf8_lossy(&cmdline);
             let mut args = line.split('\0').filter(|arg| !arg.is_empty());
             if let Some(program) = args.next() {
-                let program = crate::process_basename(program);
+                let program = super::process_basename(program);
                 let command = std::iter::once(program.as_str())
                     .chain(args)
                     .collect::<Vec<_>>()

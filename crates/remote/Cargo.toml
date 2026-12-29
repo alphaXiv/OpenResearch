@@ -23,8 +23,8 @@ futures.workspace = true
 host-binary = { path = "../host-binary" }
 hyper.workspace = true
 hyper-util.workspace = true
-orx-host-proto = { path = "../orx-host-proto" }
 reqwest.workspace = true
+run-core = { path = "../run-core" }
 rusqlite.workspace = true
 schemars.workspace = true
 semver.workspace = true

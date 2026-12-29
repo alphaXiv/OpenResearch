@@ -9,7 +9,7 @@ use tokio::sync::OwnedMutexGuard;
 pub use super::handle::Handle;
 use super::CommitSource;
 pub(crate) use crate::{Contact, EngineRunState, LaunchSpec, Phase, StoredRun};
-pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
+pub use run_core::messages::{ByteRange, FileIdent, LogFile, LogPage};
 pub(crate) use store::{LocalExperiment, LocalProject, SlurmDefaults};
 use system::error::{anyhow, Result};
 
@@ -494,14 +494,14 @@ pub enum Release<'a> {
 
 #[derive(Clone, Copy)]
 pub enum Fold<'a> {
-    Configure(&'a orx_signals::Config),
+    Configure(&'a run_core::signals::Config),
     Read {
         terminal: bool,
-        previous: Option<&'a orx_signals::Snapshot>,
+        previous: Option<&'a run_core::signals::Snapshot>,
     },
 }
 
-pub type Folded = (orx_signals::Snapshot, Option<(i64, i64)>);
+pub type Folded = (run_core::signals::Snapshot, Option<(i64, i64)>);
 
 #[async_trait]
 pub trait Backend: Send + Sync {

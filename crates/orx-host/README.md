@@ -1,7 +1,7 @@
 # orx-host
 
 `orx-host serve --root /absolute/root` speaks the types in
-[`orx-host-proto`](../orx-host-proto/src/lib.rs) over stdin/stdout. Frames contain
+[`run_core::messages`](../run-core/src/messages.rs) over stdin/stdout. Frames contain
 `Message { id, body }`; replies may arrive out of order. EOF stops request work
 and command sessions. Detached `wrap RUN_DIR` processes outlive the connection.
 `verify-self SHA256` verifies the executable used by the bootstrap uploader.

@@ -21,7 +21,7 @@
     "protects": "Unfinished runs with a saved source archive, their stored handles, server discovery and shared SSH connections",
     "until": "0.3.0",
     "tests": ["upgrade.spec.ts"],
-    "code": ["crates/compute/src/adapters/k8s.rs", "crates/compute/src/jobs/kubernetes.rs", "crates/compute/src/jobs/ssh/cleanup.rs", "crates/orx-host/src/wrapper.rs"],
+    "code": ["crates/compute/src/adapters/k8s.rs", "crates/compute/src/jobs/kubernetes.rs", "crates/compute/src/jobs/ssh/cleanup.rs", "crates/orx-host/src/wrap/mod.rs"],
     "release": {
       "version": "0.3.0",
       "sha256": {

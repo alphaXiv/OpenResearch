@@ -215,8 +215,8 @@ fn usd(micros: u64) -> String {
 }
 
 fn report(
-    plan: &[orx_signals::Stage],
-    parent: Option<&orx_signals::Snapshot>,
+    plan: &[run_core::signals::Stage],
+    parent: Option<&run_core::signals::Snapshot>,
     compute: &str,
     price: &Result<Option<Quote>>,
 ) -> String {

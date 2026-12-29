@@ -1,4 +1,4 @@
-use orx_host_proto::{CancelOutcome, ProcessIdentity, Survivor};
+use crate::messages::{CancelOutcome, ProcessIdentity, Survivor};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
@@ -94,7 +94,7 @@ pub struct Scan {
 }
 
 impl Scan {
-    pub(crate) fn include(&mut self, known: &[Survivor]) -> io::Result<()> {
+    pub fn include(&mut self, known: &[Survivor]) -> io::Result<()> {
         for survivor in known {
             match process(survivor.pid) {
                 Ok(process) if process.starttime == survivor.starttime && process.live() => {
@@ -342,41 +342,6 @@ pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
     }
 }
 
-pub fn kernel() -> io::Result<String> {
-    // SAFETY: `utsname` is a struct of byte arrays, for which all-zero bytes are valid.
-    let mut info = unsafe { std::mem::zeroed::<libc::utsname>() };
-    // SAFETY: `info` is owned by this frame and outlives the call; `uname` only writes into it.
-    if unsafe { libc::uname(&mut info) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a successful `uname` leaves `release` NUL-terminated within its array, and `info`
-    // outlives the borrowed `CStr`.
-    Ok(unsafe { std::ffi::CStr::from_ptr(info.release.as_ptr()) }
-        .to_string_lossy()
-        .into_owned())
-}
-
-pub fn supported_kernel(release: &str) -> bool {
-    let mut parts = release
-        .split('.')
-        .filter_map(|part| part.parse::<u32>().ok());
-    matches!((parts.next(), parts.next()), (Some(major), Some(minor)) if major > 3 || (major == 3 && minor >= 2))
-}
-
-#[cfg(target_os = "linux")]
-pub fn subreaper() -> io::Result<bool> {
-    // SAFETY: PR_SET_CHILD_SUBREAPER takes an integer flag and no pointers.
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == 0 {
-        return Ok(true);
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::EINVAL) {
-        Ok(false)
-    } else {
-        Err(error)
-    }
-}
-
 #[cfg(target_os = "linux")]
 pub fn boot_id() -> io::Result<String> {
     Ok(std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?
@@ -480,11 +445,6 @@ fn openssh_session(pid: u32) -> bool {
 #[cfg(target_os = "macos")]
 fn openssh_session(_: u32) -> bool {
     false
-}
-
-#[cfg(target_os = "macos")]
-pub fn subreaper() -> io::Result<bool> {
-    Ok(false)
 }
 
 #[cfg(target_os = "macos")]

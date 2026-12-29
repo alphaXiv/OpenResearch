@@ -56,7 +56,7 @@ impl Duty {
         struct Config {
             rental: Rental,
         }
-        let config: Config = match crate::read_json(&dir.join("rental.json")) {
+        let config: Config = match run_core::files::read_json(&dir.join("rental.json")) {
             Ok(config) => config,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),

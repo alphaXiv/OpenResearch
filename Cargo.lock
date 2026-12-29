@@ -789,7 +789,6 @@ dependencies = [
  "keep",
  "projects",
  "regex",
- "remote",
  "runs",
  "schemars 1.2.2",
  "serde",
@@ -896,12 +895,9 @@ dependencies = [
  "glob",
  "host-binary",
  "libc",
- "orx-host",
- "orx-host-proto",
- "orx-signals",
- "orx-usage",
  "remote",
  "reqwest",
+ "run-core",
  "schemars 1.2.2",
  "serde",
  "serde_json",
@@ -3220,10 +3216,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
- "orx-host",
- "orx-host-proto",
  "orx-keep",
- "orx-signals",
  "png",
  "portable-pty",
  "projects",
@@ -3232,6 +3225,7 @@ dependencies = [
  "remote",
  "reqwest",
  "rfd",
+ "run-core",
  "runs",
  "rusqlite",
  "rust-embed",
@@ -3285,29 +3279,13 @@ dependencies = [
 name = "orx-host"
 version = "0.3.0"
 dependencies = [
- "base64 0.22.1",
- "cc",
- "fd-lock",
  "libc",
- "orx-host-proto",
  "orx-keep",
- "orx-signals",
- "orx-usage",
+ "run-core",
  "serde",
  "serde_json",
  "sha2",
  "ureq",
- "uuid",
-]
-
-[[package]]
-name = "orx-host-proto"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "orx-usage",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -3318,27 +3296,6 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "orx-signals"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "regex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "orx-usage"
-version = "0.1.0"
-dependencies = [
- "libc",
- "schemars 1.2.2",
- "serde",
  "windows-sys 0.61.2",
 ]
 
@@ -3938,8 +3895,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
- "orx-host-proto",
  "reqwest",
+ "run-core",
  "rusqlite",
  "rustix",
  "schemars 1.2.2",
@@ -4062,6 +4019,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "run-core"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "fd-lock",
+ "libc",
+ "regex",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "runs"
 version = "0.3.0"
 dependencies = [
@@ -4077,14 +4051,12 @@ dependencies = [
  "futures",
  "libc",
  "once_cell",
- "orx-host-proto",
- "orx-signals",
- "orx-usage",
  "projects",
  "regex",
  "remote",
  "reqwest",
  "roxmltree",
+ "run-core",
  "schemars 1.2.2",
  "serde",
  "serde_json",

@@ -1,10 +1,10 @@
 use crate::{Backend, ByteRange, FileIdent, LogFile, LogPage, WatchedRun};
-use compute::adapters::local::signals::{
-    configure, load, note_replaced, publish as publish_snapshot, validate_run,
-};
 use compute::backend::Fold;
 use compute::handle::Key;
-use orx_signals::{Config, Patterns, Snapshot};
+use run_core::messages::validate_run;
+use run_core::signals::{
+    configure, load, note_replaced, publish as publish_snapshot, Config, Patterns, Snapshot,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -162,7 +162,7 @@ async fn page(
     let len = last.offset + last.len;
     if range.start > len || ident.is_some_and(|e| *e != actual) {
         return Ok(LogPage::Reset {
-            info: Some(orx_host_proto::LogInfo { ident: actual, len }),
+            info: Some(run_core::messages::LogInfo { ident: actual, len }),
         });
     }
     let start = kept

@@ -1,9 +1,15 @@
-use crate::platform::{QUICK_RETRY, THOROUGH_RETRY};
-use crate::{lock, nonce, platform, publish, read_json};
-use orx_host_proto::{
-    CancelAck, CancelOutcome, CleanupAck, ExitReason, ExitReceipt, LaunchIntent, ProcessIdentity,
-    ProcessOutcome, RunState, Survivor,
+mod awake;
+mod rental;
+
+use crate::{delivery, exec, kernel};
+use run_core::files::{lock, nonce, publish, read_json};
+use run_core::folder::{
+    cancelled_before_start, exit_receipt, latest_proof, missing_process, start_gate, TERM_GRACE,
 };
+use run_core::messages::{
+    CancelOutcome, ExitReason, ExitReceipt, LaunchIntent, ProcessIdentity, ProcessOutcome, Survivor,
+};
+use run_core::processes::{self, QUICK_RETRY, THOROUGH_RETRY};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::io::Write;
@@ -11,6 +17,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     let Some(_ownership) = lock(&dir.join("wrapper.lock"))? else {
@@ -59,7 +67,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
                 return Err(step("setsid")(error));
             }
         }
-        let identity = platform::identity(std::process::id()).map_err(step("wrapper identity"))?;
+        let identity = processes::identity(std::process::id()).map_err(step("wrapper identity"))?;
         publish(&dir.join("wrapper.json"), &identity).map_err(step("publish wrapper.json"))?;
         let intent: LaunchIntent =
             read_json(&dir.join("launch.json")).map_err(step("read launch.json"))?;
@@ -67,10 +75,8 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             return Ok(None);
         }
         // Orphan the sleep inhibitor before subreaping so it never joins the payload's descendants.
-        let awake = keep_awake
-            .then(|| crate::awake::hold(&intent.run))
-            .flatten();
-        let subreaper = platform::subreaper().map_err(step("subreaper"))?;
+        let awake = keep_awake.then(|| awake::hold(&intent.run)).flatten();
+        let subreaper = kernel::subreaper().map_err(step("subreaper"))?;
         if intent.source.is_some() && !dir.join("repo").try_exists()? {
             let unpacked = unpack(dir);
             if cancelled()? {
@@ -93,7 +99,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Err(error) => return spawn_failed(error),
     };
     let _rental = loop {
-        match crate::rental::Duty::start(dir) {
+        match rental::Duty::start(dir) {
             Ok(rental) => break rental,
             Err(error) if error.kind() == io::ErrorKind::Other => {
                 eprintln!("orx-host: rental: {error}; retrying");
@@ -177,7 +183,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             let processes: Vec<_> = scan
                 .processes
                 .iter()
-                .map(platform::Process::survivor)
+                .map(processes::Process::survivor)
                 .collect();
             if cancel {
                 retry(dir, child_pid, &mut direct_status, |_, status| {
@@ -237,7 +243,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             retry(dir, child_pid, &mut direct_status, |_, _| {
                 let mut alive = Vec::new();
                 for identity in processes.iter() {
-                    match platform::process(identity.pid) {
+                    match processes::process(identity.pid) {
                         Ok(process)
                             if process.starttime == identity.starttime && process.live() =>
                         {
@@ -267,14 +273,14 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             }
         } else if direct_status.is_some() {
             let (scan, no_children) = retry(dir, child_pid, &mut direct_status, |empty, _| {
-                let mut scan = platform::scan(Some(&identity), &tag, subreaper, THOROUGH_RETRY)?;
+                let mut scan = processes::scan(Some(&identity), &tag, subreaper, THOROUGH_RETRY)?;
                 scan.complete &= !dir.join("cancel.sh").try_exists()?;
                 Ok((scan, empty))
             })?;
             let processes: Vec<_> = scan
                 .processes
                 .iter()
-                .map(platform::Process::survivor)
+                .map(processes::Process::survivor)
                 .collect();
             let outcome = scan.outcome(no_children);
             retry(dir, child_pid, &mut direct_status, |_, status| {
@@ -302,22 +308,15 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
     }
 }
 
-/// Whether a tag scan can miss a run's processes. macOS shows other processes an empty
-/// environment for Apple's own binaries, so without a live wrapper to walk its descendants an
-/// empty scan there proves nothing.
-fn tags_hidden() -> bool {
-    cfg!(target_os = "macos")
-}
-
 fn step(what: &'static str) -> impl Fn(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), format!("{what}: {error}"))
 }
 
 /// Extracts the `source.tar` an older orx staged into `repo/`, stopping early at a cancel.
 fn unpack(dir: &Path) -> io::Result<()> {
-    let part = crate::delivery::fresh_part(dir)?;
+    let part = delivery::fresh_part(dir)?;
     let cancel = dir.join("cancel.req");
-    let result = crate::exec::run(
+    let result = exec::run(
         Command::new("tar")
             .args(["-xf", "source.tar", "-C"])
             .arg(&part)
@@ -344,49 +343,6 @@ fn unpack(dir: &Path) -> io::Result<()> {
     }
     fs::rename(part, dir.join("repo"))?;
     File::open(dir)?.sync_all()
-}
-
-fn missing_process(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
-}
-
-fn exit_receipt(
-    status: Option<i32>,
-    reason: ExitReason,
-    processes: Vec<Survivor>,
-    outcome: CancelOutcome,
-) -> ExitReceipt {
-    ExitReceipt {
-        finished_at: Some(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as i64,
-        ),
-        code: status
-            .filter(|&status| libc::WIFEXITED(status))
-            .map(|status| libc::WEXITSTATUS(status)),
-        signal: status
-            .filter(|&status| libc::WIFSIGNALED(status))
-            .map(|status| libc::WTERMSIG(status)),
-        reason,
-        processes,
-        outcome,
-        detail: None,
-    }
-}
-
-fn cancelled_before_start() -> ExitReceipt {
-    exit_receipt(None, ExitReason::Cancelled, vec![], CancelOutcome::Verified)
-}
-
-fn start_gate(dir: &Path) -> io::Result<File> {
-    loop {
-        if let Some(file) = lock(&dir.join("start.lock"))? {
-            return Ok(file);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn retry<T>(
@@ -421,7 +377,7 @@ fn stop(
     child: u32,
     direct_status: &mut Option<i32>,
     initial: bool,
-) -> io::Result<(platform::Scan, bool)> {
+) -> io::Result<(processes::Scan, bool)> {
     let mut known = retry(dir, child, direct_status, |_, _| {
         Ok(latest_proof(dir)?.map_or_else(Vec::new, |proof| proof.processes))
     })?;
@@ -430,10 +386,10 @@ fn stop(
     })?;
     if initial && has_hook {
         retry(dir, child, direct_status, |_, _| {
-            let result = crate::exec::run(
+            let result = exec::run(
                 Command::new("bash").arg("cancel.sh").current_dir(dir),
                 &[],
-                crate::HOOK_TIMEOUT,
+                HOOK_TIMEOUT,
                 &|| false,
             )?;
             if result.code == Some(0) && !result.timed_out {
@@ -443,26 +399,21 @@ fn stop(
             }
         })?;
     }
-    let kill_at = Instant::now()
-        + if initial {
-            crate::TERM_GRACE
-        } else {
-            Duration::ZERO
-        };
+    let kill_at = Instant::now() + if initial { TERM_GRACE } else { Duration::ZERO };
     let kill_window = Duration::from_secs(30);
     let mut killed_at = None;
     let mut termed = std::collections::BTreeSet::new();
     let mut delay = Duration::from_millis(250);
     loop {
         let (mut scan, no_children) = retry(dir, child, direct_status, |empty, _| {
-            let mut scan = platform::scan(Some(identity), tag, subreaper, QUICK_RETRY)?;
+            let mut scan = processes::scan(Some(identity), tag, subreaper, QUICK_RETRY)?;
             scan.include(&known)?;
             Ok((scan, empty))
         })?;
         scan.complete &= !has_hook;
         if scan.processes.is_empty() && no_children {
             let (mut proof, reaped) = retry(dir, child, direct_status, |empty, _| {
-                let mut proof = platform::scan(Some(identity), tag, subreaper, THOROUGH_RETRY)?;
+                let mut proof = processes::scan(Some(identity), tag, subreaper, THOROUGH_RETRY)?;
                 proof.include(&known)?;
                 Ok((proof, empty))
             })?;
@@ -475,7 +426,7 @@ fn stop(
         known = scan
             .processes
             .iter()
-            .map(platform::Process::survivor)
+            .map(processes::Process::survivor)
             .collect();
         let killing = Instant::now() >= kill_at;
         if killed_at.is_some_and(|since: Instant| since.elapsed() >= kill_window) {
@@ -489,7 +440,7 @@ fn stop(
                 } else {
                     libc::SIGTERM
                 };
-                match platform::signal(process, signal) {
+                match processes::signal(process, signal) {
                     Ok(()) => {
                         termed.insert(key);
                     }
@@ -504,7 +455,7 @@ fn stop(
             killed_at.get_or_insert_with(Instant::now);
             if !initial {
                 return retry(dir, child, direct_status, |empty, _| {
-                    let mut scan = platform::scan(Some(identity), tag, subreaper, THOROUGH_RETRY)?;
+                    let mut scan = processes::scan(Some(identity), tag, subreaper, THOROUGH_RETRY)?;
                     scan.include(&known)?;
                     scan.complete &= !has_hook;
                     Ok((scan, empty))
@@ -542,332 +493,4 @@ fn reap(direct: u32, status: &mut Option<i32>) -> io::Result<bool> {
             return Err(error);
         }
     }
-}
-
-pub fn receipt(dir: &Path) -> io::Result<Option<ExitReceipt>> {
-    match read_json(&dir.join("exit.json")) {
-        Ok(receipt) => Ok(Some(receipt)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-pub fn cleanup_result(dir: &Path) -> io::Result<Option<ProcessOutcome>> {
-    match read_json(&dir.join("cleanup.json")) {
-        Ok(outcome) => Ok(Some(outcome)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-fn latest_proof(dir: &Path) -> io::Result<Option<ProcessOutcome>> {
-    match cleanup_result(dir)? {
-        Some(proof) => Ok(Some(proof)),
-        None => Ok(receipt(dir)?.map(|receipt| ProcessOutcome {
-            processes: receipt.processes,
-            outcome: receipt.outcome,
-        })),
-    }
-}
-
-pub fn cleanup(dir: &Path) -> io::Result<CleanupAck> {
-    let mutex = crate::run_mutex(dir)?;
-    let _local = mutex
-        .lock()
-        .map_err(|_| io::Error::other("run lock poisoned"))?;
-    let receipt = receipt(dir)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "run has not finished"))?;
-    let proof = cleanup_result(dir)?.unwrap_or(ProcessOutcome {
-        processes: receipt.processes,
-        outcome: receipt.outcome,
-    });
-    if proof.processes.is_empty() && proof.outcome == CancelOutcome::Verified {
-        return Ok(CleanupAck::NothingLingering);
-    }
-    let identity: ProcessIdentity = read_json(&dir.join("wrapper.json"))?;
-    if identity.node == platform::node()? && !platform::alive(&identity)? {
-        if let Some(_ownership) = lock(&dir.join("wrapper.lock"))? {
-            let proof = if identity.boot_id != platform::boot_id()? {
-                ProcessOutcome {
-                    processes: Vec::new(),
-                    outcome: CancelOutcome::Verified,
-                }
-            } else {
-                let tag = fs::read_to_string(dir.join("started"))?;
-                if tag.trim().is_empty() {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "empty run tag"));
-                }
-                let scan = |known: &[Survivor]| -> io::Result<platform::Scan> {
-                    let mut scan =
-                        platform::scan(Some(&identity), tag.trim(), false, THOROUGH_RETRY)?;
-                    scan.include(known)?;
-                    scan.complete = scan.unreadable.is_empty()
-                        && !dir.join("cancel.sh").try_exists()?
-                        && !tags_hidden();
-                    Ok(scan)
-                };
-                let before = scan(&proof.processes)?;
-                let known: Vec<_> = before
-                    .processes
-                    .iter()
-                    .map(platform::Process::survivor)
-                    .collect();
-                for process in &before.processes {
-                    if let Err(error) = platform::signal(process, libc::SIGKILL) {
-                        if !missing_process(&error) {
-                            return Err(error);
-                        }
-                    }
-                }
-                let after = scan(&known)?;
-                ProcessOutcome {
-                    outcome: after.outcome(true),
-                    processes: after
-                        .processes
-                        .iter()
-                        .map(platform::Process::survivor)
-                        .collect(),
-                }
-            };
-            publish(&dir.join("cleanup.json"), &proof)?;
-            return Ok(CleanupAck::Accepted);
-        }
-    }
-    request(dir, "cleanup.req")?;
-    Ok(CleanupAck::Accepted)
-}
-
-pub(crate) fn request(dir: &Path, name: &str) -> io::Result<bool> {
-    let _gate = start_gate(dir)?;
-    let marker = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(dir.join(name));
-    match marker {
-        Ok(file) => {
-            file.sync_all()?;
-            File::open(dir)?.sync_all()?;
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    if let Ok(identity) = read_json::<ProcessIdentity>(&dir.join("wrapper.json")) {
-        if identity.node == platform::node()? && platform::alive(&identity)? {
-            match platform::process(identity.pid) {
-                Ok(process) if process.starttime == identity.starttime => {
-                    match platform::signal(&process, libc::SIGUSR1) {
-                        Ok(()) => return Ok(true),
-                        Err(error)
-                            if error.raw_os_error() == Some(libc::ESRCH)
-                                || error.kind() == io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(error),
-                    }
-                }
-                Ok(_) => {}
-                Err(error)
-                    if error.raw_os_error() == Some(libc::ESRCH)
-                        || error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-    Ok(false)
-}
-
-pub(crate) fn read_error(error: io::Error) -> RunState {
-    if error.kind() == io::ErrorKind::InvalidData {
-        RunState::InvalidData {
-            detail: error.to_string(),
-        }
-    } else {
-        RunState::Unreachable {
-            cause: error.to_string(),
-        }
-    }
-}
-
-pub fn started_at(dir: &Path) -> Option<i64> {
-    fs::metadata(dir.join("started"))
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_millis()
-        .try_into()
-        .ok()
-}
-
-pub fn state(dir: &Path) -> io::Result<RunState> {
-    let first = receipt(dir);
-    let identity = read_json::<ProcessIdentity>(&dir.join("wrapper.json"));
-    let alive = match &identity {
-        Ok(identity) => platform::alive(identity),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Ok(false),
-    };
-    let second = receipt(dir);
-    let receipt = match second {
-        Ok(None) => first,
-        other => other,
-    };
-    match receipt {
-        Ok(Some(receipt)) => {
-            if receipt.reason == ExitReason::Cancelled && matches!(alive, Ok(false)) {
-                if let Ok(identity) = &identity {
-                    if identity.node == platform::node()? {
-                        cleanup(dir)?;
-                    }
-                }
-            }
-            return Ok(RunState::Exited { receipt });
-        }
-        Err(error) => return Ok(read_error(error)),
-        Ok(None) => {}
-    }
-    if alive? {
-        return Ok(if dir.join("started").try_exists()? {
-            RunState::Running
-        } else {
-            RunState::Starting { reason: None }
-        });
-    }
-    if dir.join("started").try_exists()? {
-        let untagged = tags_hidden();
-        if let Ok(identity) = identity {
-            if identity.node == platform::node()? {
-                if identity.boot_id != platform::boot_id()? {
-                    return Ok(RunState::Lost {
-                        reason: "host rebooted".into(),
-                    });
-                }
-                if !dir.join("cancel.sh").try_exists()? {
-                    let tag = fs::read_to_string(dir.join("started"))?;
-                    if !tag.trim().is_empty() {
-                        let mut scan =
-                            platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
-                        let grace_over = match fs::metadata(dir.join("cancel.req")) {
-                            Ok(request) => {
-                                request.modified()?.elapsed().unwrap_or_default()
-                                    >= crate::TERM_GRACE
-                            }
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                            Err(error) => return Err(error),
-                        };
-                        if grace_over && !scan.processes.is_empty() {
-                            for process in &scan.processes {
-                                match platform::signal(process, libc::SIGKILL) {
-                                    Err(error) if !missing_process(&error) => return Err(error),
-                                    _ => {}
-                                }
-                            }
-                            scan = platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
-                        }
-                        if scan.processes.is_empty() && scan.unreadable.is_empty() && !untagged {
-                            return Ok(RunState::Lost {
-                                reason:
-                                    "its supervisor died; no run process remains that orx can see"
-                                        .into(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        return Ok(RunState::Unreconciled {
-            detail: if untagged {
-                "The run's supervisor died, and orx-host can't see this run's processes on this \
-                 host, so it can't confirm they're gone."
-            } else {
-                "wrapper gone after started; containment unverifiable"
-            }
-            .into(),
-        });
-    }
-    if dir.join("launch.json").try_exists()? {
-        return Ok(RunState::Starting { reason: None });
-    }
-    Ok(RunState::Missing)
-}
-
-pub fn cancel(dir: &Path) -> io::Result<CancelAck> {
-    let mutex = crate::run_mutex(dir)?;
-    let _local = mutex
-        .lock()
-        .map_err(|_| io::Error::other("run lock poisoned"))?;
-    if receipt(dir)?.is_some_and(|receipt| {
-        receipt.reason != ExitReason::Cancelled || receipt.outcome == CancelOutcome::Verified
-    }) {
-        return Ok(CancelAck::NotRunning);
-    }
-    let identity = read_json::<ProcessIdentity>(&dir.join("wrapper.json")).ok();
-    if request(dir, "cancel.req")? {
-        return Ok(CancelAck::Accepted);
-    }
-    if receipt(dir)?.is_some_and(|receipt| {
-        receipt.reason != ExitReason::Cancelled || receipt.outcome == CancelOutcome::Verified
-    }) {
-        return Ok(CancelAck::NotRunning);
-    }
-    if !dir.join("started").try_exists()? {
-        let _gate = start_gate(dir)?;
-        if let Some(_ownership) = lock(&dir.join("wrapper.lock"))? {
-            if !dir.join("started").try_exists()? && receipt(dir)?.is_none() {
-                publish(&dir.join("exit.json"), &cancelled_before_start())?;
-            }
-        }
-        return Ok(CancelAck::Accepted);
-    }
-    let identity = identity.ok_or_else(|| io::Error::other("wrapper identity missing"))?;
-    if identity.node != platform::node()? || identity.boot_id != platform::boot_id()? {
-        return Ok(CancelAck::Accepted);
-    }
-    if let Ok(tag) = fs::read_to_string(dir.join("started")) {
-        if !tag.trim().is_empty() {
-            let mut scan = platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
-            let known = latest_proof(dir)?.map_or_else(Vec::new, |proof| proof.processes);
-            scan.include(&known)?;
-            for process in &scan.processes {
-                let _ = platform::signal(process, libc::SIGTERM);
-            }
-        }
-    }
-    Ok(CancelAck::WrapperGone)
-}
-
-pub fn has_live_processes(dir: &Path) -> io::Result<bool> {
-    let identity = match read_json::<ProcessIdentity>(&dir.join("wrapper.json")) {
-        Ok(identity) => identity,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if dir.join("started").try_exists()? {
-                return Err(io::Error::other("started run has no wrapper identity"));
-            }
-            return Ok(receipt(dir)?.is_none() && dir.join("launch.json").try_exists()?);
-        }
-        Err(error) => return Err(error),
-    };
-    if platform::alive(&identity)? {
-        return Ok(true);
-    }
-    if identity.boot_id != platform::boot_id()? {
-        return Ok(false);
-    }
-    let proof = latest_proof(dir)?;
-    if proof
-        .as_ref()
-        .is_some_and(|proof| proof.processes.is_empty() && proof.outcome == CancelOutcome::Verified)
-    {
-        return Ok(false);
-    }
-    let tag = match fs::read_to_string(dir.join("started")) {
-        Ok(tag) if !tag.trim().is_empty() => tag,
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "empty run tag")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(receipt(dir)?.is_none()),
-        Err(error) => return Err(error),
-    };
-    let mut scan = platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
-    let known = proof.map_or_else(Vec::new, |proof| proof.processes);
-    scan.include(&known)?;
-    Ok(!scan.processes.is_empty() || !scan.unreadable.is_empty())
 }

@@ -1,7 +1,7 @@
 use super::{askpass::Askpass, deadline, Config, Unsupported};
 use anyhow::{anyhow, bail, Context, Result};
 use host_binary::{Binary, MAX_BOOTSTRAP_BINARY_LEN};
-use orx_host_proto::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
+use run_core::messages::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 #[cfg(unix)]
@@ -618,7 +618,7 @@ pub async fn write(
     message: &Message<Request>,
 ) -> Result<()> {
     let mut bytes = Vec::new();
-    orx_host_proto::write_frame(&mut bytes, message)?;
+    run_core::messages::write_frame(&mut bytes, message)?;
     writer.write_all(&bytes).await?;
     writer.flush().await?;
     Ok(())
@@ -634,7 +634,7 @@ pub async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Message<Respo
     let mut bytes = vec![0; len + 4];
     bytes[..4].copy_from_slice(&prefix);
     reader.read_exact(&mut bytes[4..]).await?;
-    orx_host_proto::read_frame(&mut bytes.as_slice())?.ok_or_else(|| anyhow!("orx-host EOF"))
+    run_core::messages::read_frame(&mut bytes.as_slice())?.ok_or_else(|| anyhow!("orx-host EOF"))
 }
 
 fn diagnostics(stderr: &str) -> impl Iterator<Item = &str> {

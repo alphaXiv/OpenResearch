@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orx_host_proto::{self as proto, *};
+use run_core::messages::{self as proto, *};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -36,7 +36,7 @@ pub struct LaunchOptions {
 }
 
 struct SignalTransfer {
-    summary: orx_host_proto::SignalsSummary,
+    summary: run_core::messages::SignalsSummary,
     clock: Option<(i64, i64)>,
     bytes: Vec<u8>,
 }
@@ -572,7 +572,7 @@ impl Ssh {
     async fn configure_signals(
         &self,
         run: &WatchedRun,
-        config: &orx_signals::Config,
+        config: &run_core::signals::Config,
     ) -> Result<()> {
         if matches!(run.handle, Handle::Legacy { .. }) {
             return Ok(());
@@ -594,7 +594,7 @@ impl Ssh {
         &self,
         run: &WatchedRun,
         terminal: bool,
-        previous: Option<&orx_signals::Snapshot>,
+        previous: Option<&run_core::signals::Snapshot>,
     ) -> Result<Option<Folded>> {
         if matches!(run.handle, Handle::Legacy { .. }) {
             return Ok(None);
@@ -681,7 +681,7 @@ impl Ssh {
                     if generation != signals.generation
                         || revision != signals.revision
                         || offset != bytes.len() as u64
-                        || total > orx_signals::MAX_SNAPSHOT as u64
+                        || total > run_core::signals::MAX_SNAPSHOT as u64
                         || page.len() > MAX_PAGE_LEN as usize
                         || page.is_empty()
                     {
@@ -689,7 +689,7 @@ impl Ssh {
                     }
                     bytes.extend(page);
                     if bytes.len() as u64 == total {
-                        let snapshot: orx_signals::Snapshot = serde_json::from_slice(bytes)?;
+                        let snapshot: run_core::signals::Snapshot = serde_json::from_slice(bytes)?;
                         if snapshot.run_id != run.id
                             || snapshot.generation != generation
                             || snapshot.rev != revision

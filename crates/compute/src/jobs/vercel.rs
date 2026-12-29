@@ -880,15 +880,15 @@ async fn launcher_capture(
     Ok(out.stdout)
 }
 
-pub async fn usage(sandbox_name: &str) -> Result<orx_usage::MachineUsage> {
+pub async fn usage(sandbox_name: &str) -> Result<run_core::usage::MachineUsage> {
     let out = launcher_capture(
         &["probe", sandbox_name],
-        Some(orx_usage::PROBE),
+        Some(run_core::usage::PROBE),
         Some(Duration::from_secs(15)),
         None,
     )
     .await?;
-    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
+    Ok(run_core::usage::parse_probe(&String::from_utf8_lossy(&out)))
 }
 
 pub fn resolve_flavor(name: Option<&str>) -> Result<Option<u32>> {

@@ -1,10 +1,15 @@
+mod legacy;
+mod signals;
+mod slurm;
+
 use crate::delivery::Delivery;
-use crate::{
-    exec, legacy, lock, log, platform, publish, publish_bytes, read_json, run_dir,
-    slurm::{EndedJob, JobState},
-    wrapper,
-};
-use orx_host_proto::*;
+use crate::{exec, kernel};
+use run_core::files::{lock, nonce, publish, publish_bytes, read_json};
+use run_core::folder::{self, run_mutex};
+use run_core::messages::*;
+use run_core::processes;
+use run_core::signals::{configure, Config, Patterns};
+use run_core::{log, usage};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -16,15 +21,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use slurm::{EndedJob, JobState};
+
+fn run_dir(root: &Path, run: &str) -> io::Result<PathBuf> {
+    validate_run(run)?;
+    Ok(root.join("runs").join(run))
+}
+
 pub struct Host {
     root: PathBuf,
     binary: PathBuf,
     binary_sha: String,
     stop: Arc<AtomicBool>,
     deliveries: Mutex<HashMap<RunId, Delivery>>,
-    signal_pages: crate::signals_rpc::Pages,
+    signal_pages: signals::Pages,
     recovery: Mutex<HashMap<RunId, (Instant, Duration, u32)>>,
-    usage: Mutex<orx_usage::Sampler>,
+    usage: Mutex<usage::Sampler>,
 }
 
 impl Host {
@@ -42,7 +54,7 @@ impl Host {
             deliveries: Mutex::default(),
             signal_pages: Default::default(),
             recovery: Mutex::new(HashMap::new()),
-            usage: Mutex::new(orx_usage::Sampler::new(|program| Command::new(program))),
+            usage: Mutex::new(usage::Sampler::new(|program| Command::new(program))),
         })
     }
 
@@ -104,8 +116,8 @@ impl Host {
                         "unsupported protocol version",
                     ));
                 }
-                let kernel = platform::kernel()?;
-                if cfg!(target_os = "linux") && !platform::supported_kernel(&kernel) {
+                let kernel = kernel::kernel()?;
+                if cfg!(target_os = "linux") && !kernel::supported_kernel(&kernel) {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
                         format!(
@@ -117,7 +129,7 @@ impl Host {
                 Ok(Response::Hello {
                     proto: PROTOCOL_VERSION,
                     binary_sha: self.binary_sha.clone(),
-                    boot_id: platform::boot_id()?,
+                    boot_id: processes::boot_id()?,
                     os: std::env::consts::OS.into(),
                     arch: std::env::consts::ARCH.into(),
                     kernel,
@@ -199,7 +211,7 @@ impl Host {
                                         notify_len: 0,
                                         cleanup: None,
                                     });
-                                summary.state = wrapper::read_error(error);
+                                summary.state = folder::read_error(error);
                                 summary
                             });
                         if !watch.iter().any(|(run, old)| {
@@ -234,16 +246,16 @@ impl Host {
                 }
             }
             Request::ConfigureSignals { run, config } => {
-                crate::signals::validate_run(&run)?;
-                let config: orx_signals::Config = match serde_json::from_str(&config) {
+                validate_run(&run)?;
+                let config: Config = match serde_json::from_str(&config) {
                     Ok(config) => config,
                     Err(error) => return invalid(&format!("invalid signals config: {error}")),
                 };
-                if let Err(error) = orx_signals::Patterns::compile(&config) {
+                if let Err(error) = Patterns::compile(&config) {
                     return invalid(&format!("pattern {}: {}", error.index + 1, error.reason));
                 }
                 let path = self.root.join("run-signals").join(format!("{run}.json"));
-                crate::signals::configure(&path, &config)?;
+                configure(&path, &config)?;
                 Ok(Response::ConfigureSignals)
             }
             Request::ReadSignals {
@@ -256,7 +268,7 @@ impl Host {
             } => {
                 let answered_at = wall_ms();
                 if terminal {
-                    crate::signals_rpc::inspect(&self.root, &run, true, answered_at)?;
+                    signals::inspect(&self.root, &run, true, answered_at)?;
                 }
                 Ok(Response::ReadSignals {
                     page: self.signal_pages.read(
@@ -296,10 +308,9 @@ impl Host {
                 // first: published under start.lock, it keeps an unstarted wrapper from starting.
                 let slurm = dir.join("job.sbatch").try_exists()?;
                 if slurm {
-                    wrapper::request(&dir, "cancel.req")?;
+                    folder::request(&dir, "cancel.req")?;
                 }
-                if slurm && !dir.join("started").try_exists()? && wrapper::receipt(&dir)?.is_none()
-                {
+                if slurm && !dir.join("started").try_exists()? && folder::receipt(&dir)?.is_none() {
                     let result = self.scheduler(
                         "scancel",
                         &[format!("--name={run}")],
@@ -314,11 +325,11 @@ impl Host {
                     }
                 }
                 Ok(Response::Cancel {
-                    outcome: wrapper::cancel(&dir)?,
+                    outcome: folder::cancel(&dir)?,
                 })
             }
             Request::Cleanup { run } => Ok(Response::Cleanup {
-                outcome: wrapper::cleanup(&run_dir(&self.root, &run)?)?,
+                outcome: folder::cleanup(&run_dir(&self.root, &run)?)?,
             }),
             Request::Exec {
                 command,
@@ -470,15 +481,13 @@ impl Host {
 
     fn summary(&self, run: &str, follow: bool, repair: bool) -> io::Result<Summary> {
         let mut summary = self.lifecycle_summary(run, follow, repair)?;
-        summary.signals = Some(
-            match crate::signals_rpc::inspect(&self.root, run, false, wall_ms()) {
-                Ok(signals) => signals,
-                Err(error) => {
-                    eprintln!("run {run}: signals: {error}");
-                    crate::signals_rpc::unavailable(error.to_string())
-                }
-            },
-        );
+        summary.signals = Some(match signals::inspect(&self.root, run, false, wall_ms()) {
+            Ok(signals) => signals,
+            Err(error) => {
+                eprintln!("run {run}: signals: {error}");
+                signals::unavailable(error.to_string())
+            }
+        });
         Ok(summary)
     }
 
@@ -498,7 +507,7 @@ impl Host {
             }
             return Ok(summary);
         }
-        let mut state = wrapper::state(&dir)?;
+        let mut state = folder::state(&dir)?;
         if matches!(state, RunState::Starting { .. }) {
             let intent: LaunchIntent = read_json(&dir.join("launch.json"))?;
             if !repair {
@@ -512,16 +521,16 @@ impl Host {
                         None
                     },
                     notify_len: length(&dir.join("notify"))?,
-                    cleanup: wrapper::cleanup_result(&dir)?,
+                    cleanup: folder::cleanup_result(&dir)?,
                 });
             }
             let launched = if dir.join("cancel.req").try_exists()? {
-                wrapper::cancel(&dir).map(drop)
+                folder::cancel(&dir).map(drop)
             } else {
                 self.launch(&intent, None).map(drop)
             };
             match launched {
-                Ok(()) => state = wrapper::state(&dir)?,
+                Ok(()) => state = folder::state(&dir)?,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                 Err(error) => return Err(error),
             }
@@ -534,7 +543,7 @@ impl Host {
         }
         Ok(Summary {
             signals: None,
-            started_at: wrapper::started_at(&dir),
+            started_at: folder::started_at(&dir),
             state,
             log_len: if follow {
                 Some(length(&dir.join("log"))?)
@@ -542,7 +551,7 @@ impl Host {
                 None
             },
             notify_len: length(&dir.join("notify"))?,
-            cleanup: wrapper::cleanup_result(&dir)?,
+            cleanup: folder::cleanup_result(&dir)?,
         })
     }
 
@@ -550,7 +559,7 @@ impl Host {
         let dir = run_dir(&self.root, &intent.run)?;
         check_sha(&intent.digest)?;
         fs::create_dir_all(&dir)?;
-        let mutex = crate::run_mutex(&dir)?;
+        let mutex = run_mutex(&dir)?;
         let _local = mutex
             .lock()
             .map_err(|_| io::Error::other("run lock poisoned"))?;
@@ -631,7 +640,7 @@ impl Host {
                 );
                 publish_bytes(&batch, sbatch.as_bytes())?;
             }
-            let temporary = dir.join(format!("launch-{}.tmp", crate::nonce()?));
+            let temporary = dir.join(format!("launch-{}.tmp", nonce()?));
             publish(&temporary, intent)?;
             let result = fs::hard_link(&temporary, &launch);
             fs::remove_file(temporary)?;
@@ -753,7 +762,7 @@ impl Host {
             return Ok(false);
         };
         delivery.finish(&sha)?;
-        let mutex = crate::run_mutex(dir)?;
+        let mutex = run_mutex(dir)?;
         let _local = mutex
             .lock()
             .map_err(|_| io::Error::other("run lock poisoned"))?;
@@ -839,7 +848,7 @@ impl Host {
             |run: &str, job: &str, state: JobState| -> io::Result<RunState> {
                 let dir = run_dir(&self.root, run)?;
                 fs::create_dir_all(&dir)?;
-                let mutex = crate::run_mutex(&dir)?;
+                let mutex = run_mutex(&dir)?;
                 let _local = mutex
                     .lock()
                     .map_err(|_| io::Error::other("run lock poisoned"))?;
@@ -1126,7 +1135,7 @@ fn staging(error: io::Error, step: &str, dir: &Path) -> io::Error {
 const MAX_SPAWNS: u32 = 5;
 
 fn unless_preparing<T>(dir: &Path, then: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
-    let mutex = crate::run_mutex(dir)?;
+    let mutex = run_mutex(dir)?;
     let _local = match mutex.try_lock() {
         Ok(guard) => guard,
         Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
@@ -1201,24 +1210,24 @@ fn slurm_summary(dir: &Path, fallback: RunState) -> Summary {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        let state = match wrapper::receipt(dir) {
+        let state = match folder::receipt(dir) {
             Ok(Some(receipt)) => RunState::Exited { receipt },
             Ok(None) => fallback,
-            Err(error) => wrapper::read_error(error),
+            Err(error) => folder::read_error(error),
         };
         Ok(Summary {
             signals: None,
-            started_at: wrapper::started_at(dir),
+            started_at: folder::started_at(dir),
             state,
             log_len: None,
             notify_len: length(&dir.join("notify"))?,
-            cleanup: wrapper::cleanup_result(dir)?,
+            cleanup: folder::cleanup_result(dir)?,
         })
     })();
     result.unwrap_or_else(|error| Summary {
         signals: None,
         started_at: None,
-        state: wrapper::read_error(error),
+        state: folder::read_error(error),
         log_len: None,
         notify_len: 0,
         cleanup: None,
@@ -1244,14 +1253,17 @@ fn write_response(writer: &mut impl Write, response: &Message<Response>) -> io::
     writer.flush()
 }
 
-pub fn serve(root: PathBuf, binary: PathBuf) -> io::Result<()> {
+pub fn serve(root: &str) -> io::Result<()> {
     #[derive(Default)]
     struct InFlight {
         ids: BTreeSet<u64>,
         running: usize,
     }
 
-    let host = Arc::new(Host::new(root, binary)?);
+    let host = Arc::new(Host::new(
+        legacy::directory(root)?,
+        std::env::current_exe()?,
+    )?);
     let output = Arc::new(Mutex::new(io::stdout()));
     let inflight = Arc::new(Mutex::new(InFlight::default()));
     let finished = Arc::new(Condvar::new());

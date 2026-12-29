@@ -22,7 +22,6 @@ futures.workspace = true
 projects = { path = "../projects" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
 keep = { path = "../keep" }
-remote = { path = "../remote" }
 runs = { path = "../runs" }
 schemars.workspace = true
 serde.workspace = true

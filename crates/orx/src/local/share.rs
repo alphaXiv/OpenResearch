@@ -274,8 +274,8 @@ fn stage(
                 let source = data_root
                     .join("run-signals")
                     .join(format!("{}.json", run.id));
-                compute::adapters::local::signals::validate_run(&run.id)?;
-                match compute::adapters::local::signals::load(&source) {
+                run_core::messages::validate_run(&run.id)?;
+                match run_core::signals::load(&source) {
                     Ok(Some(_)) => {
                         copy_capped(&source, out, &relative, &mut skipped)?;
                     }
@@ -500,7 +500,7 @@ fn scan_secrets(root: &Path) -> Result<Vec<String>> {
         let bytes = std::fs::read(root.join(&relative))?;
         if relative.starts_with("signals/") {
             use base64::{engine::general_purpose::STANDARD, Engine};
-            if let Ok(snapshot) = serde_json::from_slice::<orx_signals::Snapshot>(&bytes) {
+            if let Ok(snapshot) = serde_json::from_slice::<run_core::signals::Snapshot>(&bytes) {
                 let encoded = std::iter::once(snapshot.cursor.pending_base64.as_str())
                     .chain(
                         snapshot
@@ -1043,12 +1043,12 @@ fn move_shared_files(
             continue;
         };
         let from = staging.join(format!("signals/{name}.json"));
-        match compute::adapters::local::signals::load(&from) {
+        match run_core::signals::load(&from) {
             Ok(Some(mut snapshot)) => {
                 snapshot.run_id = id.clone();
                 let to = data_root.join("run-signals").join(format!("{id}.json"));
                 std::fs::create_dir_all(to.parent().unwrap())?;
-                compute::adapters::local::signals::publish(&to, &snapshot)?;
+                run_core::signals::publish(&to, &snapshot)?;
                 placed.push(to);
             }
             Ok(None) => {}

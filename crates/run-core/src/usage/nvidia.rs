@@ -1,4 +1,4 @@
-use crate::{Failure, GpuProcess, GpuUsage, Run};
+use super::{Failure, GpuProcess, GpuUsage, Run};
 
 pub(crate) const PROGRAM: &str = "nvidia-smi";
 const GPU_QUERY: &str = "--query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit";
@@ -11,7 +11,7 @@ pub(crate) fn gpus(run: &Run) -> Result<Vec<GpuUsage>, Failure> {
         .map(|out| parse_gpus(&out))
 }
 
-pub(crate) fn fill(run: &Run, usage: &mut crate::MachineUsage) {
+pub(crate) fn fill(run: &Run, usage: &mut super::MachineUsage) {
     let mut gpus = match gpus(run) {
         Ok(gpus) if gpus.is_empty() => return,
         Ok(gpus) => gpus,
@@ -24,7 +24,7 @@ pub(crate) fn fill(run: &Run, usage: &mut crate::MachineUsage) {
             let (owners, processes): (Vec<String>, Vec<GpuProcess>) =
                 parse_apps(&out).into_iter().unzip();
             #[cfg(target_os = "linux")]
-            let processes = crate::linux::describe(run, processes);
+            let processes = super::linux::describe(run, processes);
             for gpu in &mut gpus {
                 let held: Vec<GpuProcess> = owners
                     .iter()

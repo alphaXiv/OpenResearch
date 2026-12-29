@@ -1,4 +1,4 @@
-use orx_signals::{MetricReport, MAX_RULE_REPORTS};
+use run_core::signals::{MetricReport, MAX_RULE_REPORTS};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -255,7 +255,7 @@ fn parse_when(when: &Map<String, Value>) -> Result<When, String> {
     let signal = || {
         field("signal")?
             .as_str()
-            .filter(|name| orx_signals::identifier(name))
+            .filter(|name| run_core::signals::identifier(name))
             .map(str::to_owned)
             .ok_or_else(|| format!("\"{kind}\" must name a signal the run reports"))
     };
@@ -408,8 +408,8 @@ struct Count {
 }
 
 pub(crate) struct Facts<'a> {
-    pub snapshot: &'a orx_signals::Snapshot,
-    pub parent: Option<&'a orx_signals::Snapshot>,
+    pub snapshot: &'a run_core::signals::Snapshot,
+    pub parent: Option<&'a run_core::signals::Snapshot>,
     pub body: &'a Value,
     pub slices: usize,
     pub started_at: i64,

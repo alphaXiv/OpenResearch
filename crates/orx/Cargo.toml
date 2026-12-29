@@ -29,6 +29,7 @@ path = "src/main.rs"
 desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gstreamer"]
 
 [dependencies]
+run-core = { path = "../run-core" }
 tower.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -62,9 +63,7 @@ futures.workspace = true
 portable-pty = "0.9"
 async-trait.workspace = true
 agents = { path = "../agents" }
-orx-host-proto = { path = "../orx-host-proto" }
 orx-keep = { path = "../orx-keep" }
-orx-signals = { path = "../orx-signals" }
 system = { path = "../system" }
 store = { path = "../store" }
 store-sql = { path = "../store-sql" }
@@ -82,7 +81,6 @@ hmac = "0.12"
 
 
 [target.'cfg(unix)'.dependencies]
-orx-host = { path = "../orx-host" }
 # Free-space pre-check for the data-dir move (statvfs). Already in the tree
 # transitively; taken as a direct dep only on unix, where we call it.
 libc.workspace = true

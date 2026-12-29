@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use api::{blocking_api, ApiError, Command, Method};
 use compute::handle::{handle_of, Handle};
 use futures::future::join_all;
-use orx_host_proto::{Request, Response};
-use orx_usage::{GpuProcess, GpuUsage, MachineUsage, Sampler};
+use run_core::messages::{Request, Response};
+use run_core::usage::{GpuProcess, GpuUsage, MachineUsage, Sampler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1017,13 +1017,13 @@ async fn kubernetes_places(run: &LiveRun) -> Vec<Place> {
                     "--",
                     "sh",
                     "-c",
-                    orx_usage::PROBE,
+                    run_core::usage::PROBE,
                 ],
             )
             .await;
             let mut place = Place::on(node, &run.target);
             match probe {
-                Ok(out) => place.usage = Some(orx_usage::parse_probe(&out)),
+                Ok(out) => place.usage = Some(run_core::usage::parse_probe(&out)),
                 Err(error) => {
                     place.gap = Some(format!("Couldn't read usage inside pod {pod}: {error}"))
                 }

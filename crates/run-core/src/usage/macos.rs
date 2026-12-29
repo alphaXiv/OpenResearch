@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use crate::{first_line, tenth, GpuUsage, MachineUsage, Run, Ticks};
+use super::{first_line, tenth, GpuUsage, MachineUsage, Run, Ticks};
 
 pub(crate) fn ticks() -> Option<Ticks> {
     let cores = mach::read_per_core_ticks()?;
@@ -78,7 +78,7 @@ pub(crate) fn fill(run: &Run, usage: &mut MachineUsage, disk: &mut Option<(Insta
         Err(failure) => usage.gap("disk activity", "ioreg", &failure),
     }
 
-    crate::fill_unix(run, usage, "-axo");
+    super::fill_unix(run, usage, "-axo");
 
     match run.run(
         "ioreg",
@@ -87,7 +87,7 @@ pub(crate) fn fill(run: &Run, usage: &mut MachineUsage, disk: &mut Option<(Insta
         Ok(out) => usage.gpus = parse_accelerators(&out),
         Err(failure) => usage.gap("the GPU", "ioreg", &failure),
     }
-    crate::nvidia::fill(run, usage);
+    super::nvidia::fill(run, usage);
 }
 
 fn parse_accelerators(raw: &str) -> Vec<GpuUsage> {

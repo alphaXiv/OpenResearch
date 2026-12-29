@@ -1,28 +1,13 @@
-use super::log;
-use base64::{engine::general_purpose::STANDARD, Engine};
-use orx_host_proto::{ByteRange, FileIdent, LogPage};
-use orx_signals::{
+use super::{
     Config, Patterns, Snapshot, MAX_ROWS, MAX_ROW_BYTES, MAX_ROW_COLUMNS, MAX_SNAPSHOT, MAX_TABLES,
 };
+use crate::log;
+use crate::messages::{validate_run, ByteRange, FileIdent, LogPage};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
-
-pub fn validate_run(run: &str) -> io::Result<()> {
-    if run.is_empty()
-        || run.len() > 200
-        || !run
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid run id",
-        ));
-    }
-    Ok(())
-}
 
 pub fn publish(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
     let bytes = serde_json::to_vec(snapshot)?;
@@ -158,7 +143,7 @@ pub fn load(path: &Path) -> io::Result<Option<Snapshot>> {
         .iter()
         .all(|(name, rows)| links.get(name.as_str()).copied().unwrap_or(0) == rows.len())
         && links.keys().all(|name| snapshot.rows.contains_key(*name));
-    if pending.len() > orx_signals::MAX_FRAME
+    if pending.len() > super::MAX_FRAME
         || snapshot.cursor.frame_start > snapshot.cursor.offset
         || snapshot.rev >= 9_007_199_254_740_991
         || !row_links_valid
@@ -179,7 +164,7 @@ pub fn load(path: &Path) -> io::Result<Option<Snapshot>> {
             .any(|name| !snapshot.latest.contains_key(name))
         || snapshot.metric_reports.values().any(|reports| {
             let retained = reports.tail.len() as u64;
-            retained > orx_signals::MAX_RULE_REPORTS + 1 || retained > reports.seen
+            retained > super::MAX_RULE_REPORTS + 1 || retained > reports.seen
         })
         || snapshot.report_epoch > snapshot.cursor.offset
         || snapshot

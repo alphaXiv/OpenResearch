@@ -1,4 +1,4 @@
-use orx_host_proto::RunState;
+use run_core::messages::RunState;
 use serde::de::value::{Error, StrDeserializer};
 use serde::{Deserialize, Serialize};
 use std::fmt;

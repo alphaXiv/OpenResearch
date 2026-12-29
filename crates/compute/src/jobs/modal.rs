@@ -503,15 +503,15 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<Quote> {
     })
 }
 
-pub async fn usage(sandbox_id: &str) -> Result<orx_usage::MachineUsage> {
+pub async fn usage(sandbox_id: &str) -> Result<run_core::usage::MachineUsage> {
     let out = launcher_capture(
         &["probe", sandbox_id],
-        Some(orx_usage::PROBE),
+        Some(run_core::usage::PROBE),
         Some(Duration::from_secs(15)),
         None,
     )
     .await?;
-    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
+    Ok(run_core::usage::parse_probe(&String::from_utf8_lossy(&out)))
 }
 
 pub fn run_app(run_id: &str) -> String {

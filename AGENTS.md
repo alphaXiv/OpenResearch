@@ -24,6 +24,14 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
 
+## Where run code goes
+
+A run is handled by two programs: `orx` on the user's machine, and `orx-host`, a small binary orx starts on the machine doing the run.
+
+- **`compute`** is orx's side: choosing, setting up and signing in to a backend, and launching, observing and stopping its jobs.
+- **`orx-host`** is the other side: anything that must keep working while orx is closed (`wrap`) or answers orx from that machine (`serve`). It is only a program, so no crate depends on it.
+- **`run-core`** is what both need: the messages between them, a run's folder and processes, its log, signals and usage. It ends up in `orx-host`, which must stay under 8 MiB, so keep its dependencies few.
+
 ## Running and checking
 
 `node scripts/dev.ts` runs a dev server per worktree on its own ports, so you can start it without asking; `node scripts/dev.ts --help` lists the rest. Run `node scripts/dev.ts restart` after Rust edits. If `node scripts/dev.ts status --json` shows attached clients, don't stop it or overwrite its data.

@@ -9,6 +9,21 @@ pub const MAX_WAIT_MS: u32 = 30_000;
 pub type RunId = String;
 pub type Sha = String;
 
+pub fn validate_run(run: &str) -> io::Result<()> {
+    if run.is_empty()
+        || run.len() > 200
+        || !run
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid run id",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message<T> {
     pub id: u64,
@@ -140,7 +155,7 @@ pub enum Response {
         jobs: Vec<SlurmJob>,
     },
     Sample {
-        usage: orx_usage::MachineUsage,
+        usage: crate::usage::MachineUsage,
     },
     Error {
         code: ErrorCode,

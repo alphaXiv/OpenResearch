@@ -1,18 +1,18 @@
-use crate::signals::{load, scan, validate_run};
-use orx_signals::Snapshot;
+use run_core::messages::{validate_run, SignalsPage, SignalsSummary};
+use run_core::signals::{load, scan, Snapshot};
 use std::{collections::VecDeque, io, path::Path, sync::Mutex};
 
 struct Pinned {
     run: String,
-    summary: orx_host_proto::SignalsSummary,
+    summary: SignalsSummary,
     bytes: Vec<u8>,
 }
 
 #[derive(Default)]
 pub(crate) struct Pages(Mutex<VecDeque<Pinned>>);
 
-fn summary(snapshot: &Snapshot) -> orx_host_proto::SignalsSummary {
-    orx_host_proto::SignalsSummary {
+fn summary(snapshot: &Snapshot) -> SignalsSummary {
+    SignalsSummary {
         generation: snapshot.generation.clone(),
         revision: snapshot.rev,
         error: snapshot
@@ -34,7 +34,7 @@ pub(crate) fn inspect(
     run: &str,
     terminal: bool,
     now: i64,
-) -> io::Result<orx_host_proto::SignalsSummary> {
+) -> io::Result<SignalsSummary> {
     validate_run(run)?;
     let dir = root.join("runs").join(run);
     scan(
@@ -43,7 +43,7 @@ pub(crate) fn inspect(
         run,
         terminal,
         now,
-        crate::wrapper::started_at(&dir),
+        run_core::folder::started_at(&dir),
     )
     .map(|s| {
         s.as_ref().map(summary).unwrap_or_else(|| {
@@ -52,8 +52,8 @@ pub(crate) fn inspect(
     })
 }
 
-pub(crate) fn unavailable(error: String) -> orx_host_proto::SignalsSummary {
-    orx_host_proto::SignalsSummary {
+pub(crate) fn unavailable(error: String) -> SignalsSummary {
+    SignalsSummary {
         generation: String::new(),
         revision: 0,
         error: Some(error),
@@ -69,7 +69,7 @@ impl Pages {
         offset: u64,
         length: u64,
         answered_at: i64,
-    ) -> io::Result<orx_host_proto::SignalsPage> {
+    ) -> io::Result<SignalsPage> {
         let (generation, revision) = version;
         validate_run(run)?;
         if length == 0 || length > 1024 * 1024 {
@@ -108,7 +108,7 @@ impl Pages {
         let bytes = &pinned.bytes;
         let page = if pinned.summary.generation != generation || pinned.summary.revision != revision
         {
-            orx_host_proto::SignalsPage::Reset {
+            SignalsPage::Reset {
                 summary: pinned.summary.clone(),
                 answered_at,
             }
@@ -123,7 +123,7 @@ impl Pages {
                 ));
             }
             let end = (start + length as usize).min(bytes.len());
-            orx_host_proto::SignalsPage::Data {
+            SignalsPage::Data {
                 generation: pinned.summary.generation.clone(),
                 revision: pinned.summary.revision,
                 offset,

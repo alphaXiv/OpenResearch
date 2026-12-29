@@ -41,7 +41,7 @@ fn text_signals(text: &str) -> Result<Vec<String>, String> {
             return Err("a closing } needs a matching { in <text>".into());
         }
         match token {
-            Token::Signal(None, name) if orx_signals::identifier(&name) => names.push(name),
+            Token::Signal(None, name) if run_core::signals::identifier(&name) => names.push(name),
             _ => {
                 return Err(format!(
                     "{} is not a signal token; use {{signal}} in <text>",
@@ -112,7 +112,7 @@ impl Seen {
                 .any(|columns| columns.iter().any(|column| column == name))
     }
 
-    pub(crate) fn of(snapshot: &orx_signals::Snapshot) -> Self {
+    pub(crate) fn of(snapshot: &run_core::signals::Snapshot) -> Self {
         let columns: Vec<&String> = snapshot.row_columns.values().flatten().collect();
         Self {
             signals: snapshot
@@ -317,7 +317,7 @@ impl Parser<'_> {
         attribute: &roxmltree::Attribute,
         names: &[String],
     ) -> Result<(), Problem> {
-        match names.iter().find(|name| !orx_signals::identifier(name)) {
+        match names.iter().find(|name| !run_core::signals::identifier(name)) {
             Some(bad) => Err(self.attribute_problem(
                 attribute,
                 format!(
@@ -1153,11 +1153,11 @@ impl Saved {
         stored(self.raw.as_ref())
     }
 
-    pub fn patterns(&self) -> system::error::Result<orx_signals::Config> {
+    pub fn patterns(&self) -> system::error::Result<run_core::signals::Config> {
         stored_patterns(&self.experiment, self.raw.as_ref())
     }
 
-    pub fn plan(&self) -> system::error::Result<Vec<orx_signals::Stage>> {
+    pub fn plan(&self) -> system::error::Result<Vec<run_core::signals::Stage>> {
         stored_plan(&self.experiment, self.raw.as_ref())
     }
 }
@@ -1175,14 +1175,14 @@ pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
 pub(crate) fn stored_patterns(
     experiment: &str,
     raw: Option<&Value>,
-) -> system::error::Result<orx_signals::Config> {
+) -> system::error::Result<run_core::signals::Config> {
     let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
-        return Ok(orx_signals::Config::default());
+        return Ok(run_core::signals::Config::default());
     };
     let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
         system::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
     })?;
-    Ok(orx_signals::Config {
+    Ok(run_core::signals::Config {
         patterns,
         ..Default::default()
     })
@@ -1191,20 +1191,20 @@ pub(crate) fn stored_patterns(
 pub(crate) fn run_patterns(
     store: &store::Store,
     run: &str,
-) -> system::error::Result<orx_signals::Config> {
+) -> system::error::Result<run_core::signals::Config> {
     match RunsDb(store).run_monitor_settings(run)? {
         Some((experiment, raw)) => stored_patterns(&experiment, raw.as_ref()),
-        None => Ok(orx_signals::Config::default()),
+        None => Ok(run_core::signals::Config::default()),
     }
 }
 
 pub(crate) fn stored_plan(
     experiment: &str,
     raw: Option<&Value>,
-) -> system::error::Result<Vec<orx_signals::Stage>> {
+) -> system::error::Result<Vec<run_core::signals::Stage>> {
     match raw.and_then(|settings| settings.get("plan")) {
         None => Ok(Vec::new()),
-        Some(plan) => orx_signals::plan(plan, false).map_err(|error| {
+        Some(plan) => run_core::signals::plan(plan, false).map_err(|error| {
             system::error::anyhow!("Experiment {experiment}'s plan is unreadable: {error}")
         }),
     }
@@ -1225,7 +1225,7 @@ const GAPS: [(&str, u64, u64); 2] = [("minGapS", 30, 3600), ("maxGapS", 60, 86_4
 
 #[derive(Debug, Default)]
 pub(crate) struct Config {
-    pub plan: Option<Vec<orx_signals::Stage>>,
+    pub plan: Option<Vec<run_core::signals::Stage>>,
     pub rules: Option<Vec<super::rules::Rule>>,
     pub brief: Option<Map<String, Value>>,
     pub watch: Option<Map<String, Value>>,
@@ -1249,7 +1249,7 @@ pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Con
     }
     let plan = fields
         .get("plan")
-        .map(|plan| orx_signals::plan(plan, true).map_err(&refuse))
+        .map(|plan| run_core::signals::plan(plan, true).map_err(&refuse))
         .transpose()?;
     let rules = fields
         .get("rules")
@@ -1326,8 +1326,8 @@ pub fn patterns(
     fix: &str,
 ) -> Result<
     (
-        orx_signals::Config,
-        Option<std::sync::Arc<orx_signals::Patterns>>,
+        run_core::signals::Config,
+        Option<std::sync::Arc<run_core::signals::Patterns>>,
     ),
     Refusal,
 > {
@@ -1337,11 +1337,11 @@ pub fn patterns(
             "Pattern {file}: give a JSON list of {{\"regex\", \"phase\", \"unit\", \"row\"}} objects ({error}). {fix}"
         ))
     })?;
-    let config = orx_signals::Config {
+    let config = run_core::signals::Config {
         patterns,
         ..Default::default()
     };
-    let compiled = orx_signals::Patterns::compile(&config).map_err(|error| {
+    let compiled = run_core::signals::Patterns::compile(&config).map_err(|error| {
         let at = match error.column {
             Some(column) => format!("invalid regex at column {column}: "),
             None => String::new(),
@@ -1713,7 +1713,7 @@ pub fn check(
     runs: &crate::Runs,
     run: &str,
     markup: Option<&str>,
-    folded: Option<&orx_signals::Snapshot>,
+    folded: Option<&run_core::signals::Snapshot>,
     source: &Source,
 ) -> Result<Value, Refusal> {
     let row = crate::resolve::resolve_run(store, run)?;
@@ -1817,8 +1817,8 @@ pub fn shown(
     run: &compute::StoredRun,
     monitor: &Value,
     summary: &Value,
-    declared: &[orx_signals::Stage],
-    replay: Option<&orx_signals::Snapshot>,
+    declared: &[run_core::signals::Stage],
+    replay: Option<&run_core::signals::Snapshot>,
     pattern_error: Option<&str>,
 ) -> String {
     use super::monitor::value_text;
@@ -2491,9 +2491,9 @@ pub fn shown(
 
 pub(crate) fn instrumentation(
     monitor: &Value,
-    snapshot: Option<&orx_signals::Snapshot>,
-    patterns: &orx_signals::Config,
-    replay: Option<&orx_signals::Snapshot>,
+    snapshot: Option<&run_core::signals::Snapshot>,
+    patterns: &run_core::signals::Config,
+    replay: Option<&run_core::signals::Snapshot>,
     ended: bool,
 ) -> Vec<String> {
     let mut problems = Vec::new();
@@ -2720,23 +2720,23 @@ pub(crate) fn instrumentation(
 
 pub async fn fold_for_check<F, Fut>(
     id: &str,
-    patterns: std::sync::Arc<orx_signals::Patterns>,
+    patterns: std::sync::Arc<run_core::signals::Patterns>,
     max_bytes: u64,
     mut read: F,
-) -> system::error::Result<orx_signals::Snapshot>
+) -> system::error::Result<run_core::signals::Snapshot>
 where
     F: FnMut(super::ByteRange, Option<super::FileIdent>) -> Fut,
     Fut: std::future::Future<Output = system::error::Result<super::LogPage>>,
 {
     use super::{ByteRange, LogPage};
     use system::error::anyhow;
-    let mut folded: Option<orx_signals::Snapshot> = None;
+    let mut folded: Option<run_core::signals::Snapshot> = None;
     let mut ident = None;
     loop {
         let start = folded.as_ref().map_or(0, |f| f.cursor.offset);
         let range = ByteRange {
             start,
-            end: (start + orx_host_proto::MAX_PAGE_LEN).min(max_bytes),
+            end: (start + run_core::messages::MAX_PAGE_LEN).min(max_bytes),
         };
         let page = read(range, ident.clone()).await?;
         let LogPage::Data {
@@ -2758,7 +2758,7 @@ where
         };
         let snapshot = folded.get_or_insert_with(|| {
             let mut snapshot =
-                orx_signals::Snapshot::new(id, &String::from(page_ident.clone()), "check");
+                run_core::signals::Snapshot::new(id, &String::from(page_ident.clone()), "check");
             snapshot.tally = Some(Default::default());
             snapshot.configure(Some(patterns.clone()));
             snapshot

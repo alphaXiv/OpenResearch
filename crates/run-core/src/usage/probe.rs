@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
+use super::{
     first_line, nvidia, parse_df_root, parse_ps_output, percent, tenth, MachineUsage, TOP_PROCESSES,
 };
 
@@ -39,7 +39,7 @@ pub fn parse(out: &str) -> MachineUsage {
     let get = |tag: &str| sections.get(tag).map(String::as_str);
     let number = |tag: &str| get(tag).and_then(|text| text.trim().parse::<f64>().ok());
     let mut usage = MachineUsage {
-        sampled_at: crate::now_ms(),
+        sampled_at: super::now_ms(),
         ..MachineUsage::default()
     };
 

@@ -1,4 +1,4 @@
-use orx_host_proto::{ByteRange, FileIdent, LogInfo, LogPage, MAX_PAGE_LEN};
+use crate::messages::{ByteRange, FileIdent, LogInfo, LogPage, MAX_PAGE_LEN};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 #[cfg(unix)]

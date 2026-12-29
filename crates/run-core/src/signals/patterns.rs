@@ -31,7 +31,7 @@ impl Config {
     pub fn hash(&self) -> String {
         use sha2::{Digest, Sha256};
         if self.patterns.is_empty() {
-            return crate::DEFAULT_CONFIG_HASH.into();
+            return super::DEFAULT_CONFIG_HASH.into();
         }
         let text = serde_json::to_string(&self.patterns).expect("patterns serialize");
         format!("sha256:{:x}", Sha256::digest(text.as_bytes()))
@@ -74,7 +74,7 @@ fn identifier_field(index: usize, field: &str, value: &Option<String>) -> Result
             column: None,
             reason: format!("{field} must be 1 to 128 characters"),
         }),
-        Some(value) if field == "row" && !crate::identifier(value) => Err(PatternError {
+        Some(value) if field == "row" && !super::identifier(value) => Err(PatternError {
             index,
             column: None,
             reason: format!("row \"{value}\" is not a name: use letters, digits and _"),
@@ -130,7 +130,7 @@ impl Patterns {
                 ));
             }
             let names: Vec<&str> = regex.capture_names().flatten().collect();
-            if let Some(name) = names.iter().find(|name| !crate::identifier(name)) {
+            if let Some(name) = names.iter().find(|name| !super::identifier(name)) {
                 return Err(fail(
                     None,
                     format!("group \"{name}\" is not a name: use letters, digits and _"),
@@ -192,7 +192,7 @@ impl Patterns {
                 record
                     .get("row")
                     .and_then(Value::as_str)
-                    .is_some_and(crate::identifier)
+                    .is_some_and(super::identifier)
             })
     }
 

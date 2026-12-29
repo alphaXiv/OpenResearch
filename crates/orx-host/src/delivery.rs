@@ -109,13 +109,13 @@ pub fn fresh_part(dir: &Path) -> io::Result<PathBuf> {
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("repo."))
         {
-            let retired = dir.join(format!("repo.old.{}", crate::nonce()?));
+            let retired = dir.join(format!("repo.old.{}", run_core::files::nonce()?));
             if fs::rename(&path, &retired).is_ok() {
                 let _ = fs::remove_dir_all(retired);
             }
         }
     }
-    let part = dir.join(format!("repo.part.{}", crate::nonce()?));
+    let part = dir.join(format!("repo.part.{}", run_core::files::nonce()?));
     fs::create_dir(&part)?;
     Ok(part)
 }
