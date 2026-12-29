@@ -6,7 +6,7 @@ import { UnlistedError, type LocalModelConnection } from "@/api/api";
 import { fmtMemory, ltr } from "@/utils/i18n";
 
 import { m } from "@/paraglide/messages.js";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/chat/OptionPicker";
 import lmStudioLogo from "@/assets/lm-studio-logo.svg";
 import ollamaLogo from "@/assets/ollama-logo.png";
 import omlxLogo from "@/assets/omlx-logo.svg";

@@ -3,7 +3,7 @@ import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { isExternalMarkdownTarget } from "@/utils/files/markdownTarget";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/chat/OptionPicker";
 import { inlineHtmlHeight } from "@/utils/files/htmlPreviewSizing";
 
 const withScheme = (value: string) => (value.startsWith("//") ? `https:${value}` : value);

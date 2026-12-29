@@ -9,7 +9,7 @@ import type { AcpDefinition } from "@/api/api";
 import { formatAcpCommand, parseAcpCommand, validAcpLaunch } from "@/utils/chat/acp";
 import { m } from "@/paraglide/messages.js";
 import { mutSaveAcpHarness } from "@/queries/settings";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/chat/OptionPicker";
 import { Button, DialogContent, DialogTitle, Input } from "@/components/ui";
 
 export function AcpHarnessDialog({ definition, customOnly = false, cancel, confirm, isDisabled, isPending, errorMessage, onSaved }: DialogContentProps<() => Promise<void>> & {
