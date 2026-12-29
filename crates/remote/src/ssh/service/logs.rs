@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use system::error::{anyhow, Result};
+use system::error::Result;
 
 #[derive(Deserialize)]
 struct Cursor {
@@ -24,11 +24,6 @@ impl Paths {
         self.base.with_extension("cursor.json")
     }
     fn lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {
-        std::fs::create_dir_all(
-            self.base
-                .parent()
-                .ok_or_else(|| anyhow!("Missing log directory"))?,
-        )?;
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
