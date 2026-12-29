@@ -7446,9 +7446,6 @@
         },
         "requiresFlavor": {
           "type": "boolean"
-        },
-        "sourceTransport": {
-          "type": "string"
         }
       },
       "required": [
@@ -7456,8 +7453,7 @@
         "label",
         "remote",
         "flavors",
-        "requiresFlavor",
-        "sourceTransport"
+        "requiresFlavor"
       ]
     },
     "ChangedFile": {

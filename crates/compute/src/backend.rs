@@ -535,7 +535,6 @@ pub struct Capabilities {
     pub remote: bool,
     pub flavors: bool,
     pub requires_flavor: bool,
-    pub source_transport: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
