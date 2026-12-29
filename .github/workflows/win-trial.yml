@@ -1,0 +1,49 @@
+name: Windows desktop trial
+on:
+  push:
+    branches: [claude/project-thread-pd0q8x-win-trial]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+        env:
+          RUSTUP_PERMIT_COPY_RENAME: 1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-lld-link-lint
+          save-if: false
+          workspaces: |
+            . -> target
+            packaging/windows/launcher -> target
+      - name: Tools
+        run: |
+          node --version
+          npm install --global pnpm@12.16.1
+          pnpm --version
+      - name: UI
+        run: |
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir e2e install --frozen-lockfile
+          pnpm --dir ui exec vite build
+      - name: orx
+        run: cargo build --locked -p openresearch-cli --bin orx
+      - name: Trial
+        timeout-minutes: 6
+        run: node --experimental-strip-types trial/trial.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: trial
+          path: trial.png
