@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Brings a branch from before the ui/src move up to date with it.
+# Usage, from the branch with nothing uncommitted: bash <(git show origin/main:scripts/move-ui-src/update-branch.sh)
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Commit or stash your changes first." >&2; exit 1; }
+
+move="${1:-$(git log -1 --format=%H --diff-filter=A origin/main -- ui/src/api/api.ts)}"
+before="$move^"
+tools="$(mktemp -d)"
+trap 'git worktree remove --force "$tools/before" 2>/dev/null || true; rm -rf "$tools"' EXIT
+git show "$move:scripts/move-ui-src/move.py" > "$tools/move.py"
+git show "$move:scripts/move-ui-src/map.tsv" > "$tools/map.tsv"
+
+git merge --no-edit "$before"
+python3 "$tools/move.py" .
+git diff --cached --quiet || git commit -qm "chore: move ui/src into folders"
+
+git worktree add -q --detach "$tools/before" "$before"
+python3 "$tools/move.py" "$tools/before"
+base="$(git commit-tree "$(git -C "$tools/before" write-tree)" -p "$before" -m base)"
+if tree="$(git merge-tree --write-tree --merge-base="$base" HEAD "$move")"; then
+  git merge -q --ff-only "$(git commit-tree "$tree" -p HEAD -p "$move" -m "Merge the ui/src move")"
+  echo "Done. Put any file still loose in ui/src where AGENTS.md says, then run pnpm lint."
+else
+  echo "$tree" >&2
+  exit 1
+fi
