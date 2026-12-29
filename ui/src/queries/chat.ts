@@ -373,6 +373,22 @@ export function editSidebarLists(client: QueryClient, family: QueryKey, edit: (d
   }
 }
 
+export function latestKnownActivity({ queryClient, queries, workspaceScope }: Workspace) {
+  const activity = queryClient.getQueryData(queries.listProjectActivityQuery().queryKey);
+  if (!activity) return [];
+  const scope = workspaceScope();
+  const projects = queryClient.getQueryData(queries.listProjectsQuery().queryKey) ?? [];
+  const chats = [
+    ...queryClient.getQueriesData<SidebarList>({ queryKey: [...scope, "listSidebarChatSessions"] }).flatMap(([, list]) => list?.pages.flatMap((page) => page.sessions) ?? []),
+    ...queryClient.getQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] }).flatMap(([, sessions]) => sessions ?? []),
+  ].filter((chat) => projects.some((project) => project.id === chat.projectId));
+  return [
+    ...activity.map((row) => ({ projectId: row.projectId, at: row.lastActivityAt })),
+    ...projects.map((project) => ({ projectId: project.id, at: project.updatedAt })),
+    ...chats.map((chat) => ({ projectId: chat.projectId, at: chat.updatedAt })),
+  ];
+}
+
 function findSidebarRow(client: QueryClient, family: QueryKey, id: string) {
   return client.getQueriesData<SidebarList>({ queryKey: family })
     .flatMap(([, data]) => data?.pages.flatMap((page) => page.sessions) ?? [])

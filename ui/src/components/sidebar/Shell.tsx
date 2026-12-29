@@ -13,7 +13,7 @@ import { autoDir, ltr } from "@/utils/i18n";
 import { useMachines } from "@/hooks/useMachines";
 import { RAIL_DEFAULT_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel, sidebarFitsWithPanel } from "@/utils/panelLayout";
 import { m } from "@/paraglide/messages.js";
-import { mutDeleteChatSession, mutPatchChatSession, sortsAfter, useSidebarLists } from "@/queries/chat";
+import { latestKnownActivity, mutDeleteChatSession, mutPatchChatSession, sortsAfter, useSidebarLists } from "@/queries/chat";
 import { mutCreateScratchProject } from "@/queries/projects";
 import { RuntimeContext, usable } from "@/components/layout/RemoteRuntime";
 import type { ShownRun } from "@/api/runMonitorTypes";
@@ -586,8 +586,7 @@ function Sidebar({
     const connected = new Set(owner.queryClient.getQueryData(sessionsKey)?.filter((session) => usable(session.status)).map((session) => session.id));
     const reachableMachines = sidebarMachines.filter((machine) => machine.status === null || connected.has(machine.id));
     const latest = [{ machine: null, workspace }, ...reachableMachines.map((machine) => ({ machine, workspace: machine.workspace }))]
-      .flatMap(({ machine, workspace: { queries } }) => (queryClient.getQueryData(queries.listProjectActivityQuery().queryKey) ?? [])
-        .map((row) => ({ machine, projectId: row.projectId, at: row.lastActivityAt })))
+      .flatMap(({ machine, workspace: listed }) => latestKnownActivity(listed).map((item) => ({ machine, ...item })))
       .reduce<{ machine: SidebarMachine | null; projectId: string; at: number } | null>((current, item) => !current || item.at > current.at ? item : current, null);
 
     if (latest) startChatIn(latest.machine, latest.projectId);
