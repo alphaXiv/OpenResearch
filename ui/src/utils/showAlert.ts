@@ -10,3 +10,7 @@ export function showAlert(message: string, type: ToastVariant, options?: Externa
     ...options,
   });
 }
+
+export function showSaveError(error: unknown) {
+  showAlert(error instanceof Error ? error.message : String(error), "error");
+}

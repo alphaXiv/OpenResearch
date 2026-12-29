@@ -14,13 +14,13 @@ import { m } from "@/paraglide/messages.js";
 import { mutAddComputeHost, mutAddRemoteHost } from "@/queries/settings";
 import { DebugWithAgent, RemoteSetupBody, RuntimeContext, sessionPollMs, usable } from "@/components/layout/RemoteRuntime";
 
-import { StepBar } from "./AddAgentDialog";
+import { StepBar } from "./StepBar";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { machineStatus, MachineStatus } from "./MachineStatus";
 import { MachineIconButton } from "./RemoteIcon";
 import { forgetMachine } from "./RemoteStopDialog";
-import { AgentList } from "./SettingsPage";
+import { AgentList } from "./AgentList";
 import { cn } from "@/components/ui/cn";
 import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { Badge, Button, DialogActionsSlot, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, StatusIndicator, Tooltip } from "@/components/ui";

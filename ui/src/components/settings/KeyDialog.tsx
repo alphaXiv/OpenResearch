@@ -2,7 +2,9 @@ import { useRef, useState } from "react";
 import type { AgentIcon } from "@/api/api";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { m } from "@/paraglide/messages.js";
-import { KeyField, TileMark, type AgentTile, type KeySignIn } from "./AddAgentDialog";
+import { KeyField } from "./AgentSignInPanels";
+import { TileMark } from "./AgentTiles";
+import type { AgentTile, KeySignIn } from "@/utils/agentProviders";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { Button, DialogContent, DialogTitle, Spinner } from "@/components/ui";
 
