@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
-import type { Orx, Project } from '../src/orx.ts'
+import { completeLines, type Orx, type Project } from '../src/orx.ts'
 import type { RunStep } from '../src/run.ts'
 import { anything, array, checked, either, nothing, nullish, number, object, optional, parse, present, string } from '../src/shape.ts'
 import { shownRuns } from '../src/shown-runs.ts'
@@ -495,7 +495,7 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
 
     agent.release(busy)
     await agent.reached(asked)
-    const wake = readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('was flagged for review')).at(-1)
+    const wake = completeLines(orx.agentLog).filter((line) => line.includes('was flagged for review')).at(-1)
     expect(wake).toContain('ValueError: shard 3')
     await expect(banner).toContainText('is reading the evidence')
 

@@ -2,13 +2,12 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { type CodexMethod, codexMessage, codexRequest } from '../src/messages.ts'
-import { chatGptLogin, type Orx } from '../src/orx.ts'
+import { chatGptLogin, completeLines, type Orx } from '../src/orx.ts'
 import { checked, parse, present } from '../src/shape.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 function codexLog(orx: Orx) {
-  return readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
+  return completeLines(orx.agentLog)
     .flatMap((line) => {
       const match = /^codex \d+ (→|←) (.*)$/.exec(line)
       return match ? [{ direction: match[1], message: parse(codexMessage, match[2]) }] : []

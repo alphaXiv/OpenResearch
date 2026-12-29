@@ -2,15 +2,14 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { type AgentMessage, agentMessage, agentOpen, agentPrompt } from '../src/messages.ts'
-import type { Orx } from '../src/orx.ts'
+import { completeLines, type Orx } from '../src/orx.ts'
 import { checked, parse } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
 type Logged = { pid: number; direction: string; message: AgentMessage }
 
 function agentLog(orx: Orx): Logged[] {
-  return readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
+  return completeLines(orx.agentLog)
     .flatMap((line) => {
       const match = /^(\d+) (→|←) (.*)$/.exec(line)
       return match ? [{ pid: Number(match[1]), direction: match[2], message: parse(agentMessage, match[3]) }] : []
