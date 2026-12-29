@@ -2,7 +2,7 @@ import type { AcpDefinition, OpenCodeProvider } from "@/api/api";
 import type { RecordChanges } from "@/components/settings/AgentRows";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutRemoveAcpHarness, mutRemoveLocalModel, mutSaveAcpHarness } from "@/queries/settings";
+import { mutSaveAcpHarness, mutRemoveLocalModel, mutRemoveAcpHarness } from "@/mutations/settings";
 
 export function useAgentActions() {
   const workspace = useWorkspace();

@@ -8,7 +8,7 @@ import { m } from "@/paraglide/messages.js";
 import { slugify } from "./NewProjectForm";
 import { OperationProgressBar } from "./OperationProgressBar";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutImportSharedProject } from "@/queries/projects";
+import { mutImportSharedProject } from "@/mutations/projects";
 import { Button, Input, LoadingRow, Spinner } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 import { errorText } from "@/utils/errorText";

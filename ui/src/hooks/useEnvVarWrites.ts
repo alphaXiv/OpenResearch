@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { EnvSettings } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutDeleteEnvVar, mutSetEnvVar } from "@/queries/settings";
+import { mutSetEnvVar, mutDeleteEnvVar } from "@/mutations/settings";
 import { showAlert } from "@/utils/showAlert";
 
 function showEnvError(name: string, err: unknown) {

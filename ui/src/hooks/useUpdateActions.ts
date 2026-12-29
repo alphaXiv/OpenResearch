@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutApplyUpdate, mutSetAutoUpdate, mutSetReleaseChannel } from "@/queries/settings";
+import { mutSetReleaseChannel, mutSetAutoUpdate, mutApplyUpdate } from "@/mutations/settings";
 
 export type UpdateActionRunner = (which: "apply" | "cli", action: () => Promise<unknown>) => Promise<void>;
 

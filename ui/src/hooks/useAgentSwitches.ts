@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { FoundProvider } from "@/api/api";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 
 export function useAgentSwitches({ agents, found, onFreeModelsBack }: {
   agents: { key: string; provider?: string }[];

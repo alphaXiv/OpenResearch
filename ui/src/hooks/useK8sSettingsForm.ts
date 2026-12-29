@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { K8sSettings } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutSaveK8sSettings } from "@/queries/settings";
+import { mutSaveK8sSettings } from "@/mutations/settings";
 import { showAlert } from "@/utils/showAlert";
 
 export function useK8sSettingsForm() {

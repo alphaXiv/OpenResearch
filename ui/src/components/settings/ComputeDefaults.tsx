@@ -1,7 +1,7 @@
 import { CUSTOM_FLAVOR_ID, DEFAULT_TARGET_ID, useDestinationDraft } from "@/hooks/useDestinationDraft";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
-import { mutSetComputeDefault, mutUpdateProjectSettings } from "@/queries/settings";
+import { mutUpdateProjectSettings, mutSetComputeDefault } from "@/mutations/settings";
 import { ChevronDown } from "lucide-react";
 import type { ComputeSettings, ComputeDefault, ComputeTargetId, Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";

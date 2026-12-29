@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutSaveHfNamespace, mutSaveHfToken } from "@/queries/settings";
+import { mutSaveHfToken, mutSaveHfNamespace } from "@/mutations/settings";
 
 export function useHfSettingsForm() {
   const workspace = useWorkspace();

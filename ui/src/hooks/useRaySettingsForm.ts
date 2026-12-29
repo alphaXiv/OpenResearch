@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { RayPreflight, RaySettings } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutSaveRaySettings } from "@/queries/settings";
+import { mutSaveRaySettings } from "@/mutations/settings";
 
 export function useRaySettingsForm() {
   const workspace = useWorkspace();

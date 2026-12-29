@@ -3,7 +3,8 @@ import { useState } from "react";
 import type { DataDirValidation } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { moveDataDir, type DataDirMove } from "@/queries/settings";
+import type { DataDirMove } from "@/queries/settings";
+import { moveDataDir } from "@/mutations/settings";
 import { ltr } from "@/utils/i18n";
 
 export function useDataDirMove() {

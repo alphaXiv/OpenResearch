@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { FieldErrors, type SlurmSettings } from "@/api/api";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutSaveSlurmSettings } from "@/queries/settings";
+import { mutSaveSlurmSettings } from "@/mutations/settings";
 
 const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 

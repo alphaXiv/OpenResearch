@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutDisableProjectGithub, mutEnableProjectGithub, mutInitializeProjectGit } from "@/queries/settings";
+import { mutInitializeProjectGit, mutEnableProjectGithub, mutDisableProjectGithub } from "@/mutations/settings";
 
 function syncErrorMessage(err: unknown) {
   const message = err instanceof Error ? err.message : String(err);

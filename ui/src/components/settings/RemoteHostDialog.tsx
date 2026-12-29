@@ -11,7 +11,7 @@ import { createDialogs, type DialogContentProps } from "@/components/ui/dialogs"
 import { autoDir, ltr } from "@/utils/i18n";
 import { getLocale } from "@/paraglide/runtime.js";
 import { m } from "@/paraglide/messages.js";
-import { mutAddComputeHost, mutAddRemoteHost } from "@/queries/settings";
+import { mutAddComputeHost, mutAddRemoteHost } from "@/mutations/settings";
 import { DebugWithAgent, RemoteSetupBody, RuntimeContext, sessionPollMs, usable } from "@/components/layout/RemoteRuntime";
 
 import { StepBar } from "./StepBar";

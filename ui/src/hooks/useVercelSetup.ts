@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutSaveVercelSetup } from "@/queries/settings";
+import { mutSaveVercelSetup } from "@/mutations/settings";
 
 const VERCEL_NEW_PROJECT = "openresearch";
 

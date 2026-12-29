@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { InstalledCli } from "@/api/api.gen";
 import type { UpdateActionRunner } from "@/hooks/useUpdateActions";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutInstallCli } from "@/queries/settings";
+import { mutInstallCli } from "@/mutations/settings";
 
 export function useCliInstall(run: UpdateActionRunner) {
   const workspace = useWorkspace();

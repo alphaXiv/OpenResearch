@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { SshHost, SshPreflight } from "@/api/api.gen";
 import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutRetryEngineHost } from "@/queries/settings";
+import { mutRetryEngineHost } from "@/mutations/settings";
 
 export function useSshHostConnections(hosts: SshHost[] | null) {
   const workspace = useWorkspace();

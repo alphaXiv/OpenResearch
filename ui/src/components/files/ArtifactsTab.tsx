@@ -20,7 +20,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "@/api/api";
 import type { ArtifactEntry, ArtifactsListing } from "@/api/api.gen";
-import { mutDeleteArtifact, mutManageArtifactFile } from "@/queries/files";
+import { mutDeleteArtifact, mutManageArtifactFile } from "@/mutations/files";
 import { CodeView } from "./CodeView";
 import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
 import { MarkdownEditor } from "./MarkdownEditor";
