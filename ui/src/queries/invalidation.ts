@@ -100,7 +100,6 @@ export function createInvalidation(client: WorkspaceClient) {
         "fileVersion",
         "getProjectGitStatus",
         "getOverleafState",
-        "getOverleafStatus",
       ],
       scope,
       (query) => {
@@ -168,7 +167,7 @@ export function createInvalidation(client: WorkspaceClient) {
   const userSkills = families("listUserSkills", "getSkills", "getSkillContent");
   const localModels = families("getLocalModels", "getHarnesses");
   const openCodeProviders = families("getOpenCodeProviders", "getHarnesses");
-  const overleafToken = families("getOverleafSettings", "getOverleafState", "getOverleafStatus");
+  const overleafToken = families("getOverleafSettings", "getOverleafState");
 
   const writes: Record<WriteCommand, Effect> = {
     "account.openresearch.logout": settings.openresearch,

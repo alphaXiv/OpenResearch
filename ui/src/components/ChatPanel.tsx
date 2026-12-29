@@ -60,7 +60,7 @@ import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedM
 import { useAgentSignIn } from "./HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "../queries/chatState";
-import { CancelledError, useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   fileMentionContext,
@@ -526,6 +526,7 @@ export function ChatPanel({
     getHarnessSetupCommandsQuery,
     getCodeTreeQuery,
     getChatMessagesQuery,
+    loadChatMessages,
     getProjectStarterPromptsQuery,
     citedMessageQuery,
     getUsageQuery,
@@ -2033,15 +2034,7 @@ export function ChatPanel({
           }
           if (!active()) return;
           if (!sid) throw new Error(m.chat_session_not_created());
-          const history = getChatMessagesQuery(sid);
-          const awaitHistory = (): Promise<unknown> => queryClient.fetchQuery({
-            ...history,
-            ...(queryClient.getQueryState(history.queryKey)?.fetchStatus === "fetching" ? { staleTime: 0 } : {}),
-          }).catch((cause: unknown) => {
-            if (cause instanceof CancelledError && active()) return awaitHistory();
-            throw cause;
-          });
-          await awaitHistory();
+          await loadChatMessages(sid);
         } finally {
           preparingSend.current = false;
           setLaunch(null);
