@@ -179,12 +179,11 @@ test('dismissing an unconfirmed stop requires consent and keeps the process warn
   agent.script('Stopped by: the user.', [{ say: 'Stopped training.' }])
   const banner = await launch(page, agent, project, 'Training', runs.script([{ hold: gate }]))
   await runs.reached(gate)
-  const shown = async () => (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())
-    .find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
-  const { sessionId, run } = await shown()
+  const shown = async () => (await shownRuns(orx)).find((item) => item.run.projectId === project.id)
+  const { sessionId, run } = present(await shown(), 'the run')
   const url = `${orx.url}/api/chat/sessions/${sessionId}/shown-runs/${run.id}/dismiss`
   const headers = { origin: orx.url }
-  expect((await page.request.post(`${url}?confirmUnconfirmed=true`, { headers })).status()).toBe(409)
+  expect((await page.request.post(`${url}-unconfirmed`, { headers })).status()).toBe(409)
   await banner.getByRole('button', { name: 'Stop the run', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Stop run', exact: true }).click()
   await expect(page.getByText('Stopped training.', { exact: true })).toBeVisible()
@@ -193,7 +192,7 @@ test('dismissing an unconfirmed stop requires consent and keeps the process warn
   try {
     const setContact = store.prepare("UPDATE runs SET contact = jsonb(?), cancel_unconfirmed = jsonb('[]') WHERE id = ? AND status = 'cancelled'")
     setContact.run(JSON.stringify({ type: 'stopping', since: Date.now(), count: 1 }), run.id)
-    expect((await page.request.post(`${url}?confirmUnconfirmed=true`, { headers })).status()).toBe(409)
+    expect((await page.request.post(`${url}-unconfirmed`, { headers })).status()).toBe(409)
     setContact.run(JSON.stringify({ type: 'live' }), run.id)
   } finally {
     store.close()
@@ -212,7 +211,7 @@ test('dismissing an unconfirmed stop requires consent and keeps the process warn
   await expect(dialog).toBeHidden()
   await expect(dismiss).toBeVisible()
   await dismiss.click()
-  const dismissed = page.waitForResponse(`${url}?confirmUnconfirmed=true`)
+  const dismissed = page.waitForResponse(`${url}-unconfirmed`)
   await dialog.getByRole('button', { name: 'Dismiss anyway' }).click()
   expect((await dismissed).status()).toBe(200)
   await expect(banner).toHaveCount(0)
