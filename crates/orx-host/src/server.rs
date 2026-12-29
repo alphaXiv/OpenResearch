@@ -1,8 +1,9 @@
 use crate::{
-    exec, legacy, lock, log, platform, publish, publish_bytes, read_json, run_dir, wrapper,
+    exec, legacy, lock, log, platform, publish, publish_bytes, read_json, run_dir,
+    slurm::{EndedJob, JobState},
+    wrapper,
 };
 use orx_host_proto::*;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -13,15 +14,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
-
-#[derive(Deserialize, Serialize)]
-struct SchedulerTerminal {
-    job: String,
-    state: String,
-    since: SystemTime,
-}
-
-const FORGOTTEN: &str = "FORGOTTEN";
 
 pub struct Host {
     root: PathBuf,
@@ -907,51 +899,45 @@ impl Host {
                 })
                 .cloned()
         };
-        let elapsed = |run: &str, job: &str, state: &str| -> io::Result<Duration> {
-            let dir = run_dir(&self.root, run)?;
-            fs::create_dir_all(&dir)?;
-            let mutex = crate::run_mutex(&dir)?;
-            let _local = mutex
-                .lock()
-                .map_err(|_| io::Error::other("run lock poisoned"))?;
-            let path = dir.join("slurm-terminal.json");
-            let state = state
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches('+');
-            match scheduler_state(state, Duration::MAX) {
-                RunState::Starting { .. } | RunState::Running => {
+        let run_state_remembering_end =
+            |run: &str, job: &str, state: JobState| -> io::Result<RunState> {
+                let dir = run_dir(&self.root, run)?;
+                fs::create_dir_all(&dir)?;
+                let mutex = crate::run_mutex(&dir)?;
+                let _local = mutex
+                    .lock()
+                    .map_err(|_| io::Error::other("run lock poisoned"))?;
+                let path = dir.join("slurm-terminal.json");
+                if !state.has_ended() {
                     match fs::remove_file(&path) {
                         Ok(()) => File::open(&dir)?.sync_all()?,
                         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                         Err(error) => return Err(error),
                     }
-                    Ok(Duration::ZERO)
+                    return Ok(state.run_state_without_receipt(Duration::ZERO));
                 }
-                RunState::Failed { .. } | RunState::Lost { .. } | RunState::Cancelled { .. } => {
-                    let previous = match read_json::<SchedulerTerminal>(&path) {
-                        Ok(fact) => Some(fact),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                        Err(error) => return Err(error),
-                    };
-                    match previous {
-                        Some(fact) if fact.job == job && fact.state == state => {
-                            Ok(fact.since.elapsed().unwrap_or_default())
-                        }
-                        _ => {
-                            let fact = SchedulerTerminal {
-                                job: job.into(),
-                                state: state.into(),
-                                since: SystemTime::now(),
-                            };
-                            publish(&path, &fact)?;
-                            Ok(Duration::ZERO)
-                        }
+                let since_end = match read_json::<EndedJob>(&path) {
+                    Ok(ended) if ended.job == job && ended.state == state => {
+                        ended.since.elapsed().unwrap_or_default()
                     }
-                }
-                _ => Ok(Duration::ZERO),
-            }
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {
+                        let ended = EndedJob {
+                            job: job.into(),
+                            state,
+                            since: SystemTime::now(),
+                        };
+                        publish(&path, &ended)?;
+                        Duration::ZERO
+                    }
+                };
+                Ok(state.run_state_without_receipt(since_end))
+            };
+        let reported = |run: &str, job: &str, state: &str| match JobState::parse(state) {
+            Some(state) => run_state_remembering_end(run, job, state),
+            None => Ok(RunState::Unreconciled {
+                detail: format!("unknown scheduler state: {state}"),
+            }),
         };
         let deadline = Instant::now() + Duration::from_secs(30);
         let budget = || {
@@ -1005,7 +991,7 @@ impl Host {
                 let Some(run) = find_run(fields[0], fields[1]) else {
                     continue;
                 };
-                let state = match scheduler_state(fields[2], elapsed(&run, fields[0], fields[2])?) {
+                let state = match reported(&run, fields[0], fields[2])? {
                     RunState::Starting { .. } => RunState::Starting {
                         reason: fields
                             .get(3)
@@ -1102,7 +1088,7 @@ impl Host {
                     if jobs.contains_key(&run) {
                         continue;
                     }
-                    let state = scheduler_state(fields[2], elapsed(&run, fields[0], fields[2])?);
+                    let state = reported(&run, fields[0], fields[2])?;
                     jobs.insert(
                         run.clone(),
                         SlurmJob {
@@ -1119,7 +1105,7 @@ impl Host {
         for run in pending {
             if !jobs.contains_key(&run) {
                 let path = run_dir(&self.root, &run)?.join("slurm-terminal.json");
-                let terminal = match read_json::<SchedulerTerminal>(&path) {
+                let terminal = match read_json::<EndedJob>(&path) {
                     Ok(fact) => Some(fact),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => None,
                     Err(error) => return Err(error),
@@ -1129,10 +1115,10 @@ impl Host {
                 }
                 let forgotten = known_jobs.get(&run).filter(|_| unanswered.is_none());
                 let fallback = match (&terminal, forgotten) {
-                    (Some(fact), _) if fact.state != FORGOTTEN => {
-                        scheduler_state(&fact.state, fact.since.elapsed().unwrap_or_default())
-                    }
-                    (_, Some(job)) => scheduler_state(FORGOTTEN, elapsed(&run, job, FORGOTTEN)?),
+                    (Some(fact), _) if fact.state != JobState::Forgotten => fact
+                        .state
+                        .run_state_without_receipt(fact.since.elapsed().unwrap_or_default()),
+                    (_, Some(job)) => run_state_remembering_end(&run, job, JobState::Forgotten)?,
                     _ => RunState::Unreconciled {
                         detail: match &unanswered {
                             Some(error) => format!("scheduler unanswered: {error}"),
@@ -1150,7 +1136,7 @@ impl Host {
                             .map(|fact| fact.job.clone())
                             .unwrap_or_default(),
                         state: terminal
-                            .map(|fact| fact.state)
+                            .map(|fact| fact.state.to_string())
                             .unwrap_or_else(|| "UNKNOWN".into()),
                         summary,
                     },
@@ -1158,10 +1144,8 @@ impl Host {
             }
         }
         for job in jobs.values_mut() {
-            let stopped = matches!(
-                scheduler_state(&job.state, Duration::MAX),
-                RunState::Failed { .. } | RunState::Lost { .. } | RunState::Cancelled { .. }
-            ) || absent.contains(&job.run);
+            let stopped = JobState::parse(&job.state).is_some_and(JobState::has_ended)
+                || absent.contains(&job.run);
             if stopped
                 && matches!(&job.summary.state, RunState::Exited { receipt } if receipt.reason == ExitReason::Cancelled)
             {
@@ -1303,70 +1287,6 @@ fn slurm_summary(dir: &Path, fallback: RunState) -> Summary {
         notify_len: 0,
         cleanup: None,
     })
-}
-
-fn scheduler_state(state: &str, elapsed: Duration) -> RunState {
-    let state = state
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('+');
-    if matches!(state, "PENDING" | "CONFIGURING") {
-        return RunState::Starting { reason: None };
-    }
-    if matches!(state, "RUNNING" | "COMPLETING" | "SUSPENDED") {
-        return RunState::Running;
-    }
-    if !matches!(
-        state,
-        "COMPLETED"
-            | "CANCELLED"
-            | "FAILED"
-            | "TIMEOUT"
-            | "OUT_OF_MEMORY"
-            | "NODE_FAIL"
-            | "PREEMPTED"
-            | "BOOT_FAIL"
-            | "DEADLINE"
-            | "REVOKED"
-            | FORGOTTEN
-    ) {
-        return RunState::Unreconciled {
-            detail: format!("unknown scheduler state: {state}"),
-        };
-    }
-    if elapsed < Duration::from_secs(120) {
-        return RunState::Unreconciled {
-            detail: "awaiting receipt visibility after scheduler terminal".into(),
-        };
-    }
-    if state == "CANCELLED" {
-        RunState::Cancelled {
-            reason: "scheduler cancelled; no receipt".into(),
-        }
-    } else if matches!(
-        state,
-        "FAILED"
-            | "TIMEOUT"
-            | "OUT_OF_MEMORY"
-            | "NODE_FAIL"
-            | "PREEMPTED"
-            | "BOOT_FAIL"
-            | "DEADLINE"
-            | "REVOKED"
-    ) {
-        RunState::Failed {
-            reason: format!("scheduler {state}; no receipt"),
-        }
-    } else if state == FORGOTTEN {
-        RunState::Lost {
-            reason: "Slurm no longer knows this job, and it left no result".into(),
-        }
-    } else {
-        RunState::Lost {
-            reason: "no receipt".into(),
-        }
-    }
 }
 
 fn write_response(writer: &mut impl Write, response: &Message<Response>) -> io::Result<()> {
