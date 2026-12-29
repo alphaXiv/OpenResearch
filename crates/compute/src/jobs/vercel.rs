@@ -341,7 +341,7 @@ pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     name: "vercel",
     label: "Vercel Sandbox",
     min_python: (3, 10),
-    requirement: "vercel-sandbox>=0.9.1,<2",
+    requirement: "vercel>=0.12",
     ready_check: "from vercel.sandbox import sync, SandboxResources; \
                   assert hasattr(sync, 'create_sandbox') and hasattr(sync, 'get_sandbox')",
     override_var: Some("ORX_VERCEL_PYTHON"),
