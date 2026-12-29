@@ -3,7 +3,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { FolderOpen } from "lucide-react";
 import { WorkspaceEmptyState } from "@/components/layout/WorkspaceEmptyState";
 import { isImmutableQuery } from "@/queries/invalidation";
-import { mutManageProjectFile } from "@/queries/files";
+import { mutManageProjectFile } from "@/mutations/files";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "@/paraglide/messages.js";

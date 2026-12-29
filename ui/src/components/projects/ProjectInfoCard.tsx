@@ -1,7 +1,7 @@
 import { useContext, useRef, useState, type RefObject } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
-import { mutDeleteProject } from "@/queries/projects";
+import { mutDeleteProject } from "@/mutations/projects";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
 
