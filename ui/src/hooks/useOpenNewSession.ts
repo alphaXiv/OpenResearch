@@ -6,6 +6,7 @@ import { mutOpenSideChat, mutCreateChatSession } from "@/mutations/chat";
 import { mutUpdateProject, mutCreateScratchProject } from "@/mutations/projects";
 import { mutSetChatLitSources } from "@/mutations/settings";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
+import { errorText } from "@/utils/errorText";
 import { showAlert } from "@/utils/showAlert";
 import type { ChatLaunch } from "./useChatLaunch";
 import type { ComposerDraft } from "./useComposerDraft";
@@ -51,7 +52,7 @@ export function useOpenNewSession({
     const name = newProject?.trim();
     if (created && name) {
       await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
-        .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+        .catch((error: unknown) => showAlert(errorText(error), "error"));
     }
     setLitDraft({ projectId, disabled: null });
     if (sideParentSessionId && draftLitSources !== null) {

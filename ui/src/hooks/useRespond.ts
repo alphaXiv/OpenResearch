@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import type { RespondReq } from "@/api/api.gen";
 import { mutRespondChat } from "@/mutations/chat";
 import { findPartById } from "@/utils/chat/chatRendering";
+import { errorText } from "@/utils/errorText";
 import { showAlert } from "@/utils/showAlert";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";
@@ -21,7 +22,7 @@ export function useRespond(projectId: string, chat: ActiveChat, agent: AgentSele
     (answer: RespondReq): Promise<boolean> => {
       if (!activeId) return Promise.resolve(false);
       const deliver = () => mutRespondChat.runAsHeadlessPromise(workspace, { id: activeId, projectId }, answer, {}).then(() => true, (error: unknown) => {
-        showAlert(error instanceof Error ? error.message : String(error), "error");
+        showAlert(errorText(error), "error");
         return false;
       });
       const endTurnApproval = () => {

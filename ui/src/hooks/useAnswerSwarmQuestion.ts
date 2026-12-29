@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ChatPart, SwarmMember, SwarmQuestion } from "@/api/api";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
+import { errorText } from "@/utils/errorText";
 import { showAlert } from "@/utils/showAlert";
 import type { SendMessage } from "./useSendMessage";
 import { useWorkspace } from "./useWorkspace";
@@ -74,6 +75,18 @@ export function useAnswerSwarmQuestion(swarmQuestions: OperatorQuestions | null 
   }, [activeSwarmQuestion]);
   const swarmQuestionBusy = activeSwarmDraftKey !== null && swarmQuestionBusyKeys.has(activeSwarmDraftKey);
   const swarmQuestionsPaused = Boolean(swarmQuestions?.paused);
+  const runWhileBusy = useCallback(async (key: string, task: () => Promise<unknown>) => {
+    setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
+    try {
+      await task();
+    } finally {
+      setSwarmQuestionBusyKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  }, []);
   const submitSwarmAnswer = useCallback(
     async (answers: string[], note: string) => {
       if (!swarmQuestions || swarmQuestions.paused || !activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
@@ -81,25 +94,19 @@ export function useAnswerSwarmQuestion(swarmQuestions: OperatorQuestions | null 
       if (answers.length === 0 && !trimmed) return;
       const qid = activeSwarmQuestion.id;
       const key = activeSwarmDraftKey;
-      setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
-      try {
-        await workspace.api.answerSwarmQuestion(swarmQuestions.swarmId, qid, {
-          answers,
-          note: trimmed || undefined,
-        });
-        composers.edit(key, EMPTY_COMPOSER_STASH);
-      } catch (error) {
-        showAlert(error instanceof Error ? error.message : String(error), "error");
-      } finally {
-        setSwarmQuestionBusyKeys((prev) => {
-          if (!prev.has(key)) return prev;
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-      }
+      await runWhileBusy(key, async () => {
+        try {
+          await workspace.api.answerSwarmQuestion(swarmQuestions.swarmId, qid, {
+            answers,
+            note: trimmed || undefined,
+          });
+          composers.edit(key, EMPTY_COMPOSER_STASH);
+        } catch (error) {
+          showAlert(errorText(error), "error");
+        }
+      });
     },
-    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, workspace.api, composers],
+    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, runWhileBusy, workspace.api, composers],
   );
   const pickSwarmOption = useCallback(
     (label: string) => {
@@ -124,20 +131,10 @@ export function useAnswerSwarmQuestion(swarmQuestions: OperatorQuestions | null 
     if (!text) return;
     const qid = activeSwarmQuestion.id;
     const key = activeSwarmDraftKey;
-    setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
-    try {
-      await send({
-        starter: `Re \`${qid}\`: ${text}`,
-        answeringKey: key,
-      });
-    } finally {
-      setSwarmQuestionBusyKeys((prev) => {
-        if (!prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
-    }
+    await runWhileBusy(key, () => send({
+      starter: `Re \`${qid}\`: ${text}`,
+      answeringKey: key,
+    }));
   };
 
   return {

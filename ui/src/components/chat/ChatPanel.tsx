@@ -292,9 +292,6 @@ export function ChatPanel({
   const plan = usePlanMode({ chat, agent, setSettingsError, setRecoveryOverrides });
 
   const titleReveals = useTitleReveals();
-  // Tombstones: a turn finishing in the same instant as a delete can emit its
-  // final chat.session upsert *after* chat.session.deleted; ignoring upserts
-  // for known-deleted ids keeps the ghost row from coming back.
   const threadRef = useRef<HTMLDivElement>(null);
   const threadInnerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerEditorHandle>(null);

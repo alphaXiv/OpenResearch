@@ -3,6 +3,7 @@ import type { QueuedMessage } from "@/api/api.gen";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import { m } from "@/paraglide/messages.js";
 import { mutSteerQueuedMessage, mutRetryQueuedMessage, mutEditQueuedMessage, mutCancelQueuedMessage } from "@/mutations/chat";
+import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import { useWorkspace } from "./useWorkspace";
@@ -40,7 +41,7 @@ export function useQueuedMessages({ chat, parked, draft, composerRef, setSetting
   function cancelQueued(itemId: string) {
     if (!activeId) return;
     mutCancelQueuedMessage.runWithOptions(workspace, activeId, itemId, {
-      onError: (error) => setSettingsError(m.chat_remove_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+      onError: (error) => setSettingsError(m.chat_remove_queued_failed({ error: ltr(errorText(error)) })),
     });
   }
 
@@ -48,7 +49,7 @@ export function useQueuedMessages({ chat, parked, draft, composerRef, setSetting
     if (!activeId) return;
     setSettingsError(null);
     mutRetryQueuedMessage.runWithOptions(workspace, activeId, itemId, {
-      onError: (error) => setSettingsError(m.chat_retry_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+      onError: (error) => setSettingsError(m.chat_retry_queued_failed({ error: ltr(errorText(error)) })),
     });
   }
 
@@ -61,7 +62,7 @@ export function useQueuedMessages({ chat, parked, draft, composerRef, setSetting
     setSettingsError(null);
     mutEditQueuedMessage.runWithOptions(workspace, editing.sessionId, editing.id, next, {
       onError: (error) => {
-        setSettingsError(m.chat_edit_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+        setSettingsError(m.chat_edit_queued_failed({ error: ltr(errorText(error)) }));
         setEditingQueued((current) => current ?? { ...editing, text: next });
       },
     });
@@ -84,7 +85,7 @@ export function useQueuedMessages({ chat, parked, draft, composerRef, setSetting
     if (!activeId) return;
     setSettingsError(null);
     mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, busy, {
-      onError: (error) => setSettingsError(m.chat_send_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+      onError: (error) => setSettingsError(m.chat_send_queued_failed({ error: ltr(errorText(error)) })),
     });
   }
 

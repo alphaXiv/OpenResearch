@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { m } from "@/paraglide/messages.js";
 import { mutStopResearch, mutResumeChat, mutInterruptChat } from "@/mutations/chat";
+import { errorText } from "@/utils/errorText";
 import { autoDir, ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";
@@ -30,7 +31,7 @@ export function useTurnControls({ chat, agent, plan, confirmStop, reseedSession,
     const { cancelled, allIdle } = composers.cancelPendingSends(activeId);
     if (cancelled && (allIdle || !serverBusy)) return;
     mutInterruptChat.runWithOptions(workspace, activeId, {
-      onError: (error) => setSettingsError(m.chat_stop_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+      onError: (error) => setSettingsError(m.chat_stop_failed({ error: ltr(errorText(error)) })),
     });
   }
 
@@ -74,7 +75,7 @@ export function useTurnControls({ chat, agent, plan, confirmStop, reseedSession,
       const response = await mutResumeChat.runAsHeadlessPromise(workspace, sessionId, turnOpts, {});
       if (response.turn?.existing) await reseedSession(sessionId);
     } catch (error) {
-      setSettingsError(m.chat_resume_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+      setSettingsError(m.chat_resume_failed({ error: ltr(errorText(error)) }));
     } finally {
       setResumingSessionId((current) => current === sessionId ? null : current);
     }

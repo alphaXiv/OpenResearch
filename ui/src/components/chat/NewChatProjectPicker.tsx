@@ -5,13 +5,16 @@ import { usable } from "@/components/layout/RemoteRuntime";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { useMachines, type MachineSelection } from "@/hooks/useMachines";
-import { useWorkspace } from "@/hooks/useWorkspace";
+import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
 import { mutCreateScratchProject } from "@/mutations/projects";
+import { errorText } from "@/utils/errorText";
 import { showAlert } from "@/utils/showAlert";
 import { taskLocation } from "@/utils/workspaceState";
 import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";
 
 const EMPTY_PROJECTS: Project[] = [];
+
+const showError = (error: unknown) => showAlert(errorText(error), "error");
 
 const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
 
@@ -36,7 +39,13 @@ export function NewChatProjectPicker({
   const workspace = useWorkspace();
   const machineSelection = useMachines();
   const showOn = (machine: string, href: string) => {
-    machineSelection.open(machine, href).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+    machineSelection.open(machine, href).catch(showError);
+  };
+  const createProjectOn = (machineId: string, target: Workspace) => {
+    void mutCreateScratchProject.runAsHeadlessPromise(target, {}).then((created) => {
+      target.requests.newChat.send({ projectId: created.id, newProject: true });
+      showOn(machineId, taskLocation(created.id, null));
+    }).catch(showError);
   };
   const currentMachineId = runtime.kind === "ssh" ? runtime.session.id : "local";
   const pickerGroup = (host: string | null, session: RemoteSessionInfo | null): MachineProjectGroup => {
@@ -86,21 +95,12 @@ export function NewChatProjectPicker({
       onSelectMachineForNewProject={(group) => {
         if (group.id === currentMachineId) return;
         if (group.connected && group.workspace) {
-          const target = group.workspace;
-          void mutCreateScratchProject.runAsHeadlessPromise(target, {}).then((created) => {
-            target.requests.newChat.send({ projectId: created.id, newProject: true });
-            showOn(group.id, taskLocation(created.id, null));
-          }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+          createProjectOn(group.id, group.workspace);
         } else {
           showRemoteHostDialog(workspace.dialogs, {
             shown: group.session,
             initialHost: group.key,
-            onConnected: (session, remoteWorkspace) => {
-              void mutCreateScratchProject.runAsHeadlessPromise(remoteWorkspace, {}).then((created) => {
-                remoteWorkspace.requests.newChat.send({ projectId: created.id, newProject: true });
-                showOn(session.id, taskLocation(created.id, null));
-              }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
-            },
+            onConnected: (session, remoteWorkspace) => createProjectOn(session.id, remoteWorkspace),
           });
         }
       }}

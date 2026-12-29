@@ -25,6 +25,41 @@ import { UsageMenu } from "./UsageMenu";
 
 const BAR_BUTTON = "[&:hover:not(:disabled)]:bg-hover-muted [&.active]:bg-hover-muted";
 
+function SkillToggle({ skill, label, tooltip, icon, active, inDraft, replacesDraft, draft, composerRef }: {
+  skill: "swarm" | "lit-review";
+  label: string;
+  tooltip: string;
+  icon: ReactNode;
+  active: boolean;
+  inDraft: boolean;
+  replacesDraft: boolean;
+  draft: string;
+  composerRef: RefObject<ComposerEditorHandle | null>;
+}) {
+  return (
+    <Tooltip interactive content={tooltip}>
+      <Button
+        type="button"
+        size="small"
+        variant="ghost"
+        active={active}
+        aria-pressed={active}
+        className={BAR_BUTTON}
+        onClick={() => {
+          const next = inDraft
+            ? draft.replace(new RegExp(`(^|\\s)/${skill}(?=\\s|$)\\s*`, "i"), "$1").trimStart()
+            : `/${skill} ${replacesDraft ? "" : draft.trimStart()}`;
+          composerRef.current?.setText(next, next.length);
+          composerRef.current?.focus();
+        }}
+      >
+        {icon}
+        <span className="@max-2xl:sr-only">{label}</span>
+      </Button>
+    </Tooltip>
+  );
+}
+
 export function ComposerBar({
   embedded, chat, composer, composerRef, agent, plan, commandActions, dataSources, litSources, composerLeading,
   bashMode, bareLitReview, swarmProposed, researching, remote, hidePermissions, lockAgentSettings, contentInert, modelPickerRequest, onOpenAgentSettings,
@@ -115,58 +150,28 @@ export function ComposerBar({
       {!embedded && !activeId && (
         <>
           <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-variant" />
-          <Tooltip interactive content={m.swarm_composer_button_tooltip()}>
-            <Button
-              type="button"
-              size="small"
-              variant="ghost"
-              active={hasSwarmSkill || swarmProposed}
-              aria-pressed={hasSwarmSkill || swarmProposed}
-              className={BAR_BUTTON}
-              onClick={() => {
-                if (hasSwarmSkill) {
-                  const next = draft.replace(/(^|\s)\/swarm(?=\s|$)\s*/i, "$1").trimStart();
-                  composerRef.current?.setText(next, next.length);
-                } else if (bareLitReview) {
-                  composerRef.current?.setText("/swarm ", "/swarm ".length);
-                } else {
-                  const trimmed = draft.trimStart();
-                  const next = trimmed ? `/swarm ${trimmed}` : "/swarm ";
-                  composerRef.current?.setText(next, trimmed ? next.length : "/swarm ".length);
-                }
-                composerRef.current?.focus();
-              }}
-            >
-              <SwarmIcon size={15} />
-              <span className="@max-2xl:sr-only">{m.swarm_mode_label()}</span>
-            </Button>
-          </Tooltip>
-          <Tooltip interactive content={m.lit_review_composer_button_tooltip()}>
-            <Button
-              type="button"
-              size="small"
-              variant="ghost"
-              active={hasLitReviewSkill}
-              aria-pressed={hasLitReviewSkill}
-              className={BAR_BUTTON}
-              onClick={() => {
-                if (hasLitReviewSkill) {
-                  const next = draft.replace(/(^|\s)\/lit-review(?=\s|$)\s*/i, "$1").trimStart();
-                  composerRef.current?.setText(next, next.length);
-                } else if (/^\s*\/swarm\s*$/i.test(draft)) {
-                  composerRef.current?.setText("/lit-review ", "/lit-review ".length);
-                } else {
-                  const trimmed = draft.trimStart();
-                  const next = trimmed ? `/lit-review ${trimmed}` : "/lit-review ";
-                  composerRef.current?.setText(next, trimmed ? next.length : "/lit-review ".length);
-                }
-                composerRef.current?.focus();
-              }}
-            >
-              <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span className="@max-2xl:sr-only">{m.lit_review_mode_label()}</span>
-            </Button>
-          </Tooltip>
+          <SkillToggle
+            skill="swarm"
+            label={m.swarm_mode_label()}
+            tooltip={m.swarm_composer_button_tooltip()}
+            icon={<SwarmIcon size={15} />}
+            active={hasSwarmSkill || swarmProposed}
+            inDraft={hasSwarmSkill}
+            replacesDraft={bareLitReview}
+            draft={draft}
+            composerRef={composerRef}
+          />
+          <SkillToggle
+            skill="lit-review"
+            label={m.lit_review_mode_label()}
+            tooltip={m.lit_review_composer_button_tooltip()}
+            icon={<BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />}
+            active={hasLitReviewSkill}
+            inDraft={hasLitReviewSkill}
+            replacesDraft={/^\s*\/swarm\s*$/i.test(draft)}
+            draft={draft}
+            composerRef={composerRef}
+          />
         </>
       )}
       {steeringDelegate && activeSession && (

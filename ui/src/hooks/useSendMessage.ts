@@ -7,6 +7,7 @@ import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/quer
 import { effectiveCommandPlanMode, parseComposerCommand, takesArgument } from "@/utils/chat/composerCommands";
 import { citedAttachments, EMPTY_COMPOSER_STASH, PendingSendCancelled } from "@/utils/chat/composerStash";
 import { harnessDisplayName, selectionHarness } from "@/utils/chat/modelSelection";
+import { errorText } from "@/utils/errorText";
 import { autoDir, ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 import type { ActiveChat } from "./useActiveChat";
@@ -362,7 +363,7 @@ export function useSendMessage({
       if (rejected) composers.uploads.invalidate(uploadIds);
       clearFailedPlanCommand();
       const cancelled = err instanceof PendingSendCancelled;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorText(err);
       const returned = composers.fail(
         clientTurnId, unconfirmed ? "unconfirmed" : "refused", cancelled ? undefined : msg, !unconfirmed && !answeringKey,
       );

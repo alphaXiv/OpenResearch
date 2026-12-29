@@ -12,6 +12,7 @@ import {
 } from "@/utils/chat/composerCommands";
 import { copyToClipboard } from "@/utils/clipboard";
 import { downloadFile } from "@/utils/download";
+import { errorText } from "@/utils/errorText";
 import { autoDir, ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 import type { ActiveChat } from "./useActiveChat";
@@ -121,7 +122,7 @@ export function useComposerCommands({
       onActiveSessionChange(session.id, { projectId: session.projectId });
     } catch (err) {
       if (projectVisitRef.current !== visit) return;
-      setSettingsError(m.chat_import_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
+      setSettingsError(m.chat_import_failed({ error: ltr(errorText(err)) }));
     }
   }
 
@@ -147,7 +148,7 @@ export function useComposerCommands({
           effectiveCommandPlanMode(planActivation, pickedPlanMode, planModeOverrideRef.current),
         )).id;
       } catch (err) {
-        setSettingsError(m.chat_goal_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
+        setSettingsError(m.chat_goal_failed({ error: ltr(errorText(err)) }));
         return;
       }
     }
@@ -157,7 +158,7 @@ export function useComposerCommands({
       showAlert(clearing ? m.chat_goal_cleared() : m.chat_goal_set(), "success");
     } catch (err) {
       if (!inSourceScope()) return;
-      setSettingsError(m.chat_goal_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
+      setSettingsError(m.chat_goal_failed({ error: ltr(errorText(err)) }));
     }
   }
 
@@ -180,7 +181,7 @@ export function useComposerCommands({
       dispatch({ type: "upsertMessage", sessionId, message, onlyIfMissing: true });
     } catch (err) {
       if (composerScopeRef.current.activeId !== sourceScope.activeId) return;
-      setSettingsError(m.chat_compact_failed({ error: ltr(err instanceof Error ? err.message : String(err)) }));
+      setSettingsError(m.chat_compact_failed({ error: ltr(errorText(err)) }));
     }
   }
 

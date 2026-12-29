@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { m } from "@/paraglide/messages.js";
 import { mutSelectChatBranch, mutForkChatTurn } from "@/mutations/chat";
+import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";
@@ -22,7 +23,7 @@ export function useTurnForks({ projectId, chat, agent, pinTranscriptToBottom }: 
       pinTranscriptToBottom();
       mutForkChatTurn.runWithOptions(workspace, { id: sid, projectId }, messageId, text, {
         onError: (err) => {
-          const detail = err instanceof Error ? err.message : String(err);
+          const detail = errorText(err);
           dispatch({ type: "localError", sessionId: sid, text: m.chat_resend_failed({ error: ltr(detail) }) });
         },
       });
@@ -36,7 +37,7 @@ export function useTurnForks({ projectId, chat, agent, pinTranscriptToBottom }: 
       const sid = activeId;
       mutSelectChatBranch.runWithOptions(workspace, sid, leafId, {
         onError: (err) => {
-          const detail = err instanceof Error ? err.message : String(err);
+          const detail = errorText(err);
           dispatch({ type: "localError", sessionId: sid, text: m.chat_switch_fork_failed({ error: ltr(detail) }) });
         },
       });

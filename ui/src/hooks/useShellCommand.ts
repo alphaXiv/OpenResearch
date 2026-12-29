@@ -5,6 +5,7 @@ import { mutRunShellCommand } from "@/mutations/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { effectiveCommandPlanMode } from "@/utils/chat/composerCommands";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
+import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";
@@ -70,7 +71,7 @@ export function useShellCommand({
         sid = (await openNewSession(composerSelection, planMode)).id;
         composers.update(attemptId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid, stash });
       } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
+        const detail = errorText(err);
         const returned = composers.fail(attemptId, err instanceof RejectedResponseError ? "refused" : "unconfirmed", detail);
         if (returned && inSourceScope()) setSettingsError(m.chat_bash_failed({ error: ltr(detail) }));
         return;
@@ -84,7 +85,7 @@ export function useShellCommand({
       composers.settle(attemptId);
       dispatch({ type: "upsertMessage", sessionId: sid, message });
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+      const detail = errorText(err);
       if (!(err instanceof RejectedResponseError)) {
         composers.fail(attemptId, "unconfirmed", detail);
         dispatch({ type: "removeLocal", sessionId: sid, messageId: localId });

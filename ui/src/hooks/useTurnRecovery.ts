@@ -3,6 +3,7 @@ import { m } from "@/paraglide/messages.js";
 import { mutRecoverChatTurn } from "@/mutations/chat";
 import { recoveryTurnOptions } from "@/utils/chat/chatRecovery";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
+import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
 import { useOnChatChange } from "./useOnChatChange";
 import { useWorkspace } from "./useWorkspace";
@@ -39,7 +40,7 @@ export function useTurnRecovery({ activeId, reseedSession, setSettingsError }: {
         if (response.turn.existing) await reseedSession(sessionId);
         setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
       } catch (error) {
-        setSettingsError(m.chat_recover_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+        setSettingsError(m.chat_recover_failed({ error: ltr(errorText(error)) }));
       } finally {
         recoveringTurnRef.current = false;
         setRecoveringTurnId(null);

@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import type { ChatLinks } from "@/components/chat/ChatLinks";
+import { errorText } from "@/utils/errorText";
 import { showAlert } from "@/utils/showAlert";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import type { ComposerDraft } from "./useComposerDraft";
@@ -82,7 +83,7 @@ export function useTranscriptLinks({
         onOpenDelegate?.(sessionId, session.projectId);
       } catch (error) {
         if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
-        showAlert(error instanceof Error ? error.message : String(error), "error");
+        showAlert(errorText(error), "error");
       }
     },
     [onOpenDelegate, getChatSession, projectVisitRef, composerScopeRef],

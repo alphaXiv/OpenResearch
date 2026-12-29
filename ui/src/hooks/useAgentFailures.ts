@@ -6,6 +6,7 @@ import { mutClearUsageLimit } from "@/mutations/settings";
 import { isSignInFailure } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction } from "@/utils/chat/chatRecovery";
 import { harnessDisplayName, harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
+import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";
@@ -72,7 +73,7 @@ export function useAgentFailures({ chat, agent, limits, signIn, recoverFailedTur
     agentName, usageLimit, limitName, limitRetry, limitPlan: usageLimit?.model ? undefined : usage?.plans?.find(accountOf),
     clearLimit: !limitRetry && usageLimit ? {
       run: () => clearLimit.runWithOptions(workspace, usageLimit, {
-        onError: (error) => setSettingsError(m.chat_recover_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+        onError: (error) => setSettingsError(m.chat_recover_failed({ error: ltr(errorText(error)) })),
       }),
       busy: clearLimit.isPending || agentSwitch.isPending,
     } : undefined,
