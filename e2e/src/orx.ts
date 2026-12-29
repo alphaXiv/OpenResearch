@@ -8,10 +8,13 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 import type { Agent } from './agent.ts'
-import type { RemoteSessionInfo } from '../../ui/src/api.gen.ts'
+import type { Commands, RemoteSessionInfo } from '../../ui/src/api.gen.ts'
+import { call as callCommand, type Command } from './api.ts'
+import { remoteSession, sshEvents } from './messages.ts'
 import type { Outside } from './outside.ts'
+import { type Check, checked, either, number, object, parse, present, record, string } from './shape.ts'
 
-const ORX = process.env.ORX_E2E_BINARY!
+const ORX = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
 export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
 const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.ts')
 const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.ts')
@@ -33,17 +36,17 @@ type Peer = {
 
 export function sshLog(home: string) {
   const log = path.join(home, 'ssh.log')
-  const events: { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string; seconds: number }[] =
-    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []
+  const events = <T>(name: string, check: Check<T>) => lines.filter((line) => parse(sshEvents.any, line).event === name).map((line) => parse(check, line))
   return {
-    channels: events.filter((e) => e.event === 'channel'),
-    connections: events.filter((e) => e.event === 'connection'),
-    controls: events.filter((e) => e.event === 'control'),
-    records: events.filter((e) => e.event === 'record').map((e) => e.line),
-    jumps: events.filter((e) => e.event === 'jump'),
-    prompts: events.filter((e) => e.event === 'asked'),
-    signIns: events.filter((e) => e.event === 'sign-in'),
-    wrongAnswers: events.filter((e) => e.event === 'wrong-answer'),
+    channels: events('channel', sshEvents.channel),
+    connections: events('connection', sshEvents.any),
+    controls: events('control', sshEvents.control),
+    records: events('record', sshEvents.record).map((e) => e.line),
+    jumps: events('jump', sshEvents.jump),
+    prompts: events('asked', sshEvents.any),
+    signIns: events('sign-in', sshEvents.any),
+    wrongAnswers: events('wrong-answer', sshEvents.any),
   }
 }
 
@@ -68,7 +71,7 @@ export async function freePort(): Promise<number> {
   try {
     await once(server, 'listening')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') return freePort()
+    if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') return freePort()
     throw error
   }
 
@@ -157,9 +160,9 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
-    started.stdout!.pipe(output, { end: false })
+    present(started.stdout, 'orx stdout').pipe(output, { end: false })
     started.once('close', () => output.end())
-    const lines = createInterface({ input: started.stderr! })
+    const lines = createInterface({ input: present(started.stderr, 'orx stderr') })
     const stderr: string[] = []
     const exited = new Promise<never>((_, reject) =>
       started.once('close', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving:\n${stderr.join('\n')}`))),
@@ -180,7 +183,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   const stop = async (signal: NodeJS.Signals = 'SIGTERM') => {
     const running = child
     child = undefined
-    if (!running || running.exitCode !== null) return
+    if (running?.exitCode !== null) return
     const exited = new Promise((resolve) => running.once('exit', resolve))
     running.kill(signal)
     await exited
@@ -190,20 +193,22 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   await start()
   const url = `http://127.0.0.1:${port}`
 
-  const api = async <T = unknown>(route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> => {
+  const call = <K extends Command>(name: K, params: Commands[K]['params'], input?: Commands[K]['input']) => callCommand(url, name, params, input)
+  const api = async (route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<unknown> => {
     const response = await fetch(`${url}${route}`, {
       method,
       headers: { 'content-type': 'application/json', origin: url },
       body: body && JSON.stringify(body),
     })
     if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-    return (await response.json()) as T
+    return response.json()
   }
   await api('/api/settings/ui-state', { keepResearching: false })
 
   return {
     url,
     api,
+    call,
     root,
     log,
     env,
@@ -215,12 +220,12 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     agentLog: env.ORX_E2E_AGENT_LOG,
     async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode' } = {}) {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
-      const harness = native ?? (await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)).id
-      let model: string | undefined
+      const harness = native ?? (await callCommand(`${url}${prefix}`, 'harnesses.acp.create', null, agent)).id
+      let model: string | null | undefined
       await expect
         .poll(
           async () => {
-            const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>(`${prefix}/api/harnesses`)
+            const { harnesses } = await callCommand(`${url}${prefix}`, 'harnesses.list', null)
             model = harnesses.find((h) => h.id === harness)?.defaultModel
             return model
           },
@@ -233,8 +238,8 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`
       const body = { name, path, createFolder: true, requireNewFolder: true, initializeGit: true }
-      const { project } = await api<{ project: { id: string } }>('/api/projects', body)
-      return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
+      const { project } = await call('projects.create', null, body)
+      return { id: project.id, open: async (page) => { await page.goto(`${url}/projects/${project.id}`) } }
     },
     cli: async (args: string[], executable = binary) => (await promisify(execFile)(executable, args, { env, cwd: home })).stdout,
     stop,
@@ -243,7 +248,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
       spawnSync('pkill', ['-f', `${remotes}/`])
       await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
-    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => Promise<unknown> } = {}) {
+    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => unknown } = {}) {
       await stop(signal)
       if (next) binary = next
       Object.assign(env, changed)
@@ -252,9 +257,9 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     },
     async connect(host: string, keepMatched = false) {
       await api('/api/remote/hosts', { command: `ssh ${host}`, keepMatched })
-      const { id } = await api<RemoteSessionInfo>('/api/remote/sessions', { host })
+      const { id } = await call('remote.createSession', null, { host })
       const base = `/_orx/workspaces/${id}/_orx`
-      const status = async () => (await api<{ session: RemoteSessionInfo }>(`${base}/runtime`)).session
+      const status = async () => checked(object({ session: remoteSession }), await api(`${base}/runtime`)).session
       return {
         id,
         status,
@@ -265,8 +270,8 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
           }, { message: `${host} becomes ${state}`, timeout: 15_000 }).toBe(state)
           return status()
         },
-        post: (operation: string, body: object = {}) => api<RemoteSessionInfo>(`${base}/${operation}`, body),
-        preview: () => api<Record<string, number | string>>(`${base}/stop-host`),
+        post: (operation: string, body: object = {}) => api(`${base}/${operation}`, body),
+        preview: async () => checked(record(either(string, number)), await api(`${base}/stop-host`)),
       }
     },
     addRemote(alias: string, { reports, protocol, identity, legacy, runningAs, restartTakes = true, script, binary: build = ORX }: Peer = {}) {
@@ -299,7 +304,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
 fi`,
           'exec "$real" "$@"',
         ]
-        writeFileSync(orx, answers.filter(Boolean).join('\n') + '\n', { mode: 0o755 })
+        writeFileSync(orx, `${answers.filter(Boolean).join('\n')}\n`, { mode: 0o755 })
       }
       return home
     },

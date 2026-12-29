@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type MutableRefObject,
+  type RefObject,
 } from "react";
 import { isDemoProjectId } from "./api";
 import {
@@ -154,7 +154,7 @@ export function createProjectPersistence(
     error: string | null;
     retry: () => void;
     capture: () => void;
-    workspace: MutableRefObject<ProjectWorkspace>;
+    workspace: RefObject<ProjectWorkspace>;
   } {
     const { projectId, taskKey, location, pane, isTask, firstDemoOpen, state, apply, getScroll, sourceModes, revision } = props;
     const workspace = useRef<ProjectWorkspace>(emptyProjectWorkspace());
@@ -189,11 +189,11 @@ export function createProjectPersistence(
       let live = true;
       setReadError(null);
       setLoadedProject(null);
-      if (!projectId) return;
+      if (!projectId) return undefined;
       if (projectCache.has(projectId)) setLoadedProject(projectId);
       else
         void queryClient
-          .fetchQuery(getProjectUiStateQuery(projectId))
+          .query(getProjectUiStateQuery(projectId))
           .then((saved) => {
             if (!live || !isCurrentScope(lifetimeScope)) return;
             projectCache.set(projectId, saved ?? emptyProjectWorkspace());

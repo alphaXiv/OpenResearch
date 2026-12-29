@@ -1,3 +1,5 @@
+import { checked, object, present, string } from '../src/shape.ts'
+import { shownRuns } from '../src/shown-runs.ts'
 import { send, test, expect } from '../src/test.ts'
 
 test('an agent cites a completed run with its first block', async ({ page, project, agent, orx }) => {
@@ -16,8 +18,8 @@ test('an agent cites a completed run with its first block', async ({ page, proje
   await project.open(page)
   await send(page, 'Launch the figure example.')
   await agent.reached(hold)
-  const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-  const { run: { id: run }, sessionId } = shown.find((entry: { experimentName: string }) => entry.experimentName === 'Figure example')
+  const shown = await shownRuns(orx)
+  const { run: { id: run }, sessionId } = present(shown.find((entry) => entry.experimentName === 'Figure example'), 'the run')
   agent.release(hold)
   await expect(page.getByText('The loss is ready.', { exact: true })).toBeVisible()
   agent.script('Cite that result.', [{ say: `Loss reached 0.125. <run id="${run}" label="Loss result" figure/>` }])
@@ -33,9 +35,8 @@ test('an agent cites a completed run with its first block', async ({ page, proje
   const copyPath = new URLSearchParams({ path: `${orx.root}/copy-${project.id}` })
   const imported = await page.request.post(`${orx.url}/api/projects/import?${copyPath}`, { data: await exported.body() })
   await expect(imported).toBeOK()
-  const { project: copy } = await imported.json()
-  const chats = await page.request.get(`${orx.url}/api/chat/sessions?projectId=${copy.id}`)
-  const { sessions } = await chats.json()
+  const { project: copy } = checked(object({ project: object({ id: string }) }), await imported.json())
+  const { sessions } = await orx.call('chats.list', null, { projectId: copy.id })
   expect(sessions).toHaveLength(1)
   await page.goto(`${orx.url}/projects/${copy.id}/tasks/${sessions[0].id}`)
   await expect(message.getByRole('img', { name: /loss/i })).toBeVisible()

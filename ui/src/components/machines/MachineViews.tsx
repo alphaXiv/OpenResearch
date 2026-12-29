@@ -40,6 +40,7 @@ function holderWords(holder: Holder) {
     case "shared": return m.metrics_shared();
     case "free": return m.metrics_free();
     case "unknown": return m.metrics_not_visible();
+    default: return holder satisfies never;
   }
 }
 
@@ -139,6 +140,7 @@ function cellTone(holder: Holder["kind"]) {
     case "shared": return "border-border-strong bg-border-strong";
     case "free": return "border-border-strong bg-transparent";
     case "unknown": return "border-dashed border-border-strong bg-background";
+    default: return holder satisfies never;
   }
 }
 
@@ -219,7 +221,7 @@ function Spark({ series, className }: { series: string; className?: string }) {
         const drawn = run.length === 1 ? [run[0], { t: run[0].t + POINT_MS, v: run[0].v }] : run;
         const line = `M ${drawn.map((point) => `${x(point.t).toFixed(1)},${y(point.v).toFixed(1)}`).join(" L ")}`;
         const start = x(drawn[0].t).toFixed(1);
-        const end = x(drawn.at(-1)!.t).toFixed(1);
+        const end = x(drawn[drawn.length - 1].t).toFixed(1);
         return (
           <g key={run[0].t}>
             <path d={`${line} L ${end},${height} L ${start},${height} Z`} fill="currentColor" opacity={0.12} />

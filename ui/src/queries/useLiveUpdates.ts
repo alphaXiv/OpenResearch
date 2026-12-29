@@ -27,7 +27,7 @@ export function useLiveUpdates(workspace: Workspace, enabled: boolean) {
     onExperiment: apply("experiment"),
     onProject: apply("project"),
     onArtifacts: apply("artifacts"),
-    onUsageChanged: apply("usageChanged"),
+    onUsageChanged: () => apply("usageChanged")(undefined),
     onReconnect() {
       if (!isCurrentScope(workspaceScope())) return;
       void invalidation.repairLiveQueries();
@@ -38,14 +38,14 @@ export function useLiveUpdates(workspace: Workspace, enabled: boolean) {
   }, enabled);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) return undefined;
     const stops = [
       markFinishedChatsUnread(workspace),
-      events.onProjectActivityEvent(apply("projectActivity")),
+      events.onProjectActivityEvent(() => apply("projectActivity")(undefined)),
       events.onChatEvent(apply("chat")),
       events.onDataDirMove(apply("dataDirMove")),
       events.onHarnessAuth(apply("harnessAuth")),
-      events.onHarnessCatalog(apply("harnessCatalog")),
+      events.onHarnessCatalog(() => apply("harnessCatalog")(undefined)),
       events.onUpdateStatus(apply("updateStatus")),
     ];
     return () => stops.forEach((stop) => stop());

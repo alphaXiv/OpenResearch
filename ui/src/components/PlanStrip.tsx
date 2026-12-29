@@ -1,5 +1,6 @@
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
+import { isImeKey } from "../imeKey";
 import { ChevronDown, CornerDownLeft, ScrollText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
@@ -31,9 +32,9 @@ export function PlanStrip({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen) return undefined;
     const close = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+      if (e.target instanceof Node && menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false);
     };
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
@@ -82,7 +83,7 @@ export function PlanStrip({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+              if (isImeKey(e.nativeEvent)) {
                 e.stopPropagation();
                 return;
               }

@@ -4,6 +4,7 @@ import { AgentMessageCards } from "../AgentMessageCard";
 import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { copyToClipboard } from "../../clipboard";
+import { isImeKey } from "../../imeKey";
 import { fmtBytes } from "../../i18n";
 import { useLocale } from "../../locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
@@ -338,7 +339,7 @@ export const Message = memo(({
               autoFocus
               onChange={(e) => setEditDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                if (isImeKey(e.nativeEvent)) {
                   e.stopPropagation();
                   return;
                 }

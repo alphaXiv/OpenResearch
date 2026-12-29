@@ -13,7 +13,7 @@ export function useComposerFocus(
   useEffect(() => {
     const newChatPending = newChatProject === projectId && activeId === null;
     const composerPending = nonce !== 0 && nonce !== focusedNonce.current;
-    if ((!newChatPending && !composerPending) || !ready) return;
+    if ((!newChatPending && !composerPending) || !ready) return undefined;
     // The welcome dialog restores its previous focus on unmount; run after that.
     const frame = window.requestAnimationFrame(() => {
       if (document.activeElement?.closest("[role=search]")) {

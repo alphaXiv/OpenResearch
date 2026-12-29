@@ -98,12 +98,12 @@ export function agentOffers(agent: PickerAgent, kept?: string | null): ModelOffe
   return models.filter((model) => !model.parsed.superseded || model.id === kept).map((model) => ({ tile: agent, model }));
 }
 
-interface PickerCatalog {
+type PickerCatalog = {
   catalog: Harness[];
   providers: OpenCodeProvider[];
   endpoints: LocalModelConnection[];
   hiddenModels: readonly string[];
-}
+};
 
 type Picked = Pick<AgentSelection, "harness" | "profile" | "model">;
 
@@ -130,13 +130,16 @@ const NONE: never[] = [];
 
 const pickedNames = new WeakMap<Harness[], { catalog: PickerCatalog; listed: ReturnType<typeof pickerLines>; names: Map<string, string | null> }>();
 
+const sameFields = (one: Record<string, unknown>, other: Record<string, unknown>) => Object.keys(one).every((field) => one[field] === other[field]);
+
 function pickerModelName(catalog: PickerCatalog, value: Picked) {
   const known = pickedNames.get(catalog.catalog);
-  const fresh = known && (Object.keys(catalog) as (keyof PickerCatalog)[]).every((field) => known.catalog[field] === catalog[field]);
+  const fresh = known && sameFields(catalog, known.catalog);
   const cached = fresh ? known : { catalog, listed: pickerLines(catalog, null), names: new Map<string, string | null>() };
   pickedNames.set(catalog.catalog, cached);
   const key = `${value.harness}\u0000${value.profile ?? ""}\u0000${value.model ?? ""}`;
-  if (cached.names.has(key)) return cached.names.get(key)!;
+  const kept = cached.names.get(key);
+  if (kept !== undefined) return kept;
 
   const { listed } = cached;
   const h = selectionHarness(listed.harnesses, value);

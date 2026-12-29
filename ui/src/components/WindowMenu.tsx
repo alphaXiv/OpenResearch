@@ -40,7 +40,7 @@ export function WindowMenu() {
   }, [held]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) return undefined;
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest("[role=menubar], [data-window-menu]")) return;
       setVisible(false);

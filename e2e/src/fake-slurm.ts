@@ -2,15 +2,17 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { type Checked, number, object, optional, parse, present, string } from './shape.ts'
 
-type Job = { id: string; name: string; state: string; output: string; script: string; pid?: number }
+const jobCheck = object({ id: string, name: string, state: string, output: string, script: string, pid: optional(number) })
+type Job = Checked<typeof jobCheck>
 
 const [program, ...args] = process.argv.slice(2)
-const root = path.join(process.env.HOME!, 'slurm')
+const root = path.join(present(process.env.HOME, 'HOME'), 'slurm')
 mkdirSync(root, { recursive: true })
 const held = path.join(root, 'held')
 const file = (id: string) => path.join(root, `${id}.json`)
-const read = (id: string): Job => JSON.parse(readFileSync(file(id), 'utf8'))
+const read = (id: string) => parse(jobCheck, readFileSync(file(id), 'utf8'))
 const jobs = () => readdirSync(root).filter((name) => name.endsWith('.json')).map((name) => read(path.basename(name, '.json')))
 const active = ({ state }: Job) => state === 'PENDING' || state === 'RUNNING'
 
@@ -36,7 +38,7 @@ function claim(id: string) {
     writeFileSync(path.join(root, `${id}.started`), '', { flag: 'wx' })
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false
     throw error
   }
 }
@@ -47,9 +49,9 @@ async function runJob(id: string) {
   const output = openSync(job.output, 'w')
   const child = spawn('bash', ['-c', job.script], { env: { ...process.env, SLURM_JOB_ID: id }, detached: true, stdio: ['ignore', output, output] })
   save({ ...job, state: 'RUNNING', pid: child.pid })
-  const [code] = await once(child, 'exit')
+  await once(child, 'exit')
   const ended = read(id)
-  if (ended.state === 'RUNNING') save({ ...ended, state: code === 0 ? 'COMPLETED' : 'FAILED' })
+  if (ended.state === 'RUNNING') save({ ...ended, state: child.exitCode === 0 ? 'COMPLETED' : 'FAILED' })
 }
 
 function processesOf({ pid }: Job) {
@@ -69,7 +71,7 @@ function end(job: Job, state: string) {
       try {
         process.kill(pid, signal)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
       }
     }
   }
@@ -88,12 +90,12 @@ function squeue() {
   for (const { id, name, state } of shown) {
     const reason = { PENDING: 'Priority', NODE_FAIL: 'NodeDown', FAILED: 'NonZeroExitCode' }[state] ?? 'None'
     const fields: Record<string, string> = { i: id, j: name, T: state, r: reason, N: state === 'PENDING' ? '' : 'slurmnode', b: 'N/A' }
-    console.info(option('format', '-o')!.replace(/%(\w)/g, (_, field: string) => fields[field]))
+    console.info(present(option('format', '-o'), '--format').replace(/%(\w)/g, (_, field: string) => fields[field]))
   }
 }
 
 if (program === 'sbatch') {
-  const job = { id: String(jobs().length + 4000), name: option('job-name')!, state: 'PENDING', output: option('output')!, script: readFileSync(0, 'utf8') }
+  const job = { id: String(jobs().length + 4000), name: present(option('job-name'), '--job-name'), state: 'PENDING', output: present(option('output'), '--output'), script: readFileSync(0, 'utf8') }
   if (!args.includes('--no-requeue')) throw new Error('orx never lets Slurm requeue a run')
   save(job)
   console.info(job.id)
@@ -113,9 +115,9 @@ if (program === 'sbatch') {
   rmSync(held)
   schedule()
 } else if (program === 'fail') {
-  end(jobs().find(({ name }) => name === args[0])!, 'NODE_FAIL')
+  end(present(jobs().find(({ name }) => name === args[0]), args[0]), 'NODE_FAIL')
 } else if (program === 'state') {
-  process.stdout.write(jobs().find(({ name }) => name === args[0])!.state)
+  process.stdout.write(present(jobs().find(({ name }) => name === args[0]), args[0]).state)
 } else {
   throw new Error(`fake slurm: ${program} is not faked`)
 }

@@ -16,6 +16,8 @@ function Mark({ outcome, x, y, size }: { outcome: Outcome; x: number; y: number;
       return <path d={`M${x + size / 2} ${y} L${x + size} ${y + size} H${x} Z`} fill="var(--mark-amber)" />;
     case "unknown":
       return <rect x={x + 0.5} y={y + 0.5} width={size - 1} height={size - 1} rx="1" fill="none" stroke="var(--subtext)" />;
+    default:
+      return outcome satisfies never;
   }
 }
 

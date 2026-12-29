@@ -2,6 +2,8 @@ import type { HarnessModel, ModelVariant } from "./api";
 
 export const VARIANT_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
+const VARIANT_FIELDS = ["effort", "speed", "fast", "thinking", "context"] as const satisfies (keyof ModelVariant)[];
+
 export const CLAUDE_TIERS = ["mythos", "fable", "opus", "sonnet", "haiku"];
 
 function compareVersions(a: number[], b: number[]) {
@@ -29,25 +31,26 @@ export interface ModelLine<Tile> {
 
 export function groupModelLines<Tile>(offers: ModelOffer<Tile>[]): ModelLine<Tile>[] {
   const lines = new Map<string, ModelLine<Tile>>();
-  const familyOrder = new Map<string, number>();
+  const families = new Set<string>();
   const newest = new Map<string, number[]>();
   for (const offer of offers) {
     const { key, family, series, version, label } = offer.model.parsed;
     const line = lines.get(key) ?? { key, family, series, version, label, offers: [], older: false };
     line.offers.push(offer);
     lines.set(key, line);
-    if (!familyOrder.has(family)) familyOrder.set(family, familyOrder.size);
+    families.add(family);
     const best = newest.get(series);
     if (version && (!best || compareVersions(version, best) > 0)) newest.set(series, version);
   }
   const spelled = (label: string) => label.split(/[\s_-]+/).length;
+  const familyOrder = [...families];
   return [...lines.values()]
     .map((line) => {
       const best = newest.get(line.series);
       const label = line.offers.map((offer) => offer.model.parsed.label).reduce((a, b) => (spelled(b) > spelled(a) ? b : a));
       return { ...line, label, older: Boolean(line.version && best && compareVersions(line.version, best) < 0) };
     })
-    .sort((a, b) => familyOrder.get(a.family)! - familyOrder.get(b.family)! || compareVersions(b.version ?? [Infinity], a.version ?? [Infinity]));
+    .sort((a, b) => familyOrder.indexOf(a.family) - familyOrder.indexOf(b.family) || compareVersions(b.version ?? [Infinity], a.version ?? [Infinity]));
 }
 
 export function defaultOffer<Tile>(offers: ModelOffer<Tile>[]): ModelOffer<Tile> | undefined {
@@ -57,8 +60,8 @@ export function defaultOffer<Tile>(offers: ModelOffer<Tile>[]): ModelOffer<Tile>
 
 export function variantOffer<Tile>(offers: ModelOffer<Tile>[], from: ModelVariant, change: Partial<ModelVariant>): ModelOffer<Tile> | undefined {
   const want = { ...from, ...change };
-  const fits = offers.filter((offer) => (Object.keys(change) as (keyof ModelVariant)[]).every((field) => offer.model.parsed.variant[field] === want[field]));
-  const kept = (offer: ModelOffer<Tile>) => (Object.keys(want) as (keyof ModelVariant)[]).filter((field) => offer.model.parsed.variant[field] === want[field]).length;
+  const fits = offers.filter((offer) => VARIANT_FIELDS.every((field) => !(field in change) || offer.model.parsed.variant[field] === want[field]));
+  const kept = (offer: ModelOffer<Tile>) => VARIANT_FIELDS.filter((field) => offer.model.parsed.variant[field] === want[field]).length;
   return fits.reduce<ModelOffer<Tile> | undefined>((best, offer) => (!best || kept(offer) > kept(best) ? offer : best), undefined);
 }
 

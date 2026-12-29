@@ -805,7 +805,10 @@ impl KeptHandle {
         else {
             return Ok(());
         };
-        publish(&dir.join(wire::OWNER_FILE), &serde_json::to_vec(owner)?)
+        match publish(&dir.join(wire::OWNER_FILE), &serde_json::to_vec(owner)?) {
+            Err(_) if self.0.stopping.load(Ordering::SeqCst) && self.try_wait().is_some() => Ok(()),
+            published => published,
+        }
     }
 
     pub fn sent_oversized_message(&self) -> bool {

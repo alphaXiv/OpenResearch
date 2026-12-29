@@ -16,7 +16,7 @@ export interface ShellInvocation {
 
 export function shellBody(command: string): string {
   const trimmed = command.trim();
-  const wrapped = trimmed.match(/^\/bin\/(?:ba|z)?sh\s+-lc\s+([\s\S]+)$/);
+  const wrapped = /^\/bin\/(?:ba|z)?sh\s+-lc\s+([\s\S]+)$/.exec(trimmed);
   return unwrapShellBody((wrapped?.[1] ?? trimmed).trim());
 }
 

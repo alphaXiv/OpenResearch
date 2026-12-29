@@ -185,7 +185,7 @@ export function NewProjectForm({
     setChoosingPaper(true);
     setError(null);
     try {
-      const resolved = await queryClient.fetchQuery(resolvePaperQuery(paperId));
+      const resolved = await queryClient.query(resolvePaperQuery(paperId));
       if (request !== seq.current) return;
       setPaper(resolved);
       if (!nameTouched) setName(resolved.title?.trim() || resolved.paperId);
@@ -262,18 +262,18 @@ export function NewProjectForm({
     }
   }
 
-  async function submit(event: React.FormEvent) {
+  async function submit(event: React.SubmitEvent) {
     event.preventDefault();
     if (!canCreate) return;
     setPending(true);
     setError(null);
     try {
-      const status = await queryClient.fetchQuery({ ...getProjectPathStatusQuery(projectPath.trim()), staleTime: 0 });
+      const status = await queryClient.query({ ...getProjectPathStatusQuery(projectPath.trim()), staleTime: 0 });
       if (status.exists && status.directory === false) throw new Error(m.new_project_destination_is_file());
       if (mode === "blank" && status.exists) throw new Error(m.new_project_folder_exists());
       if (mode === "paper" && status.empty === false) throw new Error(m.new_project_paper_needs_empty_folder());
       if (githubSyncEnabled && existingGithubRepo) {
-        await queryClient.fetchQuery({ ...repoAccessQuery(existingGithubRepo.owner, existingGithubRepo.repo), staleTime: 0 }).catch(() => null);
+        await queryClient.query({ ...repoAccessQuery(existingGithubRepo.owner, existingGithubRepo.repo), staleTime: 0 }).catch(() => null);
       }
       const result = await mutCreateProject.runAsHeadlessPromise(workspace, {
         name: name.trim(),
@@ -303,7 +303,7 @@ export function NewProjectForm({
     mode === "folder" && pathStatus?.gitState === "ready" ? (pathStatus.resolvedPath ?? null) : null;
   const prewarmReady = prewarmName !== "" && (prewarmPaperId !== null || prewarmPath !== null);
   useEffect(() => {
-    if (!prewarmReady) return;
+    if (!prewarmReady) return undefined;
     const timer = window.setTimeout(() => {
       prewarmStarterPrompts({
         name: prewarmName,
@@ -320,8 +320,7 @@ export function NewProjectForm({
   const missingLocalFolder =
     mode === "folder" &&
     Boolean(projectPath.trim()) &&
-    pathStatus !== null &&
-    pathStatus.exists === false;
+    pathStatus?.exists === false;
   const existingBlankFolder = mode === "blank" && pathStatus?.exists === true;
   const invalidProjectDestination =
     Boolean(projectPath.trim()) && pathStatus?.exists === true && pathStatus.directory === false;

@@ -420,7 +420,7 @@ pub async fn alphaxiv_desktop_token(api_url: &str, id_token: &str) -> Result<Str
 
 const MAX_PUBLISHED_PROJECT_BYTES: u64 = 1024 * 1024 * 1024;
 
-#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedProject {
     pub id: String,

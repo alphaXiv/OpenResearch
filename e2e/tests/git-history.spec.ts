@@ -137,19 +137,19 @@ test('everyday Git, the project\'s own hooks and other repositories keep working
   await send(page, 'Work as usual.')
   await expect(page.getByText('All of that went through.')).toBeVisible({ timeout: 30_000 })
 
-  await test.step('nothing was refused, and both kinds of project hook ran', async () => {
+  await test.step('nothing was refused, and both kinds of project hook ran', () => {
     const reported = outcomes(report)
     expect(reported.pop()).toEqual(['experiment branch created'])
     expect(reported).toEqual(commands.map((command) => [command, expect.stringMatching(/^0 ran /)]))
     expect(new Set(lines(reportIn(orx, 'hooks.txt')))).toEqual(new Set(['plain', 'husky']))
   })
 
-  await test.step('orx deletes an experiment branch when the agent asks it to', async () => {
+  await test.step('orx deletes an experiment branch when the agent asks it to', () => {
     expect(lines(`${report}.delete`).at(-1)).toBe('exp delete 0')
     expect(git('branch', '--list', 'orx/short-lived')).toBe('')
   })
 
-  await test.step('the user amends and resets in the same repository, whose configuration names no guard', async () => {
+  await test.step('the user amends and resets in the same repository, whose configuration names no guard', () => {
     git('commit', '-q', '--allow-empty', '-m', 'Mine')
     git('commit', '-q', '--amend', '--allow-empty', '-m', 'Mine, reworded')
     expect(git('log', '-1', '--format=%s')).toBe('Mine, reworded')

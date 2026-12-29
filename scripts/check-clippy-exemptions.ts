@@ -14,7 +14,7 @@ const sql = [
   'diesel::expression::functions::define_sql_function',
 ]
 
-const exemptions = {
+const exemptions: Record<string, { lifts: string[]; imports?: RegExp; sites?: Record<string, number> }> = {
   'crates/store-sql': { lifts: sql },
   'crates/user-env': {
     lifts: [
@@ -42,9 +42,9 @@ const exemptions = {
 
 const root = readFileSync('clippy.toml', 'utf8')
 
-function expected(lifts) {
+function expected(lifts: string[]) {
   const lines = root.split('\n').filter(line => !lifts.some(path => line.includes(`path = "${path}"`)))
-  const kept = []
+  const kept: string[] = []
   for (let i = 0; i < lines.length; i++) {
     if (/^[\w-]+ = \[$/.test(lines[i]) && lines[i + 1] === ']') {
       i++
@@ -55,7 +55,7 @@ function expected(lifts) {
   return kept.join('\n')
 }
 
-function sources(dir) {
+function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) return sources(path)
@@ -63,14 +63,14 @@ function sources(dir) {
   })
 }
 
-const problems = []
+const problems: string[] = []
 for (const [crate, { lifts, imports, sites = {} }] of Object.entries(exemptions)) {
   const config = join(crate, 'clippy.toml')
   let actual
   try {
     actual = readFileSync(config, 'utf8')
   } catch (error) {
-    problems.push(`${config}: could not read it (${error.code}).`)
+    problems.push(`${config}: could not read it (${error instanceof Error && 'code' in error ? String(error.code) : String(error)}).`)
     continue
   }
   if (actual !== expected(lifts)) {
@@ -92,14 +92,14 @@ const configs = execFileSync('git', ['ls-files', '-z', '--', 'clippy.toml', '*/c
 for (const config of configs) {
   const crate = config.replace(/\/?clippy\.toml$/, '')
   if (crate && !(crate in exemptions)) {
-    problems.push(`${config}: no exemption is recorded for ${crate} in scripts/check-clippy-exemptions.mjs.`)
+    problems.push(`${config}: no exemption is recorded for ${crate} in scripts/check-clippy-exemptions.ts.`)
   }
 }
 
 if (problems.length) {
   console.error(problems.join('\n'))
   console.error(
-    '\nCrates that may call a banned API keep their own clippy.toml, a copy of the root one minus their exemptions. Update scripts/check-clippy-exemptions.mjs only when an exemption itself changes.',
+    '\nCrates that may call a banned API keep their own clippy.toml, a copy of the root one minus their exemptions. Update scripts/check-clippy-exemptions.ts only when an exemption itself changes.',
   )
   process.exit(1)
 }

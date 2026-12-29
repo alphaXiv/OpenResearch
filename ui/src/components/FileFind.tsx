@@ -34,7 +34,8 @@ function findRanges(container: HTMLElement, query: string): Range[] {
     text = "";
   };
   while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
+    const node = walker.currentNode;
+    if (!(node instanceof Text)) continue;
     const parent = node.parentElement;
     if (!node.length || !parent) continue;
     const editorLine = parent.closest("[data-file-find-line]");
@@ -112,7 +113,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (!body) return;
+    if (!body) return undefined;
     const search = () => {
       const container = body.querySelector<HTMLElement>("[data-file-find-content], .file-view-editwrap .file-view-code");
       const found = container ? findRanges(container, query) : [];
@@ -128,7 +129,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (!body || !matches.length || !("highlights" in CSS)) return;
+    if (!body || !matches.length || !("highlights" in CSS)) return undefined;
     const viewport = body.querySelector("textarea.file-view-editarea") ?? body;
     let frame = 0;
     const paint = () => {
@@ -159,7 +160,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
 
   useLayoutEffect(() => {
     const range = matches.at(current);
-    if (!range || !("highlights" in CSS)) return;
+    if (!range || !("highlights" in CSS)) return undefined;
     const highlight = new Highlight(range);
     highlight.priority = 1;
     CSS.highlights.set("file-find-current", highlight);

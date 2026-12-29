@@ -1,12 +1,13 @@
-{
+import type { RunMonitor } from "../../src/runMonitor/types";
+
+export const pipeline: RunMonitor = {
   "runId": "r-pl",
   "rev": 7,
   "generation": "g1",
   "asOf": 1794390499091.9097,
   "availability": {
     "state": "live",
-    "reason": null,
-    "omitted": {}
+    "reason": null
   },
   "view": {
     "signals": {
@@ -39,11 +40,11 @@
     "phase": 2,
     "done": 2280,
     "segments": [
-      {"name": "download", "weight": 0.029361389772449228, "fill": 1},
-      {"name": "tokenize", "weight": 0.09102030829459261, "fill": 1},
-      {"name": "train", "weight": 0.7046733545387815, "fill": 0.5428571428571428},
-      {"name": "eval", "weight": 0.16148764374847077, "fill": 0},
-      {"name": "export", "weight": 0.013457303645705897, "fill": 0}
+      {"weight": 0.029361389772449228, "fill": 1},
+      {"weight": 0.09102030829459261, "fill": 1},
+      {"weight": 0.7046733545387815, "fill": 0.5428571428571428},
+      {"weight": 0.16148764374847077, "fill": 0},
+      {"weight": 0.013457303645705897, "fill": 0}
     ],
     "whole": 0.5029186619595232,
     "lastAt": 1794390487325.5627,
@@ -96,16 +97,15 @@
     "hiMs": 2229716,
     "at": 1794390499091.9097,
     "pending": false,
-    "pastLimitMs": null
+    "pastLimitMs": null,
+    "floor": false
   },
   "limit": null,
   "cost": {
     "soFar": 0.64,
     "projected": 1.26,
     "spend": null,
-    "budget": null,
-    "at": 1794390499091.9097,
-    "uncertain": false
+    "budget": null
   },
   "watch": {
     "state": "off",
@@ -120,5 +120,8 @@
   "revising": false,
   "rules": [],
   "statusText": "distil-glue-6l  running  50%",
-  "stageOrder": {"index": 2, "count": 5, "first": 2}
-}
+  "stageOrder": {"index": 2, "count": 5, "first": 2},
+  "brief": [],
+  "logError": null,
+  "setup": null
+};

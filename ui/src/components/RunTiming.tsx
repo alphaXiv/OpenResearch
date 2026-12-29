@@ -7,7 +7,7 @@ import { runActive, runDuration } from "../runDisplay";
 export function useRunClock(ticking: boolean): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!ticking) return;
+    if (!ticking) return undefined;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);

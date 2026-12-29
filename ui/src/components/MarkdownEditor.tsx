@@ -119,7 +119,7 @@ export function MarkdownEditor({
 
   useLayoutEffect(() => {
     const parent = hostRef.current;
-    if (!parent) return;
+    if (!parent) return undefined;
     const resizes = new ResizeObserver(() => viewRef.current?.requestMeasure());
     const state = EditorState.create({
       doc: initialValue.current,

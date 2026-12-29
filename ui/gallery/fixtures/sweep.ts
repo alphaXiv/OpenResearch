@@ -1,12 +1,13 @@
-{
+import type { RunMonitor } from "../../src/runMonitor/types";
+
+export const sweep: RunMonitor = {
   "runId": "r-sweep",
   "rev": 12,
   "generation": "g1",
   "asOf": 1794391832944.406,
   "availability": {
     "state": "live",
-    "reason": null,
-    "omitted": {}
+    "reason": null
   },
   "view": {
     "signals": {
@@ -79,7 +80,6 @@
     "done": 14,
     "segments": [
       {
-        "name": "sweep",
         "weight": 1,
         "fill": 0.9333333333333333
       }
@@ -203,16 +203,15 @@
     "hiMs": 4469892,
     "at": 1794391832944.406,
     "pending": false,
-    "pastLimitMs": null
+    "pastLimitMs": null,
+    "floor": false
   },
   "limit": null,
   "cost": {
     "soFar": 1.89,
     "projected": 4.07,
     "spend": null,
-    "budget": null,
-    "at": 1794391832944.406,
-    "uncertain": false
+    "budget": null
   },
   "watch": {
     "state": "off",
@@ -230,5 +229,8 @@
   "best": {
     "val_loss": 2.573
   },
-  "stageOrder": {"index": 0, "count": 1, "first": 0}
-}
+  "stageOrder": {"index": 0, "count": 1, "first": 0},
+  "brief": [],
+  "logError": null,
+  "setup": null
+};

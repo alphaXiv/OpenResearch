@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { useTerminalSession } from "./useTerminalSession";
 import { useWorkspace } from "../workspace";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -77,7 +78,7 @@ export function SshConnectTerminal({
 }) {
   const query = new URLSearchParams({ host, backend });
   return <CommandTerminal
-    path={`/api/settings/ssh/connect?${query}`}
+    path={`${routePath("settings.ssh.connect", null)}?${query}`}
     label={m.settings_ssh_connection_terminal({ host: ltr(host) })}
     promptOnly
     active={active}
@@ -297,7 +298,7 @@ export function SshTerminalTranscript({ host, transcript }: { host: string; tran
 
   useEffect(() => {
     const wrap = wrapRef.current;
-    if (!wrap) return;
+    if (!wrap) return undefined;
     const mounted = mountTerminal(wrap, true, true);
     mounted.terminal.write(transcript);
     return () => mounted.dispose();

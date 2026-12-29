@@ -5,7 +5,7 @@ import type { WorkspaceClient } from "./client";
 import { markLiveUpdate, readLiveSnapshot, type LiveUpdates } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
-import { queryOptions, useQuery, type DataTag, type QueryKey } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type * as api from "../api";
 import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "../api.gen";
@@ -330,7 +330,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
   });
 
   async function refreshHarnesses(refresh = false, retryRejected = false) {
-    if (!refresh && !retryRejected) return queryClient.fetchQuery(getHarnessesQuery());
+    if (!refresh && !retryRejected) return queryClient.query(getHarnessesQuery());
     return fetchHarnesses(refresh, retryRejected);
   }
 
@@ -456,8 +456,8 @@ export function settingsLiveUpdates(ws: Workspace): LiveUpdates {
     },
     // The catalog fill already ran server-side; a plain read serves the
     // updated cache — forcing a refresh here would spawn a second sweep. The
-    // query's 5-minute staleTime would swallow a bare fetchQuery, so bypass it.
-    harnessCatalog: () => { void queryClient.fetchQuery({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); },
+    // query's 5-minute staleTime would swallow a bare query, so bypass it.
+    harnessCatalog: () => { void queryClient.query({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); },
     updateStatus: (status) => {
       const { queryKey } = getUpdateStatusQuery();
       markLiveUpdate(queryClient, queryKey);
@@ -468,6 +468,8 @@ export function settingsLiveUpdates(ws: Workspace): LiveUpdates {
 
 type UiStatePatch = Parameters<Api["updateUiState"]>[0];
 
+const pick = (source: Record<string, unknown>, fields: string[]) => Object.fromEntries(fields.map((field) => [field, source[field]]));
+
 export const mutUpdateUiState = mutations.define({
   id: "settings/ui-state",
   mutate: (ws: Workspace, changes: UiStatePatch) => ws.api.updateUiState(changes),
@@ -475,17 +477,18 @@ export const mutUpdateUiState = mutations.define({
     const options = ws.queries.getUiStateQuery();
     const before = ws.queryClient.getQueryData(options.queryKey);
     if (!before) return;
-    const fields = Object.keys(changes) as (keyof UiStatePatch)[];
+    const fields = Object.keys(changes);
     ws.setScopedQueryData(options.queryKey, (state) => state && { ...state, ...changes });
     void ws.queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
     helpers(ws.queryClient).refetchOnSettled(options);
     const shown = ws.queryClient.getQueryData(options.queryKey);
     onRestore(() => ws.setScopedQueryData(options.queryKey, (state) => state && {
-      ...state, ...Object.fromEntries(fields.map((field) => [field, before[field]])),
+      ...state, ...pick({ ...before }, fields),
     }));
     onSuccess((saved) => ws.setScopedQueryData(options.queryKey, (state) => {
-      if (!state || fields.some((field) => state[field] !== shown?.[field])) return state;
-      return { ...state, ...Object.fromEntries(fields.map((field) => [field, saved[field]])) };
+      const [now, expected]: Record<string, unknown>[] = [{ ...state }, { ...shown }];
+      if (!state || fields.some((field) => now[field] !== expected[field])) return state;
+      return { ...state, ...pick({ ...saved }, fields) };
     }));
   },
   key: ({ args: [ws] }) => [ws.identity, "ui-state"],
@@ -598,8 +601,8 @@ export const mutSetComputeDefault = mutations.define({
     }
     onSuccess((saved) => {
       for (const [queryKey] of cached) {
-        const key = queryKey as DataTag<QueryKey, api.ComputeSettings>;
-        ws.setScopedQueryData(key, { ...saved, projectDefault: ws.queryClient.getQueryData(key)?.projectDefault });
+        if (!ws.isCurrentScope(queryKey)) continue;
+        ws.queryClient.setQueryData<api.ComputeSettings>(queryKey, (shown) => ({ ...saved, projectDefault: shown?.projectDefault }));
       }
     });
   },
@@ -616,12 +619,15 @@ export const mutUpdateProjectSettings = mutations.define({
     const options = ws.queries.getProjectSettingsQuery(projectId);
     const cache = helpers(ws.queryClient);
     cache.updateExisting(options, (settings) => {
-      const next = { ...settings, ...edit };
-      for (const key of Object.keys(edit) as (keyof api.ProjectSettings)[]) {
-        const value = edit[key];
-        if (value === null || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0)) delete next[key];
-      }
-      return next as api.ProjectSettings;
+      const { compute, agent, disabledLitSources, slurm, k8sNamespace } = { ...settings, ...edit };
+      return {
+        ...settings,
+        compute: compute ?? undefined,
+        agent: agent ?? undefined,
+        disabledLitSources: disabledLitSources ?? undefined,
+        slurm: slurm && Object.keys(slurm).length > 0 ? slurm : undefined,
+        k8sNamespace: k8sNamespace ?? undefined,
+      } satisfies Record<keyof api.ProjectSettings, unknown>;
     });
     if (edit.compute !== undefined) {
       cache.updateExisting(ws.queries.getComputeSettingsQuery(projectId), (settings) => ({ ...settings, projectDefault: edit.compute }));
@@ -650,7 +656,7 @@ export const mutSetLitSources = mutations.define({
 
 export const mutSetChatLitSources = mutations.define({
   id: "chat/lit-sources",
-  mutate: (ws: Workspace, sessionId: string, disabled: api.LitSource[] | null) => ws.api.setChatLitSources(sessionId, disabled),
+  mutate: (ws: Workspace, sessionId: string, disabled: string[] | null) => ws.api.setChatLitSources(sessionId, disabled),
   optimistic({ helpers, args: [ws, sessionId, disabled], onSuccess }) {
     const options = ws.queries.getChatLitSourcesQuery(sessionId);
     helpers(ws.queryClient).set(options, { disabledLitSources: disabled });
@@ -696,7 +702,10 @@ export const mutRetryEngineHost = mutations.define({
 function envViews(ws: Workspace) {
   const family = ws.queries.getEnvVarsQuery().queryKey.slice(0, -1);
   return ws.queryClient.getQueryCache().findAll({ queryKey: family })
-    .map((query) => ({ key: query.queryKey, projectId: query.queryKey.at(-1) as string | null }));
+    .map(({ queryKey }) => {
+      const projectId = queryKey.at(-1);
+      return { key: queryKey, projectId: typeof projectId === "string" ? projectId : null };
+    });
 }
 
 function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: EnvSettings) {

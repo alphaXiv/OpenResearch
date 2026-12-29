@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { crc32, deflateSync } from 'node:zlib'
 import { expect, type Page } from '@playwright/test'
-import type { ClientFrame, ServerFrame } from '../../ui/src/api.gen.ts'
+import { clientFrame, serverFrame } from './messages.ts'
+import { parse } from './shape.ts'
 
 export function remotePid(home: string, role: 'host' | 'attach') {
   const command = role === 'host' ? 'up --no-browser --remote-host --port 0' : 'remote-host attach --expected-instance .*'
@@ -44,7 +45,7 @@ export function watchMachineRequests(page: Page) {
     }
 
     socket.on('framesent', ({ payload }) => {
-      const frame = JSON.parse(payload.toString()) as ClientFrame
+      const frame = parse(clientFrame, payload.toString())
       if (frame.type === 'unsubscribe') settle(frame.id)
       if (frame.type !== 'request') return
       const request = { ...frame, content: '', waiting: true }
@@ -59,7 +60,7 @@ export function watchMachineRequests(page: Page) {
         settle(id)
         return
       }
-      const frame = JSON.parse(payload) as ServerFrame
+      const frame = parse(serverFrame, payload)
       if (frame.type === 'down') settle(frame.id)
       if (frame.type !== 'response') return
       const request = open.get(frame.id)
