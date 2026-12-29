@@ -4,7 +4,7 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, FileCode } from "lucide-react";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import { ltr } from "@/utils/i18n";
 import { RuntimeContext } from "@/components/layout/RemoteRuntime";
 import { ARTIFACTS_PREFIX, artifactFiles, GLOB_CHARS, resolveArtifactReference, resolveFileReference, type FileResolution } from "@/utils/files/fileReferences";
@@ -78,8 +78,15 @@ function useChipFileActions(path: string, exp: string | undefined) {
   };
 }
 
-const FILE_CHIP_CLASS_NAME = "file-chip group/chip inline-flex max-w-full items-center gap-1 rounded-xs text-accent-blue-strong";
-const FILE_CHIP_LABEL_CLASS_NAME = "min-w-0 truncate underline decoration-(color:--link-underline) decoration-1 underline-offset-2 group-hover/chip:decoration-current group-focus-visible/chip:decoration-current group-disabled/chip:no-underline";
+function FileChipButton({ label, children, ...props }: { label: string } & ComponentProps<"button">) {
+  return (
+    <button {...props} className="file-chip group/chip inline-flex max-w-full items-center gap-1 rounded-xs text-accent-blue-strong">
+      <FileCode size={12} className="flex-none" />
+      <span className="min-w-0 truncate underline decoration-(color:--link-underline) decoration-1 underline-offset-2 group-hover/chip:decoration-current group-focus-visible/chip:decoration-current group-disabled/chip:no-underline">{label}</span>
+      {children}
+    </button>
+  );
+}
 
 export function FileChip({ path, line, exp, onOpenFile }: {
   path: string;
@@ -90,12 +97,7 @@ export function FileChip({ path, line, exp, onOpenFile }: {
   const name = path.split("/").pop() || path;
   const label = line != null ? `${name}:${line}` : name;
   if (onOpenFile) return <OpenableFileChip path={path} line={line} exp={exp} label={label} onOpenFile={onOpenFile} />;
-  return (
-    <button className={FILE_CHIP_CLASS_NAME} title={path} disabled>
-      <FileCode size={12} className="flex-none" />
-      <span className={FILE_CHIP_LABEL_CLASS_NAME}>{label}</span>
-    </button>
-  );
+  return <FileChipButton label={label} title={path} disabled />;
 }
 
 function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
@@ -109,8 +111,8 @@ function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
   const [menu, setMenu] = useState<FileContextMenuTarget | null>(null);
   return (
     <>
-      <button
-        className={FILE_CHIP_CLASS_NAME}
+      <FileChipButton
+        label={label}
         title={m.a11y_open_file_in_panel({ path: ltr(path) })}
         {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
           onOpenFile(path, line, exp, undefined, intent),
@@ -121,10 +123,7 @@ function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
             setMenu(fileContextMenuTarget(event, path));
           }
           : undefined}
-      >
-        <FileCode size={12} className="flex-none" />
-        <span className={FILE_CHIP_LABEL_CLASS_NAME}>{label}</span>
-      </button>
+      />
       {menu && actions && (
         <FileContextMenu
           target={menu}
@@ -151,11 +150,11 @@ function FileChoices({ label, paths, total, line, onOpenFile }: {
   return (
     <DirectionProvider direction={document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root modal={false}>
-        <Menu.Trigger className={FILE_CHIP_CLASS_NAME} title={title} aria-label={title}>
-          <FileCode size={12} className="flex-none" />
-          <span className={FILE_CHIP_LABEL_CLASS_NAME}>{label}</span>
-          <ChevronDown size={12} className="flex-none" />
-        </Menu.Trigger>
+        <Menu.Trigger
+          title={title}
+          aria-label={title}
+          render={<FileChipButton label={label}><ChevronDown size={12} className="flex-none" /></FileChipButton>}
+        />
         <Menu.Portal container={portalContainer}>
           <Menu.Positioner className="z-50" positionMethod="fixed" align="start" sideOffset={4} collisionPadding={8}>
             <Menu.Popup aria-label={title} className="outline-none max-h-(--available-height) overflow-y-auto min-w-48 max-w-[min(32rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-1.5 shadow-menu">
