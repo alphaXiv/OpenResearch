@@ -249,7 +249,7 @@ async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     let mut frame = vec![0; 4];
     reader.read_exact(&mut frame).await?;
     let len = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
-    if len == 0 || len > run_core::messages::MAX_FRAME_LEN {
+    if len == 0 || len > supervisor_shared::messages::MAX_FRAME_LEN {
         return Err(anyhow!("Invalid orx-host frame length"));
     }
     frame.resize(4 + len, 0);

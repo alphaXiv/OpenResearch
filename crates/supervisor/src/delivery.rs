@@ -118,14 +118,14 @@ pub fn fresh_part(dir: &Path) -> io::Result<PathBuf> {
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("repo."))
         {
-            let retired = dir.join(format!("repo.old.{}", run_core::files::nonce()?));
+            let retired = dir.join(format!("repo.old.{}", supervisor_shared::files::nonce()?));
             match fs::rename(&path, &retired) {
                 Ok(()) => discard(&retired),
                 Err(error) => eprintln!("could not remove {}: {error}", path.display()),
             }
         }
     }
-    let part = dir.join(format!("repo.part.{}", run_core::files::nonce()?));
+    let part = dir.join(format!("repo.part.{}", supervisor_shared::files::nonce()?));
     fs::create_dir(&part)?;
     Ok(part)
 }

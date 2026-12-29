@@ -134,7 +134,7 @@ const LINGERING_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_se
 pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
     #[cfg(unix)]
     if dir.join("launch.json").try_exists()? || dir.join("wrapper.json").try_exists()? {
-        return Ok(run_core::folder::has_live_processes(dir)?);
+        return Ok(supervisor_shared::folder::has_live_processes(dir)?);
     }
     #[cfg(windows)]
     if dir.join("windows_job").try_exists()? {
@@ -280,7 +280,7 @@ pub fn hardware_info() -> LocalHardware {
         model,
         cpu_count: std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
         mem_bytes,
-        gpus: run_core::usage::nvidia_gpus(|program| system::process::command(program))
+        gpus: supervisor_shared::usage::nvidia_gpus(|program| system::process::command(program))
             .unwrap_or_else(|error| {
                 eprintln!("orx: couldn't list this computer's NVIDIA GPUs: {error}");
                 Vec::new()

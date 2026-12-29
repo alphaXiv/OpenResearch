@@ -696,7 +696,7 @@ async fn instrumentation(
             .collect(),
     );
     let replay = if !patterns.patterns.is_empty() && seen.patterns_checked.as_ref() != Some(&key) {
-        let compiled = run_core::signals::Patterns::compile(&patterns)
+        let compiled = supervisor_shared::signals::Patterns::compile(&patterns)
             .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))?;
         let cursor = snapshot.as_ref().map(|snapshot| &snapshot.cursor);
         let limit = cursor.map_or(1024 * 1024, |cursor| cursor.offset.clamp(1, 1024 * 1024));

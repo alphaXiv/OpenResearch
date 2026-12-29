@@ -14,7 +14,7 @@ pub(in crate::commands::up) struct Lineage {
 
 impl Lineage {
     pub(in crate::commands::up) fn path() -> std::path::PathBuf {
-        keep::root().join("lineage.json")
+        keeper_client::root().join("lineage.json")
     }
 
     pub(in crate::commands::up) fn fresh(port: u16, remote_only: bool) -> Self {
@@ -28,8 +28,8 @@ impl Lineage {
     }
 
     pub(in crate::commands::up) fn inherited() -> Result<Option<Self>> {
-        use keep::{Liveness, Owner, Record};
-        let survives = keep::entries()?.into_iter().any(|entry| {
+        use keeper_client::{Liveness, Owner, Record};
+        let survives = keeper_client::entries()?.into_iter().any(|entry| {
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -67,7 +67,7 @@ impl Lineage {
 
     pub(in crate::commands::up) fn record(&self) -> Result<()> {
         let path = Self::path();
-        let dir = keep::root();
+        let dir = keeper_client::root();
         std::fs::create_dir_all(&dir)
             .map_err(|error| anyhow!("Could not create {}: {error}", dir.display()))?;
         #[cfg(unix)]

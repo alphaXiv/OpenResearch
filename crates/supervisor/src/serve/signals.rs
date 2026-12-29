@@ -1,6 +1,6 @@
-use run_core::messages::{validate_run, SignalsPage, SignalsSummary};
-use run_core::signals::{load, scan, Snapshot};
 use std::{collections::VecDeque, io, path::Path, sync::Mutex};
+use supervisor_shared::messages::{validate_run, SignalsPage, SignalsSummary};
+use supervisor_shared::signals::{load, scan, Snapshot};
 
 struct Pinned {
     run: String,
@@ -43,7 +43,7 @@ pub(crate) fn inspect(
         run,
         terminal,
         now,
-        run_core::folder::started_at(&dir),
+        supervisor_shared::folder::started_at(&dir),
     )
     .map(|s| {
         s.as_ref().map(summary).unwrap_or_else(|| {

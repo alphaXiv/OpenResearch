@@ -1,16 +1,20 @@
 [package]
-name = "orx-host"
+name = "supervisor"
 version.workspace = true
 edition = "2021"
 publish = false
+
+[[bin]]
+name = "orx-host"
+path = "src/main.rs"
 
 [package.metadata.dist]
 dist = false
 
 [dependencies]
 libc = "0.2"
-orx-keep = { path = "../orx-keep" }
-run-core = { path = "../run-core" }
+keeper = { path = "../keeper" }
+supervisor-shared = { path = "../supervisor-shared" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

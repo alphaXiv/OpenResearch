@@ -316,7 +316,7 @@ async fn move_data_dir(
         ));
     }
 
-    let entries = match keep::entries() {
+    let entries = match keeper_client::entries() {
         Ok(entries) => entries,
         Err(error) => {
             release_move_claim(&move_token);
@@ -327,7 +327,7 @@ async fn move_data_dir(
     let terminals = entries
         .into_iter()
         .filter(|entry| {
-            use keep::{Liveness, Owner, Record};
+            use keeper_client::{Liveness, Owner, Record};
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,

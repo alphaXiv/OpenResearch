@@ -374,7 +374,7 @@ pub(crate) async fn inspect_job_with_times(
     ))
 }
 
-pub async fn node_usage(address: &str) -> Result<Vec<run_core::usage::MachineUsage>> {
+pub async fn node_usage(address: &str) -> Result<Vec<supervisor_shared::usage::MachineUsage>> {
     #[derive(Deserialize)]
     struct Reply {
         data: Data,
@@ -437,7 +437,7 @@ pub async fn node_usage(address: &str) -> Result<Vec<run_core::usage::MachineUsa
             let (total, available, _, _) = node.mem.unwrap_or_default();
             let used = total.saturating_sub(available);
             let disk = node.disk.get("/");
-            run_core::usage::MachineUsage {
+            supervisor_shared::usage::MachineUsage {
                 sampled_at: system::now_ms(),
                 hostname: node.hostname,
                 cpu_percent: node.cpu.unwrap_or(0.0).clamp(0.0, 100.0),
@@ -454,7 +454,7 @@ pub async fn node_usage(address: &str) -> Result<Vec<run_core::usage::MachineUsa
                 gpus: node
                     .gpus
                     .into_iter()
-                    .map(|gpu| run_core::usage::GpuUsage {
+                    .map(|gpu| supervisor_shared::usage::GpuUsage {
                         index: gpu.index,
                         name: gpu.name.unwrap_or_default(),
                         uuid: gpu.uuid,
@@ -468,7 +468,7 @@ pub async fn node_usage(address: &str) -> Result<Vec<run_core::usage::MachineUsa
                         processes: None,
                     })
                     .collect(),
-                ..run_core::usage::MachineUsage::default()
+                ..supervisor_shared::usage::MachineUsage::default()
             }
         })
         .collect())

@@ -1,8 +1,8 @@
-use run_core::messages::RunState;
 use serde::de::value::{Error, StrDeserializer};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::{Duration, SystemTime};
+use supervisor_shared::messages::RunState;
 
 const RECEIPT_WAIT: Duration = Duration::from_secs(120);
 

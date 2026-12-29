@@ -15,7 +15,7 @@ use crate::backend::{
 #[cfg(windows)]
 use crate::jobs::localbox;
 #[cfg(unix)]
-use run_core::messages::LaunchIntent;
+use supervisor_shared::messages::LaunchIntent;
 use system::error::{anyhow, bail, Result};
 
 #[cfg(windows)]
@@ -65,7 +65,7 @@ impl Local {
     }
 
     fn directory(&self, intent: &RunIntent) -> Result<PathBuf> {
-        run_core::messages::validate_run(&intent.run.id)?;
+        supervisor_shared::messages::validate_run(&intent.run.id)?;
         Ok(self.root.join(&intent.run.id))
     }
 
@@ -94,13 +94,13 @@ impl Local {
         Ok(Path::new(dir))
     }
 
-    pub fn cleanup(&self, run: &WatchedRun) -> Result<run_core::messages::CleanupAck> {
+    pub fn cleanup(&self, run: &WatchedRun) -> Result<supervisor_shared::messages::CleanupAck> {
         #[cfg(unix)]
-        return Ok(run_core::folder::cleanup(self.dir(run)?)?);
+        return Ok(supervisor_shared::folder::cleanup(self.dir(run)?)?);
         #[cfg(windows)]
         {
             localbox::windows::cancel(self.dir(run)?)?;
-            Ok(run_core::messages::CleanupAck::NothingLingering)
+            Ok(supervisor_shared::messages::CleanupAck::NothingLingering)
         }
     }
 
@@ -114,7 +114,7 @@ impl Local {
             }
         };
         #[cfg(unix)]
-        match run_core::folder::cancel(&dir) {
+        match supervisor_shared::folder::cancel(&dir) {
             Ok(_) => StopProof::Pending,
             Err(error) => StopProof::Undelivered {
                 detail: format!("Local cancel: {error}"),
@@ -159,16 +159,17 @@ impl Local {
         let _ownership = system::lock::FileLock::new(ownership);
         let launch = dir.join("launch.json");
         #[cfg(unix)]
-        let existing = match run_core::files::read_json::<LaunchIntent>(&dir.join("launch.json")) {
-            Ok(existing)
-                if existing.run == intent.run.id && existing.digest == intent.spec_digest =>
-            {
-                Some((existing.run_sh, existing.env))
-            }
-            Ok(_) => bail!("Local launch intent differs"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
+        let existing =
+            match supervisor_shared::files::read_json::<LaunchIntent>(&dir.join("launch.json")) {
+                Ok(existing)
+                    if existing.run == intent.run.id && existing.digest == intent.spec_digest =>
+                {
+                    Some((existing.run_sh, existing.env))
+                }
+                Ok(_) => bail!("Local launch intent differs"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
         #[cfg(windows)]
         match fs::read_to_string(&launch) {
             Ok(digest) if digest != intent.spec_digest => bail!("Local launch intent differs"),
@@ -230,9 +231,9 @@ impl Local {
         let (payload, env) = prepare()?;
         #[cfg(unix)]
         {
-            let binary = host_binary::local_binary(&self.root)?;
+            let binary = supervisor_binary::local_binary(&self.root)?;
             if !launch.try_exists()? {
-                let sha = run_core::files::sha(&fs::read(&binary)?);
+                let sha = supervisor_shared::files::sha(&fs::read(&binary)?);
                 let probe = system::process::command(system::process::bash_program())
                     .args(["-c", "\"$@\"", "orx-local"])
                     .arg(&binary)
@@ -251,7 +252,7 @@ impl Local {
                         String::from_utf8_lossy(&probe.stderr).trim()
                     );
                 }
-                run_core::files::publish(
+                supervisor_shared::files::publish(
                     &dir.join("launch.json"),
                     &LaunchIntent {
                         run: intent.run.id.clone(),
@@ -264,10 +265,10 @@ impl Local {
                 )?;
             }
             if !dir.join("run.sh").try_exists()? {
-                run_core::files::publish_bytes(&dir.join("run.sh"), payload.as_bytes())?;
+                supervisor_shared::files::publish_bytes(&dir.join("run.sh"), payload.as_bytes())?;
             }
             if cancelled() {
-                run_core::folder::cancel(&dir)?;
+                supervisor_shared::folder::cancel(&dir)?;
                 return Ok(self.handle(intent, &dir));
             }
             let diagnostics = OpenOptions::new()
@@ -291,7 +292,7 @@ impl Local {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             while !dir.join("started").try_exists()? && !dir.join("exit.json").try_exists()? {
                 if cancelled() {
-                    run_core::folder::cancel(&dir)?;
+                    supervisor_shared::folder::cancel(&dir)?;
                     return Ok(self.handle(intent, &dir));
                 }
                 if tokio::time::Instant::now() >= deadline {
@@ -387,7 +388,7 @@ impl Backend for Local {
             }
         };
         #[cfg(unix)]
-        return match run_core::files::read_json::<LaunchIntent>(&dir.join("launch.json")) {
+        return match supervisor_shared::files::read_json::<LaunchIntent>(&dir.join("launch.json")) {
             Ok(accepted)
                 if accepted.run != intent.run.id || accepted.digest != intent.spec_digest =>
             {
@@ -445,26 +446,28 @@ impl Backend for Local {
             };
             #[cfg(unix)]
             {
-                let summary = (|| -> std::io::Result<run_core::messages::Summary> {
+                let summary = (|| -> std::io::Result<supervisor_shared::messages::Summary> {
                     let len = |file: &str| match fs::metadata(dir.join(file)) {
                         Ok(metadata) => Ok(metadata.len()),
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
                         Err(error) => Err(error),
                     };
-                    let mut state = run_core::folder::state(dir)?;
-                    if matches!(state, run_core::messages::RunState::Starting { .. })
-                        && dir.join("cancel.req").try_exists()?
+                    let mut state = supervisor_shared::folder::state(dir)?;
+                    if matches!(
+                        state,
+                        supervisor_shared::messages::RunState::Starting { .. }
+                    ) && dir.join("cancel.req").try_exists()?
                     {
-                        run_core::folder::cancel(dir)?;
-                        state = run_core::folder::state(dir)?;
+                        supervisor_shared::folder::cancel(dir)?;
+                        state = supervisor_shared::folder::state(dir)?;
                     }
-                    Ok(run_core::messages::Summary {
+                    Ok(supervisor_shared::messages::Summary {
                         signals: None,
-                        started_at: run_core::folder::started_at(dir),
+                        started_at: supervisor_shared::folder::started_at(dir),
                         state,
                         log_len: Some(len("log")?),
                         notify_len: len("notify")?,
-                        cleanup: run_core::folder::cleanup_result(dir)?,
+                        cleanup: supervisor_shared::folder::cleanup_result(dir)?,
                     })
                 })();
                 match summary {
@@ -554,10 +557,10 @@ impl Backend for Local {
         let run_id = run.id.clone();
         let scanned = tokio::task::spawn_blocking(move || -> Result<_> {
             #[cfg(unix)]
-            let started_at = run_core::folder::started_at(&dir);
+            let started_at = supervisor_shared::folder::started_at(&dir);
             #[cfg(windows)]
             let started_at = None;
-            Ok(run_core::signals::scan(
+            Ok(supervisor_shared::signals::scan(
                 &dir.join("log"),
                 &data.join("run-signals").join(format!("{run_id}.json")),
                 &run_id,
@@ -582,6 +585,6 @@ impl Backend for Local {
             LogFile::Log => "log",
             LogFile::Notify => "notify",
         });
-        Ok(run_core::log::read(&path, ident, &range, None)?)
+        Ok(supervisor_shared::log::read(&path, ident, &range, None)?)
     }
 }

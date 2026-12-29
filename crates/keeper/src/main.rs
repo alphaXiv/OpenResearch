@@ -4,7 +4,7 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let status = match args.first().and_then(|arg| arg.to_str()) {
         Some("keep") if args.len() == 2 => {
-            orx_keep::run(std::path::Path::new(&args[1])).map_or(1, |()| 0)
+            keeper::run(std::path::Path::new(&args[1])).map_or(1, |()| 0)
         }
         Some("cat") => {
             let mut stdout = std::io::stdout();
@@ -67,7 +67,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: orx-keep keep DIR | cat | spam | both | linger | detach | sleep SECONDS"
+                "usage: keeper keep DIR | cat | spam | both | linger | detach | sleep SECONDS"
             );
             2
         }

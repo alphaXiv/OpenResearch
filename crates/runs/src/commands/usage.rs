@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use api::{blocking_api, ApiError, Command, Method};
 use compute::handle::{handle_of, Handle};
 use futures::future::join_all;
-use run_core::messages::{Request, Response};
-use run_core::usage::{GpuProcess, GpuUsage, MachineUsage, Sampler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use supervisor_shared::messages::{Request, Response};
+use supervisor_shared::usage::{GpuProcess, GpuUsage, MachineUsage, Sampler};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use system::usage::Cost;
@@ -1017,13 +1017,13 @@ async fn kubernetes_places(run: &LiveRun) -> Vec<Place> {
                     "--",
                     "sh",
                     "-c",
-                    run_core::usage::PROBE,
+                    supervisor_shared::usage::PROBE,
                 ],
             )
             .await;
             let mut place = Place::on(node, &run.target);
             match probe {
-                Ok(out) => place.usage = Some(run_core::usage::parse_probe(&out)),
+                Ok(out) => place.usage = Some(supervisor_shared::usage::parse_probe(&out)),
                 Err(error) => {
                     place.gap = Some(format!("Couldn't read usage inside pod {pod}: {error}"))
                 }

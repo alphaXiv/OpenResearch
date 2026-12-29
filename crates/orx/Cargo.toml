@@ -29,7 +29,7 @@ path = "src/main.rs"
 desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gstreamer"]
 
 [dependencies]
-run-core = { path = "../run-core" }
+supervisor-shared = { path = "../supervisor-shared" }
 tower.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -63,13 +63,13 @@ futures.workspace = true
 portable-pty = "0.9"
 async-trait.workspace = true
 agents = { path = "../agents" }
-orx-keep = { path = "../orx-keep" }
+keeper = { path = "../keeper" }
 system = { path = "../system" }
 store = { path = "../store" }
 store-sql = { path = "../store-sql" }
 api = { path = "../api" }
 account = { path = "../account" }
-keep = { path = "../keep" }
+keeper-client = { path = "../keeper-client" }
 remote = { path = "../remote" }
 compute = { path = "../compute" }
 projects = { path = "../projects" }

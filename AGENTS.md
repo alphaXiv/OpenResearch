@@ -26,11 +26,14 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 
 ## Where run code goes
 
-A run is handled by two programs: `orx` on the user's machine, and `orx-host`, a small binary orx starts on the machine doing the run.
+A run is handled by two programs: `orx` on the user's machine, and `orx-host`, a small binary orx starts on the machine doing the run. The `supervisor` crate builds `orx-host`; the program keeps its name because `crates/keeper/FROZEN.md` fixes it.
 
 - **`compute`** is orx's side: choosing, setting up and signing in to a backend, and launching, observing and stopping its jobs.
-- **`orx-host`** is the other side: anything that must keep working while orx is closed (`wrap`) or answers orx from that machine (`serve`). It is only a program, so no crate depends on it.
-- **`run-core`** is what both need: the messages between them, a run's folder and processes, its log, signals and usage. It ends up in `orx-host`, which must stay under 8 MiB, so keep its dependencies few.
+- **`supervisor`** is the other side: anything that must keep working while orx is closed (`wrap`) or answers orx from that machine (`serve`). It is only a program, so no crate depends on it.
+- **`supervisor-shared`** is what both need: the messages between them, a run's folder and processes, its log, signals and usage. It ends up in `orx-host`, which must stay under 8 MiB, so keep its dependencies few.
+- **`supervisor-binary`** finds the `orx-host` build that fits a machine.
+
+Agents and terminals outlive orx the same way: **`keeper`** is the background process that holds one, and **`keeper-client`** is orx's code for starting and reconnecting to it.
 
 ## Running and checking
 

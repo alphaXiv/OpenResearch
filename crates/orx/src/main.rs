@@ -1219,7 +1219,7 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(std::ffi::OsStr::new("keep")) {
         let status = match (args.next(), args.next()) {
-            (Some(dir), None) => orx_keep::run(std::path::Path::new(&dir)).map_or(1, |()| 0),
+            (Some(dir), None) => keeper::run(std::path::Path::new(&dir)).map_or(1, |()| 0),
             _ => {
                 eprintln!("usage: orx keep KEEPER_DIR");
                 2

@@ -1,5 +1,5 @@
 [package]
-name = "run-core"
+name = "supervisor-shared"
 version.workspace = true
 edition = "2021"
 publish = false

@@ -18,15 +18,15 @@ fn main() {
         Some("wrap") if args.len() == 4 && args[2] == "--keep-awake" => {
             wrap::wrap(Path::new(&args[3]), true)
         }
-        Some("keep") if args.len() == 3 => orx_keep::run(Path::new(&args[2])),
-        Some("check-run") if args.len() == 3 => run_core::folder::has_live_processes(Path::new(&args[2])).map(|busy| {
+        Some("keep") if args.len() == 3 => keeper::run(Path::new(&args[2])),
+        Some("check-run") if args.len() == 3 => supervisor_shared::folder::has_live_processes(Path::new(&args[2])).map(|busy| {
             println!("{}", if busy { "busy" } else { "idle" });
         }),
         Some("serve") if args.len() == 4 && args[2] == "--root" => {
             serve::serve(&args[3])
         }
         Some("verify-self") if args.len() == 3 => (|| {
-            let actual = run_core::files::sha(&std::fs::read(std::env::current_exe()?)?);
+            let actual = supervisor_shared::files::sha(&std::fs::read(std::env::current_exe()?)?);
             if actual == args[2] {
                 Ok(())
             } else {

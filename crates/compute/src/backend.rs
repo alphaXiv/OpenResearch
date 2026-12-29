@@ -9,8 +9,8 @@ use tokio::sync::OwnedMutexGuard;
 pub use super::handle::Handle;
 use super::CommitSource;
 pub(crate) use crate::{Contact, EngineRunState, LaunchSpec, Phase, StoredRun};
-pub use run_core::messages::{ByteRange, FileIdent, LogFile, LogPage};
 pub(crate) use store::{LocalExperiment, LocalProject, SlurmDefaults};
+pub use supervisor_shared::messages::{ByteRange, FileIdent, LogFile, LogPage};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,14 +494,14 @@ pub enum Release<'a> {
 
 #[derive(Clone, Copy)]
 pub enum Fold<'a> {
-    Configure(&'a run_core::signals::Config),
+    Configure(&'a supervisor_shared::signals::Config),
     Read {
         terminal: bool,
-        previous: Option<&'a run_core::signals::Snapshot>,
+        previous: Option<&'a supervisor_shared::signals::Snapshot>,
     },
 }
 
-pub type Folded = (run_core::signals::Snapshot, Option<(i64, i64)>);
+pub type Folded = (supervisor_shared::signals::Snapshot, Option<(i64, i64)>);
 
 #[async_trait]
 pub trait Backend: Send + Sync {

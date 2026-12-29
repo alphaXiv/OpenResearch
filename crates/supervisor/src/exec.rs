@@ -1,9 +1,9 @@
-use run_core::messages::ExecResult;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use supervisor_shared::messages::ExecResult;
 
 pub fn run(
     command: &mut Command,

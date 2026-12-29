@@ -692,7 +692,7 @@ fn seed_at(
 }
 
 fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
-    let mut snapshot = run_core::signals::Snapshot::new(RUN_ID, "0-0", "demo");
+    let mut snapshot = supervisor_shared::signals::Snapshot::new(RUN_ID, "0-0", "demo");
     snapshot
         .feed(RUN_LOG.as_bytes(), true, ended_at, false)
         .map_err(|error| anyhow!("the demo run's bundled log could not be folded: {error}"))?;
@@ -734,7 +734,7 @@ fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
         }
     }
 
-    run_core::signals::publish(checkpoint, &snapshot)?;
+    supervisor_shared::signals::publish(checkpoint, &snapshot)?;
     Ok(())
 }
 
@@ -743,7 +743,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
-    if run_core::signals::load(&checkpoint)?.is_none() {
+    if supervisor_shared::signals::load(&checkpoint)?.is_none() {
         ::runs::Runs::with_run_artifacts(store, RUN_ID, |run| {
             let ended_at = run
                 .ended_at

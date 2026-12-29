@@ -21,7 +21,7 @@ diesel.workspace = true
 futures.workspace = true
 projects = { path = "../projects" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
-keep = { path = "../keep" }
+keeper-client = { path = "../keeper-client" }
 runs = { path = "../runs" }
 schemars.workspace = true
 serde.workspace = true

@@ -101,7 +101,7 @@ const DRAIN_STREAM_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 pub const STREAM_IDLE: Duration = Duration::from_secs(120);
 
 pub fn spool_path(directory: &Path, run: &str) -> Result<PathBuf> {
-    run_core::messages::validate_run(run)?;
+    supervisor_shared::messages::validate_run(run)?;
     Ok(directory.join(format!("{run}.spool.log")))
 }
 
@@ -490,8 +490,8 @@ impl<A: Account + 'static> Backend for Adapter<A> {
         let run_id = run.id.clone();
         let held = previous.cloned();
         let scanned =
-            tokio::task::spawn_blocking(move || -> Result<run_core::signals::Snapshot> {
-                use run_core::signals::{configured, load, note_replaced, resumes, scan};
+            tokio::task::spawn_blocking(move || -> Result<supervisor_shared::signals::Snapshot> {
+                use supervisor_shared::signals::{configured, load, note_replaced, resumes, scan};
                 let spool = lock(&log.spool);
                 if let Some(error) = &spool.error {
                     return Err(anyhow!("Run {run_id} provider log: {error}"));
@@ -500,7 +500,7 @@ impl<A: Account + 'static> Backend for Adapter<A> {
                     .parent()
                     .ok_or_else(|| anyhow!("Spool root has no data directory"))?;
                 let path = data.join("run-signals").join(format!("{run_id}.json"));
-                let info = match run_core::log::read(
+                let info = match supervisor_shared::log::read(
                     &spool.path,
                     None,
                     &ByteRange { start: 0, end: 0 },
@@ -590,7 +590,7 @@ impl<A: Account + 'static> Backend for Adapter<A> {
                 return Err(anyhow!("{error}"));
             }
             if len > 0 || complete {
-                return Ok(run_core::log::read(&path, ident, &range, None)?);
+                return Ok(supervisor_shared::log::read(&path, ident, &range, None)?);
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(anyhow!(

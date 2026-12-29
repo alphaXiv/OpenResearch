@@ -4,12 +4,6 @@ mod slurm;
 
 use crate::delivery::Delivery;
 use crate::{exec, kernel};
-use run_core::files::{lock, nonce, publish, publish_bytes, read_json};
-use run_core::folder::{self, run_mutex};
-use run_core::messages::*;
-use run_core::processes;
-use run_core::signals::{configure, Config, Patterns};
-use run_core::{log, usage};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -20,6 +14,12 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+use supervisor_shared::files::{lock, nonce, publish, publish_bytes, read_json};
+use supervisor_shared::folder::{self, run_mutex};
+use supervisor_shared::messages::*;
+use supervisor_shared::processes;
+use supervisor_shared::signals::{configure, Config, Patterns};
+use supervisor_shared::{log, usage};
 
 use slurm::{EndedJob, JobState};
 

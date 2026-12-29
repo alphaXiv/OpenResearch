@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use orx_keep::wire::{self, kind, Control, Endpoint, Hello, Welcome};
-pub use orx_keep::wire::{Exit, Retain, Signal};
+use keeper::wire::{self, kind, Control, Endpoint, Hello, Welcome};
+pub use keeper::wire::{Exit, Retain, Signal};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
@@ -372,7 +372,7 @@ fn spawn_detached(mut command: tokio::process::Command) -> io::Result<tokio::pro
         CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
     };
     let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
-    orx_keep::private_stdio();
+    keeper::private_stdio();
     command.kill_on_drop(false);
     match command
         .creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)
@@ -397,7 +397,8 @@ async fn keeper_program() -> Result<PathBuf> {
             }
         }
         let resolving = root.clone();
-        match tokio::task::spawn_blocking(move || host_binary::local_binary(&resolving)).await {
+        match tokio::task::spawn_blocking(move || supervisor_binary::local_binary(&resolving)).await
+        {
             Ok(Ok(host)) => {
                 *RESOLVED.lock().unwrap() = Some((root, host.clone()));
                 return Ok(host);

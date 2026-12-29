@@ -1,5 +1,5 @@
 [package]
-name = "host-binary"
+name = "supervisor-binary"
 version.workspace = true
 edition = "2021"
 publish = false

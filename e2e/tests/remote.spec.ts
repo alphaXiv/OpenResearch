@@ -1961,7 +1961,7 @@ for (const saved of [false, true]) test(`adding a machine for experiments ${save
   const directory = info.outputPath('host')
   mkdirSync(directory, { recursive: true })
   const root = path.resolve(import.meta.dirname, '../..')
-  execFileSync('cargo', ['build', '--locked', '-p', 'orx-host', '--profile', 'host'], { cwd: root })
+  execFileSync('cargo', ['build', '--locked', '-p', 'supervisor', '--profile', 'host'], { cwd: root })
   const os = process.platform === 'darwin' ? 'darwin' : 'linux'
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
   copyFileSync(path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'host/orx-host'), path.join(directory, `orx-host-${os}-${arch}`))

@@ -3,7 +3,6 @@ use super::signals::{cached_status, REFOLD_FAILED};
 use super::Phase;
 use crate::db::RunsDb;
 use compute::{Contact, StoredRun};
-use run_core::signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
@@ -11,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use store::Store;
+use supervisor_shared::signals::Snapshot;
 use system::error::{anyhow, Context, Result};
 use system::secrets::find_secret;
 
@@ -99,8 +99,8 @@ fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry
             Some(snapshot) => (Some(snapshot), None),
             None => {
                 let [path, _] = signal_paths(data, run);
-                match run_core::messages::validate_run(run)
-                    .and_then(|_| run_core::signals::load(&path))
+                match supervisor_shared::messages::validate_run(run)
+                    .and_then(|_| supervisor_shared::signals::load(&path))
                 {
                     Ok(snapshot) => (snapshot.map(Arc::new), None),
                     Err(error) => (None, Some(format!("Read {}: {error}", path.display()))),
@@ -593,7 +593,7 @@ pub(super) fn same_stage(run: &Snapshot, parent: &Snapshot, name: &str) -> bool 
             .is_none_or(|(mine, theirs)| mine.0.is_empty() || theirs.0.is_empty() || mine == theirs)
 }
 
-pub(super) fn parent_at(points: &[run_core::signals::Point], x: f64) -> Option<f64> {
+pub(super) fn parent_at(points: &[supervisor_shared::signals::Point], x: f64) -> Option<f64> {
     let after = points.iter().position(|point| point.0 >= x)?;
     let (x1, y1) = points[after];
     if x1 == x {
@@ -1588,7 +1588,7 @@ fn rows_after(body: &Value, snapshot: Option<&Snapshot>, from: &BTreeMap<String,
 
 pub(super) const MAX_OUTCOME_GROUPS: usize = 32;
 
-fn outcome_groups(rows: &[run_core::signals::Signals], by: &str) -> Value {
+fn outcome_groups(rows: &[supervisor_shared::signals::Signals], by: &str) -> Value {
     let mut groups = BTreeMap::<String, (usize, usize)>::new();
     for row in rows.iter().rev() {
         let key = match row.get(by) {
@@ -1810,8 +1810,8 @@ pub fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
             return Ok(Some(snapshot.clone()));
         }
     }
-    let snapshot = run_core::messages::validate_run(run)
-        .and_then(|_| run_core::signals::load(&path))
+    let snapshot = supervisor_shared::messages::validate_run(run)
+        .and_then(|_| supervisor_shared::signals::load(&path))
         .with_context(|| format!("read run {run}'s signals from {}", path.display()))?;
     let Some(snapshot) = snapshot.map(Arc::new) else {
         return Ok(None);
@@ -2550,7 +2550,7 @@ pub(crate) fn monitor(
             return Ok((projection, monitor));
         }
         let path = &signal_paths(store.data_dir(), &run.id)[0];
-        let snapshot = run_core::signals::load(path)
+        let snapshot = supervisor_shared::signals::load(path)
             .with_context(|| format!("read run {}'s series from {}", run.id, path.display()))
             .context(SIGNALS_UNREADABLE)?;
         if let Some(snapshot) = snapshot.filter(|s| {
