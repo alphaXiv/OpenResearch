@@ -78,6 +78,9 @@ function useChipFileActions(path: string, exp: string | undefined) {
   };
 }
 
+const FILE_CHIP_CLASS_NAME = "file-chip group/chip inline-flex max-w-full items-center gap-1 rounded-xs text-accent-blue-strong";
+const FILE_CHIP_LABEL_CLASS_NAME = "min-w-0 truncate underline decoration-(color:--link-underline) decoration-1 underline-offset-2 group-hover/chip:decoration-current group-focus-visible/chip:decoration-current group-disabled/chip:no-underline";
+
 export function FileChip({ path, line, exp, onOpenFile }: {
   path: string;
   line?: number;
@@ -88,9 +91,9 @@ export function FileChip({ path, line, exp, onOpenFile }: {
   const label = line != null ? `${name}:${line}` : name;
   if (onOpenFile) return <OpenableFileChip path={path} line={line} exp={exp} label={label} onOpenFile={onOpenFile} />;
   return (
-    <button className="file-chip" title={path} disabled>
-      <FileCode size={12} />
-      <span className="file-chip-label">{label}</span>
+    <button className={FILE_CHIP_CLASS_NAME} title={path} disabled>
+      <FileCode size={12} className="flex-none" />
+      <span className={FILE_CHIP_LABEL_CLASS_NAME}>{label}</span>
     </button>
   );
 }
@@ -107,7 +110,7 @@ function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
   return (
     <>
       <button
-        className="file-chip"
+        className={FILE_CHIP_CLASS_NAME}
         title={m.a11y_open_file_in_panel({ path: ltr(path) })}
         {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
           onOpenFile(path, line, exp, undefined, intent),
@@ -119,8 +122,8 @@ function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
           }
           : undefined}
       >
-        <FileCode size={12} />
-        <span className="file-chip-label">{label}</span>
+        <FileCode size={12} className="flex-none" />
+        <span className={FILE_CHIP_LABEL_CLASS_NAME}>{label}</span>
       </button>
       {menu && actions && (
         <FileContextMenu
@@ -148,10 +151,10 @@ function FileChoices({ label, paths, total, line, onOpenFile }: {
   return (
     <DirectionProvider direction={document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root modal={false}>
-        <Menu.Trigger className="file-chip" title={title} aria-label={title}>
-          <FileCode size={12} />
-          <span className="file-chip-label">{label}</span>
-          <ChevronDown size={12} />
+        <Menu.Trigger className={FILE_CHIP_CLASS_NAME} title={title} aria-label={title}>
+          <FileCode size={12} className="flex-none" />
+          <span className={FILE_CHIP_LABEL_CLASS_NAME}>{label}</span>
+          <ChevronDown size={12} className="flex-none" />
         </Menu.Trigger>
         <Menu.Portal container={portalContainer}>
           <Menu.Positioner className="z-50" positionMethod="fixed" align="start" sideOffset={4} collisionPadding={8}>

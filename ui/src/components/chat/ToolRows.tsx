@@ -30,10 +30,10 @@ import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "
 import type { PaperMeta } from "@/utils/chat/researchActivity";
 import { Md } from "@/components/files/Md";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
-import { Button, Spinner } from "@/components/ui";
+import { Button, Collapse, Spinner } from "@/components/ui";
 import { Disclosure } from "./Disclosure";
 
-const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
+const TOOL_LINE_CLASS_NAME = "flex-1 min-w-0 line-clamp-2 break-words text-base leading-6 in-[.tool-group-rows]:text-sm";
 export const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
 
 export type OpenSubagent = (
@@ -348,7 +348,7 @@ function ToolRow({
       {failed && <span className="sr-only">{m.chat_panel_failed()} </span>}
       {failed ? (
         <span className="flex h-6 shrink-0 items-center text-accent-red">
-          <CircleX size={16} strokeWidth={1.5} className="tool-kind-icon" aria-hidden="true" />
+          <CircleX size={16} strokeWidth={1.5} aria-hidden="true" />
         </span>
       ) : (
         <ToolActivityIcon activity={activity} className="text-muted" />
@@ -537,13 +537,13 @@ function ToolGroup({
   return (
     <div className="tool-group my-3.5 mx-0">
       <div
-        className={`tool-group-summary flex items-start gap-2 w-fit max-w-full py-1 px-1 text-base leading-6 text-start cursor-pointer ${quiet && !pendingActivity ? "text-muted" : "text-subtext"}`}
+        className={`group/summary flex items-start gap-2 w-fit max-w-full py-1 px-1 text-base leading-6 text-start cursor-pointer ${quiet && !pendingActivity ? "text-muted" : "text-subtext"}`}
         onClick={toggleUnlessControl(toggle)}
       >
-        <ToolActivityIcon activity={iconActivity} className={shimmering ? "tool-running-shimmer-icon" : "text-muted"} />
+        <ToolActivityIcon activity={iconActivity} className={`*:transition-colors *:duration-120 *:ease-standard group-hover/summary:*:text-text ${shimmering ? "tool-running-shimmer-icon" : "text-muted"}`} />
         {pendingActivity ? (
           <span
-            className={`tool-group-label min-w-0 line-clamp-2 break-words ${shimmering ? "tool-running-shimmer" : ""}`}
+            className={`min-w-0 line-clamp-2 break-words transition-colors duration-120 ease-standard group-hover/summary:text-text ${shimmering ? "tool-running-shimmer" : ""}`}
             title={pendingActivity.command ?? summaryLabel}
           >
             <ToolActivityLabel
@@ -559,7 +559,7 @@ function ToolGroup({
         ) : (
           <button
             type="button"
-            className="tool-group-label min-w-0 whitespace-normal break-words cursor-pointer text-start"
+            className="min-w-0 whitespace-normal break-words cursor-pointer text-start transition-colors duration-120 ease-standard group-hover/summary:text-text"
             data-row-toggle
             aria-expanded={open}
           >
@@ -574,44 +574,38 @@ function ToolGroup({
           aria-expanded={open}
           aria-label={open ? m.chat_collapse_tool_activity() : m.chat_expand_tool_activity()}
         >
-          <ChevronRight size={16} className={`tool-chevron text-muted transition-[transform,color] duration-120 ease-standard [&.open]:rotate-90 ${open ? "open" : ""}`} />
+          <ChevronRight size={16} className={`text-muted transition-[transform,color] duration-120 ease-standard group-hover/summary:text-text ${open ? "rotate-90" : ""}`} />
         </button>
       </div>
-      <div
-        className={`tool-group-disclosure ${open ? "open" : ""}`}
-        aria-hidden={!open}
-        inert={!open}
-      >
-        <div className="tool-group-disclosure-inner">
-          <div className="tool-group-rows flex flex-col gap-px mt-0.5 me-0 mb-1 ms-6">
-            {hasOpened && displayParts.map(({ part, count, activity }) => isSubagentPart(part) ? (
-              <SubagentBlock
-                key={part.id}
-                part={part}
-                pendingTail={(streaming && part.state?.status === "running") || (pendingTail && part.id === tailPart?.id)}
-                onOpenSubagent={onOpenSubagent}
-              />
-            ) : (
-              <ToolRow
-                key={part.id}
-                part={part}
-                expansionState={expansionState}
-                revealNonce={revealNonce}
-                revealPartId={revealPartId}
-                repeatCount={count}
-                activity={activity}
-                quiet={quiet}
-                onOpenFile={onOpenFile}
-                onOpenRun={onOpenRun}
-                onOpenSpawnedSession={onOpenSpawnedSession}
-                runExperimentName={runExperimentName}
-                onOpenExperiment={onOpenExperiment}
-                experimentName={experimentName}
-              />
-            ))}
-          </div>
+      <Collapse open={open}>
+        <div className="tool-group-rows flex flex-col gap-px mt-0.5 me-0 mb-1 ms-6">
+          {hasOpened && displayParts.map(({ part, count, activity }) => isSubagentPart(part) ? (
+            <SubagentBlock
+              key={part.id}
+              part={part}
+              pendingTail={(streaming && part.state?.status === "running") || (pendingTail && part.id === tailPart?.id)}
+              onOpenSubagent={onOpenSubagent}
+            />
+          ) : (
+            <ToolRow
+              key={part.id}
+              part={part}
+              expansionState={expansionState}
+              revealNonce={revealNonce}
+              revealPartId={revealPartId}
+              repeatCount={count}
+              activity={activity}
+              quiet={quiet}
+              onOpenFile={onOpenFile}
+              onOpenRun={onOpenRun}
+              onOpenSpawnedSession={onOpenSpawnedSession}
+              runExperimentName={runExperimentName}
+              onOpenExperiment={onOpenExperiment}
+              experimentName={experimentName}
+            />
+          ))}
         </div>
-      </div>
+      </Collapse>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { fmtMagnitude, fmtSignal, labelOf, versusOf } from "@/utils/runs/monitor/format";
 import type { RunMonitor, SignalValue, Signals, VersusBy } from "@/api/runMonitorTypes";
+import { INLINE_LINK_CLASS_NAME } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { Delta } from "@/components/runs/Delta";
 
@@ -252,7 +253,7 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
           type="button"
           aria-expanded={all}
           onClick={() => setAll(!all)}
-          className="tool-target mt-2 rounded-sm text-xs text-ink-subtext hover:text-text focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+          className={`${INLINE_LINK_CLASS_NAME} mt-2 rounded-sm text-xs`}
         >
           {all ? m.run_table_show_newest({ count: count(newest) }) : m.run_table_show_all({ count: count(lines.length) })}
         </button>
