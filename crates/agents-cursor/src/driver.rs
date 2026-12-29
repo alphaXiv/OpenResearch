@@ -199,7 +199,6 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         let next = tokio::select! {
             biased;
             next = tokio::time::timeout(TURN_WATCHDOG, lines.next_line()) => next,
-            _ = keeper.wait() => break,
             _ = commit_due(ctx.sink.view().commit_due) => {
                 ctx.save(&keeper, offset, &state)?;
                 continue;
