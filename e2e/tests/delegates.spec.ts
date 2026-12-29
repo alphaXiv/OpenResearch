@@ -20,7 +20,7 @@ test('chats an agent starts at the same time in its own worktree all answer', as
     const states = await Promise.all(sideChats.map(({ id }) => chatState(page, id)))
     return states.map(({ messages }) => messages.find(({ role }) => role === 'assistant')?.parts)
   }).toMatchObject(tasks.map(() => [{ state: { status: 'completed' } }, { text: 'Split checked.' }]))
-  console.log(`TIMING started=${started - sent} answered=${Date.now() - started}`)
+  test.info().annotations.push({ type: 'timing', description: `started=${started - sent} answered=${Date.now() - started}` })
 })
 
 test('a side chat and its sub-agent open in tabs beside the main chat', async ({ page, project, agent }) => {
