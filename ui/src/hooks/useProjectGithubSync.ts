@@ -3,9 +3,10 @@ import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
 import { mutInitializeProjectGit, mutEnableProjectGithub, mutDisableProjectGithub } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 function syncErrorMessage(err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorText(err);
   if (message.startsWith("GitHub denied repository creation")) {
     return message;
   }
@@ -44,7 +45,7 @@ export function useProjectGithubSync(projectId: string, choosingOwner: boolean) 
   const organizationsQuery = useQuery({ ...githubOrganizationsQuery(), enabled: choosingOwner });
   const githubLogin = accountQuery.data?.login ?? null;
 
-  const showError = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
+  const showError = (err: unknown) => setError(errorText(err));
 
   const initialize = () => mutInitializeProjectGit.runWithOptions(workspace, projectId, { onError: showError });
 

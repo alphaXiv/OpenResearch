@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { OpenCodeSignIn } from "@/api/api";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { errorText } from "@/utils/errorText";
 
 export function useOpenCodeSignInStatus(signIn: OpenCodeSignIn, onComplete: () => void) {
   const { getOpenCodeSignIn, sendOpenCodeSignInCode } = useWorkspace().api;
@@ -23,7 +24,7 @@ export function useOpenCodeSignInStatus(signIn: OpenCodeSignIn, onComplete: () =
       }, (cause: unknown) => {
         if (controller.signal.aborted) return;
         if (misses < 4) setMisses(misses + 1);
-        else setStatus({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
+        else setStatus({ status: "failed", message: errorText(cause) });
       });
     }, 1500 * 2 ** misses);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -36,7 +37,7 @@ export function useOpenCodeSignInStatus(signIn: OpenCodeSignIn, onComplete: () =
       await sendOpenCodeSignInCode(signIn.attempt, code.trim());
       setSent(true);
     } catch (cause) {
-      setStatus({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
+      setStatus({ status: "failed", message: errorText(cause) });
     } finally { setSending(false); }
   };
 

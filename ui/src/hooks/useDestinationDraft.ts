@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ComputeDefault, ComputeSettings, ComputeTargetId } from "@/api/api";
+import { errorText } from "@/utils/errorText";
 
 const FLAVORED_TARGETS: ComputeTargetId[] = [
   "hf",
@@ -65,7 +66,7 @@ export function useDestinationDraft({ settings, value, onSave }: {
     try {
       await onSave(target);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       setBackend(savedBackend);
       setFlavor(savedFlavor);
       setCustomFlavor(isCustomFlavor(savedBackend, savedFlavor));

@@ -3,6 +3,7 @@ import type { AgentIcon, Harness, LocalModelConnection, OpenCodeProvider } from 
 import type { Connect } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import type { KeySignIn } from "@/utils/agentProviders";
+import { errorText } from "@/utils/errorText";
 
 type Saved =
   | { kind: "profile"; id: string; name: string }
@@ -42,7 +43,7 @@ export function useNewAgentRecord({ harnesses, providers, endpoints, fromEnv }: 
     setError(null);
     try { await action(); }
     catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorText(cause));
     }
     finally { setBusy(false); }
   };

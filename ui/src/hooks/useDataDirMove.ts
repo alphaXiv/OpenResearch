@@ -6,6 +6,7 @@ import { m } from "@/paraglide/messages.js";
 import type { DataDirMove } from "@/queries/settings";
 import { moveDataDir } from "@/mutations/settings";
 import { ltr } from "@/utils/i18n";
+import { errorText } from "@/utils/errorText";
 
 export function useDataDirMove() {
   const workspace = useWorkspace();
@@ -50,7 +51,7 @@ export function useDataDirMove() {
     try {
       setValidation(await validateDataDir(trimmed));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setChecking(false);
     }

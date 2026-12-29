@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutSaveHfToken, mutSaveHfNamespace } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 export function useHfSettingsForm() {
   const workspace = useWorkspace();
@@ -25,7 +26,7 @@ export function useHfSettingsForm() {
     try {
       await mutSaveHfNamespace.runAsHeadlessPromise(workspace, id === settings.username ? null : id, {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setNamespaceSaving(false);
     }
@@ -38,7 +39,7 @@ export function useHfSettingsForm() {
     try {
       await queryClient.query({ ...getHfSettingsQuery(), staleTime: 0 });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setRefreshing(false);
     }
@@ -52,7 +53,7 @@ export function useHfSettingsForm() {
       await mutSaveHfToken.runAsHeadlessPromise(workspace, token.trim(), {});
       setToken("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }

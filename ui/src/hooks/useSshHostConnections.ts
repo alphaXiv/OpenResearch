@@ -3,6 +3,7 @@ import type { SshHost, SshPreflight } from "@/api/api.gen";
 import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutRetryEngineHost } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 export function useSshHostConnections(hosts: SshHost[] | null) {
   const workspace = useWorkspace();
@@ -37,7 +38,7 @@ export function useSshHostConnections(hosts: SshHost[] | null) {
     try {
       await action();
     } catch (error) {
-      setHostError({ host, message: error instanceof Error ? error.message : String(error) });
+      setHostError({ host, message: errorText(error) });
     } finally {
       setBusyHost(null);
     }
@@ -86,7 +87,7 @@ export function useSshHostConnections(hosts: SshHost[] | null) {
       if (activeAttempt.current !== attempt) return;
       setTests((tests) => ({ ...tests, [host]: {
         ...connected,
-        container: { reference: reference.trim(), ready: false, error: error instanceof Error ? error.message : String(error) },
+        container: { reference: reference.trim(), ready: false, error: errorText(error) },
       } }));
     }).finally(() => {
       if (activeAttempt.current !== attempt) return;

@@ -4,6 +4,7 @@ import type { K8sSettings } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutSaveK8sSettings } from "@/mutations/settings";
 import { showAlert } from "@/utils/showAlert";
+import { errorText } from "@/utils/errorText";
 
 export function useK8sSettingsForm() {
   const workspace = useWorkspace();
@@ -42,7 +43,7 @@ export function useK8sSettingsForm() {
     try {
       await queryClient.query({ ...getK8sSettingsQuery(), staleTime: 0 });
     } catch (err) {
-      showAlert(err instanceof Error ? err.message : String(err), "error");
+      showAlert(errorText(err), "error");
     } finally {
       setChecking(false);
     }
@@ -57,7 +58,7 @@ export function useK8sSettingsForm() {
       setContext(saved.context ?? "");
       setNamespace(saved.namespace);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }

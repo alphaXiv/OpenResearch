@@ -317,7 +317,7 @@ export function AgentList({ remote, host, onboarding }: {
               note={h.agentNote}
               disabled={remote}
               resolve={(command) => harnessSetupPath(h, commands, command) ?? settingsCommandPath(command)}
-              onRun={(command, path) => setupRun.start(command, path, h.id)}
+              onRun={setupRun.start}
             />
           </SettingsNote>
         )}

@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { FieldErrors, type SlurmSettings } from "@/api/api";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutSaveSlurmSettings } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 
@@ -75,7 +76,7 @@ export function useSlurmSettingsForm() {
         if (Object.keys(err.fields).some((field) => !SLURM_FIELDS_WITH_ERRORS.includes(field))) setError(err.message);
         return;
       }
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }

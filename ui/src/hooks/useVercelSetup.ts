@@ -4,6 +4,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
 import { mutSaveVercelSetup } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 const VERCEL_NEW_PROJECT = "openresearch";
 
@@ -80,7 +81,7 @@ export function useVercelSetup() {
       setPickedTeam(null);
       setPickedProject(null);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
+      setSaveError(errorText(err));
     } finally {
       setSaving(false);
     }

@@ -1,6 +1,7 @@
 import { useQuery, type QueryKey, type UseQueryOptions } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { errorText } from "@/utils/errorText";
 
 export function useBackendCredentials<T, K extends QueryKey>(options: UseQueryOptions<T, Error, T, K>) {
   const { queryClient } = useWorkspace();
@@ -19,7 +20,7 @@ export function useBackendCredentials<T, K extends QueryKey>(options: UseQueryOp
     try {
       await queryClient.query({ ...options, staleTime: 0 });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setRefreshing(false);
     }
@@ -32,7 +33,7 @@ export function useBackendCredentials<T, K extends QueryKey>(options: UseQueryOp
     try {
       await write();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }

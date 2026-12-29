@@ -3,9 +3,10 @@ import type { EnvSettings } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutSetEnvVar, mutDeleteEnvVar } from "@/mutations/settings";
 import { showAlert } from "@/utils/showAlert";
+import { errorText } from "@/utils/errorText";
 
 function showEnvError(name: string, err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorText(err);
   showAlert(message.includes(name) ? message : `${name}: ${message}`, "error");
 }
 

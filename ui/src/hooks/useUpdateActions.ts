@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
 import { mutSetReleaseChannel, mutSetAutoUpdate, mutApplyUpdate } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 export type UpdateActionRunner = (which: "apply" | "cli", action: () => Promise<unknown>) => Promise<void>;
 
@@ -17,13 +18,13 @@ export function useUpdateActions() {
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }
   };
 
-  const showError = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const showError = (e: unknown) => setError(errorText(e));
 
   const applyUpdate = () => run("apply", () => mutApplyUpdate.runAsHeadlessPromise(workspace, {}));
 

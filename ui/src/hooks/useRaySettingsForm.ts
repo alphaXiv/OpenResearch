@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RayPreflight, RaySettings } from "@/api/api.gen";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutSaveRaySettings } from "@/mutations/settings";
+import { errorText } from "@/utils/errorText";
 
 export function useRaySettingsForm() {
   const workspace = useWorkspace();
@@ -40,7 +41,7 @@ export function useRaySettingsForm() {
       const saved = await mutSaveRaySettings.runAsHeadlessPromise(workspace, { address }, {});
       setAddress(saved.address ?? "");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -55,7 +56,7 @@ export function useRaySettingsForm() {
         reachable: false,
         address: address.trim() || "(unknown)",
         rayVersion: null,
-        error: err instanceof Error ? err.message : String(err),
+        error: errorText(err),
       });
     }
   }
