@@ -2,6 +2,7 @@
 
 mod artifacts;
 mod hosts;
+mod idle;
 mod model;
 mod open;
 mod owner;
@@ -10,6 +11,7 @@ mod projects;
 pub mod rows;
 pub use artifacts::log_path;
 pub use hosts::{SshHostTest, SOURCE_IDLE_MINUTES};
+pub use idle::close_idle;
 pub use model::{scratch_root, LocalExperiment, LocalProject, UNNAMED_SCRATCH};
 pub use open::{
     connect, establish, is_db_locked, is_transient, migrate, read_only_uri, Store, Transaction,
