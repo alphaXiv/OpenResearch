@@ -88,8 +88,6 @@ import {
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
   isDemoProjectId,
-  RejectedResponseError,
-  UnconfirmedSendError,
   type FirstAction,
   type AgentSelection,
   type Project,
@@ -97,6 +95,7 @@ import {
   type Run,
   type SwarmDetail,
 } from "@/api/api";
+import { RejectedResponseError, UnconfirmedSendError } from "@/api/apiErrors";
 import type { SearchHit } from "@/api/api.gen";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { ProjectTerminal } from "./ProjectTerminal";

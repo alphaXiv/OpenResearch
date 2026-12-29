@@ -1,7 +1,7 @@
 import { useMutate } from "@clo/react-mutation";
 import { ChevronRight, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
-import { LookTooSoonError } from "@/api/api";
+import { LookTooSoonError } from "@/api/apiErrors";
 import { autoDir, fmtNumber, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";

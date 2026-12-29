@@ -18,7 +18,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "@/api/api";
+import type { FileAction, Project } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/files";
 import type { ArtifactEntry, ArtifactsListing } from "@/api/api.gen";
 import { mutDeleteArtifact, mutManageArtifactFile } from "@/queries/files";
 import { CodeView } from "./CodeView";

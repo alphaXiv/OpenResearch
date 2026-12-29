@@ -7,7 +7,8 @@ import { mutDeleteLatexTemplate, mutDeleteUserSkill, mutUpdateUserSkill, mutUplo
 import { fmtBytes, ltr } from "@/utils/i18n";
 import { Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FileChangedError, fmtNumber, timeAgo } from "@/api/api";
+import { fmtNumber, timeAgo } from "@/api/api";
+import { FileChangedError } from "@/api/apiErrors";
 import type { LatexTemplate, SkillDiscovery, UserSkillView } from "@/api/api.gen";
 import { Badge, Button, DialogContent, DialogTitle, IconButton, Spinner, Textarea } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
