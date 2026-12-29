@@ -340,7 +340,7 @@ function Sidebar({
   const settingsOpen = openDestination?.kind === "skills" || (openDestination?.kind === "settings" && openDestination.section !== "project");
   const chatOpen = openDestination?.kind === "task";
   const tourCompleted = useQuery(getUiStateQuery()).data?.tourCompleted;
-  const titleReveals = useTitleReveals(workspace.events.onChatEvent);
+  const titleReveals = useTitleReveals(workspace.events.listen);
 
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
   const { data: projectActivity = [] } = useQuery(listProjectActivityQuery());
@@ -564,7 +564,7 @@ function Sidebar({
   const startChatIn = (machine: SidebarMachine | null, projectId: string, newProject = false) => {
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === projectId)?.unnamed === true;
     setSessionFilter("active");
-    (machine?.workspace ?? workspace).events.requestNewChat(projectId, newProject || unnamed);
+    (machine?.workspace ?? workspace).requests.newChat.send({ projectId, newProject: newProject || unnamed });
     openChat(machine, projectId, null);
   };
   const startNewProject = () => {

@@ -13,7 +13,7 @@ import { Shell } from "./components/Shell";
 import { showAlert, Spinner } from "./components/ui";
 import { withAppUpdate } from "./components/WorkspaceConnection";
 import { mutCreateRemoteSession, mutStartRemoteHost, mutUpdateRemote } from "./queries/settings";
-import { useLiveUpdates } from "./queries/useLiveUpdates";
+import { markFinishedChatsUnread } from "./queries/chat";
 import { sessionPollMs, takeResumedConnect, usable } from "./RemoteRuntime";
 import { showRemoteHostDialog } from "./components/RemoteHostDialog";
 import { defaultLocalName } from "./localMachine";
@@ -107,7 +107,11 @@ function MachineLayer({
   const { workspace, dom } = machine;
   const [streamed, setStreamed] = useState(streaming);
   if (streaming && !streamed) setStreamed(true);
-  useLiveUpdates(workspace, streamed);
+  useEffect(() => {
+    if (!streamed) return undefined;
+    const stops = [markFinishedChatsUnread(workspace), workspace.events.connect()];
+    return () => stops.forEach((stop) => stop());
+  }, [workspace, streamed]);
   const { DialogManager } = workspace.dialogs;
   const attachPortals = useCallback(
     (element: HTMLDivElement | null) => {
@@ -274,7 +278,7 @@ function MachineWorkspaces({
 
   const openMachineSettings = useCallback((host: string | null, section: SettingsSection = "agents") => {
     setSettingsMachine(host);
-    local.workspace.events.requestSettingsView(section);
+    local.workspace.requests.settingsView.send(section);
     const paneProject = (machine: Machine) => parseDestination(machine.router.state.location.pathname)?.projectId;
     const showSettings = (machine: Machine, projectId: string) => {
       void machine.router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${section}` });

@@ -376,14 +376,14 @@ function objectType(schema: SchemaObject) {
   return `{ ${fields.join("; ")} }`;
 }
 
-function eventMap(events: Schema) {
+function namedEvents(events: Schema) {
   const variants = resolve(events)?.oneOf ?? resolve(events)?.anyOf ?? [];
   return variants.map((variant) => {
     const fields = resolve(variant)?.properties;
     const name = resolve(fields?.event);
     const event = name?.const ?? name?.enum?.[0];
     if (typeof event !== "string") throw new Error("api-gen: an event variant has no name");
-    return `  ${JSON.stringify(event)}: ${ts(fields?.data)};`;
+    return { name: event, type: ts(fields?.data) };
   });
 }
 
@@ -433,7 +433,11 @@ lines.push("export const routes = {");
 for (const [name, { path }] of routes) lines.push(`  ${JSON.stringify(name)}: ${JSON.stringify(path)},`);
 lines.push("} as const;", "");
 
-if (schema.events) lines.push("export interface UiEventMap {", ...eventMap(schema.events), "}", "");
+if (schema.events) {
+  const events = namedEvents(schema.events);
+  lines.push("export interface UiEventMap {", ...events.map(({ name, type }) => `  ${JSON.stringify(name)}: ${type};`), "}", "");
+  lines.push(`export const uiEventNames = ${JSON.stringify(events.map(({ name }) => name))} as const;`, "");
+}
 
 const generated = `${lines.join("\n").trimEnd()}\n`;
 
