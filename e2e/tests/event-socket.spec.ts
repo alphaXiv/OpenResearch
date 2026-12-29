@@ -136,10 +136,16 @@ function watchWindow(page: Page) {
   const requests: string[] = []
   const loading = new Set<Request>()
   const toMachines = watchMachineRequests(page)
+  let leaving = false
   page.on('request', (request) => {
-    if (request.isNavigationRequest()) loading.clear()
+    leaving ||= request.isNavigationRequest()
     loading.add(request)
     requests.push(new URL(request.url()).pathname)
+  })
+  page.on('framenavigated', (frame) => {
+    if (!leaving || frame !== page.mainFrame()) return
+    leaving = false
+    loading.clear()
   })
   page.on('requestfinished', (request) => loading.delete(request))
   page.on('requestfailed', (request) => loading.delete(request))
