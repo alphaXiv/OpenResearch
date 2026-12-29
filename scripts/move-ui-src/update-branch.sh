@@ -3,7 +3,7 @@
 # Usage, from the branch with nothing uncommitted: bash <(git show origin/main:scripts/move-ui-src/update-branch.sh)
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Commit or stash your changes first." >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "Commit your changes first, or stash them with git stash -u." >&2; exit 1; }
 
 move="${1:-$(git log -1 --format=%H --diff-filter=A origin/main -- ui/src/api/api.ts)}"
 before="$move^"

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Moves ui/src into its new folders and rewrites imports. Usage: move.py [repo root]. Does nothing to files already moved."""
-import os, re, subprocess, sys
+import functools, os, posixpath, re, subprocess, sys
+open = functools.partial(open, encoding='utf-8', newline='')
 root = sys.argv[1] if len(sys.argv) > 1 else '.'
 mapfile = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'map.tsv')
 src = os.path.join(root, 'ui/src')
-M = dict(l.rstrip('\n').split('\t') for l in open(mapfile))
-def git(*a): return subprocess.run(['git', '-C', root, *a], check=True, capture_output=True, text=True).stdout
+M = dict(l.rstrip("\r\n").split('\t') for l in open(mapfile))
+def git(*a): return subprocess.run(['git', '-C', root, *a], check=True, capture_output=True, encoding='utf-8').stdout
 tracked = [p[len('ui/src/'):] for p in git('ls-files', 'ui/src').split('\n') if p]
 old_files = set(tracked)
 new_of = lambda p: M.get(p, p)
@@ -13,7 +14,7 @@ EXT = ['', '.ts', '.tsx', '.js', '/index.ts', '/index.tsx']
 def resolve(base_dir, spec):
     q = ''
     m = re.match(r'^(.*?)(\?.*)?$', spec); spec, q = m.group(1), m.group(2) or ''
-    p = os.path.normpath(os.path.join(base_dir, spec))
+    p = posixpath.normpath(posixpath.join(base_dir, spec))
     for e in EXT:
         if p + e in old_files: return p + e, e, q
     if p.startswith('paraglide/') or p == 'paraglide': return p, '', q   # generated, untracked
@@ -22,18 +23,18 @@ SPEC = re.compile(r'''(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.\.?/[^"']
 URL = re.compile(r'''(new URL\(\s*)(["'])(\.\.?/[^"']*)\2(\s*,\s*import\.meta\.url)''')
 unresolved = []
 def rewrite(text, old_path, alias_ok=True, new_path=None):
-    base = os.path.dirname(old_path)
+    base = posixpath.dirname(old_path)
     def sub(m):
         tgt, ext, q = resolve(base, m.group(3))
         if tgt is None: unresolved.append((old_path, m.group(3))); return m.group(0)
         n = new_of(tgt)
         if ext and not m.group(3).split('?')[0].endswith(ext): n = n[:-len(ext)] if not ext.startswith('/') else n[:-len(ext)]
-        if os.path.dirname(n) == os.path.dirname(new_path): return f'{m.group(1)}{m.group(2)}./{os.path.basename(n)}{q}{m.group(2)}'
+        if posixpath.dirname(n) == posixpath.dirname(new_path): return f'{m.group(1)}{m.group(2)}./{posixpath.basename(n)}{q}{m.group(2)}'
         return f'{m.group(1)}{m.group(2)}@/{n}{q}{m.group(2)}'
     def url(m):
         tgt, ext, q = resolve(base, m.group(3))
         if tgt is None: return m.group(0)
-        rel = os.path.relpath(new_of(tgt), os.path.dirname(new_path))
+        rel = posixpath.relpath(new_of(tgt), posixpath.dirname(new_path))
         if not rel.startswith('.'): rel = './' + rel
         return f'{m.group(1)}{m.group(2)}{rel}{m.group(2)}{m.group(4)}'
     return URL.sub(url, SPEC.sub(sub, text))
