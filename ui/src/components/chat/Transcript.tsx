@@ -19,6 +19,7 @@ import {
   isTurnStatusPart,
   questionReplies,
   streamTailTool,
+  findPartById,
 } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction } from "@/utils/chat/chatRecovery";
 import { activityInProgress, inputString, permissionActivityLabel, toolActivity } from "@/utils/chat/worklog/activity";
@@ -26,7 +27,6 @@ import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import { DisclosureState } from "./Disclosure";
 import type { OpenSubagent, FailureActions } from "./ToolRows";
-import { findPartById } from "@/utils/chat/findPartById";
 import { messageHasVisibleContent, Message, startsTurn } from "./Message";
 import { dayKey, dayLabel, useTodayMs } from "@/utils/chat/chatDates";
 

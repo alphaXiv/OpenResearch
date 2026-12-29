@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { findPartById } from "@/utils/chat/findPartById";
+import { findPartById } from "@/utils/chat/chatRendering";
 import type { PlanViewDef } from "@/utils/workspaceTabs";
 
 export function usePlanText(planTab: PlanViewDef | null, planTabs: PlanViewDef[], sessions: string[] | null) {

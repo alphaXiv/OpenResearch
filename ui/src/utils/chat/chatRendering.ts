@@ -11,6 +11,15 @@ export function parentUpdateText(part: ChatPart): string | null {
   return isParentUpdate(part) && typeof message === "string" && message.trim() ? message : null;
 }
 
+export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
+  for (const part of parts) {
+    if (part.id === id) return part;
+    const nested = part.children && findPartById(part.children, id);
+    if (nested) return nested;
+  }
+  return null;
+}
+
 export function agentTranscript(messages: ChatMessage[], eventId: string): ChatPart | null {
   const events: ChatPart[] = [];
   function collect(parts: ChatPart[]) {

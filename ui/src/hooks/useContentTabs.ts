@@ -9,7 +9,8 @@ import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
 import { sideChatPanelWidth } from "@/utils/panelLayout";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import {
-  type ExpViewDef,
+  type ContentTab,
+  type FileViewDef,
   sameExpTab,
   type PlanViewDef,
   type SubagentViewDef,
@@ -19,6 +20,7 @@ import {
   type RightTab,
   rightTabKey,
   tabPane,
+  withoutTab,
 } from "@/utils/workspaceTabs";
 
 export function useContentTabs({ rightTab, paneVisit, tabs, navigation, experiments, runs, setPanelWidth, reportFirstAction }: {
@@ -87,15 +89,16 @@ export function useContentTabs({ rightTab, paneVisit, tabs, navigation, experime
     if (matches.length === 1) openExperimentTab(matches[0].id, "overview", intent);
   }, [openExperimentTab]);
 
-  const closeExperimentTab = useCallback(
-    (tab: ExpViewDef) => {
-      const idx = expTabs.findIndex((t) => sameExpTab(t, tab));
-      if (idx === -1) return;
-      setExpTabs((prev) => prev.filter((_, i) => i !== idx));
-      forgetRightTab(tab, rightTabKey(rightTab) === rightTabKey(tab));
-    },
-    [expTabs, forgetRightTab, rightTab, setExpTabs],
-  );
+  const closeContentTab = useCallback((tab: Exclude<ContentTab, FileViewDef>) => {
+    const key = rightTabKey(tab);
+    if (![...expTabs, ...planTabs, ...subagentTabs, ...sideTabs, ...codeTabs].some((item) => rightTabKey(item) === key)) return;
+    setExpTabs((prev) => withoutTab(prev, key));
+    setPlanTabs((prev) => withoutTab(prev, key));
+    setSubagentTabs((prev) => withoutTab(prev, key));
+    setSideTabs((prev) => withoutTab(prev, key));
+    setCodeTabs((prev) => withoutTab(prev, key));
+    forgetRightTab(tab, rightTabKey(rightTab) === key);
+  }, [codeTabs, expTabs, forgetRightTab, planTabs, rightTab, setCodeTabs, setExpTabs, setPlanTabs, setSideTabs, setSubagentTabs, sideTabs, subagentTabs]);
 
   const openPlanTab = useCallback((
     plan: string,
@@ -114,16 +117,6 @@ export function useContentTabs({ rightTab, paneVisit, tabs, navigation, experime
     openRightTab(tab, intent);
   }, [openRightTab, setPlanTabs]);
 
-  const closePlanTab = useCallback(
-    (tab: PlanViewDef) => {
-      const idx = planTabs.findIndex((t) => t.promptId === tab.promptId);
-      if (idx === -1) return;
-      setPlanTabs((prev) => prev.filter((_, i) => i !== idx));
-      forgetRightTab(tab, rightTabKey(rightTab) === rightTabKey(tab));
-    },
-    [forgetRightTab, planTabs, rightTab, setPlanTabs],
-  );
-
   const openSubagentTab = useCallback((
     sessionId: string,
     spawnPartId: string,
@@ -137,31 +130,12 @@ export function useContentTabs({ rightTab, paneVisit, tabs, navigation, experime
     openRightTab(tab, intent);
   }, [openRightTab, setSubagentTabs]);
 
-  const closeSubagentTab = useCallback(
-    (tab: SubagentViewDef) => {
-      const idx = subagentTabs.findIndex((t) => t.spawnPartId === tab.spawnPartId);
-      if (idx === -1) return;
-      setSubagentTabs((prev) => prev.filter((_, i) => i !== idx));
-      forgetRightTab(tab, rightTabKey(rightTab) === rightTabKey(tab));
-    },
-    [forgetRightTab, rightTab, setSubagentTabs, subagentTabs],
-  );
-
   const openSideTab = useCallback((sessionId: string | null) => {
     const tab: SideChatViewDef = { kind: "side", sessionId };
     setSideTabs((prev) => prev.some((t) => t.sessionId === sessionId) ? prev : [...prev, tab]);
     setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
     openRightTab(tab, "keepOpen");
   }, [openRightTab, setPanelWidth, setSideTabs]);
-
-  const forgetSideTab = useCallback(
-    (tab: SideChatViewDef) => {
-      if (!sideTabs.some((t) => t.sessionId === tab.sessionId)) return;
-      setSideTabs((prev) => prev.filter((t) => t.sessionId !== tab.sessionId));
-      forgetRightTab(tab, rightTabKey(rightTab) === rightTabKey(tab));
-    },
-    [forgetRightTab, rightTab, setSideTabs, sideTabs],
-  );
 
   const openCodeTabForExperiment = useCallback(
     (
@@ -199,30 +173,17 @@ export function useContentTabs({ rightTab, paneVisit, tabs, navigation, experime
     [navigatePane, setCodeTabs],
   );
 
-  const closeCodeTab = useCallback(
-    (tab: CodeTabDef) => {
-      const idx = codeTabs.findIndex((item) => sameCodeTab(item, tab));
-      if (idx === -1) return;
-      setCodeTabs((prev) => prev.filter((_, index) => index !== idx));
-      forgetRightTab(tab, rightTabKey(rightTab) === rightTabKey(tab));
-    },
-    [codeTabs, forgetRightTab, rightTab, setCodeTabs],
-  );
   return {
     openExperimentTab,
-    closeExperimentTab,
+    closeContentTab,
     openRunPage,
     openRunLogs,
     openExperimentNotes,
     openPlanTab,
-    closePlanTab,
     openSubagentTab,
-    closeSubagentTab,
     openSideTab,
-    forgetSideTab,
     openCodeTabForExperiment,
     updateCodeTab,
-    closeCodeTab,
   };
 }
 

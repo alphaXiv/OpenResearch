@@ -5,8 +5,7 @@ import { mutUpdateUiState } from "@/mutations/settings";
 
 export function usePersistPreferredAgent() {
   const workspace = useWorkspace();
-  return useCallback((selection: AgentSelection) => new Promise<void>((resolve) => {
+  return useCallback((selection: AgentSelection) => {
     mutUpdateUiState.run(workspace, { preferredAgent: selection });
-    resolve();
-  }), [workspace]);
+  }, [workspace]);
 }

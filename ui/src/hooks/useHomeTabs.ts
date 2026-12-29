@@ -22,7 +22,7 @@ export function useHomeTabs({ projectId, activeSessionId, mainView, panelOpen, r
   reportFirstAction: (action: FirstAction) => void;
 }) {
   const { closeProjectTerminal } = useWorkspace().api;
-  const { navigationRef, navigatePane } = navigation;
+  const { navigatePane } = navigation;
   const {
     selectRightTab, forgetRightTab, setExperimentsTabOpen, setFilesTabOpen, setArtifactsTabOpen,
     terminalTabOpen, setTerminalTabOpen, terminalId, setTerminalId,
@@ -30,13 +30,12 @@ export function useHomeTabs({ projectId, activeSessionId, mainView, panelOpen, r
   const [terminalStartedFor, setTerminalStartedFor] = useState<string | null>(null);
   const [setupRun, setSetupRun] = useState<{ command: string; path: string; attempt: number } | null>(null);
 
-  const openExperimentsTab = useCallback((replace = false) => {
-    if (replace && (!navigationRef.current.isTask || navigationRef.current.pane)) return;
-    if (!replace) setActiveSwarmTabKey(null);
+  const openExperimentsTab = useCallback(() => {
+    setActiveSwarmTabKey(null);
     reportFirstAction("open_experiment");
     setExperimentsTabOpen(true);
-    navigatePane({ kind: "home", view: "experiments" }, replace);
-  }, [navigationRef, navigatePane, reportFirstAction, setActiveSwarmTabKey, setExperimentsTabOpen]);
+    navigatePane({ kind: "home", view: "experiments" });
+  }, [navigatePane, reportFirstAction, setActiveSwarmTabKey, setExperimentsTabOpen]);
 
   const openArtifactsTab = useCallback(() => {
     setArtifactsTabOpen(true);

@@ -9,7 +9,7 @@ import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import type { SwarmTab } from "@/hooks/useSwarmTabs";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { findPartById } from "@/utils/chat/findPartById";
+import { findPartById } from "@/utils/chat/chatRendering";
 import { type FileBufferSession, isDirtyFileBuffer } from "@/utils/files/fileSync";
 import { tabJumpHotkeys } from "@/utils/hotkeys";
 import { asAgentShape, memberToneClasses } from "@/utils/swarmConfig";
@@ -37,27 +37,27 @@ export function RightPaneTabStrip({ activeTabKey, shownSwarmTabs, onSelectSwarmT
     artifacts: { label: m.app_artifacts(), icon: Package },
     experiments: { label: m.app_progress(), icon: FlaskConical },
   };
-  const isActiveTab = (tab: RightTab) => activeTabKey === rightTabKey(tab);
-  const isPreviewTab = (tab: RightTab) =>
-    previewTab !== null && rightTabKey(previewTab) === rightTabKey(tab);
-  const tabShortcut = (tab: RightTab) => {
-    const index = visibleRightTabs.findIndex((item) => rightTabKey(item) === rightTabKey(tab));
-    return tabJumpHotkeys[index]?.hotkey;
+  const tabProps = (tab: RightTab) => {
+    const key = rightTabKey(tab);
+    const index = visibleRightTabs.findIndex((item) => rightTabKey(item) === key);
+    return {
+      shortcut: tabJumpHotkeys[index]?.hotkey,
+      active: activeTabKey === key,
+      preview: previewTab !== null && rightTabKey(previewTab) === key,
+      onSelect: () => onSelect(tab),
+      onPromote: () => onPromote(tab),
+      onClose: () => onClose(tab),
+    };
   };
   const renderContentTab = (tab: ContentTab) => {
     if ("path" in tab) {
       return (
         <FileClosableTab
-          shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
           bufferSession={getFileBufferSession(tab)}
-          active={isActiveTab(tab)}
+          {...tabProps(tab)}
           label={tab.path.split("/").pop() || tab.path}
           icon={<FileCode size={12} className="shrink-0" />}
-          preview={isPreviewTab(tab)}
-          onSelect={() => onSelect(tab)}
-          onPromote={() => onPromote(tab)}
-          onClose={() => onClose(tab)}
         />
       );
     }
@@ -65,9 +65,8 @@ export function RightPaneTabStrip({ activeTabKey, shownSwarmTabs, onSelectSwarmT
       const experiment = experiments.find((item) => item.id === tab.id);
       return (
         <ClosableTab
-          shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={isActiveTab(tab)}
+          {...tabProps(tab)}
           label={experiment ? experiment.title || experiment.slug : "…"}
           icon={
             tab.view === "overview" ? (
@@ -78,25 +77,16 @@ export function RightPaneTabStrip({ activeTabKey, shownSwarmTabs, onSelectSwarmT
               <Terminal size={12} className="shrink-0" />
             )
           }
-          preview={isPreviewTab(tab)}
-          onSelect={() => onSelect(tab)}
-          onPromote={() => onPromote(tab)}
-          onClose={() => onClose(tab)}
         />
       );
     }
     if ("kind" in tab && tab.kind === "plan") {
       return (
         <ClosableTab
-          shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={isActiveTab(tab)}
+          {...tabProps(tab)}
           label={m.chat_plan()}
           icon={<ScrollText size={12} className="shrink-0" />}
-          preview={isPreviewTab(tab)}
-          onSelect={() => onSelect(tab)}
-          onPromote={() => onPromote(tab)}
-          onClose={() => onClose(tab)}
         />
       );
     }
@@ -104,16 +94,11 @@ export function RightPaneTabStrip({ activeTabKey, shownSwarmTabs, onSelectSwarmT
       const session = sessions?.find((item) => item.id === tab.sessionId);
       return (
         <ClosableTab
-          shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={isActiveTab(tab)}
+          {...tabProps(tab)}
           label={session?.title?.trim() || m.side_chat_open()}
           shimmer={session?.busy ?? false}
           icon={<MessagesSquare size={12} className="shrink-0" />}
-          preview={isPreviewTab(tab)}
-          onSelect={() => onSelect(tab)}
-          onPromote={() => onPromote(tab)}
-          onClose={() => onClose(tab)}
         />
       );
     }
@@ -121,29 +106,19 @@ export function RightPaneTabStrip({ activeTabKey, shownSwarmTabs, onSelectSwarmT
       return (
         <SubagentClosableTab
           tab={tab}
-          shortcut={tabShortcut(tab)}
           key={rightTabKey(tab)}
-          active={isActiveTab(tab)}
+          {...tabProps(tab)}
           icon={<Users size={12} className="shrink-0" />}
-          preview={isPreviewTab(tab)}
-          onSelect={() => onSelect(tab)}
-          onPromote={() => onPromote(tab)}
-          onClose={() => onClose(tab)}
         />
       );
     }
     const experiment = experiments.find((item) => item.id === tab.experimentId);
     return (
       <ClosableTab
-        shortcut={tabShortcut(tab)}
         key={rightTabKey(tab)}
-        active={isActiveTab(tab)}
+        {...tabProps(tab)}
         label={experiment?.slug ?? tab.branch}
         icon={<FolderOpen size={12} className="shrink-0" />}
-        preview={isPreviewTab(tab)}
-        onSelect={() => onSelect(tab)}
-        onPromote={() => onPromote(tab)}
-        onClose={() => onClose(tab)}
       />
     );
   };
@@ -170,9 +145,7 @@ export function RightPaneTabStrip({ activeTabKey, shownSwarmTabs, onSelectSwarmT
         if (typeof tab !== "string") return renderContentTab(tab);
         const home = homeTabs[tab];
         const Icon = home.icon;
-        return <ClosableTab key={tab} shortcut={tabShortcut(tab)} active={isActiveTab(tab)} label={home.label}
-          icon={<Icon size={12} className="shrink-0" />}
-          onSelect={() => onSelect(tab)} onClose={() => onClose(tab)} />;
+        return <ClosableTab key={tab} {...tabProps(tab)} label={home.label} icon={<Icon size={12} className="shrink-0" />} />;
       })}
     </TabStrip>
   );

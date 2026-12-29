@@ -12,14 +12,14 @@ import { autoDir, ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 import type { SideChatViewDef } from "@/utils/workspaceTabs";
 
-export function useSideChats({ projectId, activeSessionId, sessions, navigationRef, tabs, openSideTab, forgetSideTab, onActiveSessionChange }: {
+export function useSideChats({ projectId, activeSessionId, sessions, navigationRef, tabs, openSideTab, closeContentTab, onActiveSessionChange }: {
   projectId: string;
   activeSessionId: string | null;
   sessions: ChatSession[] | undefined;
   navigationRef: PaneNavigation["navigationRef"];
   tabs: RightPaneTabs;
   openSideTab: (sessionId: string | null) => void;
-  forgetSideTab: (tab: SideChatViewDef) => void;
+  closeContentTab: (tab: SideChatViewDef) => void;
   onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => void;
 }) {
   const workspace = useWorkspace();
@@ -37,8 +37,8 @@ export function useSideChats({ projectId, activeSessionId, sessions, navigationR
   useEffect(() => {
     const live = sessions;
     if (!live) return;
-    for (const tab of sideTabs) if (tab.sessionId !== null && !live.some((session) => session.id === tab.sessionId)) forgetSideTab(tab);
-  }, [sessions, sideTabs, forgetSideTab]);
+    for (const tab of sideTabs) if (tab.sessionId !== null && !live.some((session) => session.id === tab.sessionId)) closeContentTab(tab);
+  }, [sessions, sideTabs, closeContentTab]);
 
   const renameSideChat = useCallback((session: ChatSession, title: string) => {
     mutPatchChatSession.run(workspace, session, { title });
@@ -138,7 +138,7 @@ export function useSideChats({ projectId, activeSessionId, sessions, navigationR
     }
     const deleted = !queryClient.getQueryData(listChatSessionsQuery(projectId).queryKey)
       ?.some((session) => session.id === sideTab.sessionId);
-    if (sessionId === null && deleted) forgetSideTab(sideTab);
+    if (sessionId === null && deleted) closeContentTab(sideTab);
     else onActiveSessionChange(sessionId, options);
   };
 

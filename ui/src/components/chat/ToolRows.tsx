@@ -1,6 +1,5 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { findPartById } from "@/utils/chat/findPartById";
 import { harnessDisplayName } from "@/utils/chat/modelSelection";
 import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
 import { m } from "@/paraglide/messages.js";
@@ -8,7 +7,7 @@ import { autoDir, pluralMessage } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
 import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
 import type { FailureCause } from "@/api/api.gen";
-import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
+import { findPartById, isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
 import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {

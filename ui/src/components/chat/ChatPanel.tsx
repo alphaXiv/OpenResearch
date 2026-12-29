@@ -142,6 +142,7 @@ import {
   lastResponseText,
   transcriptFileName,
   transcriptMarkdown,
+  findPartById,
 } from "@/utils/chat/chatRendering";
 import { queuedRetryLabel, recoveryAction as parseRecoveryAction, recoveryTurnOptions } from "@/utils/chat/chatRecovery";
 import {
@@ -222,7 +223,6 @@ import {
   type SelectionAction,
 } from "./Annotations";
 import { isSignInFailure, type FailureInput, type FailureActions } from "./ToolRows";
-import { findPartById } from "@/utils/chat/findPartById";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./AssistantTurn";
 import { latestTurnIndex, shellExchangePart } from "./Message";
 import { Transcript, type FocusedMessage } from "./Transcript";
@@ -484,7 +484,7 @@ export function ChatPanel({
   activeSessionId: string | null;
   onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => void;
   preferredAgent: ModelSelection | null;
-  onPreferredAgentChange: (selection: ModelSelection) => Promise<void>;
+  onPreferredAgentChange: (selection: ModelSelection) => void;
   embedded?: boolean;
   lockAgentSettings?: boolean;
   hidePermissions?: boolean;
@@ -1095,7 +1095,7 @@ export function ChatPanel({
       const agent = { ...composerSelection, ...next };
       setSettingsError(null);
       setSelection(agent);
-      void onPreferredAgentChange(agent).catch(() => {});
+      onPreferredAgentChange(agent);
       if (busy) {
         pick(agent, {});
         return;
@@ -1138,7 +1138,7 @@ export function ChatPanel({
       changed.reasoningLevel = next.reasoningLevel;
     setRecoveryOverrides((current) => ({ ...current, ...changed }));
     setSelection(merged);
-    void onPreferredAgentChange(merged).catch(() => {});
+    onPreferredAgentChange(merged);
     if (openSession) {
       const { permissionMode: _saved, ...picked } = changed;
       if (pendingAgent && next.harness) pick(picked, {});

@@ -205,8 +205,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const chatInfo = useChatInfo(sessionsQuery.data, modelName);
   const contentTabs = useContentTabs({ rightTab, paneVisit, tabs, navigation, experiments, runs, setPanelWidth, reportFirstAction });
   const {
-    openExperimentTab, closeExperimentTab, openRunPage, openRunLogs, openExperimentNotes, openPlanTab, closePlanTab, openSubagentTab, closeSubagentTab,
-    openSideTab, forgetSideTab, openCodeTabForExperiment, closeCodeTab,
+    openExperimentTab, closeContentTab, openRunPage, openRunLogs, openExperimentNotes, openPlanTab, openSubagentTab,
+    openSideTab, openCodeTabForExperiment,
   } = contentTabs;
   const fileTabs = useFileTabs({ projectId, projects, experiments, activeSessionId, rightTab, setLineJump, setConsumedLine, tabs, files, navigationRef });
   const { openFileTab, openChatFile, closeFileTab } = fileTabs;
@@ -216,7 +216,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   } = useHomeTabs({ projectId, activeSessionId, mainView, panelOpen, rightTab, tabs, navigation, setActiveSwarmTabKey, reportFirstAction });
 
   const sideChats = useSideChats({
-    projectId, activeSessionId, sessions: sessionsQuery.data, navigationRef, tabs, openSideTab, forgetSideTab, onActiveSessionChange,
+    projectId, activeSessionId, sessions: sessionsQuery.data, navigationRef, tabs, openSideTab, closeContentTab, onActiveSessionChange,
   });
   const { sideComposerFocusNonce, focusSideTab, renameSideChat, deleteSideChat, startSideChat, changeSideSession } = sideChats;
   const { revealMainChat, openChat } = useOpenChat({
@@ -252,13 +252,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   const closeRightTab = (tab: RightTab) => {
     if (typeof tab === "string") closeHomeTab(tab);
-    else if ("code" in tab) closeCodeTab(tab);
-    else if ("kind" in tab) {
-      if (tab.kind === "plan") closePlanTab(tab);
-      else if (tab.kind === "side") forgetSideTab(tab);
-      else closeSubagentTab(tab);
-    } else if ("path" in tab) void closeFileTab(tab);
-    else closeExperimentTab(tab);
+    else if ("path" in tab) void closeFileTab(tab);
+    else closeContentTab(tab);
   };
 
   const openView = (view: SettingsTab) => focus.focusOpenedView(view, () => selectMainView(view));
@@ -360,7 +355,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return <div className={EMPTY_STATE_CLASS_NAME}>{m.model_picker_unavailable()}<Button onClick={() => setProjectId(null)}>{m.app_projects()}</Button></div>;
   }
 
-  if (projects === null || uiState === null) {
+  if (!activeProject || uiState === null) {
     return (
       <div className="app-pane flex flex-col h-full">
         <div className={EMPTY_STATE_CLASS_NAME}>
@@ -368,10 +363,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         </div>
       </div>
     );
-  }
-
-  if (!activeProject) {
-    return <div className={EMPTY_STATE_CLASS_NAME}>{m.model_picker_unavailable()}<Button onClick={() => setProjectId(null)}>{m.app_projects()}</Button></div>;
   }
 
   const conversationError = (!workspaceLoaded && workspaceError)

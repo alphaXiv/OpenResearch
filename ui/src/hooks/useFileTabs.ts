@@ -58,7 +58,7 @@ export function useFileTabs({ projectId, projects, experiments, activeSessionId,
     [currentRightPaneStateRef, intentionalFilesRef, navigationRef, openRightTab, restoredFilesRef, setFileTabs, setLineJump],
   );
 
-  const resolveFileTab = useCallback(
+  const openFileTab = useCallback(
     (
       rawPath: string,
       contextSessionId?: string,
@@ -66,6 +66,7 @@ export function useFileTabs({ projectId, projects, experiments, activeSessionId,
       line?: number,
       exp?: string,
       displayBranch?: string,
+      intent: TabOpenIntent = "preview",
     ) => {
       const project = projects?.find((p) => p.id === projectId);
       const tab = parseFilePath(
@@ -75,7 +76,7 @@ export function useFileTabs({ projectId, projects, experiments, activeSessionId,
         project?.artifactsDir ?? project?.filesDir,
         project?.slug,
       );
-      if (!tab) return null;
+      if (!tab) return;
       const experiment = exp
         ? experimentsRef.current.find(
           (e) => e.id === exp || (exp.length >= 6 && e.id.startsWith(exp)),
@@ -88,25 +89,9 @@ export function useFileTabs({ projectId, projects, experiments, activeSessionId,
       if (line != null) {
         tab.line = line;
       }
-      return tab;
+      openResolvedFileTab(tab, intent);
     },
-    [projects, projectId],
-  );
-
-  const openFileTab = useCallback(
-    (
-      rawPath: string,
-      contextSessionId?: string,
-      ref?: string,
-      line?: number,
-      exp?: string,
-      displayBranch?: string,
-      intent: TabOpenIntent = "preview",
-    ) => {
-      const tab = resolveFileTab(rawPath, contextSessionId, ref, line, exp, displayBranch);
-      if (tab) openResolvedFileTab(tab, intent);
-    },
-    [openResolvedFileTab, resolveFileTab],
+    [openResolvedFileTab, projects, projectId],
   );
 
   const openArtifactFileTab = useCallback(
@@ -126,12 +111,9 @@ export function useFileTabs({ projectId, projects, experiments, activeSessionId,
       line?: number,
       exp?: string,
       ref?: string,
-      intent: TabOpenIntent = "preview",
-    ) => {
-      const tab = resolveFileTab(path, sessionId, ref, line, exp);
-      if (tab) openResolvedFileTab(tab, intent);
-    },
-    [openResolvedFileTab, resolveFileTab],
+      intent?: TabOpenIntent,
+    ) => openFileTab(path, sessionId, ref, line, exp, undefined, intent),
+    [openFileTab],
   );
 
   const closeFileTab = useCallback(
