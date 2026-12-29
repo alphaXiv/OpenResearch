@@ -9,6 +9,7 @@ mod rental;
 mod server;
 mod signals;
 mod signals_rpc;
+mod slurm;
 mod wrapper;
 
 use orx_host_proto::{CancelAck, CleanupAck, LaunchIntent, ProcessOutcome, RunState};
