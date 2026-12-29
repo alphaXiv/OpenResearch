@@ -187,7 +187,6 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
     let status = system::process::tokio_command(archive)
         .arg("-y")
         .raw_arg(output)
-        .stdin(std::process::Stdio::null())
         .status()
         .await
         .context("Could not start the Git for Windows extractor")?;
@@ -203,7 +202,6 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
                 "--command=post-install.bat",
             ])
             .current_dir(staging)
-            .stdin(std::process::Stdio::null())
             .status()
             .await
             .context("Could not run Git for Windows' post-install step")?;
