@@ -1,6 +1,8 @@
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
+import type { ChatMessages } from '../../ui/src/api.gen.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
+import { output } from './api.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'
 import { listedEgress, startOutside, type Outside } from './outside.ts'
 import { startRunScripts, type Runs } from './run.ts'
@@ -17,16 +19,12 @@ export async function send(page: Page, text: string) {
   await composer(page).press('Enter')
 }
 
-export type ChatState = {
-  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string }; prompt?: { plan?: string } }[] }[]
-  queued: { text: string; dispatchState: string; error?: string }[]
-}
+export type ChatState = ChatMessages
 
 export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]): Promise<ChatState> {
   if (!id) throw new Error(`No chat is open at ${page.url()}`)
   const response = await page.request.get(new URL(`/api/chat/sessions/${id}/messages`, page.url()).toString())
-  if (!response.ok()) throw new Error(`Reading chat ${id} failed: ${response.status()}`)
-  return (await response.json()) as ChatState
+  return output('chats.messages', response)
 }
 
 export const told = (state: ChatState, text: string) => ({
@@ -41,44 +39,44 @@ const since = (file: string, offset: number) => (size(file) ? readFileSync(file)
 
 export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof startOrx>[0], 'agent' | 'outside'>) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
   agent: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const agent = await startAgentScripts()
-      await use(agent)
+      await provide(agent)
       await agent.close()
     },
     { scope: 'worker' },
   ],
   runs: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const runs = await startRunScripts()
-      await use(runs)
+      await provide(runs)
       await runs.close()
     },
     { scope: 'worker' },
   ],
   outside: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const outside = await startOutside()
-      await use(outside)
+      await provide(outside)
       await outside.close()
     },
     { scope: 'worker' },
   ],
   orx: [
-    async ({ agent, outside }, use) => {
+    async ({ agent, outside }, provide) => {
       const orx = await startOrx({ agent, outside })
       await orx.onboard()
-      await use(orx)
+      await provide(orx)
       await orx.close()
       if (!process.env.ORX_E2E_KEEP) rmSync(orx.root, { recursive: true, force: true })
     },
     { scope: 'worker', timeout: 60_000 },
   ],
-  baseURL: async ({ orx }, use) => use(orx.url),
+  baseURL: async ({ orx }, provide) => provide(orx.url),
 
-  launchOrx: async ({ agent, outside }, use, info) => {
+  launchOrx: async ({ agent, outside }, provide, info) => {
     const launched: Orx[] = []
-    await use(async (options) => {
+    await provide(async (options) => {
       const orx = await startOrx({ agent, outside, ...options })
       launched.push(orx)
       return orx
@@ -91,9 +89,9 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
     }
   },
 
-  project: async ({ orx }, use, info) => use(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
+  project: async ({ orx }, provide, info) => provide(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
 
-  page: async ({ page, context, browser, agent, runs, outside, orx }, use, info) => {
+  page: async ({ page, context, browser, agent, runs, outside, orx }, provide, info) => {
     const offsets = { log: size(orx.log), agent: size(orx.agentLog), outside: outside.requests.length }
     const browserLog: string[] = []
     const pageErrors: string[] = []
@@ -118,7 +116,7 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
     }
 
     try {
-      await use(page)
+      await provide(page)
     } finally {
       browser.newContext = originalNewContext
     }

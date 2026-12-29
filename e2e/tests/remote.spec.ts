@@ -18,10 +18,12 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
-import type { ClientFrame } from '../../ui/src/api.gen.ts'
+import { call, output } from '../src/api.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import { remotePid, watchMachineRequests } from '../src/machines.ts'
+import { clientFrame, remoteSession as remoteSessionInfo } from '../src/messages.ts'
 import { freePort, sshLog, type Orx } from '../src/orx.ts'
+import { anything, array, boolean, checked, either, nothing, number, object, optional, parse, present, record, string } from '../src/shape.ts'
 import { chatState, composer, expect, send, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
@@ -35,6 +37,16 @@ async function addRemote(page: Page, host: string) {
   await expect(dialog.getByRole('checkbox', { name: /Keep this machine on the same version as this computer/ })).toBeChecked()
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
   return dialog
+}
+
+async function savedLocation(page: Page, workspace: string) {
+  const response = await page.request.get(`${workspace}/api/settings/ui-state`)
+  return response.ok() ? (await output('settings.uiState.get', response)).workspace?.lastLocation : undefined
+}
+
+async function sessionStatus(page: Page, dashboard: string) {
+  const response = await page.request.get(`${dashboard}/_orx/runtime`)
+  return checked(object({ session: remoteSessionInfo }), await response.json()).session.status
 }
 
 const signInTerminal = (scope: Page | Locator) => scope.getByRole('group', { name: /^SSH connection terminal for/ })
@@ -70,7 +82,7 @@ function countTerminals(page: Page) {
   return opened
 }
 
-const remoteSession = async (page: Page, orx: Orx) => (await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()).sessions[0]
+const remoteSession = async (orx: Orx) => (await orx.call('remote.sessions', null)).sessions[0]
 
 function configureLink(home: string, shape: LinkShape) {
   const link = path.join(home, 'tunnel-link.json')
@@ -101,7 +113,7 @@ async function startApp(home: string, binary: string, extra: Record<string, stri
   const child = spawn(binary, ['up', '--app-window', '--port', new URL(url).port], { env, stdio: ['pipe', 'pipe', 'pipe'] })
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   await new Promise<void>((resolve, reject) => {
-    const lines = createInterface({ input: child.stderr! })
+    const lines = createInterface({ input: child.stderr })
     child.once('exit', (code, signal) => reject(new Error(`app server exited (${signal ?? code})`)))
     lines.on('line', (line) => {
       if (line.includes(url)) resolve()
@@ -115,7 +127,7 @@ async function startApp(home: string, binary: string, extra: Record<string, stri
 }
 
 async function openRemoteDashboard(orx: Orx, host: string) {
-  const child = spawn(process.env.ORX_E2E_BINARY!, ['up', '--remote', host, '--no-browser', '--port', String(await freePort())], { env: orx.env, stdio: ['ignore', 'ignore', 'pipe'] })
+  const child = spawn(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY'), ['up', '--remote', host, '--no-browser', '--port', String(await freePort())], { env: orx.env, stdio: ['ignore', 'ignore', 'pipe'] })
   const dashboard = await new Promise<string>((resolve, reject) => {
     let said = ''
     createInterface({ input: child.stderr }).on('line', (line) => {
@@ -137,7 +149,7 @@ function dropConnection(orx: Orx, home: string) {
 async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
   const sessionsResponse = await page.request.get(`${orx.url}/api/remote/sessions`)
   await expect(sessionsResponse).toBeOK()
-  const { sessions: [remote] } = await sessionsResponse.json()
+  const { sessions: [remote] } = await output('remote.sessions', sessionsResponse)
   const prefix = `/_orx/workspaces/${remote.id}`
   const remoteApi = `${orx.url}${prefix}/api`
   const headers = { origin: orx.url }
@@ -147,10 +159,10 @@ async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
     data: { name: 'Cluster Training', path: path.join(remoteHome, 'training'), createFolder: true, requireNewFolder: true, initializeGit: true },
   })
   await expect(projectResponse).toBeOK()
-  const { project } = await projectResponse.json()
+  const { project } = await output('projects.create', projectResponse)
   const chatResponse = await page.request.post(`${remoteApi}/chat/sessions`, { headers, data: { projectId: project.id } })
   await expect(chatResponse).toBeOK()
-  const { session } = await chatResponse.json()
+  const { session } = await output('chats.create', chatResponse)
   const chat = `${remoteApi}/chat/sessions/${session.id}`
   const rename = (title: string) => page.request.patch(chat, { headers, data: { title } })
   return { remote, project, session, headers, rename, chat, workspace: `${orx.url}${prefix}` }
@@ -184,7 +196,7 @@ test('a remote is kept on this computer’s build, a newer one connects, and one
 
   const dialog = await addRemote(page, 'gpu-box')
   await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?gpu-box\W?$/ }), 'the remote host starts on this build and its API answers').toBeVisible({ timeout: 60_000 })
-  const settings = JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
+  const settings = parse(object({ matchedRemotes: array(string) }), readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
   expect(settings.matchedRemotes).toEqual(['gpu-box'])
   await dialog.getByRole('button', { name: 'Done' }).click()
 
@@ -267,7 +279,7 @@ test('a remote reconnects on its own after the link freezes and thaws', async ({
   const dialog = await addRemote(page, 'gpu-stall')
   await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?gpu-stall\W?$/ })).toBeVisible({ timeout: 60_000 })
   await dialog.getByRole('button', { name: 'Done' }).click()
-  const sessions = async () => (await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()).sessions
+  const sessions = async () => (await orx.call('remote.sessions', null)).sessions
   const [remote] = await sessions()
   const master = path.join(remoteHome, 'tunnel.pid')
   const original = readFileSync(master, 'utf8')
@@ -291,7 +303,7 @@ test('a machine stays connected and answers other chats while a big file goes up
   const { home, workspace, project } = await openRemoteChat(page, orx, 'gpu-uplink')
   const master = readFileSync(path.join(home, 'tunnel.pid'), 'utf8')
   const headers = { origin: orx.url }
-  const { session } = await (await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })).json()
+  const { session } = await call(workspace, 'chats.create', null, { projectId: project.id })
   const other = `${workspace}/api/chat/sessions/${session.id}`
   agent.script('How far along?', [{ say: 'Halfway there.' }])
   agent.script('Resume from this.', [{ say: 'Resumed.' }])
@@ -361,8 +373,8 @@ for (const pauseAttach of [false, true]) {
     await expect(errors).toHaveCount(0)
     expect(tunnel()).toBe(original)
     expect(remotePid(home, 'attach')).toBe(attach)
-    const { messages } = await (await page.request.get(`${chat}/messages`)).json()
-    expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+    const { messages } = await output('chats.messages', await page.request.get(`${chat}/messages`))
+    expect(messages.filter((message) => message.role === 'user')).toHaveLength(1)
     expect(readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('"session/prompt"'))).toHaveLength(1)
   })
 }
@@ -384,13 +396,13 @@ test('the gateway distinguishes a current attachment rejected by the host from a
   try {
     await expect.poll(async () => {
       const preview = await page.request.get(`${workspace}/_orx/stop-host`)
-      return (await preview.json()).attachmentCount
+      return checked(object({ attachmentCount: optional(number) }), await preview.json()).attachmentCount
     }).toBe(0)
     agent.release('current-token')
     const response = await held
     expect(response.status()).toBe(502)
     expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
-    const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+    const { sessions: [remote] } = await orx.call('remote.sessions', null)
     expect(remote.status).toBe('connected')
   } finally {
     configureLink(home, {})
@@ -408,7 +420,7 @@ test('requests on an expired attachment get a gateway 502, and ones whose connec
   const dialog = await addRemote(page, 'gpu-detach')
   await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
   await dialog.getByRole('button', { name: 'Done' }).click()
-  const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+  const { sessions: [remote] } = await orx.call('remote.sessions', null)
   const workspace = `${orx.url}/_orx/workspaces/${remote.id}`
   const headers = { origin: orx.url }
   const hold = (holdRequest: string) => {
@@ -424,7 +436,7 @@ test('requests on an expired attachment get a gateway 502, and ones whose connec
   await expect.poll(() => existsSync(path.join(home, 'tunnel.pid')), { message: 'cancel closed the listener while existing requests drained' }).toBe(false)
   await expect.poll(async () => {
     const preview = await page.request.get(`${workspace}/_orx/stop-host`)
-    return (await preview.json()).attachmentCount
+    return checked(object({ attachmentCount: optional(number) }), await preview.json()).attachmentCount
   }).toBe(0)
   agent.release('before-reconnect')
   expect((await disconnected).status()).toBe(502)
@@ -447,7 +459,7 @@ test('requests on an expired attachment get a gateway 502, and ones whose connec
 })
 
 test('a delivery check waits for the owner to finish preparing the worktree', async ({ page, agent, project }) => {
-  const { project: { repoPath } } = await (await page.request.get(`/api/projects/${project.id}`)).json()
+  const { project: { repoPath } } = await output('projects.get', await page.request.get(`/api/projects/${project.id}`))
   const hook = path.join(repoPath, '.git', 'hooks', 'post-checkout')
   writeFileSync(hook, `#!/bin/sh\nexec '${process.execPath}' -e 'fetch("${agent.url}/hold/checkout")'\n`, { mode: 0o755 })
   agent.script('Prepare the data', [{ say: 'Ready to train.' }])
@@ -458,7 +470,7 @@ test('a delivery check waits for the owner to finish preparing the worktree', as
   const posted = page.waitForRequest('**/api/chat/sessions/*/message')
   await send(page, 'Prepare the data with /preprocess@project')
   const request = await posted
-  const { clientTurnId } = request.postDataJSON()
+  const { clientTurnId } = checked(object({ clientTurnId: string }), request.postDataJSON())
   const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
   await expect(page.getByRole('feed').getByText('Prepare the data')).toBeVisible()
   await expect(sending).toHaveCount(0)
@@ -529,17 +541,17 @@ test('a lost side question survives a reload, and clears on reconnecting if it r
 
   agent.script(question, [{ say: 'Use 32.' }])
   deaf = true
-  const late = await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })
+  const late = await page.request.post(request.url(), { headers: { origin: orx.url }, data: checked(record(anything), request.postDataJSON()) })
   await expect(late).toBeOK()
-  const sideId = /sessions\/([^/]+)/.exec(request.url())![1]
+  const sideId = present(/sessions\/([^/]+)/.exec(request.url())?.[1], 'a chat address')
   await expect.poll(async () => JSON.stringify(await chatState(page, sideId))).toContain('Use 32.')
   deaf = false
-  await sockets.at(-1)!.close()
+  await present(sockets.at(-1), 'an open socket').close()
   await expect(side.getByText('Use 32.')).toBeVisible()
   await expect(side.getByRole('alert')).toHaveCount(0)
   await expect(side.getByRole('feed').getByText(question, { exact: true })).toHaveCount(1)
-  const { messages } = await (await page.request.get(request.url().replace(/message$/, 'messages'))).json()
-  expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+  const { messages } = await output('chats.messages', await page.request.get(request.url().replace(/message$/, 'messages')))
+  expect(messages.filter((message) => message.role === 'user')).toHaveLength(1)
 })
 
 test('a lost send stays pending until the remote confirms it once', async ({ page, agent, launchOrx }) => {
@@ -550,8 +562,8 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   const prompt = 'Measure validation loss.'
   const messages = () => requests.filter(({ path }) => `${orx.url}${path}` === `${chat}/message`)
   const checks = () => {
-    const { clientTurnId } = JSON.parse(messages().at(-1)!.body!)
-    return requests.filter(({ path }) => path.endsWith(`/submissions/${clientTurnId}`)).map(({ status, content }) => (status === 200 ? JSON.parse(content || 'null') : status))
+    const { clientTurnId } = parse(object({ clientTurnId: string }), present(messages().at(-1)?.body, 'a sent message'))
+    return requests.filter(({ path }) => path.endsWith(`/submissions/${clientTurnId}`)).map(({ status, content }) => (status === 200 ? parse(either(nothing, object({ accepted: boolean })), content || 'null') : status))
   }
   configureLink(home, { frozen: true })
   await send(page, prompt)
@@ -560,7 +572,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.goBack()
   await expect(page).toHaveURL(new RegExp(`/projects/${local.id}`))
   configureLink(home, { drop: true })
-  await expect.poll(() => messages()[0]!.waiting).toBe(false)
+  await expect.poll(() => messages()[0].waiting).toBe(false)
   configureLink(home, {})
   await expect.poll(checks, { timeout: 30_000 }).toContainEqual({ accepted: false })
   await page.goForward()
@@ -588,8 +600,8 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await expect(page.getByText('Validation complete.')).toBeVisible()
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
   await expect(composer(page)).not.toContainText(prompt)
-  const { messages: saved } = await (await page.request.get(`${chat}/messages`)).json()
-  expect(saved.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+  const { messages: saved } = await output('chats.messages', await page.request.get(`${chat}/messages`))
+  expect(saved.filter((message) => message.role === 'user')).toHaveLength(1)
 })
 
 test('a remote host is not stopped while its running experiments cannot be counted', async ({ page, launchOrx }) => {
@@ -651,21 +663,21 @@ test('desktop app and SSH remote host coexist in both directions without losing 
   try {
     const localHealthBefore = await page.request.get(`${desktop.url}/api/health`)
     await expect(localHealthBefore).toBeOK()
-    expect((await localHealthBefore.json()).instanceId).toBeNull()
+    expect((await output('health', localHealthBefore)).instanceId).toBeNull()
 
     const dialog = await addRemote(page, 'desktop-box')
     await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?desktop-box\W?$/ })).toBeVisible({ timeout: 60_000 })
     await dialog.getByRole('button', { name: 'Done' }).click()
 
-    const { sessions } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
-    const desktopSession = sessions.find((s: { host: string }) => s.host === 'desktop-box')
+    const { sessions } = await orx.call('remote.sessions', null)
+    const desktopSession = sessions.find((s) => s.host === 'desktop-box')
     expect(desktopSession).toBeTruthy()
-    const remoteHealth = await page.request.get(`${orx.url}/_orx/workspaces/${desktopSession.id}/api/health`)
+    const remoteHealth = await page.request.get(`${orx.url}/_orx/workspaces/${desktopSession?.id}/api/health`)
     await expect(remoteHealth).toBeOK()
-    expect((await remoteHealth.json()).instanceId).toBeTruthy()
+    expect((await output('health', remoteHealth)).instanceId).toBeTruthy()
     const localHealthAfter = await page.request.get(`${desktop.url}/api/health`)
     await expect(localHealthAfter).toBeOK()
-    expect((await localHealthAfter.json()).instanceId).toBeNull()
+    expect((await output('health', localHealthAfter)).instanceId).toBeNull()
   } finally {
     await desktop.stop()
   }
@@ -673,21 +685,21 @@ test('desktop app and SSH remote host coexist in both directions without losing 
   const reverseDialog = await addRemote(page, 'remote-first')
   await expect(reverseDialog.getByRole('heading', { name: /^Set up agents on \W?remote-first\W?$/ })).toBeVisible({ timeout: 60_000 })
   await reverseDialog.getByRole('button', { name: 'Done' }).click()
-  const { sessions: afterReverse } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
-  const reverseSession = afterReverse.find((s: { host: string }) => s.host === 'remote-first')
+  const { sessions: afterReverse } = await orx.call('remote.sessions', null)
+  const reverseSession = afterReverse.find((s) => s.host === 'remote-first')
   expect(reverseSession).toBeTruthy()
-  const firstHealth = await (await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession.id}/api/health`)).json()
+  const firstHealth = await output('health', await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession?.id}/api/health`))
   expect(firstHealth.instanceId).toBeTruthy()
 
   const reverseBin = path.join(reverseHome, '.cargo', 'bin', 'orx')
   const statusOut = execFileSync(reverseBin, ['remote-host', 'status'], { env: remoteEnv(reverseHome), encoding: 'utf8' })
-  const statusLine = statusOut.split('\n').find((line) => line.startsWith('ORX_REMOTE_HOST='))!
-  const priorRemotePort: number = JSON.parse(statusLine.slice('ORX_REMOTE_HOST='.length)).descriptor.port
+  const statusLine = present(statusOut.split('\n').find((line) => line.startsWith('ORX_REMOTE_HOST=')), 'the remote host status')
+  const priorRemotePort = parse(object({ descriptor: object({ port: number }) }), statusLine.slice('ORX_REMOTE_HOST='.length)).descriptor.port
   const reverse = await startApp(reverseHome, reverseBin)
   try {
     const localHealth = await page.request.get(`${reverse.url}/api/health`)
     await expect(localHealth).toBeOK()
-    expect((await localHealth.json()).instanceId).toBeNull()
+    expect((await output('health', localHealth)).instanceId).toBeNull()
 
     const priorAuthCheck = await page.request.get(`http://127.0.0.1:${priorRemotePort}/api/health`)
     expect(priorAuthCheck.status(), 'previously authenticated remote port stays authenticated after desktop takeover').toBe(401)
@@ -695,9 +707,9 @@ test('desktop app and SSH remote host coexist in both directions without losing 
     await expect
       .poll(
         async () => {
-          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession.id}/api/health`)
+          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession?.id}/api/health`)
           if (!res.ok()) return null
-          return (await res.json()).instanceId
+          return (await output('health', res)).instanceId
         },
         { message: 'remote workspace stays attached with the same instanceId after desktop app hand-off', timeout: 30_000 },
       )
@@ -712,9 +724,9 @@ test('desktop app and SSH remote host coexist in both directions without losing 
     await expect
       .poll(
         async () => {
-          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession.id}/api/health`)
+          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession?.id}/api/health`)
           if (!res.ok()) return null
-          return (await res.json()).instanceId
+          return (await output('health', res)).instanceId
         },
         { message: 'remote workspace reattaches to the persistent host after idle desktop quit', timeout: 30_000 },
       )
@@ -732,7 +744,7 @@ test('SSH Connect prefers a macOS app bundle over a stale binary in ~/.cargo/bin
   const macHome = orx.addRemote('mac-app-box', { reports: '0.1.0', protocol: 1 })
   const macOsDir = path.join(macHome, 'Applications', 'OpenResearch.app', 'Contents', 'MacOS')
   mkdirSync(macOsDir, { recursive: true })
-  const binaryDir = path.dirname(process.env.ORX_E2E_BINARY!)
+  const binaryDir = path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY'))
   copyFileSync(path.join(binaryDir, 'orx'), path.join(macOsDir, 'OpenResearch'))
   copyFileSync(path.join(binaryDir, 'orx-host'), path.join(macOsDir, 'orx-host'))
   symlinkSync('OpenResearch', path.join(macOsDir, 'orx'))
@@ -754,7 +766,7 @@ test('SSH Connect prefers a Linux AppImage desktop entry over a stale binary in 
   const desktopDir = path.join(linuxHome, '.local', 'share', 'applications')
   mkdirSync(appsDir, { recursive: true })
   mkdirSync(desktopDir, { recursive: true })
-  const binaryDir = path.dirname(process.env.ORX_E2E_BINARY!)
+  const binaryDir = path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY'))
   const realOrx = path.join(appsDir, 'orx-real')
   copyFileSync(path.join(binaryDir, 'orx'), realOrx)
   copyFileSync(path.join(binaryDir, 'orx-host'), path.join(appsDir, 'orx-host'))
@@ -787,7 +799,7 @@ test('a compatible remote desktop app connects without background self-updates o
   writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify({ updateChannel: 'stable' }))
   const macOsDir = path.join(macHome, 'Applications', 'OpenResearch.app', 'Contents', 'MacOS')
   mkdirSync(macOsDir, { recursive: true })
-  const binaryDir = path.dirname(process.env.ORX_E2E_BINARY!)
+  const binaryDir = path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY'))
   const realOrx = path.join(macHome, '.real-desktop', 'orx')
   mkdirSync(path.dirname(realOrx), { recursive: true })
   copyFileSync(path.join(binaryDir, 'orx'), realOrx)
@@ -805,12 +817,12 @@ test('a compatible remote desktop app connects without background self-updates o
   await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?stable-mac-box\W?$/ })).toBeVisible({ timeout: 60_000 })
   await dialog.getByRole('button', { name: 'Done' }).click()
 
-  const { sessions } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
-  const session = sessions.find((s: { host: string }) => s.host === 'stable-mac-box')
+  const { sessions } = await orx.call('remote.sessions', null)
+  const session = sessions.find((s) => s.host === 'stable-mac-box')
   expect(session).toBeTruthy()
-  expect(session.status).toBe('connected')
-  expect(session.canUpdate).toBe(false)
-  const settings = JSON.parse(readFileSync(path.join(configDir, 'settings.json'), 'utf8'))
+  expect(session?.status).toBe('connected')
+  expect(session?.canUpdate).toBe(false)
+  const settings = parse(object({ updateChannel: string }), readFileSync(path.join(configDir, 'settings.json'), 'utf8'))
   expect(settings.updateChannel).toBe('stable')
   expect(() => readFileSync(updateLog, 'utf8')).toThrow()
 })
@@ -1101,9 +1113,9 @@ test('a machine that asks for a password connects after one sign-in, comes back 
   expect(existsSync(path.join(home, '.orx')), 'a machine for chats gets nothing for experiments').toBe(false)
 
   const before = sshLog(home)
-  process.kill(before.channels.at(-1)!.pid, 'SIGKILL')
+  process.kill(present(before.channels.at(-1), 'a channel').pid, 'SIGKILL')
   await expect.poll(() => sshLog(home).channels.length).toBe(before.channels.length + 1)
-  await expect.poll(async () => (await remoteSession(page, orx)).status).toBe('connected')
+  await expect.poll(async () => (await remoteSession(orx)).status).toBe('connected')
   expect(sshLog(home).connections).toHaveLength(before.connections.length)
   expect(sshLog(home).signIns).toHaveLength(1)
 
@@ -1286,7 +1298,7 @@ test('a connection comes back on the same login after its settings file is clean
   const session = await orx.connect('lab')
   await session.wait('connected')
 
-  const { args, pid } = sshLog(home).channels.at(-1)!
+  const { args, pid } = present(sshLog(home).channels.at(-1), 'a channel')
   rmSync(args[args.indexOf('-F') + 1])
   process.kill(pid, 'SIGKILL')
   await expect.poll(() => sshLog(home).channels.filter(({ forward }) => forward).length).toBe(2)
@@ -1310,7 +1322,7 @@ test('changing a connected machine’s command opens the machine it names now an
   await dialog.getByRole('textbox', { name: 'SSH connection' }).fill('ssh -p 2202 lab')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
-  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('connected')
+  await expect.poll(async () => (await remoteSession(orx)).status, { timeout: 30_000 }).toBe('connected')
 
   expect(sshLog(home).connections, 'the new command opens a connection of its own').toHaveLength(2)
   expect(process.kill(before, 0), 'work on the old machine keeps its connection').toBe(true)
@@ -1319,8 +1331,8 @@ test('changing a connected machine’s command opens the machine it names now an
 test('a save that a connected machine is too busy for offers Retry', async ({ page, launchOrx }) => {
   const orx = await launchOrx()
   const { home, workspace, chat } = await openRemoteChat(page, orx, 'lab')
-  const remembered = async () => (await (await page.request.get(`${workspace}/api/settings/ui-state`)).json()).workspace?.lastLocation
-  await expect.poll(remembered).toContain(chat.split('/').at(-1)!)
+  const remembered = () => savedLocation(page, workspace)
+  await expect.poll(remembered).toContain(present(chat.split('/').at(-1), 'a chat id'))
 
   const retry = page.getByRole('button', { name: 'Retry', exact: true })
   const store = new DatabaseSync(path.join(home, '.local/share/openresearch/store.db'), { timeout: 5000 })
@@ -1347,8 +1359,11 @@ test('a chat opened while its machine reconnects is remembered once the machine 
   await page.routeWebSocket('**/api/events/ws', (socket) => {
     const server = socket.connectToServer()
     socket.onMessage((message) => {
-      const frame = JSON.parse(String(message)) as ClientFrame
-      if (!holdNextSave || frame.type !== 'request' || frame.method !== 'POST' || !frame.path.endsWith('/api/settings/ui-state')) return server.send(message)
+      const frame = parse(clientFrame, String(message))
+      if (!holdNextSave || frame.type !== 'request' || frame.method !== 'POST' || !frame.path.endsWith('/api/settings/ui-state')) {
+        server.send(message)
+        return
+      }
       holdNextSave = false
       saving.resolve(() => socket.send(JSON.stringify({ type: 'down', id: frame.id })))
     })
@@ -1357,11 +1372,14 @@ test('a chat opened while its machine reconnects is remembered once the machine 
   const headers = { origin: orx.url }
   const created = await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })
   await expect(created).toBeOK()
-  const { session } = await created.json()
+  const { session } = await output('chats.create', created)
   await expect(await page.request.patch(`${workspace}/api/chat/sessions/${session.id}`, { headers, data: { title: 'Compare the runs' } })).toBeOK()
-  const saved = async (route: string) => (await page.request.get(`${workspace}/api/${route}`)).json()
-  const remembered = async () => [(await saved(`projects/${project.id}/ui-state`)).lastTaskId, (await saved('settings/ui-state')).workspace?.lastLocation]
-  const first = chat.split('/').at(-1)!
+  const lastTask = async () => {
+    const response = await page.request.get(`${workspace}/api/projects/${project.id}/ui-state`)
+    return response.ok() ? (await output('projects.uiState.get', response))?.lastTaskId : undefined
+  }
+  const remembered = async () => [await lastTask(), await savedLocation(page, workspace)]
+  const first = present(chat.split('/').at(-1), 'a chat id')
   await page.getByRole('button', { name: /^Compare the runs/ }).click()
   await expect.poll(remembered).toEqual([session.id, expect.stringContaining(session.id)])
 
@@ -1389,8 +1407,8 @@ test('a chat opened while its machine reconnects is remembered once the machine 
   await expect(page.getByText('The remote OpenResearch connection is unavailable.')).toHaveCount(0)
 
   await page.waitForResponse(async (response) =>
-    response.url() === `${orx.url}/api/remote/sessions` && (await response.json()).sessions[0].status === 'connected')
-  const listed = Promise.withResolvers<void>()
+    response.url() === `${orx.url}/api/remote/sessions` && checked(object({ sessions: array(remoteSessionInfo) }), await response.json()).sessions[0].status === 'connected')
+  const listed = Promise.withResolvers<undefined>()
   await page.route('**/api/remote/sessions', async (route) => {
     await listed.promise
     await route.continue()
@@ -1404,8 +1422,8 @@ test('a chat opened while its machine reconnects is remembered once the machine 
     .filter(({ method, path, status }) => method === 'POST' && path.endsWith('/ui-state') && status === 502)
     .map(({ path }) => path.replace(/.*\/api\//, '')).sort()).toEqual([`projects/${project.id}/ui-state`, 'settings/ui-state'])
   await strip.click()
-  await expect.poll(async () => (await remoteSession(page, orx)).status, { timeout: 30_000 }).toBe('connected')
-  listed.resolve()
+  await expect.poll(async () => (await remoteSession(orx)).status, { timeout: 30_000 }).toBe('connected')
+  listed.resolve(undefined)
   await expect.poll(remembered, { message: 'a machine that kept running gets the saves it missed', timeout: 30_000 }).toEqual([first, expect.stringContaining(first)])
 
   dropConnection(orx, home)
@@ -1489,14 +1507,9 @@ test('the page of orx up --remote names its machine in the live usage and stops 
   const home = orx.addRemote('lab')
   const { child, dashboard } = await openRemoteDashboard(orx, 'lab')
   try {
-    await expect.poll(async () => (await (await page.request.get(`${dashboard}/_orx/runtime`)).json()).session.status, { timeout: 30_000 }).toBe('connected')
-    const post = async (route: string, data: object) => {
-      const response = await page.request.post(`${dashboard}/api/${route}`, { headers: { origin: new URL(dashboard).origin }, data })
-      await expect(response).toBeOK()
-      return response.json()
-    }
-    await post('settings/ui-state', { onboardingCompleted: true, tourCompleted: true })
-    const { project } = await post('projects', { name: 'Remote', path: path.join(home, 'training'), createFolder: true, requireNewFolder: true, initializeGit: true })
+    await expect.poll(() => sessionStatus(page, dashboard), { timeout: 30_000 }).toBe('connected')
+    await expect(await page.request.post(`${dashboard}/api/settings/ui-state`, { headers: { origin: new URL(dashboard).origin }, data: { onboardingCompleted: true, tourCompleted: true } })).toBeOK()
+    const { project } = await call(dashboard, 'projects.create', null, { name: 'Remote', path: path.join(home, 'training'), createFolder: true, requireNewFolder: true, initializeGit: true })
     await page.goto(new URL(`/projects/${project.id}/settings/compute`, dashboard).href)
     await expect(page.getByRole('button', { name: /^\W?lab.*CPU/ })).toBeVisible()
     dropConnection(orx, home)
@@ -1566,13 +1579,13 @@ test('a login that ends under an open chat waits for a click, and signing in bri
   const details = page.getByRole('button', { name: /^Could not connect to \W?asks\W? .*Details$/ })
   await expect(details).toBeVisible({ timeout: 30_000 })
   const opened = terminals.length
-  const stale = Promise.withResolvers<void>()
+  const stale = Promise.withResolvers<undefined>()
   reading = stale.promise
   writeFileSync(faults, JSON.stringify({ prompt: 'Password:' }))
   await orx.api('/api/remote/sessions', { host: 'asks' })
   await expect(machines, 'the list of machines hears of the refusal first').toBeVisible({ timeout: 30_000 })
   await details.click()
-  stale.resolve()
+  stale.resolve(undefined)
   await expect(dialog.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
   expect(terminals, 'Details never starts a sign-in').toHaveLength(opened)
   await dialog.getByRole('button', { name: 'Close remote host picker' }).click()
@@ -1595,7 +1608,7 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
   await answer(dialog, 'fixture-answer')
   await expect(agentsStep(dialog)).toBeVisible({ timeout: 60_000 })
 
-  const status = async () => (await remoteSession(page, orx))?.status
+  const status = async () => (await orx.call('remote.sessions', null)).sessions.at(0)?.status
   const reusing = () => sshLog(home).channels.filter(({ args }) => args.includes('-oProxyCommand=false')).length
   const freeze = async () => {
     const before = reusing()
@@ -1603,7 +1616,7 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
     await expect.poll(reusing, { message: 'the retry goes through the typed login', timeout: 30_000 }).toBeGreaterThan(before)
   }
   const saved = path.join(orx.data, 'remote-sessions')
-  const record = path.join(saved, readdirSync(saved).find((name) => name.endsWith('.signed-in'))!)
+  const record = path.join(saved, present(readdirSync(saved).find((name) => name.endsWith('.signed-in')), 'a signed-in record'))
   for (const change of ['none', 'unreadable record', 'restart']) {
     if (change === 'unreadable record') {
       renameSync(record, `${record}.kept`)
@@ -1641,7 +1654,7 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
   await expect(signInTerminal(dialog), 'nobody asked to sign in').toHaveCount(0)
   for (const crashed of [false, true, true]) {
     if (crashed) await orx.restart('SIGKILL')
-    await expect.poll(() => remoteSession(page, orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
+    await expect.poll(() => remoteSession(orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
     expect(sshLog(home).connections, 'a refusal outlives orx').toHaveLength(connections.length + 1)
   }
   expect(sshLog(home).signIns).toHaveLength(1)
@@ -1688,7 +1701,7 @@ Host gate
   expect(jumpSockets().slice(stalled.length), 'the check and the sign-in').toEqual(['none', 'none'])
   agent.release('reuse')
 
-  process.kill(sshLog(home).connections.at(-1)!.pid, 'SIGKILL')
+  process.kill(present(sshLog(home).connections.at(-1), 'a connection').pid, 'SIGKILL')
   await expect.poll(jumpSockets, { timeout: 30_000 }).toEqual([...stalled, 'none', 'none', 'own'])
 })
 
@@ -1711,7 +1724,7 @@ test('a file on its way to a machine whose login is gone comes back at once', as
   writeFileSync(faults, JSON.stringify({ prompt: 'Password:' }))
   agent.release('reuse')
   await expect(page.getByRole('alert').filter({ hasText: 'The connection to asks dropped. Try again.' })).toBeVisible({ timeout: 10_000 })
-  expect(await remoteSession(page, orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
+  expect(await remoteSession(orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
 })
 
 test('a changed host key shows what ssh said, starts no sign-in, and connects once the key is accepted', async ({ page, launchOrx }) => {
@@ -1723,7 +1736,7 @@ test('a changed host key shows what ssh said, starts no sign-in, and connects on
     '@'.repeat(59),
     '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
     '@'.repeat(59),
-    ...Array(100).fill('debug1: a proxy that has a lot to say'),
+    ...Array<string>(100).fill('debug1: a proxy that has a lot to say'),
     'Someone could be eavesdropping on you right now (man-in-the-middle attack)!',
     'Offending ED25519 key in /home/e2e/.ssh/known_hosts:4',
     'Host key for rebuilt has changed and you have requested strict checking.',
@@ -1744,7 +1757,7 @@ test('a changed host key shows what ssh said, starts no sign-in, and connects on
   writeFileSync(path.join(home, 'faults.json'), '{}')
   await dialog.getByRole('button', { name: 'Try again' }).click()
   await expect(dialog).toBeHidden({ timeout: 60_000 })
-  await expect.poll(async () => (await remoteSession(page, orx)).status).toBe('connected')
+  await expect.poll(async () => (await remoteSession(orx)).status).toBe('connected')
   expect(terminals).toHaveLength(0)
 })
 
@@ -1761,7 +1774,7 @@ test('a second window is told about the first one’s sign-in instead of startin
     await project.open(window)
     await window.getByRole('button', { name: /^Sign in \W?shared\W?$/ }).click()
     dialogs.push(window.getByRole('dialog', { name: 'shared' }))
-    await expect(signInTerminal(dialogs.at(-1)!)).toContainText(window === page ? 'Password:' : 'Another window is signing in to', { timeout: 30_000 })
+    await expect(signInTerminal(present(dialogs.at(-1), 'a dialog'))).toContainText(window === page ? 'Password:' : 'Another window is signing in to', { timeout: 30_000 })
   }
   expect(sshLog(home).prompts).toHaveLength(1)
 
@@ -1796,12 +1809,12 @@ test('Sign in starts one even while another part of the page still shows the mac
   test.setTimeout(180_000)
   const orx = await launchOrx()
   const { home, local } = await openRemoteChat(page, orx, 'asks', 'fixture-answer')
-  const { session } = await orx.api<{ session: { id: string } }>('/api/chat/sessions', { projectId: local.id })
+  const { session } = await orx.call('chats.create', null, { projectId: local.id })
   await orx.api(`/api/chat/sessions/${session.id}`, { title: 'Local notes' }, 'PATCH')
   const dialog = page.getByRole('dialog', { name: 'asks' })
   const endLogin = () => process.kill(Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')), 'SIGKILL')
 
-  const listed = Promise.withResolvers<void>()
+  const listed = Promise.withResolvers<undefined>()
   await page.route(`${orx.url}/api/remote/sessions`, async (route) => {
     await listed.promise
     await route.continue()
@@ -1809,7 +1822,7 @@ test('Sign in starts one even while another part of the page still shows the mac
   endLogin()
   await page.getByRole('button', { name: /^\W?asks\W?'s SSH access needs a password or authentication code Sign in$/ }).click()
   await answer(dialog, 'fixture-answer')
-  listed.resolve()
+  listed.resolve(undefined)
   await expect(dialog).toBeHidden({ timeout: 60_000 })
 
   await page.getByRole('button', { name: /^Local notes/ }).click()
@@ -1915,7 +1928,7 @@ test('orx up --remote with a port opens the page at the sign-in when the jump ho
   const gate = asksForPassword(orx, 'gate')
   writeSshConfig(orx, 'Host alone\n  ProxyJump gate\n')
   await (await orx.connect('alone:2222')).wait('disconnected')
-  const { id } = await remoteSession(page, orx)
+  const { id } = await remoteSession(orx)
   const { child, dashboard } = await openRemoteDashboard(orx, 'alone:2222')
   try {
     await page.goto(dashboard)
@@ -1934,7 +1947,7 @@ test('orx up --remote with a port opens the page at the sign-in when the jump ho
     expect(await refusal(other, `/_orx/workspaces/${id}/_orx/ssh/connect?session=${id}`)).toContain('Another window is signing in to')
     expect(sshLog(gate).prompts).toHaveLength(1)
     await answer(page, 'fixture-answer')
-    await expect.poll(async () => (await (await page.request.get(`${dashboard}/_orx/runtime`)).json()).session.status, { timeout: 30_000 }).toBe('connected')
+    await expect.poll(() => sessionStatus(page, dashboard), { timeout: 30_000 }).toBe('connected')
     await expect(page.getByRole('heading', { name: /^Sign in to / })).toBeHidden()
     expect(sshLog(gate).signIns).toHaveLength(1)
   } finally {
@@ -1989,11 +2002,11 @@ test('a remote host that fails to start offers no sign-in, and a refusal buried 
 
   writeFileSync(path.join(home, 'allow'), '')
   writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ trace: true, refuse: true, forwardOnly: true }))
-  const { id } = await remoteSession(page, orx)
+  const { id } = await remoteSession(orx)
   const before = sshLog(home).channels.length
   await expect(await page.request.post(`${orx.url}/_orx/workspaces/${id}/_orx/reconnect`, { headers: { origin: orx.url } })).toBeOK()
   await expect.poll(async () => {
-    const session = await remoteSession(page, orx)
+    const session = await remoteSession(orx)
     return session.status === 'disconnected' && session.error
   }, { timeout: 20_000 }).toBe('ssh traced failed (exit 255): traced: Permission denied (publickey).')
   expect(sshLog(home).channels).toHaveLength(before + 2)
@@ -2009,7 +2022,7 @@ test('a machine running the desktop app offers its update, asks before stopping 
   await page.routeWebSocket('**/api/events/ws', (socket) => {
     const server = socket.connectToServer()
     socket.onMessage(async (message) => {
-      const frame = JSON.parse(String(message)) as ClientFrame
+      const frame = parse(clientFrame, String(message))
       if (frame.type === 'request' && frame.path.endsWith('/_orx/update')) {
         attempts.push(frame.body ?? '')
         await beforeUpdate()
@@ -2021,7 +2034,7 @@ test('a machine running the desktop app offers its update, asks before stopping 
   const home = orx.addRemote('mac-box')
   const macOs = path.join(home, 'Applications', 'OpenResearch.app', 'Contents', 'MacOS')
   mkdirSync(macOs, { recursive: true })
-  const binaryDir = path.dirname(process.env.ORX_E2E_BINARY!)
+  const binaryDir = path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY'))
   const app = path.join(macOs, 'OpenResearch')
   copyFileSync(path.join(binaryDir, 'orx'), app)
   copyFileSync(path.join(binaryDir, 'orx-host'), path.join(macOs, 'orx-host'))
@@ -2051,7 +2064,7 @@ esac
     NO_PROXY: '127.0.0.1,localhost',
   })
   try {
-    const instance = async () => (await (await page.request.get(`${server.url}/api/update`)).json()).instance
+    const instance = async () => (await call(server.url, 'update.status', null)).instance
     await local.open(page)
     const setup = await addRemote(page, 'mac-box')
     await expect(setup.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
@@ -2073,7 +2086,7 @@ esac
     const startAgent = async (title: string, say: string) => {
       const created = await page.request.post(`${workspace}/api/chat/sessions`, { headers, data: { projectId: project.id } })
       await expect(created).toBeOK()
-      const chat = `${workspace}/api/chat/sessions/${(await created.json()).session.id}`
+      const chat = `${workspace}/api/chat/sessions/${(await output('chats.create', created)).session.id}`
       await expect(await page.request.patch(chat, { headers, data: { title } })).toBeOK()
       agent.holdStart(title)
       agent.script(`${title}.`, [{ say }])
@@ -2107,8 +2120,8 @@ esac
     agent.release('Check the labels')
     agent.release('Check the sizes')
     await expect.poll(async () => {
-      const { agents } = await (await page.request.get(`${workspace}/api/pending-work`)).json()
-      return agents.filter((agent: { resumesAfterRestart: boolean }) => !agent.resumesAfterRestart)
+      const { agents } = await call(workspace, 'pendingWork.get', null)
+      return agents.filter((agent) => !agent.resumesAfterRestart)
     }, { message: 'only work the restart carries over is left' }).toEqual([])
 
     await update.click()

@@ -6,6 +6,7 @@ import type { LiveUpdates } from "./live";
 import { mutations } from "./mutations";
 import { queryOptions } from "@tanstack/react-query";
 import type * as api from "../api";
+import { isRecord } from "../workspaceState";
 import type { ArtifactEntry } from "../api.gen";
 
 export function createFileQueries(client: WorkspaceClient, api: Api) {
@@ -198,8 +199,8 @@ export const mutSaveProjectFile = mutations.define({
     onSuccess(({ version }) => ws.queryClient.setQueriesData<api.ProjectFile>({
       queryKey: ws.workspaceKey("getProjectFile", projectId),
       predicate: ({ queryKey }) => {
-        const opts = queryKey[5] as api.CheckoutRef;
-        return opts.sessionId === sessionId && !opts.ref;
+        const opts = queryKey[5];
+        return isRecord(opts) && opts.sessionId === sessionId && !opts.ref;
       },
     }, (file) => file?.path === path ? { ...file, content, version } : file));
   },

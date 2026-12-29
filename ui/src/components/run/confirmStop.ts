@@ -2,7 +2,7 @@ import { autoDir } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import type { Workspace } from "../../workspace";
 
-export function confirmStop({ showConfirmDialog }: Workspace["dialogs"], name: string, stop: () => Promise<unknown> | void) {
+export function confirmStop({ showConfirmDialog }: Workspace["dialogs"], name: string, stop: () => unknown) {
   showConfirmDialog({
     title: m.run_stop_title({ name: autoDir(name) }),
     description: m.run_stop_effect(),

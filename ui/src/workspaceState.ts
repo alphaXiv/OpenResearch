@@ -55,7 +55,7 @@ const nonempty = (value: unknown): value is string => typeof value === "string" 
 const optionalString = (value: unknown) => value == null || nonempty(value);
 
 export function parsePane(value: unknown): Pane | undefined {
-  if (!isRecord(value)) return;
+  if (!isRecord(value)) return undefined;
   const only = (...fields: string[]) => Object.keys(value).every((field) => fields.includes(field));
   switch (value.kind) {
     case "home":
@@ -87,6 +87,7 @@ export function parsePane(value: unknown): Pane | undefined {
     case "side":
       if (only("kind", "sessionId") && (value.sessionId === null || nonempty(value.sessionId))) return { kind: "side", sessionId: value.sessionId };
   }
+  return undefined;
 }
 
 export interface Destination {

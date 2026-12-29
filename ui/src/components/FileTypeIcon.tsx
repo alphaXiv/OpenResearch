@@ -242,6 +242,8 @@ function glyphFor(glyph: Glyph): ReactElement {
           <path d="M5 8h6M5 10.5h6M5 13h4" stroke="currentColor" strokeWidth="1.2" />
         </>
       );
+    default:
+      return glyph satisfies never;
   }
 }
 

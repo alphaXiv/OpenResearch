@@ -22,7 +22,7 @@ export function ImageModal({ src, alt, name, onClose, onError }: {
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const area = viewport;
-    if (!area) return;
+    if (!area) return undefined;
     const observer = new ResizeObserver(([entry]) => {
       setBounds({ width: entry.contentRect.width, height: entry.contentRect.height });
     });

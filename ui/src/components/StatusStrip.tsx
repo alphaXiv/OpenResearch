@@ -186,7 +186,7 @@ function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
   const updateAgent = useUpdateAgent(remote);
   const refresh = useMutate(mutRefreshUsage);
 
-  const readAts = (report.plans ?? []).filter((plan) => !plan.error && plan.readAt).map((plan) => Date.parse(plan.readAt!));
+  const readAts = (report.plans ?? []).flatMap((plan) => !plan.error && plan.readAt ? [Date.parse(plan.readAt)] : []);
   const updatedAt = Math.min(fetchedAt, ...readAts);
   const ai = spendSeries(report, (harness) => harnesses.find((h) => h.id === harness && !h.profile)?.name ?? harness);
   const compute = spendSeries(report);

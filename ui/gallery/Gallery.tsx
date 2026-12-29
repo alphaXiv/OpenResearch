@@ -19,9 +19,9 @@ function Specimen({ entry, client, locale }: { entry: Entry; client: QueryClient
   const name = useId();
 
   useEffect(() => {
-    if (!pinned || entry.pin !== "stage" || !portalContainer) return;
+    if (!pinned || entry.pin !== "stage" || !portalContainer) return undefined;
     const trigger = area.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][aria-expanded]');
-    if (!trigger) return;
+    if (!trigger) return undefined;
     // A click without a pointer press opens this trigger without dismissing the other pinned cards.
     const open = () => {
       if (trigger.getAttribute("aria-expanded") === "false") {

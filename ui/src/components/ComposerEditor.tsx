@@ -50,6 +50,7 @@ import {
   type ComposerAttachment,
 } from "../composerStash";
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
+import { isImeKey } from "../imeKey";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
 import { m } from "../paraglide/messages.js";
 import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
@@ -413,11 +414,6 @@ function modeExtension(plain: boolean): Extension {
   return plain ? EditorView.editorAttributes.of({ class: "cm-plain" }) : [markdownSource, livePreview];
 }
 
-function isComposing(event: KeyboardEvent): boolean {
-  // WebKit can end composition before the confirming keydown (keyCode 229).
-  return event.isComposing || event.keyCode === 229;
-}
-
 const MIN_HEIGHT = 44;
 
 function storedHeight(key: string): number | null {
@@ -513,7 +509,7 @@ export function ComposerEditor({
         history(),
         Prec.highest(EditorView.domEventHandlers({
           keydown(event) {
-            if (isComposing(event)) return false;
+            if (isImeKey(event)) return false;
             latest.current.onKeyDown(event);
             return event.defaultPrevented;
           },
@@ -545,7 +541,7 @@ export function ComposerEditor({
         ]),
         Prec.lowest(EditorView.domEventHandlers({
           keydown(event) {
-            if (event.key !== "Enter" || event.shiftKey || isComposing(event)) return false;
+            if (event.key !== "Enter" || event.shiftKey || isImeKey(event)) return false;
             event.preventDefault();
             latest.current.onSubmit(event);
             return true;
@@ -573,7 +569,8 @@ export function ComposerEditor({
   valueState.current = () => createState(value);
 
   useLayoutEffect(() => {
-    const view = new EditorView({ state: valueState.current(), parent: hostRef.current! });
+    if (!hostRef.current) return undefined;
+    const view = new EditorView({ state: valueState.current(), parent: hostRef.current });
     viewRef.current = view;
     return () => {
       viewRef.current = null;
@@ -632,7 +629,7 @@ export function ComposerEditor({
 
   useLayoutEffect(() => {
     const dom = viewRef.current?.dom;
-    if (!dom) return;
+    if (!dom) return undefined;
     const measure = () => setHeightLimit(maxHeight(dom));
     measure();
     const pane = dom.closest(".chat-pane");
@@ -705,7 +702,7 @@ export function ComposerEditor({
       ref={hostRef}
       className="composer-editor min-w-0 flex-1 [--editor-pad-x:var(--composer-pad-x,12px)] [--editor-pad-y:10px]"
       onKeyDown={(event) => {
-        if (isComposing(event.nativeEvent) || viewRef.current?.composing) {
+        if (isImeKey(event.nativeEvent) || viewRef.current?.composing) {
           event.stopPropagation();
           return;
         }
@@ -839,7 +836,7 @@ function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attach
   useEffect(() => {
     if (skipText) {
       setExcerpt(null);
-      return;
+      return undefined;
     }
     let cancelled = false;
     void readAttachmentText(workspace, attachment, 1024).then((text) => {

@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { useWorkspace } from "../workspace";
 import type { DialogContentProps } from "../dialog";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -79,7 +80,7 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
   const command = shown && !shown.includes("\n") ? shown : undefined;
   const managed = action === "install" && Boolean(commands.managedFrom);
   const pageSignIn = action === "login" && PAGE_SIGN_INS.has(harness.id);
-  const setupPath = `/api/harnesses/setup?${new URLSearchParams({ harness: harness.id, action, ...(profile && action === "login" ? { profile } : {}) })}`;
+  const setupPath = `${routePath("harnesses.setup", null)}?${new URLSearchParams({ harness: harness.id, action, ...(profile && action === "login" ? { profile } : {}) })}`;
   const name = harness.profile?.name ?? harness.label?.name ?? harness.name;
 
   useEffect(() => {

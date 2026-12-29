@@ -61,7 +61,7 @@ function preservePartialInlineContext(range: Range, container: HTMLElement): voi
   const end = elementForNode(range.endContainer);
   if (Array.from(container.childNodes).every((node) => node.nodeType === Node.TEXT_NODE)) {
     let ancestor = elementForNode(range.startContainer);
-    while (ancestor && ancestor.matches(".md *") && ancestor.contains(end)) {
+    while (ancestor?.matches(".md *") && ancestor.contains(end)) {
       if (INLINE_MARKDOWN_TAGS.has(ancestor.tagName)) {
         const wrapper = ancestor.cloneNode(false);
         if (wrapper instanceof HTMLElement) {
@@ -354,7 +354,7 @@ export function useTranscriptSelection(
   }, [update, rootRef]);
 
   useEffect(() => {
-    if (!action) return;
+    if (!action) return undefined;
     const dismiss = (event: MouseEvent) => {
       const { target } = event;
       if (target instanceof Element && target.closest(".chat-selection-action")) return;
@@ -381,13 +381,13 @@ export function useTranscriptSelection(
 
 export function useAnnotationHighlights(annotations: ComposerAnnotation[], name: string) {
   useLayoutEffect(() => {
-    if (!("highlights" in CSS) || typeof Highlight === "undefined") return;
+    if (!("highlights" in CSS) || typeof Highlight === "undefined") return undefined;
     const ranges = annotations.flatMap((annotation) =>
       annotation.range ? [annotation.range] : [],
     );
     if (ranges.length === 0) {
       CSS.highlights.delete(name);
-      return;
+      return undefined;
     }
 
     const highlight = new Highlight(...ranges);

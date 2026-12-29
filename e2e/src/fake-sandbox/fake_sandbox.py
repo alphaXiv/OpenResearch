@@ -9,13 +9,13 @@ class Box:
     def inside(self, text):
         return text.replace("/tmp/orx-", f"{self.root}/orx-").replace("cd /tmp;", f"cd {self.root};")
 
-    def start(self, command, args, env=None, stdin=subprocess.DEVNULL, text=True, **streams):
+    def start(self, command, args, env=None, stdin=subprocess.DEVNULL, **streams):
         id = f"cmd_{uuid.uuid4().hex}"
         record = 'file=$1; shift; "$@"; echo $? > "$file.part"; mv "$file.part" "$file"'
         child = subprocess.Popen(
             ["bash", "-c", record, "bash", str(self._exit_file(id)), command, *map(self.inside, args)],
             cwd=self.root, env={"HOME": str(self.root), "PATH": os.environ["PATH"], **(env or {})},
-            stdin=stdin, start_new_session=True, text=text, **streams,
+            stdin=stdin, start_new_session=True, **streams,
         )
         (self.root / f"{id}.pid").write_text(str(child.pid))
         return id, child

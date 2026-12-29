@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from 'node:path'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
 import type { Orx } from '../src/orx.ts'
+import { anything, checked, number, object, parse, present } from '../src/shape.ts'
 import { send, test as base } from '../src/test.ts'
 import {
   alive, BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, modalGpu, type Place, prepareLaunches, ray, readJson, releaseEnv,
@@ -9,12 +10,12 @@ import {
 } from '../src/upgrade.ts'
 
 type Launch = Awaited<ReturnType<typeof prepareLaunches>>
-type Older = Pick<Service, 'leases'> & { orx: Orx; launch: Launch; upgrade: (meanwhile?: () => Promise<unknown>) => Promise<void> }
+type Older = Pick<Service, 'leases'> & { orx: Orx; launch: Launch; upgrade: (meanwhile?: () => unknown) => Promise<void> }
 
 const test = base.extend<{ startOlder: (binary: string, place: Place) => Promise<Older> }>({
-  startOlder: async ({ page, runs, launchOrx }, use) => {
+  startOlder: async ({ page, runs, launchOrx }, provide) => {
     const closing: (() => Promise<unknown>)[] = []
-    await use(async (binary, place) => {
+    await provide(async (binary, place) => {
       const service = await place.start?.()
       if (service?.close) closing.push(service.close)
       const orx = await launchOrx({ binary, env: { ...releaseEnv, ...service?.env }, seed: service?.seed })
@@ -41,19 +42,19 @@ const loss = (step: number, value: number) => ({ orx: { step, m: { loss: value }
 const lossLine = (step: number, value: number) => `::orx:: ${JSON.stringify({ step, m: { loss: value } })}\n`
 
 async function storesRunsAsRecorded(run: Run, place: string) {
-  await expect.poll(run.shape).toEqual(written.shape![place]).catch(async (cause) => {
+  await expect.poll(run.shape).toEqual(present(written.shape, 'recorded shapes')[place]).catch(async (cause) => {
     throw new Error(changed(place, await run.shape()), { cause })
   })
 }
 
 function serverRecordsOf(orx: Orx) {
-  const runtime = `/tmp/orx-${process.getuid!()}`
+  const runtime = `/tmp/orx-${present(process.getuid?.(), 'a user id')}`
   return readdirSync(runtime).filter((name) => name.endsWith('.server.json')).filter((name) => {
     try {
-      const { pid, port } = JSON.parse(readFileSync(path.join(runtime, name), 'utf8'))
+      const { pid, port } = parse(object({ pid: anything, port: anything }), readFileSync(path.join(runtime, name), 'utf8'))
       return pid === orx.pid() && port === Number(new URL(orx.url).port)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
       throw error
     }
   })
@@ -61,7 +62,7 @@ function serverRecordsOf(orx: Orx) {
 
 test('a 0.2.x command is told to update', async ({ page, orx }) => {
   const answer = await page.request.get(`${orx.url}/api/v2/runs`)
-  expect([answer.status(), (await answer.json()).error]).toEqual([409, expect.stringContaining('orx update')])
+  expect([answer.status(), checked(object({ error: anything }), await answer.json()).error]).toEqual([409, expect.stringContaining('orx update')])
 })
 
 for (const { release, shape } of formats) {
@@ -77,9 +78,9 @@ for (const { release, shape } of formats) {
       const stopping = await launch('Stopping', [{ hold: 'stop' }])
       await runs.reached('finish')
       await runs.reached('stop')
-      const payload = await stopping.pid()
 
       await upgrade()
+      const payload = await stopping.pid()
 
       await test.step('the first run finishes with its whole log and chart', async () => {
         runs.release('finish')
@@ -121,7 +122,7 @@ for (const { release, shape } of formats) {
       const run = await launch('Finished', [loss(1, 0.5), { log: 'before the upgrade' }])
       await run.ends('done', 0)
 
-      await upgrade(async () => rmSync(run.dir, { recursive: true, force: true }))
+      await upgrade(() => rmSync(run.dir, { recursive: true, force: true }))
 
       await run.logs(`${lossLine(1, 0.5)}before the upgrade\n`)
       await run.charts([[1, 0.5]])
@@ -131,7 +132,7 @@ for (const { release, shape } of formats) {
   for (const place of [sshHost, slurmCluster, ...(linux ? [sshContainer] : [])]) {
     test(`this build keeps the files of a ${version} run on ${place.name}, and deletes only the source of its own`, async ({ startOlder, runs }) => {
       const { orx, launch, upgrade } = await startOlder(RELEASED, place)
-      const filesOf = (run: Run) => place.filesOnHost!(orx, run.id)
+      const filesOf = (run: Run) => present(place.filesOnHost, 'files on the host')(orx, run.id)
       const inside = (run: Run, name: string) => filesOf(run).map((file) => path.join(file, name)).filter(existsSync)
       const old = await launch('Old', [{ hold: 'old' }])
       await runs.reached('old')
@@ -155,7 +156,7 @@ for (const { release, shape } of formats) {
       const { launch, upgrade } = await startOlder(RELEASED, place)
       const run = await launch('Killed', [{ hold: 'killed' }])
       await runs.reached('killed')
-      await upgrade(async () => killSupervisor(run))
+      await upgrade(() => killSupervisor(run))
       await run.ends('lost')
     })
 
@@ -165,7 +166,7 @@ for (const { release, shape } of formats) {
       await runs.reached('rebooted')
       const nowSomeoneElses = await run.pid()
 
-      await upgrade(async () => writeJson(run, 'wrapper.json', { ...readJson(run, 'wrapper.json'), boot_id: 'the boot before this one' }))
+      await upgrade(() => writeJson(run, 'wrapper.json', { ...readJson(object({}), run, 'wrapper.json'), boot_id: 'the boot before this one' }))
 
       await run.ends('lost')
       expect(alive(nowSomeoneElses)).toBe(true)
@@ -207,7 +208,7 @@ for (const { release, shape } of formats) {
     const run = await launch('Accepted', [{ hold: 'accepted' }, { log: 'started again' }])
     await runs.reached('accepted')
 
-    await upgrade(async () => {
+    await upgrade(() => {
       killSupervisor(run)
       const handedOver = ['launch.json', 'source.tar']
       for (const name of readdirSync(run.dir)) if (!handedOver.includes(name)) rmSync(path.join(run.dir, name), { recursive: true })
@@ -242,8 +243,8 @@ for (const { release, shape } of formats) {
     await launch('Makes orx ask Slurm again', 'true')
     await hasFile(run, 'slurm-terminal.json')
 
-    await upgrade(async () => {
-      const evidence = readJson(run, 'slurm-terminal.json')
+    await upgrade(() => {
+      const evidence = readJson(object({ since: object({ secs_since_epoch: number }) }), run, 'slurm-terminal.json')
       evidence.since.secs_since_epoch -= 600
       writeJson(run, 'slurm-terminal.json', evidence)
     })
@@ -257,7 +258,7 @@ for (const { release, shape } of formats) {
     const stopping = await launch('Stopping', [{ hold: 'rented stop' }])
     await runs.reached('rented finish')
     await runs.reached('rented stop')
-    const releasedBy = (sandbox: string) => leases!.filter((lease) => lease.sandbox === sandbox && lease.operation === 'release').map(({ agent }) => agent)
+    const releasedBy = (sandbox: string) => present(leases, 'leases').filter((lease) => lease.sandbox === sandbox && lease.operation === 'release').map(({ agent }) => agent)
 
     await upgrade()
 
@@ -267,7 +268,7 @@ for (const { release, shape } of formats) {
     await stopping.cancel()
     await stopping.ends('cancelled')
     await expect.poll(() => releasedBy('box-2').length).toBeGreaterThan(0)
-    for (const { sandbox, token, body } of leases!) expect({ token, body }).toEqual({ token: `Bearer lease-${sandbox}`, body: '{}' })
+    for (const { sandbox, token, body } of present(leases, 'leases')) expect({ token, body }).toEqual({ token: `Bearer lease-${sandbox}`, body: '{}' })
   })
 
   test(`this build and ${version} find each other’s server`, async ({ launchOrx }) => {
@@ -297,7 +298,7 @@ for (const { release, shape } of formats) {
     const configWritten = () => expect.poll(() => existsSync(inSshDir('openresearch_config'))).toBe(true)
     await configWritten()
 
-    await orx.restart('SIGTERM', { ...thisBuild, meanwhile: async () => rmSync(inSshDir('openresearch_config')) })
+    await orx.restart('SIGTERM', { ...thisBuild, meanwhile: () => rmSync(inSshDir('openresearch_config')) })
 
     await configWritten()
     expect(readFileSync(inSshDir('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C '%n'"$/m)

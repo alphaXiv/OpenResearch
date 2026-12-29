@@ -63,10 +63,10 @@ export function RemoteConnectionStrip() {
   const [busy, setBusy] = useState(false);
   if (!connection) return null;
 
-  async function act() {
+  const act = async () => {
     setBusy(true);
     try {
-      await connection!.act();
+      await connection.act();
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -526,7 +526,7 @@ function UpdateThisComputer({ host, checkAgain }: { host: string; checkAgain: Re
   const restart = useRestartApp(status);
   const [downloading, setDownloading] = useState(false);
 
-  const download = status !== null && status.selfUpdates && !status.envDisabled && !status.restartRequired;
+  const download = status?.selfUpdates && !status.envDisabled && !status.restartRequired;
   useEffect(() => {
     if (!download) return;
     setDownloading(true);

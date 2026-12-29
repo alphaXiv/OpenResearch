@@ -542,7 +542,7 @@ export function FileViewer({
   const previewReady = diskVersionKnown || !!gitRef || saving;
 
   useEffect(() => {
-    if (!error || gitRef) return;
+    if (!error || gitRef) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "hidden") reload();
     }, 2000);

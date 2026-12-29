@@ -302,8 +302,7 @@ function SwarmBoardWakeCard({
   const { meta } = post;
 
   const handleActivate = (event: MouseEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement | null;
-    if (target?.closest("a, button")) return;
+    if (event.target instanceof Element && event.target.closest("a, button")) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
     onJumpToBoardPost(post.id);

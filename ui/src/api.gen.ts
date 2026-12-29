@@ -112,7 +112,7 @@ export type ChatLitSources = { disabledLitSources?: string[] | null };
 
 export type ChatMessages = { messages: WireMessage[]; queued: QueuedMessage[]; activeLeafId?: string | null };
 
-export type ChatProjectMove = { project: ProjectView; pending: boolean } | { pending: boolean };
+export type ChatProjectMove = { project: ProjectView; pending: false } | { pending: true };
 
 export type ChatProjectReq = { name: string; path: string; project?: string | null; scratch?: boolean | null; proposal?: string | null };
 
@@ -146,7 +146,7 @@ export type ClearLimitRequest = { model?: string | null; harness: string; profil
 
 export type ClientFrame = { type: "hello" } | { id: number; machine: string; type: "subscribe" } | { id: number; method: string; path: string; headers: Record<string, string>; body?: string | null; keep?: boolean; upload?: string | null; type: "request" } | { id: number; type: "unsubscribe" };
 
-export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
+export type CodeTree = { root: "worktree" | "clone" | "branch"; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
 export type CodeTreeQuery = { ref?: string | null; sessionId?: string | null };
 
@@ -534,7 +534,13 @@ export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
 export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
-export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
+export type Operation = { phase: OperationPhase; bytes: number; totalBytes?: number | null; result?: OperationResult | null; error?: string | null };
+
+export type OperationAnswer = OperationResult | { operationId: string };
+
+export type OperationPhase = "downloading" | "unpacking" | "opening" | "preparing" | "uploading";
+
+export type OperationResult = { sharedProject: PublishedProject; skipped: string[]; project: ProjectView; counts: ShareCounts } | { project: ProjectView; missingBranches: string[]; counts: ShareCounts };
 
 export type OptionChoice = { id: string; label: string; description?: string | null };
 
@@ -636,7 +642,7 @@ export type ProjectDeleted = { ok: boolean; artifactsError?: string | null };
 
 export type ProjectFileQuery = { path: string; sessionId?: string | null; ref?: string | null };
 
-export type ProjectFileResponse = { path: string; content: string; truncated: boolean; binary: boolean; notFound: boolean; root: string; presentation: FilePresentation; version?: string | null };
+export type ProjectFileResponse = { path: string; content: string; truncated: boolean; binary: boolean; notFound: boolean; root: "worktree" | "clone" | "branch" | "abs"; presentation: FilePresentation; version?: string | null };
 
 export type ProjectGit = { path: string; gitVersion?: string | null; initialized: boolean; baselineBranch: string; currentBranch?: string | null; clean?: boolean | null; remotes: GitRemote[]; identity: GitIdentity; github: ProjectGithub };
 
@@ -774,6 +780,8 @@ export type RunStatus = "submitting" | "starting" | "running" | "done" | "failed
 
 export type RunView = { run: ApiRun };
 
+export type RuntimeInfo = { version: string; buildChannel: "production" | "development"; kind: "local" } | { version: string; buildChannel: "production" | "development"; session: RemoteSessionInfo; kind: "ssh" };
+
 export type SaveAcpKeyReq = { apiKey: string };
 
 export type SaveFileError = ErrorDetail;
@@ -880,6 +888,8 @@ export type SetVercelReq = { token?: string | null; teamId: string; projectId?: 
 
 export type SetupCommand = { install: string; installUrl: string | null; managedFrom: string; login: string; update: string; requiresNpm: boolean };
 
+export type ShareCounts = { experiments: number; runs: number; chats: number };
+
 export type ShellCommandReq = { command: string };
 
 export type ShownRunPath = { id: string; run_id: string };
@@ -965,6 +975,8 @@ export type StatusQuery = { scheduler?: boolean; run?: string | null };
 export type StatusView = { experiment: LocalExperiment; parentBranch?: string | null; projectRunCommand?: string | null; runs: ApiRun[]; selected?: string | null; monitor: unknown; monitorError?: string | null; scheduler?: unknown };
 
 export type StopBy = "user" | "agent" | "rule";
+
+export type StopHostPreview = { instanceId: string; activeTurnCount: number; queuedMessageCount: number; pendingPermissionCount: number; activeRunCount: number; attachmentCount: number };
 
 export type StoredAgentSelection = { profile?: string | null; harness: HarnessId; model: string | null; serviceTier?: string | null; permissionMode: string | null; reasoningLevel: string | null };
 
@@ -1076,6 +1088,8 @@ export type UpdatedExperiment = { experiment: LocalExperiment; previousParentId?
 
 export type UploadSkillReq = { filename: string; contentBase64: string };
 
+export type UploadedAttachment = { fileName: string; displayName: string; size: number };
+
 export type UsageLimit = { harness: HarnessId; profile?: string | null; model?: string | null; resetAt: number };
 
 export type UsageMachine = { name: string; usage: MachineUsage | null; allocation: Allocation | null; gap: string | null; gpus?: GpuUsage[] | null };
@@ -1108,13 +1122,13 @@ export type WakeOutcome = "cancelled" | "scheduled" | "queued" | "delivered";
 
 export type WireMessage = { id: string; role: string; parts: WirePart[]; createdAt: number; completedAt?: number | null; parentId?: string | null };
 
-export type WirePart = { id: string; type: string; text?: string | null; phase?: MessagePhase | null; tool?: string | null; state?: WireToolState | null; prompt?: WirePrompt | null; children?: WirePart[]; orx?: OrxSource | null; sentAt?: number | null };
+export type WirePart = { id: string; type: string; text?: string; phase?: MessagePhase | null; tool?: string; state?: WireToolState | null; prompt?: WirePrompt | null; children?: WirePart[]; orx?: OrxSource | null; sentAt?: number | null };
 
-export type WirePrompt = { nativeChoices?: NativePermissionChoice[]; kind: string; resolved?: boolean; plan?: string | null; synthesized?: boolean; tool?: string | null; toolInput?: unknown; question?: string | null; header?: string | null; options?: WireQuestionOption[]; multiSelect?: boolean; planExit?: boolean; nativeId?: string | null; answers?: string[]; approved?: boolean | null; note?: string | null; annotations?: TextAnnotation[]; answeredBy?: string | null; variables?: EnvRequestVar[]; instructions?: string | null; instructionsVersion?: string | null; diff?: string | null; swarmSetup?: unknown };
+export type WirePrompt = { nativeChoices?: NativePermissionChoice[]; kind: string; resolved?: boolean; plan?: string; synthesized?: boolean; tool?: string; toolInput?: unknown; question?: string; header?: string; options?: WireQuestionOption[]; multiSelect?: boolean; planExit?: boolean; nativeId?: string; answers?: string[]; approved?: boolean; note?: string; annotations?: TextAnnotation[]; answeredBy?: string; variables?: EnvRequestVar[]; instructions?: string; instructionsVersion?: string; diff?: string; swarmSetup?: unknown };
 
-export type WireQuestionOption = { label: string; description?: string | null };
+export type WireQuestionOption = { label: string; description?: string };
 
-export type WireToolState = { status: string; input?: unknown; output?: string | null; error?: string | null; title?: string | null };
+export type WireToolState = { status: string; input?: unknown; output?: string; error?: string; title?: string };
 
 export type Woken = { runId: string; outcome: WakeOutcome };
 
@@ -3194,6 +3208,86 @@ export const commands = {
   "userSkills.list": { method: "GET", path: "/api/user-skills" },
   "userSkills.update": { method: "PUT", path: "/api/user-skills/{name}" },
   "userSkills.upload": { method: "POST", path: "/api/user-skills" },
+} as const;
+
+export const apiPrefix = "/api/";
+
+export interface Routes {
+  "chat.attachments": { params: null; output: UploadedAttachment };
+  "chat.attachments.name": { params: { name: string }; output: unknown };
+  "events": { params: null; output: unknown };
+  "events.ws": { params: null; output: unknown };
+  "experiments.view": { params: { id: string }; output: unknown };
+  "files.abs.raw": { params: null; output: unknown };
+  "files.abs.view.path": { params: { path: string }; output: unknown };
+  "harnesses.setup": { params: null; output: unknown };
+  "headless.hand-off": { params: null; output: unknown };
+  "pictures.content": { params: { machine: string; name: string; content: string }; output: unknown };
+  "projects.import": { params: null; output: OperationAnswer };
+  "projects.file.overleaf.upload": { params: { id: string }; output: unknown };
+  "projects.file.raw": { params: { id: string }; output: unknown };
+  "projects.files.file": { params: { id: string }; output: unknown };
+  "projects.publish": { params: { id: string }; output: OperationAnswer };
+  "projects.share": { params: { id: string }; output: unknown };
+  "projects.terminal": { params: { id: string }; output: unknown };
+  "projects.view.path": { params: { id: string; root: string; path: string }; output: unknown };
+  "run-events": { params: null; output: unknown };
+  "runs.media": { params: { id: string }; output: unknown };
+  "runs.monitor": { params: { id: string }; output: unknown };
+  "runs.view.chart": { params: { id: string }; output: unknown };
+  "runs.view.check": { params: { id: string }; output: unknown };
+  "runs.view.show": { params: { id: string }; output: unknown };
+  "settings.alphaxiv.login": { params: null; output: unknown };
+  "settings.commands.run": { params: null; output: unknown };
+  "settings.openresearch.login": { params: null; output: unknown };
+  "settings.ssh.connect": { params: null; output: unknown };
+  "uploads.token": { params: { token: string }; output: unknown };
+  "_orx.runtime": { params: null; output: RuntimeInfo };
+  "_orx.install": { params: null; output: RemoteSessionInfo };
+  "_orx.update": { params: null; output: RemoteSessionInfo };
+  "_orx.reconnect": { params: null; output: RemoteSessionInfo };
+  "_orx.start-host": { params: null; output: RemoteSessionInfo };
+  "_orx.disconnect": { params: null; output: RemoteSessionInfo };
+  "_orx.stop-host": { params: null; output: StopHostPreview };
+}
+
+export const routes = {
+  "chat.attachments": "/api/chat/attachments",
+  "chat.attachments.name": "/api/chat/attachments/{*name}",
+  "events": "/api/events",
+  "events.ws": "/api/events/ws",
+  "experiments.view": "/api/experiments/{id}/view",
+  "files.abs.raw": "/api/files/abs/raw",
+  "files.abs.view.path": "/api/files/abs/view/{*path}",
+  "harnesses.setup": "/api/harnesses/setup",
+  "headless.hand-off": "/api/headless/hand-off",
+  "pictures.content": "/api/pictures/{machine}/{name}/{content}",
+  "projects.import": "/api/projects/import",
+  "projects.file.overleaf.upload": "/api/projects/{id}/file/overleaf/upload",
+  "projects.file.raw": "/api/projects/{id}/file/raw",
+  "projects.files.file": "/api/projects/{id}/files/file",
+  "projects.publish": "/api/projects/{id}/publish",
+  "projects.share": "/api/projects/{id}/share",
+  "projects.terminal": "/api/projects/{id}/terminal",
+  "projects.view.path": "/api/projects/{id}/view/{root}/{*path}",
+  "run-events": "/api/run-events",
+  "runs.media": "/api/runs/{id}/media",
+  "runs.monitor": "/api/runs/{id}/monitor",
+  "runs.view.chart": "/api/runs/{id}/view/chart",
+  "runs.view.check": "/api/runs/{id}/view/check",
+  "runs.view.show": "/api/runs/{id}/view/show",
+  "settings.alphaxiv.login": "/api/settings/alphaxiv/login",
+  "settings.commands.run": "/api/settings/commands/run",
+  "settings.openresearch.login": "/api/settings/openresearch/login",
+  "settings.ssh.connect": "/api/settings/ssh/connect",
+  "uploads.token": "/api/uploads/{token}",
+  "_orx.runtime": "/_orx/runtime",
+  "_orx.install": "/_orx/install",
+  "_orx.update": "/_orx/update",
+  "_orx.reconnect": "/_orx/reconnect",
+  "_orx.start-host": "/_orx/start-host",
+  "_orx.disconnect": "/_orx/disconnect",
+  "_orx.stop-host": "/_orx/stop-host",
 } as const;
 
 export interface UiEventMap {

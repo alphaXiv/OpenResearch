@@ -62,6 +62,7 @@ function formatSwarmTimeLimit(limit: SwarmDraftConfig["timeLimit"]): string {
     case "h": return one ? m.swarm_unit_hour_one({ count: n }) : m.swarm_unit_hour_other({ count: n });
     case "d": return one ? m.swarm_unit_day_one({ count: n }) : m.swarm_unit_day_other({ count: n });
     case "w": return one ? m.swarm_unit_week_one({ count: n }) : m.swarm_unit_week_other({ count: n });
+    default: return limit.unit satisfies never;
   }
 }
 

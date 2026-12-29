@@ -96,7 +96,7 @@ function Sparkline({ metric }: { metric: MetricSummary }) {
   const x = (step: number) => 1 + ((step - x0) / (x1 - x0 || 1)) * (width - 2);
   const y = (value: number) => height - 2 - ((value - y0) / (y1 - y0 || 1)) * (height - 4);
   const path = metric.series.map((point, index) => `${index ? "L" : "M"}${x(point.step).toFixed(1)} ${y(point.value).toFixed(1)}`).join(" ");
-  const last = metric.series.at(-1)!;
+  const last = metric.series[metric.series.length - 1];
   return (
     <svg className="shrink-0 text-accent-teal" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
       <path d={path} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" />

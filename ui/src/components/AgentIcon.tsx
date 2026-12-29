@@ -18,17 +18,17 @@ const PLAIN = { tile: "border-border text-text", cell: "aria-checked:border-bord
 
 export const BRAND_ICON: AgentIcon = { brand: true };
 
-const COLORS: Record<AgentIconColor, { label: () => string; tile: string; fill: string; solid: string; cell: string }> = {
-  gray: { label: m.icon_color_gray, tile: "border-muted/30 bg-muted/12 text-subtext", solid: "bg-muted", fill: "bg-muted/20 text-subtext", cell: "aria-checked:border-muted/40 aria-checked:bg-muted/14 aria-checked:text-text" },
-  red: { label: m.icon_color_red, tile: "border-accent-red/25 bg-accent-red/12 text-accent-red", solid: "bg-accent-red", fill: "bg-accent-red/20 text-accent-red", cell: "aria-checked:border-accent-red/40 aria-checked:bg-accent-red/14 aria-checked:text-accent-red" },
-  orange: { label: m.icon_color_orange, tile: "border-accent-orange/25 bg-accent-orange/12 text-accent-orange", solid: "bg-accent-orange", fill: "bg-accent-orange/20 text-accent-orange", cell: "aria-checked:border-accent-orange/40 aria-checked:bg-accent-orange/14 aria-checked:text-accent-orange" },
-  amber: { label: m.icon_color_amber, tile: "border-accent-amber/25 bg-accent-amber/12 text-accent-amber", solid: "bg-accent-amber", fill: "bg-accent-amber/20 text-accent-amber", cell: "aria-checked:border-accent-amber/40 aria-checked:bg-accent-amber/14 aria-checked:text-accent-amber" },
-  green: { label: m.icon_color_green, tile: "border-accent-green/25 bg-accent-green/12 text-accent-green", solid: "bg-accent-green", fill: "bg-accent-green/20 text-accent-green", cell: "aria-checked:border-accent-green/40 aria-checked:bg-accent-green/14 aria-checked:text-accent-green" },
-  teal: { label: m.icon_color_teal, tile: "border-accent-teal/25 bg-accent-teal/12 text-accent-teal", solid: "bg-accent-teal", fill: "bg-accent-teal/20 text-accent-teal", cell: "aria-checked:border-accent-teal/40 aria-checked:bg-accent-teal/14 aria-checked:text-accent-teal" },
-  blue: { label: m.icon_color_blue, tile: "border-accent-blue/25 bg-accent-blue/12 text-accent-blue", solid: "bg-accent-blue", fill: "bg-accent-blue/20 text-accent-blue", cell: "aria-checked:border-accent-blue/40 aria-checked:bg-accent-blue/14 aria-checked:text-accent-blue" },
-  indigo: { label: m.icon_color_indigo, tile: "border-accent-indigo/25 bg-accent-indigo/12 text-accent-indigo", solid: "bg-accent-indigo", fill: "bg-accent-indigo/20 text-accent-indigo", cell: "aria-checked:border-accent-indigo/40 aria-checked:bg-accent-indigo/14 aria-checked:text-accent-indigo" },
-  purple: { label: m.icon_color_purple, tile: "border-accent-purple/25 bg-accent-purple/12 text-accent-purple", solid: "bg-accent-purple", fill: "bg-accent-purple/20 text-accent-purple", cell: "aria-checked:border-accent-purple/40 aria-checked:bg-accent-purple/14 aria-checked:text-accent-purple" },
-  pink: { label: m.icon_color_pink, tile: "border-accent-pink/25 bg-accent-pink/12 text-accent-pink", solid: "bg-accent-pink", fill: "bg-accent-pink/20 text-accent-pink", cell: "aria-checked:border-accent-pink/40 aria-checked:bg-accent-pink/14 aria-checked:text-accent-pink" },
+const COLORS: { [Color in AgentIconColor]: { name: Color; label: () => string; tile: string; fill: string; solid: string; cell: string } } = {
+  gray: { name: "gray", label: m.icon_color_gray, tile: "border-muted/30 bg-muted/12 text-subtext", solid: "bg-muted", fill: "bg-muted/20 text-subtext", cell: "aria-checked:border-muted/40 aria-checked:bg-muted/14 aria-checked:text-text" },
+  red: { name: "red", label: m.icon_color_red, tile: "border-accent-red/25 bg-accent-red/12 text-accent-red", solid: "bg-accent-red", fill: "bg-accent-red/20 text-accent-red", cell: "aria-checked:border-accent-red/40 aria-checked:bg-accent-red/14 aria-checked:text-accent-red" },
+  orange: { name: "orange", label: m.icon_color_orange, tile: "border-accent-orange/25 bg-accent-orange/12 text-accent-orange", solid: "bg-accent-orange", fill: "bg-accent-orange/20 text-accent-orange", cell: "aria-checked:border-accent-orange/40 aria-checked:bg-accent-orange/14 aria-checked:text-accent-orange" },
+  amber: { name: "amber", label: m.icon_color_amber, tile: "border-accent-amber/25 bg-accent-amber/12 text-accent-amber", solid: "bg-accent-amber", fill: "bg-accent-amber/20 text-accent-amber", cell: "aria-checked:border-accent-amber/40 aria-checked:bg-accent-amber/14 aria-checked:text-accent-amber" },
+  green: { name: "green", label: m.icon_color_green, tile: "border-accent-green/25 bg-accent-green/12 text-accent-green", solid: "bg-accent-green", fill: "bg-accent-green/20 text-accent-green", cell: "aria-checked:border-accent-green/40 aria-checked:bg-accent-green/14 aria-checked:text-accent-green" },
+  teal: { name: "teal", label: m.icon_color_teal, tile: "border-accent-teal/25 bg-accent-teal/12 text-accent-teal", solid: "bg-accent-teal", fill: "bg-accent-teal/20 text-accent-teal", cell: "aria-checked:border-accent-teal/40 aria-checked:bg-accent-teal/14 aria-checked:text-accent-teal" },
+  blue: { name: "blue", label: m.icon_color_blue, tile: "border-accent-blue/25 bg-accent-blue/12 text-accent-blue", solid: "bg-accent-blue", fill: "bg-accent-blue/20 text-accent-blue", cell: "aria-checked:border-accent-blue/40 aria-checked:bg-accent-blue/14 aria-checked:text-accent-blue" },
+  indigo: { name: "indigo", label: m.icon_color_indigo, tile: "border-accent-indigo/25 bg-accent-indigo/12 text-accent-indigo", solid: "bg-accent-indigo", fill: "bg-accent-indigo/20 text-accent-indigo", cell: "aria-checked:border-accent-indigo/40 aria-checked:bg-accent-indigo/14 aria-checked:text-accent-indigo" },
+  purple: { name: "purple", label: m.icon_color_purple, tile: "border-accent-purple/25 bg-accent-purple/12 text-accent-purple", solid: "bg-accent-purple", fill: "bg-accent-purple/20 text-accent-purple", cell: "aria-checked:border-accent-purple/40 aria-checked:bg-accent-purple/14 aria-checked:text-accent-purple" },
+  pink: { name: "pink", label: m.icon_color_pink, tile: "border-accent-pink/25 bg-accent-pink/12 text-accent-pink", solid: "bg-accent-pink", fill: "bg-accent-pink/20 text-accent-pink", cell: "aria-checked:border-accent-pink/40 aria-checked:bg-accent-pink/14 aria-checked:text-accent-pink" },
 };
 const STORED_COLORS: Partial<Record<string, (typeof COLORS)[AgentIconColor]>> = COLORS;
 
@@ -153,14 +153,14 @@ export function IconPicker({ value, brand, brandLabel, logo, tabs, repo, fileUrl
         >
           {!color && <Check size={13} strokeWidth={3} aria-hidden="true" />}
         </button>
-        {(Object.keys(COLORS) as AgentIconColor[]).map((entry) => (
+        {Object.values(COLORS).map(({ name: entry, label, solid }) => (
           <button
             key={entry}
             type="button"
             role="radio"
             aria-checked={entry === color}
-            aria-label={COLORS[entry].label()}
-            className={cn("grid size-5 place-items-center rounded-full text-white outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", COLORS[entry].solid)}
+            aria-label={label()}
+            className={cn("grid size-5 place-items-center rounded-full text-white outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", solid)}
             onClick={() => tint(entry)}
           >
             {entry === color && <Check size={13} strokeWidth={3} aria-hidden="true" />}
@@ -241,14 +241,11 @@ function LogoPicker({ pinned, cell, onPick }: { pinned: string | undefined; cell
               <RotateCcw size={18} aria-hidden="true" />
             </button>
           )}
-          {shown.map((logo) => {
-            const mark = logoMark(logo.slug)!;
-            return (
-              <button key={logo.slug} type="button" role="radio" aria-checked={logo.slug === pinned} aria-label={logo.name} title={logo.name} className={cell} onClick={() => onPick(logo.slug)}>
-                {mark(18)}
-              </button>
-            );
-          })}
+          {shown.map((logo) => (
+            <button key={logo.slug} type="button" role="radio" aria-checked={logo.slug === pinned} aria-label={logo.name} title={logo.name} className={cell} onClick={() => onPick(logo.slug)}>
+              {logoMark(logo.slug)?.(18)}
+            </button>
+          ))}
         </div>
         {shown.length === 0 && <p role="status" className="m-0 py-8 text-center text-sm text-subtext">{m.icon_logo_none({ query: query.trim() })}</p>}
       </div>
@@ -376,10 +373,12 @@ async function encodeIconImage(file: Blob): Promise<Extract<AgentIcon, { image: 
   const bitmap = await createImageBitmap(file);
   const side = Math.min(bitmap.width, bitmap.height);
   const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("This browser gave no 2D canvas");
   const encode = (pixels: number) => {
     canvas.width = pixels;
     canvas.height = pixels;
-    canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, pixels, pixels);
+    context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, pixels, pixels);
     const [header, data] = canvas.toDataURL("image/webp", 0.9).split(",", 2);
     return { type: header.includes("image/webp") ? "image/webp" as const : "image/png" as const, data };
   };

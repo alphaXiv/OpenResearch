@@ -4,7 +4,7 @@ import { ltr } from "../i18n";
 import { useLocale } from "../locale";
 
 import { Check, CodeXml, Copy, Network, ScrollText } from "lucide-react";
-import { Children, cloneElement, createContext, Fragment, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ImgHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, createContext, Fragment, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ImgHTMLAttributes, type ReactNode } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
 import remarkGfm from "remark-gfm";
@@ -126,7 +126,7 @@ export function MermaidDiagram({ code }: { code: string }) {
 
   useEffect(() => {
     const element = host.current;
-    if (!element) return;
+    if (!element) return undefined;
 
     let cancelled = false;
     let mounted: { destroy: () => void } | undefined;
@@ -136,7 +136,7 @@ export function MermaidDiagram({ code }: { code: string }) {
 
     import("pele/lazy")
       .then(({ mountAsync }) => {
-        if (cancelled) return;
+        if (cancelled) return undefined;
         return mountAsync(element, code, {
           images: false,
           links: false,
@@ -489,13 +489,12 @@ function splitMentionText(text: string, renderMention: (token: string) => ReactN
 function decorateMentions(children: ReactNode, renderMention: (token: string) => ReactNode): ReactNode {
   return Children.map(children, (child) => {
     if (typeof child === "string") return splitMentionText(child, renderMention);
-    if (!isValidElement(child)) return child;
-    const el = child as ReactElement<{ children?: ReactNode }>;
-    if (el.type === Fragment || (typeof el.type === "string" && MENTION_CONTAINER_TAGS.has(el.type))) {
-      if (el.props.children === undefined) return el;
-      return cloneElement(el, undefined, decorateMentions(el.props.children, renderMention));
+    if (!isValidElement<{ children?: ReactNode }>(child)) return child;
+    if (child.type === Fragment || (typeof child.type === "string" && MENTION_CONTAINER_TAGS.has(child.type))) {
+      if (child.props.children === undefined) return child;
+      return cloneElement(child, undefined, decorateMentions(child.props.children, renderMention));
     }
-    return el;
+    return child;
   });
 }
 

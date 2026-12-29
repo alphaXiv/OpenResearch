@@ -139,17 +139,17 @@ export function TreeLevel({
   onRename?: (path: string, name: string) => void;
   onCancelRename?: () => void;
 }) {
-  const dirNames = [...node.dirs.keys()].sort((a, b) => a.localeCompare(b));
+  const dirs = [...node.dirs].sort(([a], [b]) => a.localeCompare(b));
   const fileNames = [...node.files].sort((a, b) => a.localeCompare(b));
   return (
     <>
-      {dirNames.map((name) => {
+      {dirs.map(([name, dir]) => {
         const path = parentPath ? `${parentPath}/${name}` : name;
         return (
           <DirRow
             key={`d:${path}`}
             name={name}
-            node={node.dirs.get(name)!}
+            node={dir}
             path={path}
             depth={depth}
             toggled={toggled}

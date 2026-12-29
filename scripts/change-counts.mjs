@@ -1,13 +1,19 @@
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
-/** Buckets a commit title by its conventional prefix. */
+/**
+ * Buckets a commit title by its conventional prefix.
+ * @param {string} subject
+ */
 export function classify(subject) {
   const type = /^(\w+)(?:\([^)]*\))?!?:/.exec(subject)?.[1]
   return type === 'feat' ? 'features' : type === 'fix' ? 'fixes' : 'other'
 }
 
-/** Cumulative totals for every non-merge commit reachable from `commit`. */
+/**
+ * Cumulative totals for every non-merge commit reachable from `commit`.
+ * @param {string} commit
+ */
 export function changesAt(commit) {
   const subjects = execFileSync('git', ['log', '--no-merges', '--format=%s', commit], { encoding: 'utf8', maxBuffer: 1 << 28 })
     .split('\n')
@@ -18,5 +24,5 @@ export function changesAt(commit) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(JSON.stringify(changesAt(process.argv[2])))
+  console.info(JSON.stringify(changesAt(process.argv[2])))
 }

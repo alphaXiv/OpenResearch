@@ -34,7 +34,7 @@ const archive = (version: string) => `https://github.com/alphaXiv/OpenResearch/r
 
 function publishedSha256() {
   const { status, stdout, stderr } = spawnSync('curl', ['--silent', '--show-error', '--location', '--retry', '5', '--proto', '=https', '--write-out', '\n%{http_code}', `${archive(version)}.sha256`], { encoding: 'utf8' })
-  const code = stdout?.split('\n').at(-1)
+  const code = status === null ? undefined : stdout.split('\n').at(-1)
   if (status === 0 && code === '404') return undefined
   if (status !== 0 || code !== '200') throw new Error(`Could not tell whether OpenResearch ${version} is released: ${stderr || code}`)
   return stdout.split(' ')[0]

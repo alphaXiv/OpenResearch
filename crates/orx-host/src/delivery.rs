@@ -96,7 +96,16 @@ impl Drop for Delivery {
         self.input = None;
         let _ = self.tar.kill();
         let _ = self.tar.wait();
-        let _ = fs::remove_dir_all(&self.part);
+        discard(&self.part);
+    }
+}
+
+fn discard(path: &Path) {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            eprintln!("could not remove {}: {error}", path.display());
+        }
+        _ => {}
     }
 }
 
@@ -110,8 +119,9 @@ pub fn fresh_part(dir: &Path) -> io::Result<PathBuf> {
             .is_some_and(|name| name.to_string_lossy().starts_with("repo."))
         {
             let retired = dir.join(format!("repo.old.{}", crate::nonce()?));
-            if fs::rename(&path, &retired).is_ok() {
-                let _ = fs::remove_dir_all(retired);
+            match fs::rename(&path, &retired) {
+                Ok(()) => discard(&retired),
+                Err(error) => eprintln!("could not remove {}: {error}", path.display()),
             }
         }
     }

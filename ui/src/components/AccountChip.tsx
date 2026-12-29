@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { useMachines } from "../machineSelection";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
@@ -184,7 +185,7 @@ export function LoginSession({
       if (socket?.readyState === WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
     });
     const timer = window.setTimeout(() => {
-      socket = new WebSocket(socketUrl(connectOnly ? "/api/settings/alphaxiv/login" : "/api/settings/openresearch/login"));
+      socket = new WebSocket(socketUrl(routePath(connectOnly ? "settings.alphaxiv.login" : "settings.openresearch.login", null)));
       socket.binaryType = "arraybuffer";
       // ConPTY hard-wraps at the terminal's width, which would split the sign-in URL.
       socket.onopen = () => socket?.send(JSON.stringify({ type: "resize", cols: 1000, rows: 24 }));
@@ -192,8 +193,8 @@ export function LoginSession({
         if (event.data instanceof ArrayBuffer) {
           terminal.write(new Uint8Array(event.data));
           output += new TextDecoder().decode(event.data);
-          const url = output.replaceAll("\u001b", " ").match(/https?:\/\/\S+(?=\s)/)?.[0];
-          if (url) show({ url, code: output.match(/approve the code (\S+):/)?.[1] });
+          const url = /https?:\/\/\S+(?=\s)/.exec(output.replaceAll("\u001b", " "))?.[0];
+          if (url) show({ url, code: /approve the code (\S+):/.exec(output)?.[1] });
           return;
         }
         if (typeof event.data !== "string") return;

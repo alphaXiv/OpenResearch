@@ -2360,13 +2360,40 @@ fn workspace_router(session: Arc<RemoteSession>) -> Router {
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
 }
 
-async fn gateway_runtime(State(session): State<Arc<RemoteSession>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "kind": "ssh",
-        "version": env!("CARGO_PKG_VERSION"),
-        "buildChannel": session.laptop.build_channel(),
-        "session": session.info.read().await.clone(),
-    }))
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RuntimeInfo {
+    Local {
+        version: &'static str,
+        #[schemars(extend("enum" = ["production", "development"]))]
+        build_channel: &'static str,
+    },
+    Ssh {
+        version: &'static str,
+        #[schemars(extend("enum" = ["production", "development"]))]
+        build_channel: &'static str,
+        session: Box<RemoteSessionInfo>,
+    },
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StopHostPreview {
+    instance_id: String,
+    #[serde(flatten)]
+    preview: crate::host::StopPreview,
+}
+
+async fn gateway_runtime(State(session): State<Arc<RemoteSession>>) -> Json<RuntimeInfo> {
+    Json(RuntimeInfo::Ssh {
+        version: env!("CARGO_PKG_VERSION"),
+        build_channel: session.laptop.build_channel(),
+        session: Box::new(session.info.read().await.clone()),
+    })
 }
 
 async fn gateway_install(
@@ -2429,14 +2456,10 @@ async fn gateway_stop_host_preview(State(session): State<Arc<RemoteSession>>) ->
             session.target.dest
         ))
     }) {
-        Ok((descriptor, preview)) => Json(serde_json::json!({
-            "instanceId": descriptor.instance_id,
-            "activeTurnCount": preview.active_turn_count,
-            "queuedMessageCount": preview.queued_message_count,
-            "pendingPermissionCount": preview.pending_permission_count,
-            "activeRunCount": preview.active_run_count,
-            "attachmentCount": preview.attachment_count,
-        }))
+        Ok((descriptor, preview)) => Json(StopHostPreview {
+            instance_id: descriptor.instance_id,
+            preview,
+        })
         .into_response(),
         Err(error) => gateway_error(StatusCode::CONFLICT, error.to_string()),
     }

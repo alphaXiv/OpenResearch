@@ -44,7 +44,7 @@ export function OverleafButton({ overleaf }: { overleaf: OverleafSync }) {
   }, [failed, overleaf.error, id]);
 
   useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !ref.current) return;
+    if (!open || !triggerRef.current || !ref.current) return undefined;
     const anchor = triggerRef.current.getBoundingClientRect();
     const width = Math.min(384, window.innerWidth - 16);
     const top = Math.min(anchor.bottom + 6, window.innerHeight - 80);
@@ -234,7 +234,7 @@ export function OverleafPanel({ overleaf }: { overleaf: OverleafSync }) {
   };
   const needsToken = !overleaf.hasToken || replacingToken;
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     const entered = value.trim();
     if (busy || !entered) return;

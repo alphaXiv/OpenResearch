@@ -1,6 +1,147 @@
 {
   "protocol": 10,
   "restartRefused": "OpenResearch can't restart yet:",
+  "apiPrefix": "/api/",
+  "routes": [
+    {
+      "path": "/api/chat/attachments",
+      "output": {
+        "$ref": "#/$defs/UploadedAttachment"
+      }
+    },
+    {
+      "path": "/api/chat/attachments/{*name}"
+    },
+    {
+      "path": "/api/events"
+    },
+    {
+      "path": "/api/events/ws"
+    },
+    {
+      "path": "/api/experiments/{id}/view"
+    },
+    {
+      "path": "/api/files/abs/raw"
+    },
+    {
+      "path": "/api/files/abs/view/{*path}"
+    },
+    {
+      "path": "/api/harnesses/setup"
+    },
+    {
+      "path": "/api/headless/hand-off"
+    },
+    {
+      "path": "/api/pictures/{machine}/{name}/{content}"
+    },
+    {
+      "path": "/api/projects/import",
+      "output": {
+        "$ref": "#/$defs/OperationAnswer"
+      }
+    },
+    {
+      "path": "/api/projects/{id}/file/overleaf/upload"
+    },
+    {
+      "path": "/api/projects/{id}/file/raw"
+    },
+    {
+      "path": "/api/projects/{id}/files/file"
+    },
+    {
+      "path": "/api/projects/{id}/publish",
+      "output": {
+        "$ref": "#/$defs/OperationAnswer"
+      }
+    },
+    {
+      "path": "/api/projects/{id}/share"
+    },
+    {
+      "path": "/api/projects/{id}/terminal"
+    },
+    {
+      "path": "/api/projects/{id}/view/{root}/{*path}"
+    },
+    {
+      "path": "/api/run-events"
+    },
+    {
+      "path": "/api/runs/{id}/media"
+    },
+    {
+      "path": "/api/runs/{id}/monitor"
+    },
+    {
+      "path": "/api/runs/{id}/view/chart"
+    },
+    {
+      "path": "/api/runs/{id}/view/check"
+    },
+    {
+      "path": "/api/runs/{id}/view/show"
+    },
+    {
+      "path": "/api/settings/alphaxiv/login"
+    },
+    {
+      "path": "/api/settings/commands/run"
+    },
+    {
+      "path": "/api/settings/openresearch/login"
+    },
+    {
+      "path": "/api/settings/ssh/connect"
+    },
+    {
+      "path": "/api/uploads/{token}"
+    },
+    {
+      "path": "/_orx/runtime",
+      "output": {
+        "$ref": "#/$defs/RuntimeInfo"
+      }
+    },
+    {
+      "path": "/_orx/install",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/update",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/reconnect",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/start-host",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/disconnect",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/stop-host",
+      "output": {
+        "$ref": "#/$defs/StopHostPreview"
+      }
+    }
+  ],
   "commands": [
     {
       "name": "account.openresearch",
@@ -7591,7 +7732,7 @@
               "$ref": "#/$defs/ProjectView"
             },
             "pending": {
-              "type": "boolean"
+              "const": false
             }
           },
           "required": [
@@ -7603,7 +7744,7 @@
           "type": "object",
           "properties": {
             "pending": {
-              "type": "boolean"
+              "const": true
             }
           },
           "required": [
@@ -8279,7 +8420,12 @@
       "type": "object",
       "properties": {
         "root": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "worktree",
+            "clone",
+            "branch"
+          ]
         },
         "path": {
           "type": [
@@ -13696,7 +13842,7 @@
       "type": "object",
       "properties": {
         "phase": {
-          "type": "string"
+          "$ref": "#/$defs/OperationPhase"
         },
         "bytes": {
           "type": "integer",
@@ -13711,7 +13857,16 @@
           "format": "uint64",
           "minimum": 0
         },
-        "result": true,
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OperationResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "error": {
           "type": [
             "string",
@@ -13722,6 +13877,86 @@
       "required": [
         "phase",
         "bytes"
+      ]
+    },
+    "OperationAnswer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationResult"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "operationId"
+          ]
+        }
+      ]
+    },
+    "OperationPhase": {
+      "type": "string",
+      "enum": [
+        "downloading",
+        "unpacking",
+        "opening",
+        "preparing",
+        "uploading"
+      ]
+    },
+    "OperationResult": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sharedProject": {
+              "$ref": "#/$defs/PublishedProject"
+            },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectView"
+            },
+            "counts": {
+              "$ref": "#/$defs/ShareCounts"
+            }
+          },
+          "required": [
+            "sharedProject",
+            "skipped",
+            "project",
+            "counts"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectView"
+            },
+            "missingBranches": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "counts": {
+              "$ref": "#/$defs/ShareCounts"
+            }
+          },
+          "required": [
+            "project",
+            "missingBranches",
+            "counts"
+          ]
+        }
       ]
     },
     "OptionChoice": {
@@ -15140,7 +15375,13 @@
           "type": "boolean"
         },
         "root": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "worktree",
+            "clone",
+            "branch",
+            "abs"
+          ]
         },
         "presentation": {
           "$ref": "#/$defs/FilePresentation"
@@ -16907,6 +17148,62 @@
         "run"
       ]
     },
+    "RuntimeInfo": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "buildChannel": {
+              "type": "string",
+              "enum": [
+                "production",
+                "development"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "local"
+            }
+          },
+          "required": [
+            "kind",
+            "version",
+            "buildChannel"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "buildChannel": {
+              "type": "string",
+              "enum": [
+                "production",
+                "development"
+              ]
+            },
+            "session": {
+              "$ref": "#/$defs/RemoteSessionInfo"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ssh"
+            }
+          },
+          "required": [
+            "kind",
+            "version",
+            "buildChannel",
+            "session"
+          ]
+        }
+      ]
+    },
     "SaveAcpKeyReq": {
       "type": "object",
       "properties": {
@@ -18371,6 +18668,31 @@
         "requiresNpm"
       ]
     },
+    "ShareCounts": {
+      "type": "object",
+      "properties": {
+        "experiments": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "chats": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "experiments",
+        "runs",
+        "chats"
+      ]
+    },
     "ShellCommandReq": {
       "type": "object",
       "properties": {
@@ -19595,6 +19917,47 @@
         "user",
         "agent",
         "rule"
+      ]
+    },
+    "StopHostPreview": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        },
+        "activeTurnCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "queuedMessageCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pendingPermissionCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "activeRunCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "attachmentCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "instanceId",
+        "activeTurnCount",
+        "queuedMessageCount",
+        "pendingPermissionCount",
+        "activeRunCount",
+        "attachmentCount"
       ]
     },
     "StoredAgentSelection": {
@@ -22394,6 +22757,27 @@
         "contentBase64"
       ]
     },
+    "UploadedAttachment": {
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "fileName",
+        "displayName",
+        "size"
+      ]
+    },
     "UsageLimit": {
       "type": "object",
       "properties": {
@@ -22894,10 +23278,7 @@
           "type": "string"
         },
         "text": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "phase": {
           "anyOf": [
@@ -22910,10 +23291,7 @@
           ]
         },
         "tool": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "state": {
           "anyOf": [
@@ -22981,33 +23359,21 @@
           "default": false
         },
         "plan": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "synthesized": {
           "type": "boolean",
           "default": false
         },
         "tool": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "toolInput": true,
         "question": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "header": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "options": {
           "type": "array",
@@ -23024,10 +23390,7 @@
           "default": false
         },
         "nativeId": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "answers": {
           "type": "array",
@@ -23036,16 +23399,10 @@
           }
         },
         "approved": {
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         },
         "note": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "annotations": {
           "type": "array",
@@ -23054,10 +23411,7 @@
           }
         },
         "answeredBy": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "variables": {
           "type": "array",
@@ -23066,22 +23420,13 @@
           }
         },
         "instructions": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "instructionsVersion": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "diff": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "swarmSetup": true
       },
@@ -23096,10 +23441,7 @@
           "type": "string"
         },
         "description": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [
@@ -23114,22 +23456,13 @@
         },
         "input": true,
         "output": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "error": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "title": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [

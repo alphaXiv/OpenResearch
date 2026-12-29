@@ -36,7 +36,9 @@ window.addEventListener("drop", (event) => {
   if (!event.defaultPrevented && !acceptsNativeDrop(event)) event.preventDefault();
 });
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root");
+if (!root) throw new Error("index.html has no #root element");
+createRoot(root).render(
   <StrictMode>
     <AppRoot />
   </StrictMode>,

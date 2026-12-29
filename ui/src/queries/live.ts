@@ -9,13 +9,13 @@ export interface LiveEvents {
   runMonitor: RunMonitorEvent;
   experiment: LocalExperiment;
   project: Project;
-  projectActivity: void;
+  projectActivity: undefined;
   artifacts: string;
-  usageChanged: void;
+  usageChanged: undefined;
   chat: ChatEvent;
   dataDirMove: DataDirMoveEvent;
   harnessAuth: HarnessAuthEvent;
-  harnessCatalog: void;
+  harnessCatalog: undefined;
   updateStatus: UpdateStatus;
 }
 

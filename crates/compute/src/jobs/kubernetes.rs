@@ -205,7 +205,6 @@ pub struct ManifestSpec {
     pub labels: HashMap<String, String>,
     #[serde(default)]
     pub pod_env: Vec<(String, String)>,
-    /// Set by an older orx, whose pods wait for `source.tar` instead of an unpacked source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_archive: Option<PathBuf>,
 }
@@ -582,6 +581,10 @@ pub(crate) fn resource_handle(doc: &Value) -> String {
     )
 }
 
+fn escape_expansion(env_value: &str) -> String {
+    env_value.replace('$', "$$")
+}
+
 fn prepare_docs(
     converted: Vec<Value>,
     namespace: &str,
@@ -728,10 +731,10 @@ fn prepare_docs(
             .into_iter()
             .filter(|e| !forced.iter().any(|name| e["name"] == *name))
             .collect();
-        let mut env = vec![json!({ "name": "ORX_SCRIPT", "value": script })];
+        let mut env = vec![json!({ "name": "ORX_SCRIPT", "value": escape_expansion(script) })];
         for (name, value) in pod_env {
             if !manifest_env.iter().any(|e| e["name"] == *name) {
-                env.push(json!({ "name": name, "value": value }));
+                env.push(json!({ "name": name, "value": escape_expansion(value) }));
             }
         }
         env.extend(manifest_env);

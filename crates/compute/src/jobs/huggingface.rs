@@ -849,7 +849,7 @@ pub async fn find_run(token: &str, namespace: &str, run: &str) -> Result<Vec<Job
     let base = reqwest::Url::parse(&endpoint())?;
     let mut url = base.join(&format!("/api/jobs/{namespace}"))?;
     url.query_pairs_mut()
-        .append_pair("labels", &format!("or_run={run}"));
+        .append_pair("label", &format!("or_run={run}"));
     let mut visited = std::collections::HashSet::new();
     let mut found = Vec::new();
     loop {
