@@ -507,7 +507,7 @@ impl Host {
         let mut state = wrapper::state(&dir)?;
         if matches!(state, RunState::Starting { .. }) {
             let intent: LaunchIntent = read_json(&dir.join("launch.json"))?;
-            if !repair || (intent.source.is_some() && !dir.join("source.tar").try_exists()?) {
+            if !repair {
                 return Ok(Summary {
                     signals: None,
                     started_at: None,
@@ -622,17 +622,8 @@ impl Host {
         {
             return invalid("invalid payload or environment");
         }
-        if let Some(source) = &intent.source {
-            check_sha(source)?;
-        }
         if existing_batch.is_some() && dir.join("run.sh").try_exists()? {
             return Ok(false);
-        }
-        if intent.source.is_some() && !dir.join("source.tar").try_exists()? {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "the run's source is not pinned",
-            ));
         }
         if existing.is_none() {
             if let Some(directives) = directives {

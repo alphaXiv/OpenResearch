@@ -527,15 +527,12 @@ pub trait Backend: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Capabilities {
     pub id: &'static str,
     pub label: &'static str,
     pub remote: bool,
-    pub flavors: bool,
     pub requires_flavor: bool,
-    pub source_transport: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]

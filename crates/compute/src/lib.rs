@@ -217,8 +217,8 @@ fn ready() -> Result<Preflight> {
 
 macro_rules! backend_adapter {
     (
-        $name:ident, $id:literal, $label:literal, $remote:literal, $flavors:literal,
-        $requires_flavor:literal, $transport:literal,
+        $name:ident, $id:literal, $label:literal, $remote:literal,
+        $requires_flavor:literal,
         preflight |$preflight_args:ident| $preflight:expr,
         prepare |$prepare_args:ident, $source:ident, $run_id:ident, $command:ident| $prepare:expr
     ) => {
@@ -231,9 +231,7 @@ macro_rules! backend_adapter {
                     id: $id,
                     label: $label,
                     remote: $remote,
-                    flavors: $flavors,
                     requires_flavor: $requires_flavor,
-                    source_transport: $transport,
                 }
             }
 
@@ -265,8 +263,6 @@ backend_adapter!(
     "This machine",
     false,
     false,
-    false,
-    "git",
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -280,8 +276,6 @@ backend_adapter!(
     "Tinker",
     false,
     false,
-    false,
-    "local controller, remote model compute",
     preflight | _spec | {
         crate::jobs::tinker::resolve_api_key()?;
         ready()
@@ -298,8 +292,6 @@ backend_adapter!(
     "Hugging Face Jobs",
     true,
     true,
-    true,
-    "private job volume",
     preflight | spec | {
         if spec.flavor.is_none() {
             return Ok(not_ready("Hugging Face Jobs requires --flavor."));
@@ -320,8 +312,6 @@ backend_adapter!(
     "Modal",
     true,
     true,
-    true,
-    "sandbox filesystem",
     preflight | spec | {
         if spec.flavor.is_none() {
             return Ok(not_ready("Modal requires --flavor."));
@@ -340,9 +330,7 @@ backend_adapter!(
     "vercel",
     "Vercel Sandbox",
     true,
-    true,
     false,
-    "sandbox filesystem",
     preflight | spec | {
         if let Err(error) = crate::jobs::vercel::resolve_flavor(spec.flavor.as_deref()) {
             return Ok(not_ready(error.to_string()));
@@ -362,8 +350,6 @@ backend_adapter!(
     "Kubernetes",
     true,
     false,
-    false,
-    "kubectl exec tar stream",
     preflight | spec | {
         let settings = prepare::k8s::settings_for(spec)?;
         let check =
@@ -395,8 +381,6 @@ backend_adapter!(
     "SSH",
     true,
     false,
-    false,
-    "SSH tar stream",
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -410,8 +394,6 @@ backend_adapter!(
     "Slurm",
     true,
     false,
-    false,
-    "SSH tar stream",
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -425,8 +407,6 @@ backend_adapter!(
     "Ray Jobs",
     true,
     false,
-    false,
-    "working_dir package",
     preflight | _spec | {
         let address = crate::jobs::ray::resolve_address(None);
         crate::jobs::ray::preflight(&address).await?;
@@ -444,8 +424,6 @@ backend_adapter!(
     "OpenResearch",
     true,
     true,
-    true,
-    "SSH tar stream",
     preflight | spec | {
         let Some(flavor) = spec.flavor.as_deref() else {
             return Ok(not_ready("OpenResearch requires --flavor."));

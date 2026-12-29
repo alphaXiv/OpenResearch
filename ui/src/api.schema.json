@@ -1336,27 +1336,6 @@
       }
     },
     {
-      "name": "compute.backends",
-      "method": "GET",
-      "path": "/api/compute/backends",
-      "agent": {
-        "tool": null,
-        "cli": false
-      },
-      "params": {
-        "type": "null"
-      },
-      "input": {
-        "type": "null"
-      },
-      "output": {
-        "$ref": "#/$defs/BackendList"
-      },
-      "error": {
-        "$ref": "#/$defs/ApiError"
-      }
-    },
-    {
       "name": "compute.check",
       "method": "POST",
       "path": "/api/compute/{action}",
@@ -7263,20 +7242,6 @@
         "fileName"
       ]
     },
-    "BackendList": {
-      "type": "object",
-      "properties": {
-        "backends": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Capabilities"
-          }
-        }
-      },
-      "required": [
-        "backends"
-      ]
-    },
     "BackendPath": {
       "type": "object",
       "properties": {
@@ -7427,37 +7392,6 @@
             "run"
           ]
         }
-      ]
-    },
-    "Capabilities": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "label": {
-          "type": "string"
-        },
-        "remote": {
-          "type": "boolean"
-        },
-        "flavors": {
-          "type": "boolean"
-        },
-        "requiresFlavor": {
-          "type": "boolean"
-        },
-        "sourceTransport": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "label",
-        "remote",
-        "flavors",
-        "requiresFlavor",
-        "sourceTransport"
       ]
     },
     "ChangedFile": {
