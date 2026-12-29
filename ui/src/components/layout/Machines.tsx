@@ -2,6 +2,7 @@ import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import { QueryClientProvider, useQueries, useQuery, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider, useRouterState } from "@tanstack/react-router";
+import { createDialogs } from "@/components/ui/dialogs";
 import { createWorkspace, WorkspaceContext } from "@/hooks/useWorkspace";
 import { createQueryClient } from "@/api/client";
 import { createWorkspaceRouter } from "@/router";
@@ -45,6 +46,7 @@ function writeHiddenMachines(next: ReadonlySet<string>) {
 
 function createMachine(queryClient: QueryClient, id: string, initialLocation = "/") {
   const workspace = createWorkspace(
+    createDialogs(),
     `${id}:${crypto.randomUUID()}`,
     id === "local" ? "" : `/_orx/workspaces/${encodeURIComponent(id)}`,
     queryClient,
