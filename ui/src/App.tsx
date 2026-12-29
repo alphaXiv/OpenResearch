@@ -266,6 +266,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     listRunsQuery,
     getArtifactsQuery,
     getChatMessagesQuery,
+    loadChatMessages,
     getSessionSwarmQuery,
     listProjectSwarmsQuery,
     refreshChatMessages,
@@ -1493,7 +1494,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
     const messageId = `${LOCAL_PREFIX}${clientTurnId}`;
     try {
-      await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+      await loadChatMessages(sessionId);
       if (!active()) return;
       workspace.chat.dispatchChat(projectId, {
         type: "optimisticUser", sessionId, id: messageId, text: question, attachments: [], annotations: [],
@@ -1522,7 +1523,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         workspace.chat.dispatchChat(projectId, { type: "localError", sessionId, text: m.chat_message_not_sent({ error: errorText(error) }) });
       }
     }
-  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, queryClient, getChatMessagesQuery, sendChatMessage, workspace, refreshChatMessages]);
+  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, loadChatMessages, sendChatMessage, workspace, refreshChatMessages]);
 
   const closeSideTab = forgetSideTab;
 

@@ -97,7 +97,8 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
   const getOverleafStatusQuery = (projectId: string, path: string, opts: { sessionId?: string } = {}) => queryOptions({
     queryKey: workspaceKey("getOverleafStatus", projectId, path, { ...opts }),
     queryFn: ({ signal }) => api.getOverleafStatus(projectId, path, opts, signal),
-    staleTime: 30_000,
+    initialData: { remoteChanged: false },
+    staleTime: "static",
   });
 
   const resolvedFileQuery = (

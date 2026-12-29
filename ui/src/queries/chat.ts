@@ -8,7 +8,7 @@ import { LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
 import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
-import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { CancelledError, InfiniteQueryObserver, QueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
@@ -101,6 +101,22 @@ export function createChatQueries(
       refetchOnMount: (query) => (Date.now() - query.state.dataUpdatedAt > 2_000 ? "always" : false),
       refetchOnWindowFocus: "always",
     });
+
+  function loadChatMessages(sessionId: string) {
+    const query = getChatMessagesQuery(sessionId);
+    return new Promise<void>((resolve, reject) => {
+      const observer = new QueryObserver(client.queryClient, { ...query, enabled: false });
+      const settle = ({ fetchStatus, data, error }: ReturnType<typeof observer.getCurrentResult>) => {
+        if (fetchStatus === "fetching") return;
+        release();
+        if (data) resolve();
+        else reject(error ?? new CancelledError());
+      };
+      const release = observer.subscribe(settle);
+      void client.queryClient.prefetchQuery(query);
+      settle(observer.getCurrentResult());
+    });
+  }
 
   async function refreshChatMessages(sessionId: string) {
     const options = { ...getChatMessagesQuery(sessionId), staleTime: 0 };
@@ -212,6 +228,7 @@ export function createChatQueries(
     listAllChatSessionsQuery,
     chatSearchQuery,
     getChatMessagesQuery,
+    loadChatMessages,
     refreshChatMessages,
     readSidebarChatPage,
     listSidebarChatSessionsQuery,
