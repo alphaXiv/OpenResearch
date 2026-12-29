@@ -160,7 +160,7 @@ export function createWorkspaceWriter<T>(client: WorkspaceClient, save: (value: 
       if (client.basePath && error instanceof ConnectionLostError) {
         pending ??= value;
         if (connection === connections) return;
-      } else {
+      } else if (pending === undefined) {
         failed = value;
         onError(error);
       }
