@@ -14,7 +14,6 @@ export const isCommit = (ref: unknown) => typeof ref === "string" && /^[0-9a-f]{
 
 export function isImmutableQuery(query: Query) {
   const family = query.queryKey[2];
-  if (family === "resolvedFile") return isCommit(query.queryKey[7]);
   const options = family === "getProjectFile" ? query.queryKey[5] : family === "getCodeTree" ? query.queryKey[4] : null;
   return (
     typeof options === "object" &&
@@ -24,7 +23,7 @@ export function isImmutableQuery(query: Query) {
   );
 }
 
-const fileBodies = ["resolvedFile", "getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
+const fileBodies = ["getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
 export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];

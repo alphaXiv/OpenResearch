@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
+import type { Route } from '@playwright/test'
 import { expect, send, test } from '../src/test.ts'
 
 test('find in an open file follows matches and returns focus to the file', async ({ page, project, agent, orx }) => {
@@ -267,4 +268,30 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     await expect(await tab).toHaveTitle(outside)
   })
   site.close()
+})
+
+test('an open file still loads when its chat chip goes away mid-read', async ({ page, project, agent, orx }) => {
+  const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
+  await expect(listing).toBeOK()
+  const { dir } = await listing.json()
+  agent.script('Write the notes.', [
+    { run: `printf 'Loss fell to 0.2.\\n' > '${dir}/notes.md'` },
+    { say: 'The notes are in [notes.md](notes.md).' },
+    { hold: 'before the turn ends' },
+    { run: 'true' },
+    { say: 'All finished.' },
+  ])
+  const chipRead = Promise.withResolvers<Route>()
+  await page.route(/\/api\/projects\/[^/]+\/file\?path=notes\.md/, (route) => chipRead.resolve(route), { times: 1 })
+  await project.open(page)
+  await send(page, 'Write the notes.')
+  await agent.reached('before the turn ends')
+  const held = await chipRead.promise
+  await page.getByRole('button', { name: /notes\.md/ }).click()
+  const file = page.getByRole('region', { name: /^notes\.md/ })
+  await expect(file).toBeVisible()
+  agent.release('before the turn ends')
+  await expect(page.getByText('The notes are in')).toBeHidden()
+  await held.continue()
+  await expect(file.getByText('Loss fell to 0.2.', { exact: true })).toBeVisible()
 })
