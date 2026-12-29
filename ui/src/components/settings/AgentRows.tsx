@@ -3,7 +3,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
 import { AgentIconButton, AgentIconTile, type Logo } from "./AgentIcon";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 import { ChevronDown, RefreshCw, X } from "lucide-react";
 import { fmtNumber, type AgentIcon, tidyModelName, type HarnessModel, type LocalModelConnection } from "@/api/api";
 import { m } from "@/paraglide/messages.js";

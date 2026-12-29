@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
-import { mutSetComputeDefault, mutUpdateProjectSettings } from "@/queries/settings";
+import { mutUpdateProjectSettings, mutSetComputeDefault } from "@/mutations/settings";
 import { ChevronDown } from "lucide-react";
 import type { ComputeSettings, ComputeDefault, ComputeTargetId, Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";

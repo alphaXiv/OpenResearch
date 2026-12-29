@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { mutDeleteEnvVar, mutSetEnvVar } from "@/queries/settings";
+import { mutSetEnvVar, mutDeleteEnvVar } from "@/mutations/settings";
 import { Bot, Plus, Trash2, X } from "lucide-react";
 import type { Project } from "@/api/api";
 import type { EnvVarView, TrackioPreflight } from "@/api/api.gen";

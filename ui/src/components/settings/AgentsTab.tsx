@@ -1,7 +1,7 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
 import { useQuery } from "@tanstack/react-query";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 import { MessageSquare } from "lucide-react";
 import { modelLabel, tidyModelName } from "@/api/api";
 import { m } from "@/paraglide/messages.js";

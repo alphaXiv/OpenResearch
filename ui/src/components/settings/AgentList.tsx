@@ -10,7 +10,7 @@ import { AcpHarnessDialog } from "./AcpHarnessDialog";
 import type { SetupAction } from "@/utils/harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
 import { useQuery } from "@tanstack/react-query";
-import { mutRemoveAcpHarness, mutRemoveLocalModel, mutSaveAcpHarness, mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState, mutSaveAcpHarness, mutRemoveLocalModel, mutRemoveAcpHarness } from "@/mutations/settings";
 import { Link2, Plus, SquareTerminal } from "lucide-react";
 import type { AcpDefinition, FoundProvider, AgentProfile, Harness, LocalModelConnection, OpenCodeProvider } from "@/api/api";
 import { m } from "@/paraglide/messages.js";

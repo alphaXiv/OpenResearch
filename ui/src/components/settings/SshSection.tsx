@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { mutRetryEngineHost } from "@/queries/settings";
+import { mutRetryEngineHost } from "@/mutations/settings";
 import { worstPerAlias } from "@/queries/engineHosts";
 import { ChevronDown, Plus, Settings } from "lucide-react";
 import { timeAgo } from "@/api/api";

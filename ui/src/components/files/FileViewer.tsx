@@ -1,7 +1,7 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
 
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
-import { mutSaveArtifactFile, mutSaveProjectFile } from "@/queries/files";
+import { mutSaveArtifactFile, mutSaveProjectFile } from "@/mutations/files";
 
 import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";

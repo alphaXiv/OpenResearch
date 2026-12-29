@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { moveDataDir, type DataDirMove } from "@/queries/settings";
+import type { DataDirMove } from "@/queries/settings";
+import { moveDataDir } from "@/mutations/settings";
 import type { DataDirSettings, DataDirValidation } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";

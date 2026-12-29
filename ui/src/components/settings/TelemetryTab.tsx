@@ -1,7 +1,7 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
-import { mutSetTelemetry } from "@/queries/settings";
+import { mutSetTelemetry } from "@/mutations/settings";
 import { Info } from "lucide-react";
 import { m } from "@/paraglide/messages.js";
 import { LoadingRow, Spinner, Switch, Tooltip } from "@/components/ui";

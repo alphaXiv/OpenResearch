@@ -10,7 +10,7 @@ import { autoDir, fmtClock } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { appHotkeys } from "@/utils/hotkeys";
-import { mutRefreshUsage } from "@/queries/settings";
+import { mutRefreshUsage } from "@/mutations/settings";
 import { useWorkspace, WorkspaceContext } from "@/hooks/useWorkspace";
 import { useMachines } from "@/hooks/useMachines";
 import { usable } from "@/components/layout/RemoteRuntime";

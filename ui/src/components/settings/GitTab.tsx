@@ -3,8 +3,13 @@ import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
-import { mutDisableProjectGithub, mutEnableProjectGithub, mutInitializeProjectGit, mutSetGithubForNewProjects } from "@/queries/settings";
-import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/queries/overleaf";
+import {
+  mutSetGithubForNewProjects,
+  mutInitializeProjectGit,
+  mutEnableProjectGithub,
+  mutDisableProjectGithub,
+} from "@/mutations/settings";
+import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/mutations/overleaf";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import type { Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";

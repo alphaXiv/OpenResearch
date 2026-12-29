@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
-import { mutApplyUpdate, mutInstallCli, mutSetAutoUpdate, mutSetReleaseChannel, mutSetBugReports } from "@/queries/settings";
+import { mutSetBugReports, mutSetReleaseChannel, mutSetAutoUpdate, mutInstallCli, mutApplyUpdate } from "@/mutations/settings";
 import type { InstallChannel } from "@/api/api";
 import type { InstalledCli } from "@/api/api.gen";
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "@/components/layout/UpdateBanner";

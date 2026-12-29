@@ -2,7 +2,7 @@ import { useContext, useEffect, useEffectEvent, useId, useRef, useState } from "
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { mutSaveK8sSettings, mutSaveRaySettings, mutSaveSlurmSettings } from "@/queries/settings";
+import { mutSaveSlurmSettings, mutSaveRaySettings, mutSaveK8sSettings } from "@/mutations/settings";
 import { RefreshCw } from "lucide-react";
 import { type SlurmSettings, FieldErrors } from "@/api/api";
 import type { K8sSettings, RayPreflight, RaySettings, SlurmPreflight } from "@/api/api.gen";
