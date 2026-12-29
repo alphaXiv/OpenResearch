@@ -170,27 +170,8 @@ import { StatusBadge } from "@/components/runs/StatusBadge";
 import { SettingsCommandTerminal, SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
-import {
-  Badge,
-  Button,
-  ButtonLink,
-  DialogActions,
-  DialogActionsSlot,
-  IconButton,
-  IconButtonLink,
-  Input,
-  LoadingRow,
-  MENU_POPUP,
-  MENU_SEPARATOR,
-  MenuItem,
-  SEGMENTED_CLASS_NAME,
-  showAlert,
-  Spinner,
-  Switch,
-  Textarea,
-  Tooltip,
-  type BadgeVariant,
-} from "@/components/ui";
+import { Badge, Button, ButtonLink, DialogActions, DialogActionsSlot, IconButton, IconButtonLink, Input, LoadingRow, MENU_POPUP, MENU_SEPARATOR, MenuItem, SEGMENTED_CLASS_NAME, Spinner, Switch, Textarea, Tooltip, type BadgeVariant } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 const SETTINGS_CARD_CLASS_NAME = [
   "settings-card [&_>_.error]:text-accent-red [&_>_.error]:text-base",

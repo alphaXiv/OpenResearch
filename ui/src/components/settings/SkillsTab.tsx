@@ -9,7 +9,8 @@ import { Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FileChangedError, fmtNumber, timeAgo } from "@/api/api";
 import type { LatexTemplate, SkillDiscovery, UserSkillView } from "@/api/api.gen";
-import { Badge, Button, DialogContent, DialogTitle, IconButton, Spinner, Textarea, showAlert } from "@/components/ui";
+import { Badge, Button, DialogContent, DialogTitle, IconButton, Spinner, Textarea } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { copyToClipboard } from "@/utils/clipboard";
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;

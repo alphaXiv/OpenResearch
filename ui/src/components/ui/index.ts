@@ -11,6 +11,5 @@ export { LoadingRow, Spinner } from "./Spinner";
 export { StatusIndicator } from "./StatusIndicator";
 export type { StatusTone } from "./StatusIndicator";
 export { Switch, SwitchIndicator } from "./Switch";
-export { showAlert, Toaster } from "./Toast";
-export type { ToastVariant } from "./Toast";
+export { Toaster } from "./Toast";
 export { Tooltip } from "./Tooltip";

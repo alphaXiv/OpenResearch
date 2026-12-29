@@ -4,7 +4,7 @@ import { backendKind, type ChatActiveRun, type ComputeUsage, type Cost, type Gpu
 import type { RemoteSessionInfo } from "@/api/api.gen";
 import { fmtBytes, fmtNumber } from "./i18n";
 import { useMachines } from "@/hooks/useMachines";
-import { backendName } from "@/components/settings/BackendLogos";
+import { backendName } from "./computeTargets";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import type { Workspace } from "@/hooks/useWorkspace";

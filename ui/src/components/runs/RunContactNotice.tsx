@@ -6,10 +6,9 @@ import { CircleStop, Plug, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import type { Run } from "@/api/api";
 import { hostForRun } from "@/queries/engineHosts";
-import { fmtClock, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import { runAbandonable, runActive, runApiProvider, runConnectHost, runNotice, type RunNotice } from "@/utils/runs/runDisplay";
-import { statusLabel } from "./StatusBadge";
+import { runAbandonable, runActive, runApiProvider, runConnectHost, runNotice } from "@/utils/runs/runDisplay";
+import { runNoticeCopy } from "@/utils/runs/runText";
 import { Button } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { confirmStop } from "@/utils/runs/confirmStop";
@@ -21,60 +20,6 @@ const TONES = {
   caution: "text-accent-orange",
   quiet: "text-subtext",
 };
-
-export function runNoticeCopy(notice: RunNotice, nextRetryMs: number | null, provider: string | null, figure = (value: string) => value): { lead: string; detail: string | null; next?: string; tone: keyof typeof TONES } {
-  const authLead = provider === "k8s_job" ? m.run_notice_cluster_auth() : provider ? m.run_notice_provider_auth() : null;
-  const host = (name: string | null) => ltr(name ?? m.run_notice_the_host());
-  switch (notice.kind) {
-    case "unreachable": {
-      const lead = m.run_notice_unreachable({ host: host(notice.host), time: figure(fmtClock(notice.since)) });
-      const retry = nextRetryMs === null ? "" : ` ${m.run_notice_retry_at({ time: ltr(fmtClock(nextRetryMs)) })}`;
-      return { lead: lead + retry, detail: notice.cause, tone: "warning" };
-    }
-    case "needs_auth":
-      return { lead: authLead ?? m.run_notice_needs_auth({ host: figure(host(notice.host)) }), detail: notice.cause, tone: "warning" };
-    case "cancelling":
-      return { lead: m.status_cancelling(), detail: null, tone: "caution" };
-    case "cancel_pending":
-      return notice.contact === "unreachable"
-        ? { lead: m.status_cancellation_pending(), detail: `${m.run_notice_cancel_pending({ host: host(notice.host), time: fmtClock(notice.since) })} ${m.run_notice_cancel_pending_later()}`, tone: "warning" }
-        : { lead: m.status_cancellation_pending(), detail: authLead ?? m.run_notice_cancel_pending_auth({ host: host(notice.host) }), tone: "warning" };
-    case "unconfirmed_launch":
-      return { lead: m.run_notice_unconfirmed_launch(), detail: notice.detail, tone: "caution" };
-    case "cancel_pending_launch":
-      return notice.detail
-        ? { lead: m.status_cancellation_pending(), detail: notice.detail, next: m.run_notice_cancel_pending_launch_unknown(), tone: "caution" }
-        : { lead: m.status_cancellation_pending(), detail: m.run_notice_cancel_pending_launch(), tone: "caution" };
-    case "cancel_unconfirmed":
-      return { lead: m.status_cancellation_pending(), detail: notice.detail, tone: "caution" };
-    case "cancel_refused":
-      return { lead: m.status_cancellation_pending(), detail: notice.detail, next: m.run_notice_cancel_refused(), tone: "caution" };
-    case "not_fully_stopped":
-      return { lead: statusLabel(notice.kind, notice), detail: null, tone: "caution" };
-    case "cancelled_unconfirmed": {
-      const detail = notice.unreadable.length
-        ? m.run_notice_cancel_unreadable({ pids: ltr(notice.unreadable.join(", ")) })
-        : m.run_notice_cancel_uncovered();
-      return { lead: m.status_cancelled_unconfirmed(), detail, tone: "caution" };
-    }
-    case "unreconciled":
-      return { lead: m.run_notice_unreconciled(), detail: notice.detail, tone: "caution" };
-    case "log_pending":
-      return { lead: m.run_notice_log_pending({ host: host(notice.host) }), detail: null, tone: "quiet" };
-    case "log_failed":
-      return { lead: m.run_notice_log_failed({ host: host(notice.host) }), detail: notice.cause, tone: "warning" };
-    case "notice_failed":
-      return { lead: m.run_notice_post_failed({ error: notice.error }), detail: null, tone: "warning" };
-    case "abandoned":
-      return {
-        lead: notice.host ? m.run_notice_abandoned({ host: ltr(notice.host) }) : m.run_notice_abandoned_no_host(),
-        detail: null,
-        tone: "quiet",
-      };
-    default:
-      return notice satisfies never;
-  }
-}
 
 export interface ContactAction {
   key: string;

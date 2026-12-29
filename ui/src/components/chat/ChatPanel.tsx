@@ -77,7 +77,7 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { isImeKey } from "@/utils/imeKey";
 import { copyToClipboard } from "@/utils/clipboard";
 import { readClipboardImage } from "@/utils/chat/clipboardImage";
-import { autoDir, fmtClock, ltr } from "@/utils/i18n";
+import { autoDir, fmtClock, ltr, pluralMessage } from "@/utils/i18n";
 import {
   ArrowDown,
   ArrowLeft,
@@ -156,7 +156,7 @@ import {
   type ComposerStash,
 } from "@/utils/chat/composerStash";
 import type { OpenTranscriptTarget } from "./ActivityLabel";
-import { pluralMessage } from "./ResearchCards";
+import { showAlert } from "@/utils/showAlert";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import { ChatImageScope } from "@/components/files/Md";
 import { SteerUserBubble } from "./MessageAttachments";
@@ -205,7 +205,7 @@ import { ResumeDialog } from "./ResumeDialog";
 import { bashCommand, withoutBashPrefix } from "@/utils/chat/bashCommand";
 import { loadReadDemoSessions } from "@/utils/chat/demoSessionState";
 import type { TabOpenIntent } from "@/utils/tabPreview";
-import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { EnvRequestDock } from "./EnvRequestCard";
 import { PaperTitle } from "@/components/projects/PaperTitle";

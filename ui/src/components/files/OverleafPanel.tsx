@@ -16,7 +16,8 @@ import type { OverleafLiveStatus } from "@/api/api.gen";
 import type { OverleafSync } from "@/hooks/useOverleafSync";
 import { getLocale } from "@/paraglide/runtime.js";
 import { autoDir, ltr } from "@/utils/i18n";
-import { Button, ButtonLink, IconButton, Input, showAlert, Spinner } from "@/components/ui";
+import { Button, ButtonLink, IconButton, Input, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { usePopover } from "@/components/chat/ModelPicker";
 
 export function OverleafButton({ overleaf }: { overleaf: OverleafSync }) {
