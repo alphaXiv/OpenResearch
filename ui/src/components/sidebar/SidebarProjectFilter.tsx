@@ -4,12 +4,11 @@ import { Popover } from "@base-ui/react/popover";
 import { Check, FlaskConical, Layers, ListFilter, Search } from "lucide-react";
 import type { Project } from "@/api/api";
 import type { ProjectActivity } from "@/api/api.gen";
-import { autoDir, fmtNumber } from "@/utils/i18n";
+import { autoDir, fmtNumber, pluralMessage } from "@/utils/i18n";
 import { isImeKey } from "@/utils/imeKey";
 import { m } from "@/paraglide/messages.js";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { ProjectIconTile } from "@/components/projects/ProjectIcon";
-import { pluralMessage } from "@/components/chat/ResearchCards";
 import { IconButton, MENU_SEPARATOR, MenuItem, Tooltip } from "@/components/ui";
 
 function ProjectActivityBadges({

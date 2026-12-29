@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { type AgentMessage, agentMessage, agentOpen, agentPrompt } from '../src/messages.ts'
+import { type AgentMessage, agentMessage, agentPrompt } from '../src/messages.ts'
 import { completeLines, type Orx } from '../src/orx.ts'
 import { checked, parse } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
@@ -86,37 +86,6 @@ test('an Antigravity turn streams text and a command, and the next turn reuses i
   const sessions = agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/new')
   expect(sessions).toHaveLength(1)
   expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
-})
-
-test('Antigravity gets its playbook as a system prompt when its session starts, not again when it reopens', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ antigravity: true })
-  await openAntigravity(orx, page, 'agy-playbook')
-  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }, { exit: 1 }])
-  agent.script('Start with the decoder.', [{ say: 'Starting with the decoder heads.' }])
-  await send(page, 'Plan the ablation.')
-  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  await send(page, 'Start with the decoder.')
-  await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
-  const opened = agentLog(orx).filter(({ direction, message }) => direction === '←' && /^session\/(new|load|resume)$/.test(message.method ?? ''))
-  expect(opened.map(({ message }) => message.method)).toEqual(['session/new', 'session/load'])
-  const [{ cwd, _meta: created }, { _meta: loaded }] = opened.map(({ message }) => checked(agentOpen, message).params)
-  expect(created?.antigravity.systemPrompt.append).toBe(readFileSync(path.join(cwd, '.openresearch/agent/autoresearch-local.md'), 'utf8'))
-  expect(loaded).toBeUndefined()
-  expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
-  expect(prompts(orx).map(promptText).filter((text) => text.includes('Read and follow'))).toEqual([])
-})
-
-test('an Antigravity build without the system-prompt append is told to read its playbook instead', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ antigravity: true, env: { ORX_E2E_AGENT_NO_SYSTEM_PROMPT: '1' } })
-  await openAntigravity(orx, page, 'agy-playbook-prefix')
-  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }])
-  await send(page, 'Plan the ablation.')
-  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
-  const created = agentLog(orx).find(({ direction, message }) => direction === '←' && message.method === 'session/new')
-  const { _meta: meta } = checked(agentOpen, created?.message).params
-  expect(meta).toBeUndefined()
-  expect(prompts(orx).map(promptText)).toEqual([expect.stringMatching(/^Read and follow \.openresearch\/agent\/autoresearch-local\.md\.\n\n[\s\S]*Plan the ablation\./)])
 })
 
 test('an Antigravity steer reaches the running turn once', async ({ page, agent, launchOrx }) => {

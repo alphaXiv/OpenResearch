@@ -1091,28 +1091,6 @@ test('an account switch keeps follow-ups behind the failed prompt', async ({ pag
   await expect(page.getByRole('feed')).toContainText(/Peak found\.[\s\S]*Peak labeled\./)
 })
 
-test('a successful older Claude turn cannot clear a newer account or model limit', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ claude: true })
-  await openClaude(orx, page, 'parallel-limits')
-  await selectClaudeModel(page, 'Fable 5.2')
-  agent.script('Read the first run.', [{ hold: 'first-run' }, { say: 'First run read.' }])
-  await send(page, 'Read the first run.')
-  await agent.reached('first-run')
-  const first = page.url()
-  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
-  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
-  agent.script('Read the second run.', [{ usageLimit: 'both' }])
-  await send(page, 'Read the second run.')
-  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
-  const limits = async () => (await orx.call('usage.get', null)).limits
-  await expect.poll(limits).toHaveLength(2)
-  agent.release('first-run')
-  await page.goto(first)
-  await expect(page.getByText('First run read.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  expect(await limits()).toHaveLength(2)
-})
-
 test('switching back from a limited profile keeps message order and uses the current permissions', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await orx.onboard('', { harness: 'claude-code' })

@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { dashboardProtocol, type Changes, type UpdateStatus } from "@/api/api.gen";
 import type { Workspace } from "@/hooks/useWorkspace";
 import { getLocale } from "@/paraglide/runtime.js";
-import { mutRestartApp } from "@/queries/settings";
+import { mutRestartApp } from "@/mutations/settings";
 
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { Button, IconButton, Spinner } from "@/components/ui";
