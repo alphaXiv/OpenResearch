@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { FileChangedError } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import { mutSaveArtifactFile, mutSaveProjectFile } from "@/queries/files";
+import { mutSaveProjectFile, mutSaveArtifactFile } from "@/mutations/files";
 import {
   createFileBuffer,
   fileBufferContent,

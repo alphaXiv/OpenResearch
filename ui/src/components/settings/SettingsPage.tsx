@@ -24,7 +24,7 @@ import { DialogContent, DialogTitle } from "@/components/ui";
 import { SkillsTab } from "./SkillsTab";
 import { confirmDeleteProject } from "@/components/projects/ProjectInfoCard";
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
-import { mutUpdateProject } from "@/queries/projects";
+import { mutUpdateProject } from "@/mutations/projects";
 import { ProjectIconButton, ProjectIconTile } from "@/components/projects/ProjectIcon";
 import { formatAcpCommand } from "@/utils/chat/acp";
 import { TARGET_LABELS } from "@/utils/computeTargets";
@@ -41,6 +41,7 @@ import { KeyDialog } from "./KeyDialog";
 
 import { skipToken, useMutation, useQuery, useQueries } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
+import type { DataDirMove } from "@/queries/settings";
 import {
   mutApplyUpdate,
   mutDeleteEnvVar,
@@ -71,9 +72,8 @@ import {
   mutSignOutOpenResearch,
   mutUpdateUiState,
   moveDataDir,
-  type DataDirMove,
-} from "@/queries/settings";
-import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/queries/overleaf";
+} from "@/mutations/settings";
+import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/mutations/overleaf";
 
 import { worstPerAlias } from "@/queries/engineHosts";
 import { navigateKeyboardRow } from "@/utils/keyboardNavigation";
@@ -135,7 +135,7 @@ import {
   reasoningFor,
 } from "@/api/api";
 import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight, DataDirValidation, HostView, K8sSettings, TeamPlan, RayPreflight, RaySettings, SlurmPreflight, SshPreflight } from "@/api/api.gen";
-import { selectionHarness } from "@/utils/chat/modelSelection";
+import { selectionHarness, agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
 
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "@/components/layout/UpdateBanner";
 import { bugReportsOffered } from "@/utils/bugReport";
@@ -166,7 +166,6 @@ import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { endpointMark, foundProviderMark, FREE_MODELS_MARK, harnessMark, listedSignedOut, pickerAgents, providerMark } from "@/components/chat/pickerAgents";
 import { BrandMark, logoMark, ModelMark, modelLab } from "./HarnessLogo";
-import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
 import { ModelSettings } from "./ModelSettings";
 import { StatusBadge } from "@/components/runs/StatusBadge";
 import { SettingsCommandTerminal, SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
