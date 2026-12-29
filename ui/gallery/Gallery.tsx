@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { RunBanner } from "../src/components/run/RunBanner";
-import { Button } from "../src/components/ui";
-import { overwriteGetLocale } from "../src/paraglide/runtime.js";
-import { WorkspaceContext } from "../src/workspace";
-import { WorkspaceDomContext } from "../src/WorkspaceDom";
+import { RunBanner } from "@/components/runs/RunBanner";
+import { Button } from "@/components/ui";
+import { overwriteGetLocale } from "@/paraglide/runtime.js";
+import { WorkspaceContext } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { sessionId } from "./fixtures/gallery";
 import { galleryWorkspace, groups } from "./backend";
 
@@ -19,9 +19,9 @@ function Specimen({ entry, client, locale }: { entry: Entry; client: QueryClient
   const name = useId();
 
   useEffect(() => {
-    if (!pinned || entry.pin !== "stage" || !portalContainer) return;
+    if (!pinned || entry.pin !== "stage" || !portalContainer) return undefined;
     const trigger = area.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][aria-expanded]');
-    if (!trigger) return;
+    if (!trigger) return undefined;
     // A click without a pointer press opens this trigger without dismissing the other pinned cards.
     const open = () => {
       if (trigger.getAttribute("aria-expanded") === "false") {
@@ -34,8 +34,8 @@ function Specimen({ entry, client, locale }: { entry: Entry; client: QueryClient
     return () => observer.disconnect();
   }, [entry.pin, pinned, portalContainer, locale]);
 
-  useEffect(() => workspace.events.onHostConnectRequest(() => {
-    const host = workspace.events.takeHostConnect();
+  useEffect(() => workspace.requests.hostConnect.onSent(() => {
+    const host = workspace.requests.hostConnect.take();
     setAction(`Connect to ${host} in the dashboard.`);
   }), [workspace]);
 

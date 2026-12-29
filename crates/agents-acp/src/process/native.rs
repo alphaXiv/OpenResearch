@@ -430,6 +430,7 @@ pub static SPEC: AgentSpec = {
         "ACP",
         acp_options,
         ACP_SKILLS_DIR,
+        &[],
     );
     spec.caps = AgentCaps {
         resume: true,

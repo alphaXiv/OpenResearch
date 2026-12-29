@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 mod awake;
+mod delivery;
 mod exec;
 mod legacy;
 mod log;
@@ -9,6 +10,7 @@ mod rental;
 mod server;
 mod signals;
 mod signals_rpc;
+mod slurm;
 mod wrapper;
 
 use orx_host_proto::{CancelAck, CleanupAck, LaunchIntent, ProcessOutcome, RunState};

@@ -1,3 +1,4 @@
+use crate::platform::{QUICK_RETRY, THOROUGH_RETRY};
 use crate::{lock, nonce, platform, publish, read_json};
 use orx_host_proto::{
     CancelAck, CancelOutcome, CleanupAck, ExitReason, ExitReceipt, LaunchIntent, ProcessIdentity,
@@ -266,7 +267,7 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
             }
         } else if direct_status.is_some() {
             let (scan, no_children) = retry(dir, child_pid, &mut direct_status, |empty, _| {
-                let mut scan = platform::scan(Some(&identity), &tag, subreaper)?;
+                let mut scan = platform::scan(Some(&identity), &tag, subreaper, THOROUGH_RETRY)?;
                 scan.complete &= !dir.join("cancel.sh").try_exists()?;
                 Ok((scan, empty))
             })?;
@@ -312,26 +313,14 @@ fn step(what: &'static str) -> impl Fn(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), format!("{what}: {error}"))
 }
 
-/// Extracts `source.tar` into `repo/`, stopping early at a cancel. Each attempt unpacks into
-/// its own `repo.part.*`, since a tar left running by a wrapper that died mid-unpack keeps
-/// writing into the one it was given.
+/// Extracts the `source.tar` an older orx staged into `repo/`, stopping early at a cancel.
 fn unpack(dir: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("repo.part"))
-        {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
-    let name = format!("repo.part.{}", crate::nonce()?);
-    let part = dir.join(&name);
-    fs::create_dir(&part)?;
+    let part = crate::delivery::fresh_part(dir)?;
     let cancel = dir.join("cancel.req");
     let result = crate::exec::run(
         Command::new("tar")
-            .args(["-xf", "source.tar", "-C", &name])
+            .args(["-xf", "source.tar", "-C"])
+            .arg(&part)
             .current_dir(dir),
         &[],
         Duration::MAX,
@@ -344,12 +333,13 @@ fn unpack(dir: &Path) -> io::Result<()> {
         ));
     }
     if result.code != Some(0) {
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        return Err(io::Error::other(
-            match stderr.lines().find(|line| !line.trim().is_empty()) {
-                Some(line) => line.trim().to_owned(),
-                None => format!("tar exited with {:?}", result.code.or(result.signal)),
-            },
+        return Err(crate::delivery::tar_failure(
+            &result.stderr,
+            &result
+                .code
+                .or(result.signal)
+                .unwrap_or_default()
+                .to_string(),
         ));
     }
     fs::rename(part, dir.join("repo"))?;
@@ -465,14 +455,14 @@ fn stop(
     let mut delay = Duration::from_millis(250);
     loop {
         let (mut scan, no_children) = retry(dir, child, direct_status, |empty, _| {
-            let mut scan = platform::scan_brief(Some(identity), tag, subreaper)?;
+            let mut scan = platform::scan(Some(identity), tag, subreaper, QUICK_RETRY)?;
             scan.include(&known)?;
             Ok((scan, empty))
         })?;
         scan.complete &= !has_hook;
         if scan.processes.is_empty() && no_children {
             let (mut proof, reaped) = retry(dir, child, direct_status, |empty, _| {
-                let mut proof = platform::scan(Some(identity), tag, subreaper)?;
+                let mut proof = platform::scan(Some(identity), tag, subreaper, THOROUGH_RETRY)?;
                 proof.include(&known)?;
                 Ok((proof, empty))
             })?;
@@ -514,7 +504,7 @@ fn stop(
             killed_at.get_or_insert_with(Instant::now);
             if !initial {
                 return retry(dir, child, direct_status, |empty, _| {
-                    let mut scan = platform::scan(Some(identity), tag, subreaper)?;
+                    let mut scan = platform::scan(Some(identity), tag, subreaper, THOROUGH_RETRY)?;
                     scan.include(&known)?;
                     scan.complete &= !has_hook;
                     Ok((scan, empty))
@@ -608,7 +598,8 @@ pub fn cleanup(dir: &Path) -> io::Result<CleanupAck> {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "empty run tag"));
                 }
                 let scan = |known: &[Survivor]| -> io::Result<platform::Scan> {
-                    let mut scan = platform::scan(Some(&identity), tag.trim(), false)?;
+                    let mut scan =
+                        platform::scan(Some(&identity), tag.trim(), false, THOROUGH_RETRY)?;
                     scan.include(known)?;
                     scan.complete = scan.unreadable.is_empty()
                         && !dir.join("cancel.sh").try_exists()?
@@ -754,7 +745,8 @@ pub fn state(dir: &Path) -> io::Result<RunState> {
                 if !dir.join("cancel.sh").try_exists()? {
                     let tag = fs::read_to_string(dir.join("started"))?;
                     if !tag.trim().is_empty() {
-                        let mut scan = platform::scan_brief(Some(&identity), tag.trim(), false)?;
+                        let mut scan =
+                            platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
                         let grace_over = match fs::metadata(dir.join("cancel.req")) {
                             Ok(request) => {
                                 request.modified()?.elapsed().unwrap_or_default()
@@ -770,7 +762,7 @@ pub fn state(dir: &Path) -> io::Result<RunState> {
                                     _ => {}
                                 }
                             }
-                            scan = platform::scan_brief(Some(&identity), tag.trim(), false)?;
+                            scan = platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
                         }
                         if scan.processes.is_empty() && scan.unreadable.is_empty() && !untagged {
                             return Ok(RunState::Lost {
@@ -833,7 +825,7 @@ pub fn cancel(dir: &Path) -> io::Result<CancelAck> {
     }
     if let Ok(tag) = fs::read_to_string(dir.join("started")) {
         if !tag.trim().is_empty() {
-            let mut scan = platform::scan_brief(Some(&identity), tag.trim(), false)?;
+            let mut scan = platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
             let known = latest_proof(dir)?.map_or_else(Vec::new, |proof| proof.processes);
             scan.include(&known)?;
             for process in &scan.processes {
@@ -874,7 +866,7 @@ pub fn has_live_processes(dir: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(receipt(dir)?.is_none()),
         Err(error) => return Err(error),
     };
-    let mut scan = platform::scan_within(Some(&identity), tag.trim(), false, Duration::ZERO)?;
+    let mut scan = platform::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
     let known = proof.map_or_else(Vec::new, |proof| proof.processes);
     scan.include(&known)?;
     Ok(!scan.processes.is_empty() || !scan.unreadable.is_empty())

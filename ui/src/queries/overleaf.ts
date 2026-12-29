@@ -1,6 +1,6 @@
-import type { OverleafResolution } from "../api";
-import type { OverleafSettings, OverleafState } from "../api.gen";
-import type { Workspace } from "../workspace";
+import type { OverleafResolution } from "@/api/api";
+import type { OverleafSettings, OverleafState } from "@/api/api.gen";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { mutations } from "./mutations";
 
 function showCredentials(ws: Workspace, credentials: Partial<OverleafSettings>) {
@@ -15,7 +15,10 @@ export const mutSaveOverleafToken = mutations.define({
   id: "overleaf/token-save",
   mutate: (ws: Workspace, token: string) => ws.api.saveOverleafToken(token),
   optimistic({ args: [ws], onSuccess }) {
-    onSuccess((saved) => showCredentials(ws, saved));
+    onSuccess((saved) => {
+      showCredentials(ws, saved);
+      void ws.queryClient.resetQueries({ queryKey: [...ws.workspaceScope(), "getOverleafStatus"] });
+    });
   },
   describe: "save the Overleaf token",
   describeResult: null,
@@ -101,7 +104,10 @@ export const mutSyncOverleaf = mutations.define({
   id: "overleaf/sync",
   mutate: (ws: Workspace, projectId: string, path: string, sessionId: string | null, resolve: Record<string, OverleafResolution> | null) =>
     ws.api.syncOverleaf(projectId, path, { sessionId: sessionId ?? undefined, resolve: resolve ?? undefined }),
-  optimistic: () => {},
+  optimistic({ args: [ws, projectId, path, sessionId], onSuccess }) {
+    const options = ws.queries.getOverleafStatusQuery(projectId, path, { sessionId: sessionId ?? undefined });
+    onSuccess(() => ws.setScopedQueryData(options.queryKey, { remoteChanged: false }));
+  },
   key: ({ args: [ws, projectId, path] }) => [ws.identity, "overleaf", projectId, path],
   describe: "sync with Overleaf",
   describeResult: null,

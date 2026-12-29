@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
-use crate::SourceSnapshot;
+use crate::CommitSource;
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";
@@ -17,7 +17,7 @@ pub fn settings_for(spec: &RunSpec) -> Result<k8s::K8sSettings> {
 
 pub async fn launch_spec(
     spec: &RunSpec,
-    source: &SourceSnapshot,
+    source: &CommitSource,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
@@ -43,15 +43,15 @@ pub async fn launch_spec(
     };
     let manifest = {
         let repo_path = spec.project.repo_path.clone();
-        let revision = source.revision.clone();
+        let commit_sha = source.commit_sha.clone();
         let path = manifest_path.clone();
         tokio::task::spawn_blocking(move || -> Result<String> {
             system::git::run(
                 Some(std::path::Path::new(&repo_path)),
-                &["show", &format!("{revision}:{path}")],
+                &["show", &format!("{commit_sha}:{path}")],
             ).map_err(|_| {
                     anyhow!(
-                        "No manifest at '{path}' in committed revision {revision} — write one \
+                        "No manifest at '{path}' in committed revision {commit_sha} — write one \
                          and commit it before running. Pass --manifest <path> if it lives elsewhere."
                     )
                 })
@@ -66,13 +66,13 @@ pub async fn launch_spec(
         .collect::<String>();
     let spec = k8s::ManifestSpec {
         manifest,
-        script: crate::gated_script("/tmp/orx-source/source.tar", command),
+        script: crate::gated_script(command),
         run_token,
         env: HashMap::new(),
         timeout_seconds,
         labels: super::run_labels(spec, run_id),
         pod_env: Vec::new(),
-        source_archive: source.path.clone(),
+        source_archive: None,
     };
     let mut options = serde_json::to_value(spec)?;
     options["context"] = serde_json::json!(settings.context);

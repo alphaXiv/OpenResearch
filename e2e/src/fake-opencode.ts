@@ -1,8 +1,10 @@
 import { appendFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
-import type { Fault, SteerFault, Step } from './agent.ts'
+import { askTest, control } from './control.ts'
+import { listen } from './listen.ts'
+import { type Fault, oneShotReply, opencodeBody, requestFault, steerFault, type SteerFault, steps as stepList } from './messages.ts'
+import { parse, present } from './shape.ts'
 
 type Message = { id: string; type: 'user' | 'assistant'; text?: string; content?: object[]; time?: { created: number; completed: number | null }; error?: object }
 type Permission = { id: string; action: string; message: string; resources: string[]; metadata: { input: object }; answer: (decision: string) => void }
@@ -16,7 +18,6 @@ type Session = {
   compaction?: { id: string; status: string; error?: string }
 }
 
-const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const database = new DatabaseSync(process.env.OPENCODE_DB ?? ':memory:')
 database.exec(`
@@ -42,19 +43,13 @@ function emit(type: string, data: object, durable?: boolean) {
   for (const listener of listeners) listener.write(`data: ${line}\n\n`)
 }
 
-async function post<T>(route: string, body: object): Promise<T> {
-  const response = await fetch(`${control}${route}`, { method: 'POST', body: JSON.stringify(body) })
-  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-  return (await response.json()) as T
-}
-
 async function hold(name: string, signal?: AbortSignal) {
   await fetch(`${control}/hold/${encodeURIComponent(name)}`, { method: 'POST', signal })
 }
 
 async function fault(method: string): Promise<Fault> {
   if (!control) return {}
-  const found = await post<Fault>('/fault', { method })
+  const found = await askTest(requestFault, '/fault', { method })
   if (found.hold) await hold(found.hold)
   return found
 }
@@ -89,7 +84,7 @@ async function permission(chat: Session, command: string, signal: AbortSignal) {
   const request = { id: id('per'), action: 'shell', message: `Run ${command}`, resources: [command], metadata: { input: { command } } }
   const decision = await new Promise<string>((resolve, reject) => {
     chat.permissions.push({ ...request, answer: resolve })
-    signal.addEventListener('abort', () => reject(signal.reason))
+    signal.addEventListener('abort', () => reject(new Error('interrupted')))
     emit('permission.asked', { sessionID: chat.id, id: request.id })
   })
   chat.permissions = chat.permissions.filter((waiting) => waiting.id !== request.id)
@@ -105,7 +100,7 @@ async function execute(chat: Session, first: { id: string; text: string }) {
   chat.running = abort
   chat.outcome = null
   deliver(chat, first)
-  const steps = control ? await post<Step[]>('/turn', { text: first.text }) : []
+  const steps = control ? await askTest(stepList, '/turn', { text: first.text }) : []
   try {
     for (const step of steps) {
       if ('say' in step) say(chat, step.say)
@@ -131,8 +126,8 @@ async function execute(chat: Session, first: { id: string; text: string }) {
 }
 
 async function steer(chat: Session, item: { id: string; text: string }, response: ServerResponse) {
-  const found: SteerFault = control ? await post<SteerFault>('/steer', { text: item.text }) : {}
-  if (found.reject) return reply(response, 400, { error: found.reject })
+  const found: SteerFault = control ? await askTest(steerFault, '/steer', { text: item.text }) : {}
+  if (found.reject) { reply(response, 400, { error: found.reject }); return }
   if (found.fail !== 'lost') chat.inbox.push({ ...item, held: !!found.hold })
   if (found.fail) reply(response, 500, { error: 'OpenCode failed while admitting the message' })
   else reply(response, 200, { data: { id: item.id } })
@@ -141,13 +136,13 @@ async function steer(chat: Session, item: { id: string; text: string }, response
   const waiting = chat.inbox.find((entry) => entry.id === item.id)
   if (!waiting) return
   waiting.held = false
-  if (!chat.running) return void execute(chat, item)
+  if (!chat.running) { void execute(chat, item); return }
   deliver(chat, item, !found.quiet)
   if (!found.quiet) say(chat, `Steer received: ${item.text.split('\n').at(-1)}`)
 }
 
 function interrupt(chat: Session) {
-  const running = chat.running
+  const { running } = chat
   if (!running) return
   chat.running = undefined
   chat.permissions = []
@@ -171,23 +166,28 @@ async function failed(response: ServerResponse, method: string) {
 async function handle(request: IncomingMessage, response: ServerResponse) {
   let raw = ''
   for await (const chunk of request) raw += chunk
-  const body = raw ? JSON.parse(raw) : {}
-  const route = new URL(request.url!, 'http://localhost').pathname
+  const body = raw ? parse(opencodeBody, raw) : {}
+  const route = new URL(present(request.url, 'a request URL'), 'http://localhost').pathname
   note(`← ${request.method} ${route} ${raw}`)
   const match = /^\/api(?:\/experimental)?\/session\/([^/]+)(?:\/(.*))?$/.exec(route)
   const get = request.method === 'GET'
-  if (get && route === '/api/info') return reply(response, 200, { version: '2.0.6' })
-  if (get && route === '/api/plugin') return reply(response, 200, { data: [{ id: 'e2e' }] })
+  if (get && route === '/api/info') { reply(response, 200, { version: '2.0.6' }); return }
+  if (get && route === '/api/plugin') { reply(response, 200, { data: [{ id: 'e2e' }] }); return }
   if (get && route === '/api/model') {
     const model = { id: 'e2e-model', providerID: 'e2e', name: 'OpenCode E2E', enabled: true, capabilities: { input: ['text'] } }
-    return reply(response, 200, { data: [model] })
+    reply(response, 200, { data: [model] })
+    return
   }
-  if (get && route === '/api/integration') return reply(response, 200, { data: [{ id: 'e2e', connections: [{ type: 'api' }] }] })
-  if (get && route === '/api/experimental/migration/v1') return reply(response, 200, { status: 'completed' })
-  if (get && route === '/api/agent') return reply(response, 200, { data: [{ id: 'build' }] })
+  if (get && route === '/api/integration') {
+    reply(response, 200, { data: [{ id: 'e2e', connections: [{ type: 'api' }] }] })
+    return
+  }
+  if (get && route === '/api/experimental/migration/v1') { reply(response, 200, { status: 'completed' }); return }
+  if (get && route === '/api/agent') { reply(response, 200, { data: [{ id: 'build' }] }); return }
   if (route === '/api/experimental/generate') {
-    const answer = control ? await post<{ say?: string }>('/one-shot', { text: body.prompt }) : {}
-    return reply(response, 200, { data: { text: answer.say ?? '' } })
+    const answer = control ? await askTest(oneShotReply, '/one-shot', { text: body.prompt }) : {}
+    reply(response, 200, { data: { text: answer.say ?? '' } })
+    return
   }
   if (get && route === '/api/event') {
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -198,29 +198,31 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   }
   if (get && route === '/api/session/active') {
     const active = Object.fromEntries([...sessions.values()].filter((chat) => chat.running).map((chat) => [chat.id, {}]))
-    return reply(response, 200, { data: active })
+    reply(response, 200, { data: active })
+    return
   }
   if (request.method === 'POST' && route === '/api/session') {
     const created = id('ses')
     database.prepare('INSERT INTO session_v2 (id, directory, parent_id, time_updated) VALUES (?, ?, NULL, ?)').run(created, body.location?.directory ?? '', Date.now())
     sessions.set(created, { id: created, messages: [], inbox: [], permissions: [], outcome: null })
-    return reply(response, 200, { data: { id: created } })
+    reply(response, 200, { data: { id: created } })
+    return
   }
-  const chat = match && session(match[1]!)
-  if (!match || !chat) return reply(response, 404, { error: `Not found: ${request.method} ${route}` })
-  const rest = match[2] ?? ''
-  if (get && rest === '') return reply(response, 200, { data: { id: chat.id } })
+  const chat = match && session(match[1])
+  if (!match || !chat) { reply(response, 404, { error: `Not found: ${request.method} ${route}` }); return }
+  const rest = match.at(2) ?? ''
+  if (get && rest === '') { reply(response, 200, { data: { id: chat.id } }); return }
   if (get && rest === 'export') {
     if (await failed(response, 'export')) return
-    return reply(response, 200, { data: { info: { id: chat.id, outcome: chat.outcome, parentID: null }, messages: chat.messages } })
+    reply(response, 200, { data: { info: { id: chat.id, outcome: chat.outcome, parentID: null }, messages: chat.messages } })
+    return
   }
   if (request.method === 'POST' && rest === 'compact') {
     const compactionId = id('compact')
     chat.compaction = { id: compactionId, status: 'running' }
     reply(response, 200, { data: { id: compactionId } })
     if (control) {
-      const found = await post<Fault>('/fault', { method: 'compact' })
-      if (found.hold) await hold(found.hold)
+      const found = await fault('compact')
       if (found.error) {
         chat.compaction.status = 'failed'
         chat.compaction.error = found.error.message
@@ -234,54 +236,65 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   }
   const compactionMessage = /^message\/(.+)$/.exec(rest)
   if (get && compactionMessage) {
-    const compaction = chat.compaction
+    const { compaction } = chat
     if (!compaction || compaction.id !== compactionMessage[1]) {
-      return reply(response, 404, { error: 'not found' })
+      reply(response, 404, { error: 'not found' })
+      return
     }
-    return reply(response, 200, {
+    reply(response, 200, {
       data: {
         status: compaction.status,
         ...(compaction.error ? { error: { message: compaction.error } } : {}),
       },
     })
+    return
   }
-  if (rest === 'agent' || rest === 'model') return reply(response, 200, {})
+  if (rest === 'agent' || rest === 'model') { reply(response, 200, {}); return }
   if (request.method === 'POST' && rest === 'prompt') {
-    const item = { id: body.id as string, text: body.text as string }
-    if (chat.running) return void steer(chat, item, response)
+    const item = { id: present(body.id, 'a prompt id'), text: present(body.text, 'a prompt text') }
+    if (chat.running) { void steer(chat, item, response); return }
     reply(response, 200, { data: { id: item.id } })
     chat.inbox.push(item)
-    return void execute(chat, item)
+    void execute(chat, item)
+    return
   }
   if (get && rest === 'inbox') {
     if (await failed(response, 'inbox.read')) return
-    return reply(response, 200, { data: chat.inbox.map(({ id }) => ({ id })) })
+    reply(response, 200, { data: chat.inbox.map(({ id }) => ({ id })) })
+    return
   }
   const inbox = /^inbox\/(.+)$/.exec(rest)
   if (request.method === 'DELETE' && inbox) {
     if (await failed(response, 'inbox.delete')) return
-    if (!chat.inbox.some((item) => item.id === inbox[1])) return reply(response, 404, { error: 'not in the inbox' })
+    if (!chat.inbox.some((item) => item.id === inbox[1])) {
+      reply(response, 404, { error: 'not in the inbox' })
+      return
+    }
     chat.inbox = chat.inbox.filter((item) => item.id !== inbox[1])
-    return reply(response, 200, {})
+    reply(response, 200, {})
+    return
   }
   if (request.method === 'POST' && rest === 'interrupt') {
     interrupt(chat)
-    return reply(response, 200, {})
+    reply(response, 200, {})
+    return
   }
-  if (get && rest === 'permission') return reply(response, 200, { data: chat.permissions.map(({ answer: _, ...permission }) => permission) })
+  if (get && rest === 'permission') {
+    reply(response, 200, { data: chat.permissions.map(({ answer: _, ...permission }) => permission) })
+    return
+  }
   const answered = /^permission\/([^/]+)\/reply$/.exec(rest)
   if (request.method === 'POST' && answered) {
     const waiting = chat.permissions.find((permission) => permission.id === answered[1])
-    if (!waiting) return reply(response, 404, { error: 'no such permission' })
-    waiting.answer(body.decision)
-    return reply(response, 200, {})
+    if (!waiting) { reply(response, 404, { error: 'no such permission' }); return }
+    waiting.answer(present(body.decision, 'a decision'))
+    reply(response, 200, {})
+    return
   }
-  if (get && rest === 'form') return reply(response, 200, { data: [] })
+  if (get && rest === 'form') { reply(response, 200, { data: [] }); return }
   reply(response, 404, { error: `Not scripted: ${request.method} ${route}` })
 }
 
 const server = createServer((request, response) => void handle(request, response))
-server.listen(0, '127.0.0.1', () => {
-  const { port } = server.address() as AddressInfo
-  process.stdout.write(`${JSON.stringify({ type: 'ready', url: `http://127.0.0.1:${port}` })}\n`)
-})
+const url = await listen(server)
+process.stdout.write(`${JSON.stringify({ type: 'ready', url })}\n`)

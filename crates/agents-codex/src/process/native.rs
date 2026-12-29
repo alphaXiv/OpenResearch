@@ -21,6 +21,7 @@ pub(crate) static SPEC: AgentSpec = {
         "OpenAI Codex",
         codex_options,
         CODEX_SKILLS_DIR,
+        &["visualize:visualize"],
     );
     spec.caps = AgentCaps {
         steering: true,

@@ -1,22 +1,22 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { Fault, SteerFault, Step } from './agent.ts'
+import { askTest, control } from './control.ts'
+import { codexMessage, type CodexMessage, codexRequest, type CodexRequest, type Fault, requestFault, sessionStart, steerFault, type SteerFault, steps as stepList } from './messages.ts'
+import { checked, parse } from './shape.ts'
 
-type Id = number | string
-type Message = { id?: Id; method?: string; params?: any; result?: any; error?: any }
 type Item = { id: string; type: string; [key: string]: unknown }
 type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; onCancel?: 'exit' }
 
-const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
-const reverse = new Map<string, (message: Message) => void>()
+const reverse = new Map<string, (message: CodexMessage) => void>()
+const folders = new Map<string, string>()
 const turns = new Map<string, Turn>()
 let nextId = 0
 let active: Turn | undefined
 let weeklyReset: number | undefined
 
-function send(message: Message) {
+function send(message: object) {
   const line = JSON.stringify(message)
   if (log) appendFileSync(log, `codex ${process.pid} → ${line}\n`)
   process.stdout.write(`${line}\n`)
@@ -24,7 +24,7 @@ function send(message: Message) {
 
 const notify = (method: string, params: object) => send({ method, params })
 
-function ask(method: string, params: object): Promise<Message> {
+function ask(method: string, params: object): Promise<CodexMessage> {
   const id = nextId++
   send({ id, method, params })
   return new Promise((resolve) => reverse.set(String(id), resolve))
@@ -50,7 +50,7 @@ function stream(turn: Turn, type: 'agentMessage' | 'reasoning', text: string) {
 async function command(turn: Turn, line: string) {
   const id = `command-${nextId++}`
   started(turn, { id, type: 'commandExecution', command: line, status: 'inProgress' })
-  const child = spawn('/bin/sh', ['-c', line], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn('/bin/sh', ['-c', line], { cwd: folders.get(turn.threadId), stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', (chunk) => {
     output += chunk
@@ -92,11 +92,11 @@ function finish(turn: Turn, status: 'completed' | 'interrupted') {
 }
 
 async function play(turn: Turn, text: string) {
-  const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
+  const steps = control ? await askTest(stepList, '/turn', { text }) : []
   try {
     for (const step of steps) {
       if ('usageLimit' in step) {
-        const delay = existsSync(process.env.HOME + '/hold-reset') ? 7200 : 3600
+        const delay = existsSync(`${process.env.HOME}/hold-reset`) ? 7200 : 3600
         const resetsAt = Math.ceil(Date.now() / 1000) + delay
         if (step.usageLimit === 'weekly') weeklyReset = resetsAt
         const primary = { usedPercent: 100, windowDurationMins: weeklyReset ? 10080 : 300, resetsAt }
@@ -151,11 +151,11 @@ async function play(turn: Turn, text: string) {
   }
 }
 
-async function startTurn(request: Message) {
+async function startTurn(request: CodexRequest<'turn/start'>) {
   const fault = await faultFor('turn/start')
-  if (fault.error) return send({ id: request.id, error: fault.error })
+  if (fault.error) { send({ id: request.id, error: fault.error }); return }
   const { threadId, input } = request.params
-  const text = (input as { text?: string }[]).map((block) => block.text ?? '').join('\n')
+  const text = input.map((block) => block.text ?? '').join('\n')
   const turn: Turn = { id: `turn-${nextId++}`, threadId, items: [], abort: new AbortController() }
   turns.set(turn.id, turn)
   active = turn
@@ -164,24 +164,27 @@ async function startTurn(request: Message) {
   void play(turn, text)
 }
 
-async function steer(request: Message) {
-  const text = (request.params.input as { text?: string }[]).map((block) => block.text ?? '').join('\n')
-  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+async function steer(request: CodexRequest<'turn/steer'>) {
+  const text = request.params.input.map((block) => block.text ?? '').join('\n')
+  const fault: SteerFault = control ? await askTest(steerFault, '/steer', { text }) : {}
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   const turn = turns.get(request.params.expectedTurnId)
-  if (fault.reject || !turn || turn !== active) return send({ id: request.id, error: { code: -32600, message: fault.reject ?? 'no active turn to steer' } })
+  if (fault.reject || !turn || turn !== active) {
+    send({ id: request.id, error: { code: -32600, message: fault.reject ?? 'no active turn to steer' } })
+    return
+  }
   send({ id: request.id, result: { turnId: turn.id } })
   stream(turn, 'agentMessage', `Steer received: ${text.split('\n').at(-1)}`)
 }
 
 async function faultFor(method: string): Promise<Fault> {
   if (!control) return {}
-  const fault: Fault = await (await fetch(`${control}/fault`, { method: 'POST', body: JSON.stringify({ method }) })).json()
+  const fault = await askTest(requestFault, '/fault', { method })
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   return fault
 }
 
-function interrupt(request: Message) {
+function interrupt(request: CodexRequest<'turn/interrupt'>) {
   const turn = turns.get(request.params.turnId)
   send({ id: request.id, result: {} })
   if (!turn || turn !== active) return
@@ -190,9 +193,12 @@ function interrupt(request: Message) {
   finish(turn, 'interrupted')
 }
 
-async function compact(request: Message) {
+async function compact(request: CodexRequest<'thread/compact/start'>) {
   const fault = await faultFor('thread/compact/start')
-  if (fault.error) return send({ id: request.id, error: fault.error })
+  if (fault.error) {
+    send({ id: request.id, error: fault.error })
+    return
+  }
   const { threadId } = request.params
   const id = `turn-${nextId++}`
   const turn: Turn = { id, threadId, items: [], abort: new AbortController() }
@@ -202,7 +208,7 @@ async function compact(request: Message) {
   notify('turn/started', { threadId, turn: { id, status: 'inProgress', items: [] } })
   try {
     if (control) {
-      const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
+      const { hold } = await askTest(sessionStart, '/session')
       if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST', signal: turn.abort.signal })
     }
     if (!turn.abort.signal.aborted) notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
@@ -215,7 +221,7 @@ async function compact(request: Message) {
 
 const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }
 
-async function handle(message: Message) {
+async function handle(message: CodexMessage) {
   if (message.method === undefined) {
     reverse.get(String(message.id))?.(message)
     reverse.delete(String(message.id))
@@ -224,47 +230,68 @@ async function handle(message: Message) {
   const reply = (result: object) => send({ id: message.id, result })
   switch (message.method) {
     case 'initialize':
-      return reply({ userAgent: 'codex-e2e/0.150.0' })
+      reply({ userAgent: 'codex-e2e/0.150.0' })
+      return
     case 'initialized':
       return
     case 'model/list':
-      return reply({ data: [model] })
+      reply({ data: [model] })
+      return
     case 'account/rateLimits/read': {
-      const held = existsSync(process.env.HOME + '/hold-reset')
-      const reset = held || existsSync(process.env.HOME + '/reset')
+      const held = existsSync(`${process.env.HOME}/hold-reset`)
+      const reset = held || existsSync(`${process.env.HOME}/reset`)
       if (held) await fetch(`${control}/hold/usage-report`, { method: 'POST' })
       if (weeklyReset) {
         const primary = { usedPercent: 5, windowDurationMins: 10080, resetsAt: reset ? weeklyReset : weeklyReset + 3600 }
-        return reply({ rateLimits: { limitId: 'codex', primary } })
+        reply({ rateLimits: { limitId: 'codex', primary } })
+        return
       }
       const window = { usedPercent: 5, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
       const primary = { ...window, windowDurationMins: 300 }
       const secondary = reset ? { ...window, windowDurationMins: 10080 } : undefined
-      return reply({ rateLimits: { limitId: 'codex', planType: 'pro', primary, secondary } })
+      reply({ rateLimits: { limitId: 'codex', planType: 'pro', primary, secondary } })
+      return
     }
     case 'config/read':
-      return reply({ config: { model_provider: null, openai_base_url: null } })
+      reply({ config: { model_provider: null, openai_base_url: null } })
+      return
     case 'thread/start': {
+      const { cwd } = checked(codexRequest('thread/start'), message).params
       const id = `thread-${crypto.randomUUID()}`
-      const dir = process.env.CODEX_HOME + '/sessions'
+      const dir = `${process.env.CODEX_HOME}/sessions`
       mkdirSync(dir, { recursive: true })
-      writeFileSync(`${dir}/rollout-${id}.jsonl`, JSON.stringify({ type: 'session_meta', payload: { id, cwd: message.params.cwd } }) + '\n')
-      return reply({ thread: { id }, model: model.model })
+      writeFileSync(`${dir}/rollout-${id}.jsonl`, `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`)
+      folders.set(id, cwd)
+      reply({ thread: { id }, model: model.model })
+      return
     }
-    case 'thread/resume':
-      return reply({ thread: { id: message.params.threadId }, model: model.model })
-    case 'thread/read': {
-      const owned = [...turns.values()].filter((turn) => turn.threadId === message.params.threadId)
-      return reply({ thread: { id: message.params.threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
+    case 'thread/resume': {
+      const { threadId, cwd } = checked(codexRequest('thread/resume'), message).params
+      folders.set(threadId, cwd)
+      const { padding } = await faultFor('thread/resume')
+      const result = { thread: { id: threadId }, model: model.model }
+      if (padding) process.stdout.write(`${JSON.stringify({ id: message.id, result, padding: 'x'.repeat(padding) })}\n`)
+      else reply(result)
+      return
+    }
+    case 'thread/turns/list': {
+      const { threadId, limit } = checked(codexRequest('thread/turns/list'), message).params
+      const owned = [...turns.values()].filter((turn) => turn.threadId === threadId)
+      reply({ data: owned.reverse().slice(0, limit).map((turn) => ({ id: turn.id, items: turn.items })) })
+      return
     }
     case 'thread/compact/start':
-      return void compact(message)
+      void compact(checked(codexRequest('thread/compact/start'), message))
+      return
     case 'turn/start':
-      return void startTurn(message)
+      void startTurn(checked(codexRequest('turn/start'), message))
+      return
     case 'turn/steer':
-      return void steer(message)
+      void steer(checked(codexRequest('turn/steer'), message))
+      return
     case 'turn/interrupt':
-      return interrupt(message)
+      interrupt(checked(codexRequest('turn/interrupt'), message))
+      return
     default:
       if (message.id !== undefined) send({ id: message.id, error: { code: -32601, message: `${message.method} is not scripted` } })
   }
@@ -273,6 +300,6 @@ async function handle(message: Message) {
 const input = createInterface({ input: process.stdin })
 input.on('line', (line) => {
   if (log) appendFileSync(log, `codex ${process.pid} ← ${line}\n`)
-  void handle(JSON.parse(line))
+  void handle(parse(codexMessage, line))
 })
 input.on('close', () => process.exit(0))

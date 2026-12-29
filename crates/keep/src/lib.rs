@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -18,7 +18,26 @@ use system::error::{anyhow, Result};
 
 pub const ORPHAN: Duration = Duration::from_secs(5 * 60);
 
-pub const LOSSLESS: Retain = Retain::Unacked { limit: 64 << 20 };
+const UNACKED_LIMIT: u64 = 64 << 20;
+
+pub const LOSSLESS: Retain = Retain::Unacked {
+    limit: UNACKED_LIMIT,
+};
+
+#[derive(Debug)]
+pub struct OversizedMessage;
+
+impl std::fmt::Display for OversizedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "sent a message over {} MiB, which is more than OpenResearch can read",
+            UNACKED_LIMIT >> 20
+        )
+    }
+}
+
+impl std::error::Error for OversizedMessage {}
 
 static HANDING_OFF: AtomicBool = AtomicBool::new(false);
 
@@ -445,6 +464,7 @@ pub async fn attach(id: &str) -> Result<Kept> {
             detached: AtomicBool::new(false),
             acked: AtomicU64::new(welcome.start),
             stopping,
+            oversized: Arc::default(),
         },
         chunks,
     ))
@@ -497,12 +517,14 @@ pub fn spawn_here(command: &mut tokio::process::Command, stderr: Option<&Path>) 
             detached: AtomicBool::new(false),
             acked: AtomicU64::new(0),
             stopping: Arc::new(AtomicBool::new(false)),
+            oversized: Arc::default(),
         },
         chunks,
     ))
 }
 
 fn assemble(inner: Inner, chunks: mpsc::Receiver<(u64, Vec<u8>)>) -> Kept {
+    let in_keeper = inner.dir.is_some();
     let stdin = KeptStdin {
         frames: inner.frames.clone(),
         written: None,
@@ -512,6 +534,7 @@ fn assemble(inner: Inner, chunks: mpsc::Receiver<(u64, Vec<u8>)>) -> Kept {
         current: Vec::new(),
         read: 0,
         position: inner.start,
+        oversized: in_keeper.then(|| inner.oversized.clone()),
     };
     Kept {
         handle: KeptHandle(Arc::new(inner)),
@@ -690,6 +713,7 @@ struct Inner {
     detached: AtomicBool,
     acked: AtomicU64,
     stopping: Arc<AtomicBool>,
+    oversized: Arc<OnceLock<String>>,
 }
 
 impl Inner {
@@ -781,7 +805,18 @@ impl KeptHandle {
         else {
             return Ok(());
         };
-        publish(&dir.join(wire::OWNER_FILE), &serde_json::to_vec(owner)?)
+        match publish(&dir.join(wire::OWNER_FILE), &serde_json::to_vec(owner)?) {
+            Err(_) if self.0.stopping.load(Ordering::SeqCst) && self.try_wait().is_some() => Ok(()),
+            published => published,
+        }
+    }
+
+    pub fn sent_oversized_message(&self) -> bool {
+        self.oversized_message_start().is_some()
+    }
+
+    pub fn oversized_message_start(&self) -> Option<&str> {
+        self.0.oversized.get().map(String::as_str)
     }
 
     pub fn try_wait(&self) -> Option<Exit> {
@@ -894,6 +929,7 @@ pub struct KeptStdout {
     current: Vec<u8>,
     read: usize,
     position: u64,
+    oversized: Option<Arc<OnceLock<String>>>,
 }
 
 impl KeptStdout {
@@ -907,6 +943,7 @@ impl KeptStdout {
             skip: self.position,
             stdout: self,
             pending: Vec::new(),
+            searched: 0,
         }
     }
 
@@ -955,6 +992,7 @@ impl AsyncRead for KeptStdout {
 pub struct KeptLines {
     stdout: KeptStdout,
     pending: Vec<u8>,
+    searched: usize,
     pending_start: u64,
     skip: u64,
 }
@@ -987,11 +1025,15 @@ impl KeptLines {
                     ));
                 }
                 self.pending.drain(..dropped);
+                self.searched = 0;
                 self.pending_start += dropped as u64;
             }
             if self.pending_start >= self.skip {
-                if let Some(newline) = self.pending.iter().position(|byte| *byte == b'\n') {
+                let unsearched = &self.pending[self.searched..];
+                if let Some(found) = unsearched.iter().position(|byte| *byte == b'\n') {
+                    let newline = self.searched + found;
                     let mut line: Vec<u8> = self.pending.drain(..=newline).collect();
+                    self.searched = 0;
                     self.pending_start += line.len() as u64;
                     line.pop();
                     if line.last() == Some(&b'\r') {
@@ -1001,6 +1043,14 @@ impl KeptLines {
                         String::from_utf8_lossy(&line).into_owned(),
                         self.pending_start,
                     )));
+                }
+                self.searched = self.pending.len();
+            }
+            if let Some(oversized) = &self.stdout.oversized {
+                if self.pending.len() as u64 >= UNACKED_LIMIT {
+                    let start = String::from_utf8_lossy(&self.pending[..256]).into_owned();
+                    let _ = oversized.set(start);
+                    return Err(io::Error::other(OversizedMessage));
                 }
             }
             match self.stdout.chunk().await {
@@ -1015,6 +1065,7 @@ impl KeptLines {
                 }
                 None => {
                     let line = std::mem::take(&mut self.pending);
+                    self.searched = 0;
                     self.pending_start += line.len() as u64;
                     return Ok(Some((
                         String::from_utf8_lossy(&line).into_owned(),

@@ -23,8 +23,8 @@ Assert on roles, names, states, focus and live regions. Never turn VoiceOver, Na
 ## Keyboard and focus
 
 - **Every action has a keyboard path.** Tab reaches every control in visual order, including chips and pills inside an editor; Enter and Space press; Escape closes the innermost popup and nothing else.
-- **Escape is scoped.** Wrap a surface that handles Escape in `EscapeScope` (`ui/src/components/EscapeScope.tsx`), which gives it the key exclusively while it is open.
-- **App shortcuts live in `appHotkeys`** (`ui/src/hotkeys.ts`), each named by a message. `ui/src/appMenu.ts` builds native menu items from those entries with `command(appHotkeys[id])`, added there by hand. Check a new chord against the existing ones and the ones each platform reserves, such as quit, close window and settings.
+- **Escape is scoped.** Wrap a surface that handles Escape in `EscapeScope` (`ui/src/components/ui/EscapeScope.tsx`), which gives it the key exclusively while it is open.
+- **App shortcuts live in `appHotkeys`** (`ui/src/utils/hotkeys.ts`), each named by a message. `ui/src/utils/appMenu.ts` builds native menu items from those entries with `command(appHotkeys[id])`, added there by hand. Check a new chord against the existing ones and the ones each platform reserves, such as quit, close window and settings.
 - **Focus is visible.** Primitives draw the ring; a custom focusable copies theirs: `focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2`. The ring wraps the control itself, never the row around it.
 - **Focus goes where the next action is.** A surface opened to be typed into focuses its input, as a new chat focuses the composer (`useComposerFocus`), and a closed popup or dialog returns focus to its trigger (Base UI). Follow the nearest existing mover; add a new one only with a reason.
 

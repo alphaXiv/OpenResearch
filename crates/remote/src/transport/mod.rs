@@ -27,11 +27,7 @@ fn deadline() -> Duration {
 
 const HOST_WORK: Duration = Duration::from_secs(80);
 
-const BLOB_WORK: Duration = Duration::from_secs(320);
-
-fn hash_time(len: u64) -> Duration {
-    Duration::from_secs(len / (16 << 20))
-}
+const SOURCE_WORK: Duration = Duration::from_secs(320);
 
 fn reply_deadline(body: &Request) -> Duration {
     deadline()
@@ -40,12 +36,10 @@ fn reply_deadline(body: &Request) -> Duration {
             Request::Changes { wait_ms, .. } => {
                 Duration::from_millis(u64::from(*wait_ms)) + HOST_WORK
             }
-            Request::HasBlob { len, .. } => BLOB_WORK + hash_time(*len),
-            Request::PutBlob { .. } => BLOB_WORK,
+            Request::PutSource { .. } => SOURCE_WORK,
             Request::Launch(_)
             | Request::SlurmSubmit { .. }
             | Request::SlurmQueue { .. }
-            | Request::PinSource { .. }
             | Request::Cancel { .. }
             | Request::Cleanup { .. } => HOST_WORK,
             Request::Hello { .. }
@@ -272,7 +266,7 @@ impl HostConn {
 
     pub async fn request(&self, body: Request) -> Result<Response> {
         match &body {
-            Request::PutBlob { bytes, .. } if bytes.len() > CHUNK => {
+            Request::PutSource { bytes, .. } if bytes.len() > CHUNK => {
                 bail!("Upload chunks must be at most 256 KiB")
             }
             Request::ReadLog { range, .. }
@@ -341,7 +335,7 @@ fn lane(body: &Request) -> usize {
     match body {
         Request::Changes { .. } | Request::SlurmQueue { .. } => 1,
         Request::ReadLog { .. } | Request::ReadSignals { .. } | Request::Sample {} => 2,
-        Request::PutBlob { .. } | Request::HasBlob { .. } | Request::PinSource { .. } => 3,
+        Request::PutSource { .. } => 3,
         _ => 0,
     }
 }

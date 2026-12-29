@@ -1,22 +1,23 @@
+import { noop } from "@tanstack/react-query";
 import { createFileRoute, notFound, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import App from "../App";
-import { useRuntime } from "../RemoteRuntime";
-import { parseDestination, parsePane, type Pane } from "../workspaceState";
+import App from "@/components/layout/App";
+import { useRuntime } from "@/components/layout/RemoteRuntime";
+import { parseDestination, parsePane, type Pane } from "@/utils/workspaceState";
 
 export const Route = createFileRoute("/projects/$projectId")({
   validateSearch: (search): { pane?: Pane } => ({ pane: parsePane(search.pane) }),
   beforeLoad: ({ location }) => { if (!parseDestination(location.pathname)) throw notFound(); },
   loader: ({ context: { workspace, queryClient, isInitialLoad }, params: { projectId }, preload }) => {
     if (!preload && isInitialLoad()) return;
-    void queryClient.prefetchQuery(workspace.queries.listProjectsQuery());
-    void queryClient.prefetchQuery(workspace.queries.getUiStateQuery());
-    void queryClient.prefetchQuery(workspace.queries.getProjectUiStateQuery(projectId));
-    void queryClient.prefetchQuery(workspace.queries.listChatSessionsQuery(projectId));
-    void queryClient.prefetchQuery(workspace.queries.getProjectSettingsQuery(projectId));
-    void queryClient.prefetchQuery(workspace.queries.listExperimentsQuery(projectId));
-    void queryClient.prefetchQuery(workspace.queries.listRunsQuery(projectId));
-    void queryClient.prefetchQuery(workspace.queries.getArtifactsQuery(projectId));
+    void queryClient.query(workspace.queries.listProjectsQuery()).catch(noop);
+    void queryClient.query(workspace.queries.getUiStateQuery()).catch(noop);
+    void queryClient.query(workspace.queries.getProjectUiStateQuery(projectId)).catch(noop);
+    void queryClient.query(workspace.queries.listChatSessionsQuery(projectId)).catch(noop);
+    void queryClient.query(workspace.queries.getProjectSettingsQuery(projectId)).catch(noop);
+    void queryClient.query(workspace.queries.listExperimentsQuery(projectId)).catch(noop);
+    void queryClient.query(workspace.queries.listRunsQuery(projectId)).catch(noop);
+    void queryClient.query(workspace.queries.getArtifactsQuery(projectId)).catch(noop);
   },
   component: ProjectLayout,
 });

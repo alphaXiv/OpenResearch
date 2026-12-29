@@ -1,7 +1,7 @@
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceClient } from "@/api/client";
 import type { InfiniteData, Query, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
-import type { ChatSession, Run, SidebarChatPage } from "../api";
-import { commands, type Commands, type LocalExperiment } from "../api.gen";
+import type { ChatSession, Run, SidebarChatPage } from "@/api/api";
+import { commands, type Commands, type LocalExperiment } from "@/api/api.gen";
 
 import { markLiveUpdate } from "./live";
 
@@ -14,7 +14,6 @@ export const isCommit = (ref: unknown) => typeof ref === "string" && /^[0-9a-f]{
 
 export function isImmutableQuery(query: Query) {
   const family = query.queryKey[2];
-  if (family === "resolvedFile") return isCommit(query.queryKey[7]);
   const options = family === "getProjectFile" ? query.queryKey[5] : family === "getCodeTree" ? query.queryKey[4] : null;
   return (
     typeof options === "object" &&
@@ -24,7 +23,7 @@ export function isImmutableQuery(query: Query) {
   );
 }
 
-const fileBodies = ["resolvedFile", "getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
+const fileBodies = ["getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
 export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getCompactionSettings", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
@@ -100,7 +99,6 @@ export function createInvalidation(client: WorkspaceClient) {
         "fileVersion",
         "getProjectGitStatus",
         "getOverleafState",
-        "getOverleafStatus",
       ],
       scope,
       (query) => {
@@ -169,7 +167,7 @@ export function createInvalidation(client: WorkspaceClient) {
   const userSkills = families("listUserSkills", "getSkills", "getSkillContent");
   const localModels = families("getLocalModels", "getHarnesses");
   const openCodeProviders = families("getOpenCodeProviders", "getHarnesses");
-  const overleafToken = families("getOverleafSettings", "getOverleafState", "getOverleafStatus");
+  const overleafToken = families("getOverleafSettings", "getOverleafState");
 
   const writes: Record<WriteCommand, Effect> = {
     "account.openresearch.logout": settings.openresearch,

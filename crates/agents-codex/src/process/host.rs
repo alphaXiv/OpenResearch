@@ -341,9 +341,15 @@ impl CodexClient {
     pub fn closed_error(&self, detail: impl std::fmt::Display) -> system::error::Error {
         if self.login_changed.load(Ordering::Acquire) {
             anyhow!("Codex stopped because its sign-in changed. Send a message to continue.")
+        } else if self.child.sent_oversized_message() {
+            agents_shared::oversized_message_error("Codex")
         } else {
             anyhow!("{detail}")
         }
+    }
+
+    pub fn sent_oversized_message(&self) -> bool {
+        self.child.sent_oversized_message()
     }
 
     async fn terminate(self: &Arc<Self>) {
@@ -554,19 +560,22 @@ impl CodexClient {
         }
     }
 
-    pub async fn read_turn_items(&self, thread_id: &str, turn_id: &str) -> Option<Vec<Value>> {
+    pub async fn read_latest_turn_items(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Option<Vec<Value>> {
         let result = self
             .try_request_with_timeout(
-                "thread/read",
-                json!({ "threadId": thread_id, "includeTurns": true }),
+                "thread/turns/list",
+                json!({ "threadId": thread_id, "limit": 1, "itemsView": "full" }),
                 HISTORY_READ_TIMEOUT,
             )
             .await
             .ok()?
             .ok()?;
         result
-            .get("thread")?
-            .get("turns")?
+            .get("data")?
             .as_array()?
             .iter()
             .find(|turn| turn.get("id").and_then(Value::as_str) == Some(turn_id))?
@@ -648,6 +657,14 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
             Ok(None) => break,
             Err(error) => {
                 eprintln!("codex app-server stdout: {error}");
+                agents_shared::report_output_limit_hit(
+                    &client.child,
+                    account::telemetry::Harness::new(&crate::process::native::SPEC.id),
+                    |id| {
+                        let state = client.durable.lock().unwrap();
+                        Some(state.outbound.get(&id.parse().ok()?)?.method.clone())
+                    },
+                );
                 break;
             }
         };
@@ -882,6 +899,32 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
     Ok(overrides)
 }
 
+const GIT_HOOK_ENV_VARS: [&str; 4] = [
+    "ORX_GIT_GUARD_REPO",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+];
+
+fn convert_git_hook_env_to_codex_args(command: &std::process::Command) -> Vec<String> {
+    let vars: Vec<_> = command
+        .get_envs()
+        .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+        .filter(|(key, _)| GIT_HOOK_ENV_VARS.contains(key))
+        .collect();
+    if vars.len() != GIT_HOOK_ENV_VARS.len() || !vars.contains(&("GIT_CONFIG_COUNT", "1")) {
+        return Vec::new();
+    }
+    vars.iter()
+        .flat_map(|(key, value)| {
+            [
+                "-c".to_owned(),
+                format!("shell_environment_policy.set.{key}={}", json!(value)),
+            ]
+        })
+        .collect()
+}
+
 async fn spawn_client(
     session_id: &str,
     events: Arc<dyn SessionHost>,
@@ -902,6 +945,8 @@ async fn spawn_client(
     agents_shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd).await?;
+    let args = convert_git_hook_env_to_codex_args(cmd.as_std());
+    cmd.args(args);
     let state = ClientState {
         personal: agent_home == AgentHome::Personal,
         profile: profile.clone(),
@@ -1327,7 +1372,9 @@ impl CodexHost {
             .or_else(|| client.durable.lock().unwrap().active_turn.clone());
         client.interrupt_turn(turn_id.as_deref()).await;
         let items = match (thread_id, turn_id) {
-            (Some(thread_id), Some(turn_id)) => client.read_turn_items(&thread_id, &turn_id).await,
+            (Some(thread_id), Some(turn_id)) => {
+                client.read_latest_turn_items(&thread_id, &turn_id).await
+            }
             _ => None,
         };
         let retired = {

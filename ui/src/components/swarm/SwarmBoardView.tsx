@@ -32,23 +32,23 @@ import {
   type SwarmMember,
   type SwarmPost,
   type SwarmQuestion,
-} from "../../api";
-import { autoDir } from "../../i18n";
-import { m } from "../../paraglide/messages.js";
-import { getLocale } from "../../paraglide/runtime.js";
-import type { TabOpenIntent } from "../../tabPreview";
-import { useWorkspace } from "../../workspace";
-import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "../ComposerEditor";
-import type { OpenFile } from "../FileReference";
-import { ModelMark } from "../HarnessLogo";
-import { ChatImageScope, Md, MentionContext } from "../Md";
+} from "@/api/api";
+import { autoDir } from "@/utils/i18n";
+import { m } from "@/paraglide/messages.js";
+import { getLocale } from "@/paraglide/runtime.js";
+import type { TabOpenIntent } from "@/utils/tabPreview";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "@/components/chat/ComposerEditor";
+import type { OpenFile } from "@/components/files/FileReference";
+import { ModelMark } from "@/components/settings/HarnessLogo";
+import { ChatImageScope, Md, MentionContext } from "@/components/files/Md";
 import { memberMentionChip, swarmMention } from "./MentionChip";
-import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "../ui";
-import { cn } from "../ui/cn";
-import { BrandMark } from "../Wordmark";
+import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { BrandMark } from "@/components/layout/Wordmark";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { isBreakthrough, mentionsOperator, type SwarmPostJumpTarget } from "./SwarmBoardContext";
-import { asAgentShape, memberModelName, memberToneClasses } from "./swarmConfig";
+import { asAgentShape, memberModelName, memberToneClasses } from "@/utils/swarmConfig";
 import { SwarmIcon } from "./SwarmIcon";
 import { useYouName, YouAvatar } from "./YouMark";
 
@@ -278,7 +278,7 @@ export function SwarmBoardView({
   useLayoutEffect(() => {
     const el = feedRef.current;
     const inner = feedInnerRef.current;
-    if (!el) return;
+    if (!el) return undefined;
     pinToBottom();
     const pinIfAtBottom = () => {
       if (atBottomRef.current) {
@@ -1079,6 +1079,7 @@ const SwarmPostRow = memo(({
             {isSystem && meta && (meta.kind === "run_finished" || meta.kind === "run_launched") ? (
               <RunSystemCard
                 post={post}
+                meta={meta}
                 ownerId={runOwnerId}
                 ownerName={runOwnerName}
                 ownerShape={runOwnerShape}
@@ -1213,6 +1214,7 @@ const SwarmPostRow = memo(({
 
 function RunSystemCard({
   post,
+  meta,
   ownerId,
   ownerName,
   ownerShape,
@@ -1225,6 +1227,7 @@ function RunSystemCard({
   onOpenExperiment,
 }: {
   post: SwarmPost;
+  meta: NonNullable<SwarmPost["meta"]>;
   ownerId?: string;
   ownerName?: string;
   ownerShape?: string;
@@ -1236,7 +1239,6 @@ function RunSystemCard({
   onInspectMemberById: (memberId: string, jump?: SwarmPostJumpTarget) => void;
   onOpenExperiment: (experimentId: string, runId?: string) => void;
 }) {
-  const meta = post.meta!;
   const isFinished = meta.kind === "run_finished";
   const failed = meta.status === "failed" || meta.status === "cancelled" || meta.status === "lost";
   const canOpen = Boolean(meta.experimentId);

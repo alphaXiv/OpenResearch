@@ -423,7 +423,9 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
                 }
-                return Err(anyhow!("claude exited mid-turn; see {}", log.display()));
+                return Err(
+                    client.closed_error(format!("claude exited mid-turn; see {}", log.display()))
+                );
             }
         }
     }

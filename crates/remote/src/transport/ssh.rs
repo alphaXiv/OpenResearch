@@ -782,7 +782,7 @@ pub fn stub(root: &str) -> String {
     // csh expands history inside single quotes; avoid '!' in the bootstrap syntax.
     let script = format!(
         r#"umask 077; R={root};
-mkdir -p "$R/bin" "$R/runs" "$R/sources" && chmod 700 "$R" "$R/bin" || exit 98;
+mkdir -p "$R/bin" "$R/runs" && chmod 700 "$R" "$R/bin" || exit 98;
 printf 'ORX1 %s %s\n' "$(uname -s)" "$(uname -m)";
 read_request() {{ IFS=' ' read -r verb sha len || return 1; [ "$sha" = "$(printf '%s' "$sha" | tr -cd '0-9a-f')" ] && [ "${{#sha}}" -eq 64 ]; }};
 read_request || exit 97; B="$R/bin/orx-host-$sha";

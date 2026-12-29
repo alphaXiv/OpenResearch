@@ -176,12 +176,11 @@ async fn remote_workspace(
     state.remote_sessions.serve_workspace(&id, request).await
 }
 
-pub(in crate::commands::up) async fn local_runtime() -> Json<Value> {
-    Json(json!({
-        "kind": "local",
-        "version": env!("CARGO_PKG_VERSION"),
-        "buildChannel": account::telemetry::build_channel(),
-    }))
+pub(in crate::commands::up) async fn local_runtime() -> Json<remote::gateway::RuntimeInfo> {
+    Json(remote::gateway::RuntimeInfo::Local {
+        version: env!("CARGO_PKG_VERSION"),
+        build_channel: account::telemetry::build_channel(),
+    })
 }
 
 pub(in crate::commands::up) fn lit_sources(mut names: Vec<String>) -> Result<Vec<String>> {

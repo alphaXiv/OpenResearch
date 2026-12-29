@@ -1,15 +1,9 @@
 import { createServer, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import path from 'node:path'
+import { listen } from './listen.ts'
+import type { RunStep } from './messages.ts'
 
-export type RunStep =
-  | { out: string }
-  | { log: string }
-  | { err: string }
-  | { orx: Record<string, unknown> }
-  | { write: { path: string; content: string; encoding?: 'utf8' | 'base64' } }
-  | { hold: string }
-  | { exit: number }
+export type { RunStep } from './messages.ts'
 
 type Hold = { reached: PromiseWithResolvers<void>; responses: ServerResponse[]; pendingReleases: number }
 
@@ -86,8 +80,7 @@ export async function startRunScripts() {
     response.statusCode = 404
     response.end()
   })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const url = await listen(server)
 
   return {
     url,

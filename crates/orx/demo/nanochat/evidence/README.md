@@ -12,7 +12,7 @@ This compact evidence pack comes from the completed Apple-Silicon run recorded i
 - `final-inference.txt` — the recorded prompt and response from the final SFT checkpoint
 - `run-manifest.json` — an inventory of included and omitted run outputs
 
-`training-metrics.csv` and `evaluation-metrics.json` are regenerated from the recorded run log with `node scripts/generate-demo-evidence.mjs`. The checkpoint metadata, tokenizer files, inference transcript, and manifest are preserved directly from the recorded run. Because `tokenizer.pkl` uses Python's pickle format, load it only through nanochat's trusted tokenizer code.
+`training-metrics.csv` and `evaluation-metrics.json` are regenerated from the recorded run log with `node scripts/generate-demo-evidence.ts`. The checkpoint metadata, tokenizer files, inference transcript, and manifest are preserved directly from the recorded run. Because `tokenizer.pkl` uses Python's pickle format, load it only through nanochat's trusted tokenizer code.
 
 ## Intentionally omitted
 

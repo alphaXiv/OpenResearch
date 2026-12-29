@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { chatState, expect, send, test } from '../src/test.ts'
+import { boolean, number, object, optional, parse, present, string } from '../src/shape.ts'
 
 const defaults = {
   opencode: 300,
@@ -10,24 +11,32 @@ const defaults = {
   fallback: 180,
 }
 
-type CompactionSettingsView = { values: typeof defaults; defaults: typeof defaults }
+const storedSettings = object({
+  compaction: optional(object({
+    opencode: optional(number),
+    codex: optional(number),
+    futureField: optional(string),
+  })),
+  futureTop: optional(object({ keep: optional(boolean) })),
+})
+const readStoredSettings = (config: string) => parse(storedSettings, readFileSync(path.join(config, 'settings.json'), 'utf8'))
 
 test('compaction timeout settings round-trip, persist, reset, and reject invalid values', async ({ page, launchOrx }) => {
   const orx = await launchOrx()
-  const initial = await orx.api<CompactionSettingsView>('/api/settings/compaction')
+  const initial = await orx.call('settings.compaction.get', null)
   expect(initial.values).toEqual(defaults)
   expect(initial.defaults).toEqual(defaults)
 
-  const saved = await orx.api<CompactionSettingsView>('/api/settings/compaction', {
+  const saved = await orx.call('settings.compaction.set', null, {
     values: { opencode: 1, codex: 2, claudeCode: 3, antigravity: 4, fallback: 5 },
   })
   expect(saved.values).toEqual({ opencode: 1, codex: 2, claudeCode: 3, antigravity: 4, fallback: 5 })
 
-  const stored = JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
+  const stored = readStoredSettings(orx.config)
   expect(stored.compaction).toEqual({ opencode: 1, codex: 2, claudeCode: 3, antigravity: 4, fallback: 5 })
 
   await orx.restart()
-  expect((await orx.api<CompactionSettingsView>('/api/settings/compaction')).values).toEqual(saved.values)
+  expect((await orx.call('settings.compaction.get', null)).values).toEqual(saved.values)
 
   const invalid = await page.request.post(`${orx.url}/api/settings/compaction`, {
     headers: { origin: orx.url, 'content-type': 'application/json' },
@@ -35,14 +44,14 @@ test('compaction timeout settings round-trip, persist, reset, and reject invalid
   })
   expect(invalid.status()).toBe(400)
   expect(await invalid.json()).toEqual({ error: expect.stringContaining('opencode') })
-  expect((await orx.api<CompactionSettingsView>('/api/settings/compaction')).values).toEqual(saved.values)
+  expect((await orx.call('settings.compaction.get', null)).values).toEqual(saved.values)
 
-  const partial = await orx.api<CompactionSettingsView>('/api/settings/compaction', { values: { codex: 7 } })
+  const partial = await orx.call('settings.compaction.set', null, { values: { codex: 7 } })
   expect(partial.values).toEqual({ opencode: 1, codex: 7, claudeCode: 3, antigravity: 4, fallback: 5 })
 
-  const reset = await orx.api<CompactionSettingsView>('/api/settings/compaction', { values: { opencode: null } })
+  const reset = await orx.call('settings.compaction.set', null, { values: { opencode: null } })
   expect(reset.values).toEqual({ opencode: 300, codex: 7, claudeCode: 3, antigravity: 4, fallback: 5 })
-  expect((await orx.api<CompactionSettingsView>('/api/settings/compaction')).values).toEqual(reset.values)
+  expect((await orx.call('settings.compaction.get', null)).values).toEqual(reset.values)
 })
 
 test('compaction settings preserve unknown fields', async ({ launchOrx }) => {
@@ -57,9 +66,9 @@ test('compaction settings preserve unknown fields', async ({ launchOrx }) => {
     },
   })
 
-  expect((await orx.api<CompactionSettingsView>('/api/settings/compaction')).values.opencode).toBe(1)
-  await orx.api('/api/settings/compaction', { values: { codex: 2 } })
-  const stored = JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
+  expect((await orx.call('settings.compaction.get', null)).values.opencode).toBe(1)
+  await orx.call('settings.compaction.set', null, { values: { codex: 2 } })
+  const stored = readStoredSettings(orx.config)
   expect(stored.compaction).toEqual({ opencode: 1, codex: 2, futureField: 'keep' })
   expect(stored.futureTop).toEqual({ keep: true })
 })
@@ -78,7 +87,7 @@ test('invalid existing settings are not overwritten by partial updates', async (
     data: { values: { codex: 7 } },
   })
   expect(response.status()).toBe(400)
-  const stored = JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
+  const stored = readStoredSettings(orx.config)
   expect(stored.compaction).toEqual({ opencode: 0 })
 })
 
@@ -91,8 +100,8 @@ test('compaction timeout bounds are enforced', async ({ page, launchOrx }) => {
     })
     expect(response.status()).toBe(status)
   }
-  const stored = JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
-  expect(stored.compaction.opencode).toBe(86400)
+  const stored = readStoredSettings(orx.config)
+  expect(stored.compaction?.opencode).toBe(86400)
 })
 
 test('OpenCode compaction uses the configured timeout', async ({ page, agent, launchOrx }) => {
@@ -106,10 +115,10 @@ test('OpenCode compaction uses the configured timeout', async ({ page, agent, la
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  await orx.api('/api/settings/compaction', { values: { opencode: 1 } })
+  await orx.call('settings.compaction.set', null, { values: { opencode: 1 } })
   agent.fault('compact', { hold: 'compacting' })
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
-  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  const sessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
+  await orx.call('chats.compact', { id: sessionId })
   await agent.reached('compacting')
 
   await expect.poll(async () => {
@@ -130,10 +139,10 @@ test('Codex compaction uses the configured timeout', async ({ page, agent, launc
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  await orx.api('/api/settings/compaction', { values: { codex: 1 } })
+  await orx.call('settings.compaction.set', null, { values: { codex: 1 } })
   agent.holdStart('compacting')
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
-  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  const sessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
+  await orx.call('chats.compact', { id: sessionId })
   await agent.reached('compacting')
 
   await expect.poll(async () => {
@@ -147,7 +156,7 @@ test('Codex compaction uses the configured timeout', async ({ page, agent, launc
   expect(log.slice(compactionStart)).not.toContain('"status":"completed"')
 
   agent.fault('thread/compact/start', { hold: 'compact-start-stall' })
-  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  await orx.call('chats.compact', { id: sessionId })
   await agent.reached('compact-start-stall')
   try {
     await expect.poll(async () => {
@@ -170,10 +179,10 @@ test('Claude Code compaction uses the configured timeout', async ({ page, agent,
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  await orx.api('/api/settings/compaction', { values: { claudeCode: 1 } })
+  await orx.call('settings.compaction.set', null, { values: { claudeCode: 1 } })
   agent.script('/compact', [{ hold: 'compacting' }])
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
-  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  const sessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
+  await orx.call('chats.compact', { id: sessionId })
   await agent.reached('compacting')
 
   await expect.poll(async () => {
@@ -194,10 +203,10 @@ test('Antigravity compaction uses the configured timeout', async ({ page, agent,
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  await orx.api('/api/settings/compaction', { values: { antigravity: 1 } })
+  await orx.call('settings.compaction.set', null, { values: { antigravity: 1 } })
   agent.script('/compact', [{ hold: 'compacting' }])
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
-  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  const sessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
+  await orx.call('chats.compact', { id: sessionId })
   await agent.reached('compacting')
 
   await expect.poll(async () => {
@@ -218,10 +227,10 @@ test('Fallback compaction uses the configured timeout', async ({ page, agent, la
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  await orx.api('/api/settings/compaction', { values: { fallback: 1 } })
+  await orx.call('settings.compaction.set', null, { values: { fallback: 1 } })
   agent.fault('one-shot', { hold: 'summarizing' })
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
-  await orx.api(`/api/chat/sessions/${sessionId}/compact`, {})
+  const sessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
+  await orx.call('chats.compact', { id: sessionId })
   await agent.reached('summarizing')
 
   try {
@@ -244,23 +253,22 @@ test('Director compaction uses the fallback timeout', async ({ page, agent, laun
   await expect(page.getByText('Baseline abc123 verified, ready to launch the swarm.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  const { sessions } = await orx.api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
-  const planningSessionId = sessions[0]?.id
-  expect(planningSessionId).toBeTruthy()
-  const { harnesses } = await orx.api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
-  const acp = harnesses.find((harness) => harness.id.startsWith('acp:'))
-  expect(acp?.defaultModel).toBeTruthy()
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  const planningSessionId = present(sessions[0]?.id, 'a planning chat')
+  const { harnesses } = await orx.call('harnesses.list', null)
+  const acp = present(harnesses.find((harness) => harness.id.startsWith('acp:')), 'an ACP harness')
+  const defaultModel = present(acp.defaultModel, 'an ACP default model')
 
-  await orx.api('/api/settings/compaction', { values: { fallback: 1 } })
+  await orx.call('settings.compaction.set', null, { values: { fallback: 1 } })
   agent.fault('one-shot', { hold: 'summarizing' })
   const summarizing = agent.reached('summarizing')
   agent.script(/Style nudge/, [{ say: 'Director acknowledged.' }])
-  const { swarm } = await orx.api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
+  const { swarm } = await orx.call('swarms.create', { id: project.id }, {
     sourceSessionId: planningSessionId,
     title: 'Timeout Director',
     goal: 'Verify fallback compaction.',
     config: {
-      agents: [{ harness: acp!.id, model: acp!.defaultModel!, count: 1 }],
+      agents: [{ harness: acp.id, model: defaultModel, count: 1 }],
       spendLimitUsd: 15,
       computeSpendLimitUsd: 40,
     },
@@ -271,9 +279,7 @@ test('Director compaction uses the fallback timeout', async ({ page, agent, laun
 
   try {
     await expect.poll(async () => {
-      const { messages } = await orx.api<{ messages: { parts: { tool?: string; state?: { status?: string } }[] }[] }>(
-        `/api/chat/sessions/${planningSessionId}/messages`,
-      )
+      const { messages } = await orx.call('chats.messages', { id: planningSessionId })
       return messages.some((message) => message.parts.some((part) => part.tool === 'compacted' && part.state?.status === 'completed'))
     }).toBe(true)
   } finally {
@@ -304,16 +310,15 @@ test('Settings edits and resets compaction timeouts', async ({ page, launchOrx }
   const alert = card.getByRole('alert')
   await expect(alert).toContainText(/whole number of seconds/)
   await expect(opencode).toHaveAttribute('aria-invalid', 'true')
-  const alertId = await alert.getAttribute('id')
-  expect(alertId).toBeTruthy()
-  await expect(opencode).toHaveAttribute('aria-describedby', alertId!)
+  const alertId = present(await alert.getAttribute('id'), 'a compaction error id')
+  await expect(opencode).toHaveAttribute('aria-describedby', alertId)
   await expect(save).toBeDisabled()
-  expect((await orx.api<CompactionSettingsView>('/api/settings/compaction')).values.opencode).toBe(300)
+  expect((await orx.call('settings.compaction.get', null)).values.opencode).toBe(300)
 
   await opencode.fill('1')
   await expect(opencode).not.toHaveAttribute('aria-invalid', 'true')
   await opencode.press('Enter')
-  await expect.poll(async () => (await orx.api<CompactionSettingsView>('/api/settings/compaction')).values.opencode).toBe(1)
+  await expect.poll(async () => (await orx.call('settings.compaction.get', null)).values.opencode).toBe(1)
   await expect(opencode).toHaveValue('1')
   await opencode.fill('1e0')
   await expect(alert).toContainText(/whole number of seconds/)
@@ -327,34 +332,31 @@ test('Settings edits and resets compaction timeouts', async ({ page, launchOrx }
   await expect(codex).toHaveValue('')
   await expect(resetCodex).toBeDisabled()
   await opencode.fill('2')
-  await orx.api('/api/settings/compaction', { values: { codex: 7 } })
+  await orx.call('settings.compaction.set', null, { values: { codex: 7 } })
   await orx.restart()
   await expect(codex).toHaveValue('7')
   await expect(resetCodex).toBeEnabled()
   await expect(opencode).toHaveValue('2')
   await save.click()
   await expect.poll(async () => {
-    const values = (await orx.api<CompactionSettingsView>('/api/settings/compaction')).values
+    const { values } = await orx.call('settings.compaction.get', null)
     return values.opencode === 2 && values.codex === 7
   }).toBe(true)
 
   await card.getByRole('button', { name: /^Reset \W?OpenCode\W? to default$/ }).click()
   await save.click()
   await expect.poll(async () => {
-    const values = (await orx.api<CompactionSettingsView>('/api/settings/compaction')).values
+    const { values } = await orx.call('settings.compaction.get', null)
     return values.opencode === 300 && values.codex === 7
   }).toBe(true)
   await expect(opencode).toHaveValue('')
 
   await opencode.fill('2')
   await save.click()
-  await expect.poll(async () => (await orx.api<CompactionSettingsView>('/api/settings/compaction')).values.opencode).toBe(2)
+  await expect.poll(async () => (await orx.call('settings.compaction.get', null)).values.opencode).toBe(2)
   await opencode.fill('300')
   await save.click()
-  await expect.poll(async () => {
-    const stored = JSON.parse(readFileSync(path.join(orx.config, 'settings.json'), 'utf8'))
-    return stored.compaction?.opencode === undefined
-  }).toBe(true)
+  await expect.poll(() => readStoredSettings(orx.config).compaction?.opencode === undefined).toBe(true)
   await expect(opencode).toHaveValue('')
 })
 
@@ -369,6 +371,7 @@ test('unsaved compaction changes guard navigation', async ({ page, project }) =>
   const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Agents', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(opencode).toHaveValue('2')
 
@@ -377,14 +380,14 @@ test('unsaved compaction changes guard navigation', async ({ page, project }) =>
   await page.goBack()
   await expect(dialog).toHaveCount(1)
   await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
-  await expect(dialog).toBeHidden()
+  await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/settings/agents`))
   await expect(opencode).toHaveValue('2')
 
   await page.goBack()
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Keep editing', exact: true }).click()
-  await expect(dialog).toBeHidden()
+  await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/settings/agents`))
   await expect(opencode).toHaveValue('2')
 

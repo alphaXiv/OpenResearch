@@ -1,36 +1,36 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { harnessDisplayName } from "../../modelSelection";
-import { LOCAL_ERROR_PART_ID } from "../../queries/chatState";
-import { m } from "../../paraglide/messages.js";
-import { autoDir } from "../../i18n";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { harnessDisplayName } from "@/utils/chat/modelSelection";
+import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
+import { m } from "@/paraglide/messages.js";
+import { autoDir } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
-import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "../../api";
-import type { FailureCause } from "../../api.gen";
-import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "../../chatRendering";
-import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "../../chatRecovery";
-import { parseOrxLit } from "../LitSourceLogo";
+import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
+import type { FailureCause } from "@/api/api.gen";
+import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
+import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
+import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {
   activityInProgress,
   inputString,
   plainActivity,
   toolActivity,
   type ToolActivity,
-} from "../../worklog/activity";
+} from "@/utils/chat/worklog/activity";
 import {
   MoreSteps,
   ToolActivityLabel,
   type OpenTranscriptFile,
   type OpenTranscriptTarget,
-} from "../../worklog/ActivityLabel";
-import { ToolActivityIcon } from "../../worklog/glyphs";
-import { baseName } from "../../worklog/steps";
-import { codeSummary, leadActivity, mixedSummary } from "../../worklog/summary";
-import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "../ResearchCards";
-import type { PaperMeta } from "../../researchActivity";
-import { Md } from "../Md";
-import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
-import { Button, Spinner } from "../ui";
+} from "./ActivityLabel";
+import { ToolActivityIcon } from "./glyphs";
+import { baseName } from "@/utils/chat/worklog/steps";
+import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
+import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
+import type { PaperMeta } from "@/utils/chat/researchActivity";
+import { Md } from "@/components/files/Md";
+import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
+import { Button, Spinner } from "@/components/ui";
 import { Disclosure } from "./Disclosure";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
@@ -65,18 +65,18 @@ function useDwelledActivity(activity: ToolActivity | null, provisional: boolean)
   const latest = useRef(activity);
   useEffect(() => {
     latest.current = activity;
-    if (activity?.label === shown?.label) return;
-    if (provisional && activity != null && shown != null) return;
+    if (activity?.label === shown?.label) return undefined;
+    if (provisional && activity != null && shown != null) return undefined;
     if (activity == null || shown == null) {
       shownAt.current = Date.now();
       setShown(activity);
-      return;
+      return undefined;
     }
     const remaining = TOOL_LABEL_DWELL_MS - (Date.now() - shownAt.current);
     if (remaining <= 0) {
       shownAt.current = Date.now();
       setShown(activity);
-      return;
+      return undefined;
     }
     const timeout = window.setTimeout(() => {
       shownAt.current = Date.now();
@@ -94,7 +94,7 @@ function useDelayedToolShimmer(active: boolean): boolean {
   useEffect(() => {
     if (!active) {
       setVisible(false);
-      return;
+      return undefined;
     }
     const timeout = window.setTimeout(
       () => setVisible(true),
@@ -194,9 +194,9 @@ export function TurnStatusRow({
   const nextRetryAt = input?.nextRetryAt ?? null;
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    if (typeof nextRetryAt !== "number") return;
+    if (typeof nextRetryAt !== "number") return undefined;
     setNow(Date.now());
-    if (nextRetryAt <= Date.now()) return;
+    if (nextRetryAt <= Date.now()) return undefined;
     const timer = window.setInterval(() => {
       const current = Date.now();
       setNow(current);
@@ -407,7 +407,7 @@ function ToolRow({
 
 function toggleUnlessControl(toggle: () => void) {
   return (event: React.MouseEvent<HTMLElement>) => {
-    const control = (event.target as Element).closest("a, button, [role='button']");
+    const control = event.target instanceof Element && event.target.closest("a, button, [role='button']");
     if (control && !control.hasAttribute("data-row-toggle")) return;
     toggle();
   };
@@ -736,7 +736,7 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
           if (runIds.length === 0) rows.push(part);
         }
         const runCards = [...cards].map(([runId, runParts]) => {
-          const part = runParts.at(-1)!;
+          const part = runParts[runParts.length - 1];
           const pending = part.id === pendingId && part.state?.status === "running";
           const activity = pending ? activityInProgress(toolActivity(part)) : toolActivity(part);
           const name = autoDir(props.runExperimentName?.(runId) || m.tree_experiment());
@@ -825,6 +825,8 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
         return group(facetParts, { quiet: true, summary: codeSummary(activities) });
       case "other":
         return group(facetParts, mixedSummary(activities));
+      default:
+        return facet satisfies never;
     }
   });
 }

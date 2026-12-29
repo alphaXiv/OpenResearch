@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -31,6 +30,9 @@ def _sdk():
 def _status(box):
     s = box.status
     return str(getattr(s, "value", s) or "").lower()
+
+def _text(output):
+    return output.decode("utf-8", "replace") if isinstance(output, bytes) else output
 
 def _emit_exit(code):
     if code == 0:
@@ -80,15 +82,18 @@ def submit():
         env = spec.get("env") or {}
         body = "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in sorted(env.items()))
         box.fs.write_text(ENV, body, mode=0o600)
-        if spec.get("sourceArchive"):
-            with open(spec["sourceArchive"], "rb") as src, \
-                    box.fs.open("/tmp/orx-source.tar", "wb", permissions=0o600) as dst:
-                while True:
-                    chunk = src.read(1 << 20)
-                    if not chunk:
-                        break
-                    dst.write(chunk)
-            box.fs.write_text("/tmp/orx-source.tar.ready", "")
+        unpack = box.create_process("sh", ["-c", spec["receive"]], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        sent = 0
+        for chunk in _source(spec):
+            try:
+                unpack.stdin.write(chunk)
+            except BrokenPipeError:
+                break
+            sent += len(chunk)
+        received, errors = unpack.communicate()
+        if unpack.returncode != 0 or int(received) != sent:
+            raise RuntimeError(_text(errors).strip() or "its source did not arrive whole")
         # A script of its own, so even a parse error in it is logged after the pid is written.
         box.fs.write_text(SCRIPT, spec["script"], mode=0o600)
         wrapper = (
@@ -156,13 +161,14 @@ def status(name, pid):
         ["-c", "if [ ! -s %s ]; then echo missing; elif kill -0 \"$(cat %s)\" 2>/dev/null; then echo running; else echo exited; fi" % (PID, PID)],
         capture_output=True,
     )
-    if probe.stdout.strip() == "missing":
+    wrapper = _text(probe.stdout).strip()
+    if wrapper == "missing":
         print(json.dumps({
             "stage": "ERROR",
             "message": "the run never started in sandbox %s: %s is missing" % (name, PID),
         }))
         return
-    if probe.stdout.strip() != "exited":
+    if wrapper != "exited":
         print(json.dumps({"stage": "RUNNING"}))
         return
     code = box.get_process(pid, wait=True).returncode
@@ -191,7 +197,7 @@ def logs(name):
     proc = box.create_process(
         "bash", ["-c", FOLLOW, "bash", LOG, PID], stderr=subprocess.DEVNULL,
     )
-    for line in proc.stdout:
+    for line in map(_text, proc.stdout):
         if line.startswith("ORX_LOG_FOLLOW_ERROR:"):
             if not line.endswith("\n"):
                 line += "\n"
@@ -247,7 +253,7 @@ def probe(name):
         sys.stderr.write("sandbox %s isn't running" % name)
         sys.exit(1)
     script = sys.stdin.read()
-    sys.stdout.write(box.run_process("sh", ["-c", script], capture_output=True).stdout)
+    sys.stdout.write(_text(box.run_process("sh", ["-c", script], capture_output=True).stdout))
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
@@ -330,15 +336,17 @@ done
 
 fn launcher() -> &'static str {
     static SRC: OnceLock<String> = OnceLock::new();
-    SRC.get_or_init(|| LAUNCHER.replace("@@LOG_FOLLOW@@", LOG_FOLLOW_SH))
+    SRC.get_or_init(|| {
+        super::SOURCE_PY.to_owned() + &LAUNCHER.replace("@@LOG_FOLLOW@@", LOG_FOLLOW_SH)
+    })
 }
 
 pub(crate) const VERCEL_ENV: ManagedEnv = ManagedEnv {
     name: "vercel",
     label: "Vercel Sandbox",
     min_python: (3, 10),
-    requirement: "vercel>=0.12",
-    ready_check: "from vercel.sandbox import sync, SandboxResources; \
+    requirement: "vercel>=0.12.1",
+    ready_check: "from vercel.sandbox import sync, SandboxResources, SandboxStdinError; \
                   assert hasattr(sync, 'create_sandbox') and hasattr(sync, 'get_sandbox')",
     override_var: Some("ORX_VERCEL_PYTHON"),
 };
@@ -923,7 +931,6 @@ pub fn sandbox_name(run_id: &str) -> String {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct VercelJobSpec {
     pub name: String,
-    pub script: String,
     pub image: String,
     pub vcpus: Option<u32>,
     pub env: HashMap<String, String>,
@@ -931,7 +938,6 @@ pub struct VercelJobSpec {
     pub session_cap: u64,
     pub region: Option<String>,
     pub tags: HashMap<String, String>,
-    pub source_archive: Option<PathBuf>,
 }
 
 pub struct Submitted {
@@ -941,20 +947,23 @@ pub struct Submitted {
 
 pub async fn run_job(
     spec: &VercelJobSpec,
+    command: &str,
+    source: &crate::CommitSource,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Submitted> {
     let env = super::default_python_env(&spec.env);
     let body = json!({
         "name": spec.name,
         "image": spec.image,
-        "script": spec.script,
+        "script": crate::staged_script(command),
         "vcpus": spec.vcpus,
         "env": env,
         "killAfter": spec.timeout_seconds,
         "executionTimeLimit": session_limit(spec.timeout_seconds, spec.session_cap),
         "region": spec.region,
         "tags": spec.tags,
-        "sourceArchive": spec.source_archive,
+        "source": source.command("tar"),
+        "receive": format!("{}; {}", crate::SOURCE_FOLDER, crate::RECEIVE_SOURCE),
     });
     let out = launcher_capture(&["submit"], Some(&body.to_string()), None, fence).await?;
     let v: Value = serde_json::from_slice(&out).map_err(|e| {

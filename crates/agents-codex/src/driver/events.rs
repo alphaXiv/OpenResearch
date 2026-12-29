@@ -226,7 +226,7 @@ pub(super) async fn reconcile_turn_items(
     turn_id: Option<&str>,
 ) {
     let Some(turn_id) = turn_id else { return };
-    let Some(items) = client.read_turn_items(thread_id, turn_id).await else {
+    let Some(items) = client.read_latest_turn_items(thread_id, turn_id).await else {
         return;
     };
     reconcile_items(ctx.sink.parts(), &items);
