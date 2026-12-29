@@ -1,12 +1,12 @@
-import type { WorkspaceQueries } from "../workspace";
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceQueries } from "@/hooks/useWorkspace";
+import type { WorkspaceClient } from "@/api/client";
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { markLiveUpdate } from "./live";
 import { reducer, type Action, type ChatState } from "./chatState";
 
-type Snapshot = Awaited<ReturnType<import("../api").Api["getChatMessages"]>>;
+type Snapshot = Awaited<ReturnType<import("@/api/api").Api["getChatMessages"]>>;
 
 export function createChatStore(
   client: WorkspaceClient,

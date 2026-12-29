@@ -1,7 +1,7 @@
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceClient } from "@/api/client";
 import type { InfiniteData, Query, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
-import type { ChatSession, Run, SidebarChatPage } from "../api";
-import { commands, type Commands, type LocalExperiment } from "../api.gen";
+import type { ChatSession, Run, SidebarChatPage } from "@/api/api";
+import { commands, type Commands, type LocalExperiment } from "@/api/api.gen";
 
 import { markLiveUpdate } from "./live";
 
@@ -26,7 +26,7 @@ export function isImmutableQuery(query: Query) {
 const fileBodies = ["getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
-export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
+export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getDataDir", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
 type WriteCommand = { [K in keyof typeof commands]: (typeof commands)[K]["method"] extends "GET" ? never : K }[keyof typeof commands];
 type Params = Record<string, unknown> | null;

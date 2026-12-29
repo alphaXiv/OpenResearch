@@ -1,18 +1,16 @@
-import type { WorkspaceEvents } from "../workspace";
-import type { AgentSelection, Api, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
-import type { SidebarTotals, RespondReq } from "../api.gen";
-import type { ChatEvent } from "../events";
-import type { WorkspaceClient } from "./client";
-
-import { inputSummaryChanged, LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
+import type { WorkspaceEvents } from "@/hooks/useWorkspace";
+import type { Api, ChatSession, SidebarCard, SidebarChatPage } from "@/api/api";
+import type { SidebarTotals } from "@/api/api.gen";
+import type { LiveEventHandlers, LiveEvents } from "@/api/events";
+import type { WorkspaceClient } from "@/api/client";
+import { promptsChanged, LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
 import { streamsSidebarRows } from "./invalidation";
-import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer, type LiveUpdates } from "./live";
-import { mutations } from "./mutations";
-import type { Workspace } from "../workspace";
+import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { CancelledError, InfiniteQueryObserver, QueryObserver, infiniteQueryOptions, noop, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import type * as api from "../api";
-import type { ShownRun } from "../runMonitor/types";
+import type * as api from "@/api/api";
+import type { ShownRun } from "@/api/runMonitorTypes";
 
 export function createChatQueries(
   client: WorkspaceClient,
@@ -20,7 +18,6 @@ export function createChatQueries(
   events: WorkspaceEvents,
 ) {
   const { workspaceKey, deletedSessionIds } = client;
-  const { onChatEvent } = events;
 
   const listChatSessionsQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("listChatSessions", projectId),
@@ -139,10 +136,11 @@ export function createChatQueries(
       cardsDuringFetch.add(query.queryHash);
       const cards = new Map<string, SidebarCard>();
       let totals: SidebarTotals | undefined;
-      const offCards = onChatEvent((event) => {
-        if (event.type !== "sidebar") return;
-        for (const card of event.cards) cards.set(card.sessionId, card);
-        totals = event.totals;
+      const offCards = events.listen({
+        "chat.sidebar"(event) {
+          for (const card of event.cards) cards.set(card.sessionId, card);
+          totals = event.totals;
+        },
       });
       const offFetch = client.queryClient.getQueryCache().subscribe((event) => {
         if (event.query !== query || event.type !== "updated" || query.state.fetchStatus !== "idle") return;
@@ -154,12 +152,9 @@ export function createChatQueries(
     }
 
     const indicators = new Map<string, Partial<Pick<api.ChatSession, "busy" | "contextUsage">>>();
-    const off = onChatEvent((event) => {
-      if (event.type === "busy" || event.type === "usage") {
-        indicators.set(event.sessionId, { ...indicators.get(event.sessionId),
-          ...(event.type === "busy" ? { busy: event.busy } : { contextUsage: event.usage ?? undefined }),
-        });
-      }
+    const off = events.listen({
+      "chat.busy": ({ sessionId, busy }) => { indicators.set(sessionId, { ...indicators.get(sessionId), busy }); },
+      "chat.usage": ({ sessionId, usage }) => { indicators.set(sessionId, { ...indicators.get(sessionId), contextUsage: usage ?? undefined }); },
     });
     try {
       const page = await api.listSidebarChatSessions(filter, before, signal);
@@ -242,34 +237,6 @@ export function createChatQueries(
 
 type ShownRuns = { source: "shown" | "active"; runs: ShownRun[]; failedSessions?: string[] };
 
-type ChatTurn = ReturnType<Workspace["chat"]["reserve"]>;
-const heldTurns = new Map<string, ChatTurn[]>();
-
-/**
- * Takes a write's place among the chat's writes and sends when it is made, from `optimistic`. The library runs one
- * definition's calls for a key one after another, so joining `chat.serialize` from `mutate` would let a send made
- * while an earlier write was pending go first.
- */
-function holdChatTurn(id: string, ws: Workspace, sessionId: string, onRestore: (restore: () => void) => void) {
-  const key = `${id}\0${ws.identity}\0${sessionId}`;
-  const turn = ws.chat.reserve();
-  heldTurns.set(key, [...heldTurns.get(key) ?? [], turn]);
-  onRestore(() => {
-    const rest = heldTurns.get(key)?.filter((held) => held !== turn) ?? [];
-    if (rest.length) heldTurns.set(key, rest);
-    else heldTurns.delete(key);
-    turn.release();
-  });
-}
-
-function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () => Promise<T>) {
-  const key = `${id}\0${ws.identity}\0${sessionId}`;
-  const [turn, ...rest] = heldTurns.get(key) ?? [];
-  if (rest.length) heldTurns.set(key, rest);
-  else heldTurns.delete(key);
-  return turn.run(write);
-}
-
 const SIDEBAR_FILTERS = ["active", "archived", "all"] as const;
 type SidebarFilter = (typeof SIDEBAR_FILTERS)[number];
 type SidebarList = InfiniteData<SidebarChatPage>;
@@ -299,12 +266,12 @@ export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean 
   }, [observers]);
   return useSyncExternalStore(subscribe, read, read);
 }
-type PendingWrite = { fields: Partial<ChatSession>; moving: boolean };
+export type PendingWrite = { fields: Partial<ChatSession>; moving: boolean };
 
-const pendingWrites = new Map<unknown, Map<string, PendingWrite[]>>();
+export const pendingWrites = new Map<unknown, Map<string, PendingWrite[]>>();
 const pendingIn = (identity: unknown) => pendingWrites.get(identity) ?? new Map<string, PendingWrite[]>();
 
-function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row: ChatSession | null, atWork = false): SidebarList {
+export function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row: ChatSession | null, atWork = false): SidebarList {
   const belongs = row !== null && (filter === "all" || row.archived === (filter === "archived"));
   const listed = data.pages.some((page) => page.sessions.some((session) => session.id === id));
   if (listed) {
@@ -355,7 +322,7 @@ function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarTot
   return { ...data, pages: [{ ...first, total, totals }, ...rest] };
 }
 
-function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean): SidebarList {
+export function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean): SidebarList {
   const first = data.pages.at(0);
   if (!first) return data;
   const rest = data.pages.slice(1);
@@ -376,7 +343,7 @@ export function editSidebarLists(client: QueryClient, family: QueryKey, edit: (d
   }
 }
 
-function findSidebarRow(client: QueryClient, family: QueryKey, id: string) {
+export function findSidebarRow(client: QueryClient, family: QueryKey, id: string) {
   return client.getQueriesData<SidebarList>({ queryKey: family })
     .flatMap(([, data]) => data?.pages.flatMap((page) => page.sessions) ?? [])
     .find((row) => row.id === id);
@@ -393,7 +360,7 @@ function acknowledge(identity: unknown, { sessionId, session }: SidebarCard) {
 const putCard = (identity: unknown, data: SidebarList, filter: SidebarFilter, card: SidebarCard) =>
   putSidebarRow(data, filter, card.sessionId, card.session ? withPending(identity, card.session) : null, card.atWork);
 
-export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards, totals }: Extract<ChatEvent, { type: "sidebar" }>) {
+export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards, totals }: LiveEvents["chat.sidebar"]) {
   const identity = scope[1];
   cards.forEach((card) => acknowledge(identity, card));
   const counts = withPendingMoves(identity, totals);
@@ -429,7 +396,21 @@ export function markFinishedChatsUnread({ queryClient, isCurrentScope, unread }:
   });
 }
 
-export function chatLiveUpdates(ws: Workspace): LiveUpdates {
+export async function syncChatSessions({ queryClient, isCurrentScope, events, queries }: Workspace, projectId: string, force = false) {
+  const options = queries.listChatSessionsQuery(projectId);
+  // Snapshot BEFORE the fetch: a session created while the request is in
+  // flight is absent from the response but also absent here, so it can
+  // never be mistaken for deleted.
+  const before = queryClient.getQueryData(options.queryKey) ?? [];
+  try {
+    const rows = await queryClient.query({ ...options, ...(force ? { staleTime: 0 } : {}) });
+    if (!isCurrentScope(options.queryKey) || !queryClient.getQueryCache().find(options)?.isActive()) return;
+    const ids = new Set(rows.map((row) => row.id));
+    for (const { id } of before) if (!ids.has(id)) events.emit("chat.session.deleted", { sessionId: id });
+  } catch {}
+}
+
+export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient, deletedSessionIds, unread } = ws;
   const { invalidateFamilies, removeSession } = ws.invalidation;
   const { listChatSessionsQuery, listChatShownRunsQuery } = ws.queries;
@@ -472,8 +453,12 @@ export function chatLiveUpdates(ws: Workspace): LiveUpdates {
   }
 
   return {
-    experiment: refreshSessionExperiments,
-    run(run) {
+    resync({ cause }) {
+      if (cause === "opened") return;
+      for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: sessionLists, type: "active" })) void syncChatSessions(ws, String(queryKey[3]), true);
+    },
+    "experiment.updated": refreshSessionExperiments,
+    "run.updated"({ run }) {
       refreshSessionExperiments();
       const { queryKey } = listChatShownRunsQuery();
       markLiveUpdate(queryClient, queryKey, run.id);
@@ -482,393 +467,58 @@ export function chatLiveUpdates(ws: Workspace): LiveUpdates {
         runs: shown.runs.map((item) => item.run.id === run.id && item.run.updatedAt <= run.updatedAt ? { ...item, run } : item),
       });
     },
-    runMonitor(event) {
+    "run.monitor"(event) {
       const looked = event.watch?.looks.filter((look) => look.said !== "error" && look.said !== "interrupted").at(-1)?.id;
       const shown = queryClient.getQueryData(listChatShownRunsQuery().queryKey)?.runs.find((item) => item.run.id === event.runId);
       if (looked !== undefined && shown && Number(looked) > Number(shown.watch?.lookId ?? 0)) {
         invalidateFamilies(["listChatShownRuns"], scope);
       }
     },
-    usageChanged: () => invalidateFamilies(["getSessionSwarm", "getSwarm"], scope),
-    chat(event) {
-      if (inputSummaryChanged(event, promptStates)) refreshChatListsSoon();
-      else if (event.type === "busy" && !streamsSidebarRows(queryClient, scope)) invalidateFamilies(["listSidebarChatSessions"], scope);
-
-      switch (event.type) {
-        case "sidebar":
-          applySidebarCards(queryClient, scope, event);
-          break;
-        case "session":
-          markLiveUpdate(queryClient, listChatSessionsQuery(event.session.projectId).queryKey, event.session.id);
-          if (!deletedSessionIds.has(event.session.id)) showSession(event.session);
-          break;
-        case "sessionDeleted":
-          invalidateFamilies(["chatSearch"], scope);
-          removeSession(event.sessionId);
-          unread.forget(event.sessionId);
-          break;
-        case "busy":
-          markLiveUpdate(queryClient, sessionLists, event.sessionId);
-          if (!event.busy) {
-            unread.finished(event.sessionId);
-            invalidateFamilies(["chatSearch"], scope);
-          }
-          refreshSwarmsSoon();
-          editSession(event.sessionId, { busy: event.busy });
-          break;
-        case "usage":
-          markLiveUpdate(queryClient, sessionLists, event.sessionId);
-          editSession(event.sessionId, { contextUsage: event.usage ?? undefined });
-          break;
-        case "background":
-          refreshChatLists();
-          break;
-        case "message":
-          dispatchChat("", { type: "upsertMessage", sessionId: event.sessionId, message: event.message }, true);
-          break;
-        case "queued":
-          dispatchChat("", { type: "setQueued", sessionId: event.sessionId, items: event.items }, true);
-          break;
-        case "branch":
-          invalidateFamilies(["chatSearch"], scope);
-          dispatchChat("", { type: "activeLeaf", sessionId: event.sessionId, leafId: event.activeLeafId }, true);
-          break;
-        case "runsChanged":
-          invalidateFamilies(["listChatShownRuns"], scope);
-          refreshSwarmsSoon();
-          break;
-        case "swarmUpdated":
-          swarmListChanged = true;
-          refreshSwarmsSoon();
-          break;
+    "usage.changed": () => invalidateFamilies(["getSessionSwarm", "getSwarm"], scope),
+    "swarm.updated"() {
+      swarmListChanged = true;
+      refreshSwarmsSoon();
+    },
+    "chat.runs"() {
+      invalidateFamilies(["listChatShownRuns"], scope);
+      refreshSwarmsSoon();
+    },
+    "chat.sidebar": (event) => applySidebarCards(queryClient, scope, event),
+    "chat.background": refreshChatLists,
+    "chat.session"({ session }) {
+      refreshChatListsSoon();
+      markLiveUpdate(queryClient, listChatSessionsQuery(session.projectId).queryKey, session.id);
+      if (!deletedSessionIds.has(session.id)) showSession(session);
+    },
+    "chat.session.deleted"({ sessionId }) {
+      refreshChatListsSoon();
+      invalidateFamilies(["chatSearch"], scope);
+      removeSession(sessionId);
+      unread.forget(sessionId);
+    },
+    "chat.busy"({ sessionId, busy }) {
+      if (!streamsSidebarRows(queryClient, scope)) invalidateFamilies(["listSidebarChatSessions"], scope);
+      markLiveUpdate(queryClient, sessionLists, sessionId);
+      if (!busy) {
+        unread.finished(sessionId);
+        invalidateFamilies(["chatSearch"], scope);
       }
+      refreshSwarmsSoon();
+      editSession(sessionId, { busy });
+    },
+    "chat.usage"({ sessionId, usage }) {
+      markLiveUpdate(queryClient, sessionLists, sessionId);
+      editSession(sessionId, { contextUsage: usage ?? undefined });
+    },
+    "chat.message"({ sessionId, message }) {
+      if (promptsChanged(message, promptStates)) refreshChatListsSoon();
+      dispatchChat("", { type: "upsertMessage", sessionId, message }, true);
+    },
+    "chat.queued": ({ sessionId, items }) => dispatchChat("", { type: "setQueued", sessionId, items }, true),
+    "chat.branch"({ sessionId, activeLeafId }) {
+      refreshChatListsSoon();
+      invalidateFamilies(["chatSearch"], scope);
+      dispatchChat("", { type: "activeLeaf", sessionId, leafId: activeLeafId ?? null }, true);
     },
   };
 }
-
-export const mutPatchChatSession = mutations.define({
-  id: "chat/session",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, changes: ChatSessionPatch | "stop-and-archive") =>
-    inChatTurn("chat/session", ws, session.id, () =>
-      changes === "stop-and-archive" ? ws.api.stopAndArchiveChat(session.id) : ws.api.patchChatSession(session.id, changes)),
-  optimistic({ helpers, args: [ws, session, changes], onSuccess, onRestore }) {
-    holdChatTurn("chat/session", ws, session.id, onRestore);
-    const cache = helpers(ws.queryClient);
-    const options = ws.queries.listChatSessionsQuery(session.projectId);
-    const { agent: _agent, notifyParent, ...fields }: ChatSessionPatch = changes === "stop-and-archive" ? { archived: true } : changes;
-    const shown: Partial<ChatSession> = notifyParent === false ? { ...fields, delegate: null } : fields;
-    cache.arrayUpdate(options, {
-      filter: (row) => row.id === session.id,
-      update: (row) => ({ ...row, ...shown }),
-    });
-
-    const family = ws.queries.listSidebarChatSessionsQuery("all").queryKey.slice(0, -1);
-    const known = findSidebarRow(ws.queryClient, family, session.id);
-    const movedTo = known && known.archived !== shown.archived ? shown.archived : undefined;
-    const write: PendingWrite = { fields: shown, moving: movedTo !== undefined };
-    const pending = pendingWrites.get(ws.identity) ?? new Map<string, PendingWrite[]>();
-    pendingWrites.set(ws.identity, pending.set(session.id, [...pending.get(session.id) ?? [], write]));
-    const settle = () => {
-      const rest = pending.get(session.id)?.filter((other) => other !== write) ?? [];
-      if (rest.length) pending.set(session.id, rest);
-      else pending.delete(session.id);
-    };
-    if (known) {
-      editSidebarLists(ws.queryClient, family, (data, filter) => {
-        const placed = putSidebarRow(data, filter, session.id, { ...known, ...shown });
-        return movedTo === undefined ? placed : shiftCounts(placed, filter, movedTo);
-      });
-      onRestore(() => {
-        const unshown = write.moving;
-        editSidebarLists(ws.queryClient, family, (data, filter) => {
-          const placed = putSidebarRow(data, filter, session.id, known);
-          return unshown ? shiftCounts(placed, filter, known.archived) : placed;
-        });
-        void ws.queryClient.invalidateQueries({ queryKey: family });
-      });
-    }
-    onRestore(settle);
-
-    onSuccess((saved) => {
-      settle();
-      markLiveUpdate(ws.queryClient, options.queryKey, saved.id);
-      ws.setScopedQueryData(options.queryKey, (rows) => rows?.map((row) => row.id === saved.id ? saved : row));
-    });
-  },
-  key: ({ args: [ws, session] }) => [ws.identity, session.id],
-  describe: "update a chat",
-  describeResult: null,
-  refetchOnSuccess: false,
-});
-
-export const mutDeleteChatSession = mutations.define({
-  id: "chat/session/delete",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">) => ws.api.deleteChatSession(session.id),
-  optimistic({ helpers, args: [ws, session], onRestore }) {
-    const cache = helpers(ws.queryClient);
-    cache.arrayRemove(ws.queries.listChatSessionsQuery(session.projectId), (row) => row.id === session.id);
-    const family = ws.queries.listSidebarChatSessionsQuery("all").queryKey.slice(0, -1);
-    const known = findSidebarRow(ws.queryClient, family, session.id);
-    editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, null));
-    onRestore(() => {
-      if (known) editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, known));
-      void ws.queryClient.invalidateQueries({ queryKey: family });
-    });
-  },
-  key: ({ args: [ws, session] }) => [ws.identity, session.id],
-  describe: "delete the chat",
-  describeResult: null,
-  refetchOnSuccess: false,
-});
-
-export const mutCreateChatSession = mutations.define({
-  id: "chat/session/create",
-  mutate: (ws: Workspace, projectId: string, harness: HarnessId, options: NonNullable<Parameters<Api["createChatSession"]>[2]>) =>
-    ws.api.createChatSession(projectId, harness, options),
-  optimistic: () => {},
-  key: ({ args: [ws, projectId] }) => [ws.identity, projectId],
-  describe: "start the chat",
-  describeResult: null,
-});
-
-export const mutOpenSideChat = mutations.define({
-  id: "chat/session/side",
-  mutate: (ws: Workspace, parentSessionId: string, agent: AgentSelection) => ws.api.openSideChat(parentSessionId, agent),
-  optimistic: () => {},
-  key: ({ args: [ws, parentSessionId] }) => [ws.identity, parentSessionId],
-  describe: "open a side chat",
-  describeResult: null,
-});
-
-export const mutImportNativeChat = mutations.define({
-  id: "chat/session/import",
-  mutate: (ws: Workspace, projectId: string, chat: NativeChat) => ws.api.importNativeChat(projectId, chat),
-  optimistic({ helpers, args: [ws, , chat] }) {
-    helpers(ws.queryClient).arrayRemove(ws.queries.listNativeChatsQuery(), (row) => row.harness === chat.harness && row.nativeId === chat.nativeId);
-  },
-  key: ({ args: [ws, projectId] }) => [ws.identity, projectId],
-  describe: "import the chat",
-  describeResult: null,
-});
-
-function withNativeValue(configuration: unknown, optionId: string, value: string): unknown {
-  if (typeof configuration !== "object" || configuration === null) return configuration;
-  const config: Record<string, unknown> = { ...configuration };
-  if (Array.isArray(config.configOptions)) {
-    config.configOptions = config.configOptions.map((option: unknown) =>
-      typeof option === "object" && option !== null && "id" in option && option.id === optionId ? { ...option, currentValue: value } : option);
-    return config;
-  }
-  const [section, field] = optionId === "model" ? ["models", "currentModelId"] : ["modes", "currentModeId"];
-  const current = config[section];
-  if (typeof current === "object" && current !== null) config[section] = { ...current, [field]: value };
-  return config;
-}
-
-export const mutSetChatConfiguration = mutations.define({
-  id: "chat/session/configuration",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, optionId: string, value: string) =>
-    inChatTurn("chat/session/configuration", ws, session.id, () => ws.api.setChatConfiguration(session.id, optionId, value)),
-  optimistic({ helpers, args: [ws, session, optionId, value], onSuccess, onRestore }) {
-    holdChatTurn("chat/session/configuration", ws, session.id, onRestore);
-    const options = ws.queries.listChatSessionsQuery(session.projectId);
-    helpers(ws.queryClient).arrayUpdate(options, {
-      filter: (row) => row.id === session.id,
-      update: (row) => ({ ...row, nativeConfiguration: withNativeValue(row.nativeConfiguration, optionId, value) }),
-    });
-    onSuccess((saved) => {
-      markLiveUpdate(ws.queryClient, options.queryKey, saved.id);
-      ws.setScopedQueryData(options.queryKey, (rows) => rows?.map((row) => row.id === saved.id ? saved : row));
-    });
-  },
-  key: ({ args: [ws, session] }) => [ws.identity, session.id],
-  describe: "change the agent's setting",
-  describeResult: null,
-  refetchOnSuccess: false,
-});
-
-export const mutCompactChatSession = mutations.define({
-  id: "chat/session/compact",
-  mutate: (ws: Workspace, sessionId: string) => ws.api.compactChatSession(sessionId),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "compact the chat",
-  describeResult: null,
-});
-
-export const mutRunShellCommand = mutations.define({
-  id: "chat/shell",
-  mutate: (ws: Workspace, sessionId: string, command: string) => ws.api.runShellCommand(sessionId, command),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "run the command",
-  describeResult: null,
-});
-
-export const mutInterruptChat = mutations.define({
-  id: "chat/interrupt",
-  mutate: (ws: Workspace, sessionId: string) => ws.api.interruptChat(sessionId),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "stop the turn",
-  describeResult: null,
-});
-
-export const mutStopResearch = mutations.define({
-  id: "chat/research/stop",
-  mutate: (ws: Workspace, sessionId: string) => ws.api.stopResearch(sessionId),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "stop researching",
-  describeResult: null,
-});
-
-export const mutStopBackgroundTask = mutations.define({
-  id: "chat/background/stop",
-  mutate: (ws: Workspace, sessionId: string, taskId: string) => ws.api.stopBackgroundTask(sessionId, taskId),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId, taskId] }) => [ws.identity, sessionId, taskId],
-  describe: "stop the background task",
-  describeResult: null,
-});
-
-export const mutSetChatLimitTimer = mutations.define({
-  id: "chat/limit-timer",
-  mutate: (ws: Workspace, sessionId: string, stopped: boolean) => ws.api.setChatLimitTimer(sessionId, stopped),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "change the usage reset timer",
-  describeResult: null,
-});
-
-export const mutRecoverChatTurn = mutations.define({
-  id: "chat/turn/recover",
-  mutate: (ws: Workspace, sessionId: string, turnId: string, action: "retry" | "continue", options: TurnOptions) =>
-    ws.api.recoverChatTurn(sessionId, turnId, action, options),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "recover the turn",
-  describeResult: null,
-});
-
-export const mutResumeChat = mutations.define({
-  id: "chat/resume",
-  mutate: (ws: Workspace, sessionId: string, options: TurnOptions) =>
-    ws.api.resumeChat(sessionId, options),
-  optimistic: () => {},
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "resume the chat",
-  describeResult: null,
-});
-
-export const mutForkChatTurn = mutations.define({
-  id: "chat/turn/fork",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, messageId: string, text: string) =>
-    inChatTurn("chat/turn/fork", ws, session.id, () => ws.api.forkChatTurn(session.id, messageId, text)),
-  optimistic({ helpers, args: [ws, session], onRestore }) {
-    holdChatTurn("chat/turn/fork", ws, session.id, onRestore);
-    helpers(ws.queryClient).arrayUpdate(ws.queries.listChatSessionsQuery(session.projectId), {
-      filter: (row) => row.id === session.id,
-      update: (row) => ({ ...row, busy: true }),
-    });
-  },
-  key: ({ args: [ws, session] }) => [ws.identity, session.id],
-  describe: "re-send the message",
-  describeResult: null,
-  refetchOnSuccess: false,
-});
-
-export const mutSelectChatBranch = mutations.define({
-  id: "chat/branch",
-  mutate: (ws: Workspace, sessionId: string, leafId: string) =>
-    inChatTurn("chat/branch", ws, sessionId, () => ws.api.selectChatBranch(sessionId, leafId)),
-  optimistic({ helpers, args: [ws, sessionId, leafId], onRestore }) {
-    holdChatTurn("chat/branch", ws, sessionId, onRestore);
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({ ...snapshot, activeLeafId: leafId }));
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "switch fork",
-  describeResult: null,
-  refetchOnSuccess: false,
-});
-
-export const mutCancelQueuedMessage = mutations.define({
-  id: "chat/queue/cancel",
-  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.cancelQueuedMessage(sessionId, itemId),
-  optimistic({ helpers, args: [ws, sessionId, itemId] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
-      ...snapshot,
-      queued: snapshot.queued.filter((item) => item.id !== itemId),
-    }));
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "remove the queued message",
-  describeResult: null,
-});
-
-export const mutRetryQueuedMessage = mutations.define({
-  id: "chat/queue/retry",
-  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.retryQueuedMessage(sessionId, itemId),
-  optimistic({ helpers, args: [ws, sessionId, itemId] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
-      ...snapshot,
-      queued: snapshot.queued.map((item) => item.id === itemId ? { ...item, dispatchState: "queued" as const, error: null, nextRetryAt: null } : item),
-    }));
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "retry the queued message",
-  describeResult: null,
-});
-
-export const mutEditQueuedMessage = mutations.define({
-  id: "chat/queue/edit",
-  mutate: (ws: Workspace, sessionId: string, itemId: string, text: string) => ws.api.editQueuedMessage(sessionId, itemId, text),
-  optimistic({ helpers, args: [ws, sessionId, itemId, text] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
-      ...snapshot,
-      queued: snapshot.queued.map((item) => item.id === itemId ? { ...item, text } : item),
-    }));
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "edit the queued message",
-  describeResult: null,
-});
-
-export const mutSteerQueuedMessage = mutations.define({
-  id: "chat/queue/steer",
-  mutate: (ws: Workspace, sessionId: string, itemId: string, _steerLive: boolean) => ws.api.steerQueuedMessage(sessionId, itemId),
-  optimistic({ helpers, args: [ws, sessionId, itemId, steerLive] }) {
-    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => {
-      const target = snapshot.queued.find((item) => item.id === itemId);
-      if (!target) return snapshot;
-      const remaining = snapshot.queued.filter((item) => item.id !== itemId);
-      return {
-        ...snapshot,
-        queued: steerLive
-          ? [...remaining, { ...target, dispatchState: "steering" as const, canSteer: false }]
-          : remaining,
-      };
-    });
-  },
-  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "send the queued message now",
-  describeResult: null,
-});
-
-export const mutRespondChat = mutations.define({
-  id: "chat/respond",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: RespondReq) =>
-    inChatTurn("chat/respond", ws, session.id, () => ws.api.respondChat(session.id, answer)),
-  optimistic({ helpers, args: [ws, session], onRestore }) {
-    holdChatTurn("chat/respond", ws, session.id, onRestore);
-    const cache = helpers(ws.queryClient);
-    cache.arrayUpdate(ws.queries.listChatSessionsQuery(session.projectId), {
-      filter: (row) => row.id === session.id,
-      update: (row) => ({ ...row, busy: true }),
-    });
-    cache.refetchOnSettled(ws.queries.getChatMessagesQuery(session.id));
-  },
-  key: ({ args: [ws, session] }) => [ws.identity, session.id],
-  describe: "send the answer",
-  describeResult: null,
-});

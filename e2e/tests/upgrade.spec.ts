@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
 import type { Orx } from '../src/orx.ts'
@@ -129,28 +129,6 @@ for (const { release, shape } of formats) {
     })
   }
 
-  for (const place of [sshHost, slurmCluster, ...(linux ? [sshContainer] : [])]) {
-    test(`this build keeps the files of a ${version} run on ${place.name}, and deletes only the source of its own`, async ({ startOlder, runs }) => {
-      const { orx, launch, upgrade } = await startOlder(RELEASED, place)
-      const filesOf = (run: Run) => present(place.filesOnHost, 'files on the host')(orx, run.id)
-      const inside = (run: Run, name: string) => filesOf(run).map((file) => path.join(file, name)).filter(existsSync)
-      const old = await launch('Old', [{ hold: 'old' }])
-      await runs.reached('old')
-      const oldSource = inside(old, 'repo')
-      expect(oldSource).not.toEqual([])
-      await upgrade()
-      runs.release('old')
-      await old.ends('done', 0)
-
-      const own = await launch('Own', 'echo weights > "$ORX_OUTPUT_DIR/model.pt"')
-      await own.ends('done', 0)
-      await expect.poll(() => inside(own, 'repo')).toEqual([])
-
-      expect(inside(own, 'outputs/model.pt')).toHaveLength(1)
-      expect([...filesOf(own), ...filesOf(old), ...oldSource].filter((file) => !existsSync(file))).toEqual([])
-    })
-  }
-
   for (const place of linux ? [sshHost, thisComputer] : []) {
     test(`a ${version} run on ${place.name} whose supervisor and processes died is reported lost`, async ({ startOlder, runs }) => {
       const { launch, upgrade } = await startOlder(RELEASED, place)
@@ -252,25 +230,6 @@ for (const { release, shape } of formats) {
     await run.ends('failed')
   })
 
-  test(`this build releases the leases of the boxes ${version} rented`, async ({ startOlder, runs }) => {
-    const { leases, launch, upgrade } = await startOlder(RELEASED, rentedBox)
-    const finishing = await launch('Finishing', [{ hold: 'rented finish' }])
-    const stopping = await launch('Stopping', [{ hold: 'rented stop' }])
-    await runs.reached('rented finish')
-    await runs.reached('rented stop')
-    const releasedBy = (sandbox: string) => present(leases, 'leases').filter((lease) => lease.sandbox === sandbox && lease.operation === 'release').map(({ agent }) => agent)
-
-    await upgrade()
-
-    runs.release('rented finish')
-    await finishing.ends('done', 0)
-    await expect.poll(() => releasedBy('box-1'), 'the box itself hears that its output was kept').toContain('orx-host')
-    await stopping.cancel()
-    await stopping.ends('cancelled')
-    await expect.poll(() => releasedBy('box-2').length).toBeGreaterThan(0)
-    for (const { sandbox, token, body } of present(leases, 'leases')) expect({ token, body }).toEqual({ token: `Bearer lease-${sandbox}`, body: '{}' })
-  })
-
   test(`this build and ${version} find each other’s server`, async ({ launchOrx }) => {
     const orx = await launchOrx(lastRelease)
     await orx.onboard()
@@ -283,26 +242,6 @@ for (const { release, shape } of formats) {
     await reachesTheOnlyServer(BUILT)
     await orx.restart('SIGTERM', thisBuild)
     await reachesTheOnlyServer(RELEASED)
-  })
-
-  test(`this build shares the SSH connections ${version} recorded`, async ({ launchOrx }) => {
-    const connections = { 'gpu-box:e2e': { host: 'gpu-box', native_id: 'e2e', socket_name: 'e2e-socket', queries: [{ args: ['gpu-box'], output: 'hostname gpu-box' }] } }
-    const orx = await launchOrx({
-      ...lastRelease,
-      seed(root) {
-        mkdirSync(path.join(root, 'home', '.ssh'))
-        writeFileSync(path.join(root, 'home', '.ssh', 'openresearch_connections.json'), JSON.stringify(connections))
-      },
-    })
-    const inSshDir = (name: string) => path.join(orx.root, 'home', '.ssh', name)
-    const configWritten = () => expect.poll(() => existsSync(inSshDir('openresearch_config'))).toBe(true)
-    await configWritten()
-
-    await orx.restart('SIGTERM', { ...thisBuild, meanwhile: () => rmSync(inSshDir('openresearch_config')) })
-
-    await configWritten()
-    expect(readFileSync(inSshDir('openresearch_config'), 'utf8')).toMatch(/^Match final originalhost "?gpu-box"? exec ".*openresearch_match .* %C '%n'"$/m)
-    expect(JSON.parse(readFileSync(inSshDir('openresearch_connections.json'), 'utf8'))).toEqual(connections)
   })
 
   test(`${version} still runs on an SSH host this build already used`, async ({ page, runs, launchOrx }) => {

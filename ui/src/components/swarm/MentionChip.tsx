@@ -1,12 +1,12 @@
 import { Compass } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
-import type { SwarmMember } from "../../api";
-import { MentionContext } from "../Md";
+import type { SwarmMember } from "@/api/api";
+import { MentionContext } from "@/components/files/Md";
 import { YouAvatar } from "./YouMark";
-import { cn } from "../ui/cn";
+import { cn } from "@/components/ui/cn";
 import { AgentShapeMark } from "./AgentShapeMark";
-import { asAgentShape, memberToneClasses } from "./swarmConfig";
+import { asAgentShape, memberToneClasses } from "@/utils/swarmConfig";
 
 type MentionActions = {
   inspect: (member: SwarmMember) => void;

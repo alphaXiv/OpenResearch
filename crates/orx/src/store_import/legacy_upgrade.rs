@@ -1074,7 +1074,7 @@ pub(super) fn upgrade(db: &Path) -> Result<()> {
     // indistinguishable from — and would silently destroy — a level the user
     // just chose, on the very next open. That is the failure mode the NOTE
     // above warns about. Stale levels are reconciled where the information
-    // to do it safely exists: `reconcileReasoning` in `ui/src/api.ts` drops
+    // to do it safely exists: `reconcileReasoning` in `ui/src/api/api.ts` drops
     // one the selected model doesn't offer, and each harness's mapper drops
     // it again before it can reach a CLI.
     let version: i64 = schema.query_row("PRAGMA user_version", [], |row| row.get(0))?;

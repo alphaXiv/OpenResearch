@@ -1,7 +1,8 @@
 import { noop, type QueryClient } from "@tanstack/react-query";
-import type { UiState } from "../src/api";
-import type { DiffView, HostView, LocalExperiment, LocalHardware } from "../src/api.gen";
-import { createWorkspace } from "../src/workspace";
+import type { UiState } from "@/api/api";
+import type { DiffView, HostView, LocalExperiment, LocalHardware } from "@/api/api.gen";
+import { createDialogs } from "@/components/ui/dialogs";
+import { createWorkspace } from "@/hooks/useWorkspace";
 import { now, readError, sessionId, specimenGroups, type Specimen } from "./fixtures/gallery";
 
 const prefix = "/gallery-fixture/";
@@ -71,7 +72,7 @@ const diff = {
 } satisfies DiffView;
 
 export function galleryWorkspace(specimen: Specimen & { id: string }, client: QueryClient) {
-  const workspace = createWorkspace(`run-gallery-${specimen.id}`, prefix + specimen.id, client);
+  const workspace = createWorkspace(createDialogs(), `run-gallery-${specimen.id}`, prefix + specimen.id, client);
   const { queries } = workspace;
   client.setQueryData(queries.getUiStateQuery().queryKey, preferences(specimen));
   client.setQueryData(queries.getLocalMachineQuery().queryKey, local);

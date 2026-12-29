@@ -1,4 +1,4 @@
-import { cn } from "../ui/cn";
+import { cn } from "@/components/ui/cn";
 
 export type SwarmShape = "diamond" | "triangle" | "hexagon" | "circle" | "square" | "pentagon";
 

@@ -1,4 +1,4 @@
-import type { ClientFrame, RemoteSessionInfo, ServerFrame } from '../../ui/src/api.gen.ts'
+import type { ClientFrame, RemoteSessionInfo, ServerFrame } from '../../ui/src/api/api.gen.ts'
 import { anything, array, boolean, type Check, type Checked, either, literal, nothing, nullish, number, object, optional, record, string } from './shape.ts'
 
 const id = either(number, string)
@@ -103,13 +103,8 @@ export const agentMessage = object({
   result: nullish(object({ exitCode: nullish(number), outcome: nullish(object({ outcome: string, optionId: nullish(string) })) })),
 })
 export const agentPrompt = object({ id, params: object({ sessionId: string, prompt: blocks }) })
-export const agentOpen = object({
-  id,
-  params: object({ cwd: string, mcpServers: nullish(array(object({}))), _meta: nullish(object({ antigravity: object({ systemPrompt: object({ append: string }) }) })) }),
-})
 export type AgentMessage = Checked<typeof agentMessage>
 export type AgentPrompt = Checked<typeof agentPrompt>
-export type AgentOpen = Checked<typeof agentOpen>
 
 export const opencodeBody = object({ id: nullish(string), text: nullish(string), prompt: nullish(string), decision: nullish(string), location: nullish(object({ directory: nullish(string) })) })
 export type OpencodeBody = Checked<typeof opencodeBody>
