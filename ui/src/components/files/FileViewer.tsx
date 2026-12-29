@@ -1,7 +1,6 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
 
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
-import { mutSaveArtifactFile, mutSaveProjectFile } from "@/queries/files";
 
 import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";
@@ -18,23 +17,15 @@ import {
   GitBranch,
   Pencil,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
-import { FILE_PREVIEW_BYTES, FileChangedError } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/api";
 import type { ArtifactEntry } from "@/api/api.gen";
+import { useFileBuffer } from "@/hooks/useFileBuffer";
+import { useFileDiskSync } from "@/hooks/useFileDiskSync";
 import { useFileLinks } from "@/hooks/useFileLinks";
-import { useFileVersion } from "@/hooks/useFileVersion";
 import { useResolvedFile, type LoadedFile } from "@/hooks/useResolvedFile";
-import {
-  conflictAfterRefresh,
-  confirmingFileDiscard,
-  createFileBuffer,
-  fileBufferContent,
-  isDirtyFileBuffer,
-  normalizedFileContent,
-  updateFileDraft,
-  type FileBufferSession,
-} from "@/utils/files/fileSync";
+import { confirmingFileDiscard, type FileBufferSession } from "@/utils/files/fileSync";
 import { useLatexCompile } from "@/hooks/useLatexCompile";
 import { useOsFileAction } from "@/hooks/useOsFileAction";
 import { useOverleafSync } from "@/hooks/useOverleafSync";
@@ -119,8 +110,9 @@ export function FileViewer({
     revealFileInManager,
   } = useWorkspace().api;
 
+  const target = { projectId, path, source, sessionId, gitRef };
   const { loaded, error: loadError, isFetching, cancelRereads, refresh } =
-    useResolvedFile({ projectId, path, source, sessionId, gitRef }, !bufferSession.saving);
+    useResolvedFile(target, !bufferSession.saving);
   const error = loadError?.message ?? null;
   const [nonce, setNonce] = useState(0);
   const isArtifacts = source === "artifacts";
@@ -136,14 +128,8 @@ export function FileViewer({
     setActivated(true);
     onRestoreActivated?.();
   };
-  useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
-  const editState = bufferSession.getSnapshot();
-  const updateEditState = bufferSession.set;
   const { saving } = bufferSession;
-  const { setSaving } = bufferSession;
-  const { saveRevision } = bufferSession;
   const { saveError } = bufferSession;
-  const { setSaveError } = bufferSession;
   const { editing } = bufferSession;
   const bodyRef = useRef<HTMLDivElement>(null);
   const selectableContentRef = useRef<HTMLDivElement>(null);
@@ -152,12 +138,7 @@ export function FileViewer({
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
   const scrollPositionRef = useRef(scrollPosition);
   const data = loaded?.file ?? null;
-  const filePath = editState && isDirtyFileBuffer(editState)
-    ? editState.path
-    : loaded?.source === "checkout" || loaded?.source === "artifact" ? loaded.file.path : path;
   const artifactsMode = loaded?.source === "artifact";
-  const { rawFileUrl, viewFileUrl, resolveMarkdownImage, openResolvedFile, openHtmlLink, openMarkdownLink } =
-    useFileLinks({ projectId, filePath, sessionId, gitRef, isAbsolute, artifactsMode, artifactEntries, onOpenFile });
   const mediaKind = mediaPreviewKind(data?.presentation);
   const viaArtifacts = loaded?.source === "artifact" && !isArtifacts;
   const viaCheckout = isArtifacts && loaded?.source === "checkout";
@@ -171,65 +152,13 @@ export function FileViewer({
     !data.truncated &&
     !mediaKind &&
     !viaPrunedWorktree;
-  const unsafeRemoteEdit = editableText && data.version === undefined;
-  const hasDraft = editState !== null && isDirtyFileBuffer(editState);
-  const editable = !unsafeRemoteEdit && (
-    (editableText && typeof data.version === "string") || hasDraft
-  );
-  // The editor replaces the read-only view for editable files — except markdown,
-  // which stays rendered until its source toggle is on.
-  // A <textarea> normalizes line endings to LF, so track the buffer in LF and
-  // re-apply the file's original EOL on write (else a CRLF file's every line flips).
-  const draft = editState?.draft ?? normalizedFileContent(data?.content ?? "");
-  const baseline = editState?.baseline ?? normalizedFileContent(data?.content ?? "");
-  const dirty = editable && editState !== null && isDirtyFileBuffer(editState);
+  const { editState, filePath, draft, baseline, dirty, hasDraft, editable, unsafeRemoteEdit, save, onDraftChange } =
+    useFileBuffer({ target, bufferSession, loaded, editableText, cancelRereads, onEdit });
+  const { rawFileUrl, viewFileUrl, resolveMarkdownImage, openResolvedFile, openHtmlLink, openMarkdownLink } =
+    useFileLinks({ projectId, filePath, sessionId, gitRef, isAbsolute, artifactsMode, artifactEntries, onOpenFile });
   const staleBuffer = editState !== null && !hasDraft
     && typeof data?.version === "string" && editState.version !== data.version;
   const settledLineScrollRequest = isFetching || staleBuffer ? undefined : lineScrollRequest;
-
-  const save = async (expectedVersion?: string): Promise<boolean> => {
-    const savingState = bufferSession.getSnapshot();
-    if (!editable || !savingState || !isDirtyFileBuffer(savingState)) return true;
-    if (bufferSession.saving) return false;
-    if (savingState.conflict && expectedVersion === undefined) {
-      setSaveError(savingState.conflict.exists
-        ? m.file_viewer_changed_on_disk()
-        : m.file_viewer_deleted_on_disk());
-      return false;
-    }
-    const savedDraft = savingState.draft;
-    const content = fileBufferContent(savingState);
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await cancelRereads();
-      const result = artifactsMode
-        ? await mutSaveArtifactFile.runAsHeadlessPromise(
-          workspace, projectId, filePath, content, expectedVersion ?? savingState.version, {},
-        )
-        : await mutSaveProjectFile.runAsHeadlessPromise(
-          workspace, projectId, sessionId, filePath, content, expectedVersion ?? savingState.version, {},
-        );
-      if (!bufferSession.getSnapshot()) return false;
-      bufferSession.saved(savedDraft, result.version);
-      return true;
-    } catch (e) {
-      if (e instanceof FileChangedError) {
-        const current = bufferSession.getSnapshot();
-        if (!current) return false;
-        if (!isDirtyFileBuffer(current)) return false;
-        updateEditState({
-          ...current,
-          conflict: { currentVersion: e.currentVersion, exists: e.exists },
-        });
-        return false;
-      }
-      setSaveError(e instanceof Error ? e.message : String(e));
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const liveTex = isLatex && onDiskCheckout && !viaPrunedWorktree;
   const [findOpen, setFindOpen] = useState(false);
@@ -264,6 +193,8 @@ export function FileViewer({
 
   const showingPdf = isLatex && latex.showPdf && latex.compiled != null;
   const showingUnsafeDraft = unsafeRemoteEdit && hasDraft;
+  // The editor replaces the read-only view for editable files — except markdown,
+  // which stays rendered until its source toggle is on.
   const showingEditor = (editable || showingUnsafeDraft) &&
     !(rendersByDefault && !showSource) &&
     !showingPdf;
@@ -287,17 +218,6 @@ export function FileViewer({
     setFindOpen(true);
   };
   useHotkey(appHotkeys["chat.find"], openFind, { enabled: canCopyContents && region === "right", capture: true, ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
-
-  const onDraftChange = (next: string) => {
-    const current = bufferSession.getSnapshot() ?? (
-      data && typeof data.version === "string"
-        ? createFileBuffer(filePath, data.content, data.version)
-        : null
-    );
-    if (current) updateEditState(updateFileDraft(current, next));
-    onEdit?.();
-    if (saveError) setSaveError(null);
-  };
 
   const copyContents = async () => {
     if (!data) return;
@@ -371,73 +291,10 @@ export function FileViewer({
         : onDiskCheckout
           ? null
           : m.file_viewer_os_action_not_on_disk();
-  const reload = useCallback(() => {
-    if (!bufferSession.saving) setNonce((value) => value + 1);
-  }, [bufferSession]);
-  const discardAndReload = () => {
-    updateEditState(null);
-    setSaveError(null);
-    reload();
-  };
-
-  const { version: diskVersion, known: diskVersionKnown } = useFileVersion(isAbsolute ? null : projectId, rawFileUrl(filePath), !gitRef && !saving);
-  const previewReady = diskVersionKnown || !!gitRef || saving;
-
-  useEffect(() => {
-    if (!error || gitRef) return undefined;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") reload();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [error, gitRef, reload]);
-
-  const versionQuery = `v=${encodeURIComponent(diskVersion ?? artifactVersion ?? "")}&reload=${nonce}`;
+  const { discardAndReload, previewReady, versionQuery } = useFileDiskSync({
+    target, bufferSession, loaded, error, refresh, fileUrl: rawFileUrl(filePath), artifactVersion, nonce, setNonce,
+  });
   const rawUrl = `${rawFileUrl(filePath)}&${versionQuery}`;
-
-  useEffect(() => {
-    if (!loaded || bufferSession.saving) return;
-    const next = loaded;
-    const current = bufferSession.getSnapshot();
-    if (current && isDirtyFileBuffer(current)) {
-      const diskFile = next.source === "checkout" || next.source === "artifact" ? next.file : null;
-      const sameTarget = diskFile !== null &&
-        diskFile.path === current.path &&
-        (next.source === "artifact" || (next.source === "checkout" && (!sessionId || next.file.root === "worktree")));
-      const conflict = conflictAfterRefresh(
-        current,
-        sameTarget && typeof diskFile.version === "string" ? diskFile.version : null,
-        sameTarget && !diskFile.notFound,
-      );
-      if (
-        conflict &&
-        (conflict.currentVersion !== current.conflict?.currentVersion ||
-          conflict.exists !== current.conflict.exists)
-      ) {
-        updateEditState({ ...current, conflict });
-      }
-      else if (!conflict && current.conflict) updateEditState({ ...current, conflict: null });
-    }
-    const behind = !current || (!isDirtyFileBuffer(current)
-      && (current.version !== next.file.version || current.path !== next.file.path));
-    const writableSource = (next.source === "checkout" && (!sessionId || next.file.root === "worktree"))
-      || next.source === "artifact";
-    if (behind && !gitRef && writableSource &&
-      !next.file.notFound && !next.file.binary && !next.file.truncated && typeof next.file.version === "string") {
-      updateEditState(createFileBuffer(next.file.path, next.file.content, next.file.version));
-      setSaveError(null);
-    }
-  }, [loaded, bufferSession, sessionId, gitRef, saving, saveRevision, editState, updateEditState, setSaveError]);
-  const sourceKey = JSON.stringify([projectId, path, source, sessionId, gitRef]);
-  const previousVersion = useRef({ sourceKey, nonce, artifactVersion, diskVersion });
-  useEffect(() => {
-    const previous = previousVersion.current;
-    previousVersion.current = { sourceKey, nonce, artifactVersion, diskVersion };
-    if (previous.sourceKey !== sourceKey) return;
-    if (previous.nonce !== nonce || (previous.diskVersion !== null && previous.diskVersion !== diskVersion)
-      || (previous.artifactVersion != null && previous.artifactVersion !== artifactVersion)) {
-      void refresh();
-    }
-  }, [sourceKey, nonce, artifactVersion, diskVersion, refresh]);
 
   // Stays a layout effect: the code views scroll to a `file:line` target in
   // passive effects, which run after this and so win over the restore.
@@ -549,7 +406,7 @@ export function FileViewer({
             data-tip-align="end"
             aria-label={editing ? m.file_viewer_stop_editing() : m.file_viewer_edit()}
             onClick={() => {
-              if (editing && dirty && !editState.conflict) void save();
+              if (editing && dirty && !editState?.conflict) void save();
               bufferSession.setEditing(!editing);
             }}
           >
