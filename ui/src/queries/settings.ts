@@ -466,10 +466,7 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   return {
     resync({ cause }) {
       if (cause === "interrupted") void refreshHarnesses(true).catch(() => {});
-      if (shownMove()?.kind === "moving") {
-        showMove({ kind: "idle" });
-        invalidateFamilies(["getDataDir"], scope);
-      }
+      if (shownMove()?.kind === "moving") showMove({ kind: "idle" });
     },
     "host.updated"(host) {
       const { queryKey } = getEngineHostsQuery();
