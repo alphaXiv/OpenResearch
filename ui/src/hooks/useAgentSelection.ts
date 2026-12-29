@@ -10,6 +10,7 @@ import type { ComposerSettings } from "@/utils/chat/composerStash";
 import { deriveComposerSelection, keepsUnlistedModel, selectionHarness } from "@/utils/chat/modelSelection";
 import type { ActiveChat } from "./useActiveChat";
 import type { ComposerDraft } from "./useComposerDraft";
+import { useOnChatChange } from "./useOnChatChange";
 import { useWorkspace } from "./useWorkspace";
 
 const EMPTY_HARNESSES: Harness[] = [];
@@ -193,10 +194,10 @@ export function useAgentSelection({
       },
     });
   };
-  useEffect(() => {
+  useOnChatChange(activeId, () => {
     settingsMutationSeq.current += 1;
     setPermissionOverride(null);
-  }, [activeId]);
+  });
 
   return {
     harnesses, composerSelection, pendingAgent, pickedPlanMode, picks, pick, selectModel, setPermissionMode, withFullAccess,

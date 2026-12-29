@@ -71,6 +71,7 @@ import { useDemoHint } from "@/hooks/useDemoHint";
 import { useMentionCompletions } from "@/hooks/useMentionCompletions";
 import { useMessageRise } from "@/hooks/useMessageRise";
 import { useOpenNewSession } from "@/hooks/useOpenNewSession";
+import { useOnChatChange } from "@/hooks/useOnChatChange";
 import { usePendingPrompts } from "@/hooks/usePendingPrompts";
 import { usePlanMode } from "@/hooks/usePlanMode";
 import { useProjectSessions } from "@/hooks/useProjectSessions";
@@ -365,7 +366,7 @@ export function ChatPanel({
     activeId, projectVisitRef, composerScopeRef, chatInfo, onOpenMessage, onOpenDelegate, onOpenPlan, onOpenSubagent, onOpenFile,
   });
 
-  useEffect(() => setSettingsError(null), [activeId]);
+  useOnChatChange(activeId, () => setSettingsError(null));
 
   const { launching, launchMessages, setLaunch } = useChatLaunch({ projectId, activeId, mainView });
   const saveProject = savesProject && activeSession && currentProject && !launching

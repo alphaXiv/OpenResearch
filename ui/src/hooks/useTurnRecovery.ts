@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { m } from "@/paraglide/messages.js";
 import { mutRecoverChatTurn } from "@/queries/chat";
 import { recoveryTurnOptions } from "@/utils/chat/chatRecovery";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
 import { ltr } from "@/utils/i18n";
+import { useOnChatChange } from "./useOnChatChange";
 import { useWorkspace } from "./useWorkspace";
 
 const EMPTY_RECOVERY_OVERRIDES = {};
@@ -18,7 +19,7 @@ export function useTurnRecovery({ activeId, reseedSession, setSettingsError }: {
   const [recoveringTurnId, setRecoveringTurnId] = useState<string | null>(null);
   const recoveringTurnRef = useRef(false);
   const clearRecoveryOverrides = useCallback(() => setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES), []);
-  useEffect(clearRecoveryOverrides, [activeId, clearRecoveryOverrides]);
+  useOnChatChange(activeId, clearRecoveryOverrides);
   const recoverFailedTurn = useCallback(
     async (turnId: string, action: "retry" | "continue") => {
       if (!activeId || recoveringTurnRef.current) return;

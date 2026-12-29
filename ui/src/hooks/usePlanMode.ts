@@ -4,6 +4,7 @@ import { mutPatchChatSession, mutSetChatConfiguration } from "@/queries/chat";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
 import type { ActiveChat } from "./useActiveChat";
 import type { AgentSelectionState } from "./useAgentSelection";
+import { useOnChatChange } from "./useOnChatChange";
 import { useWorkspace } from "./useWorkspace";
 
 export type PlanMode = ReturnType<typeof usePlanMode>;
@@ -108,7 +109,7 @@ export function usePlanMode({ chat, agent, setSettingsError, setRecoveryOverride
   }, [queued]);
   const queuedBySessionRef = useRef(state.queuedBySession);
   queuedBySessionRef.current = state.queuedBySession;
-  useEffect(() => {
+  useOnChatChange(activeId, () => {
     planMutationSeq.current += 1;
     const queuedMode = (activeId ? queuedBySessionRef.current[activeId] ?? [] : []).reduce<
       boolean | undefined
@@ -116,7 +117,7 @@ export function usePlanMode({ chat, agent, setSettingsError, setRecoveryOverride
     queuedPlanOverrideSeen.current = queuedMode !== undefined;
     planModeOverrideRef.current = queuedMode ?? null;
     setPlanModeOverride(queuedMode ?? null);
-  }, [activeId]);
+  });
 
   return { planActive, planModeOverride, setPlanModeOverride, planModeOverrideRef, planMutationSeq, setIndependentPlanMode, exitPlanMode, togglePlanMode };
 }
