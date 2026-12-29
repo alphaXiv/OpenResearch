@@ -146,6 +146,10 @@ export default defineConfig({
       },
     },
     {
+      files: ["ui/src/components/**"],
+      rules: { "no-restricted-properties": ["error", { property: "listen" }] },
+    },
+    {
       files: ["ui/src/{api,hooks,mutations,queries,utils}/**"],
       rules: {
         "no-restricted-imports": ["error", { patterns: [{ group: ["**/components/**"], allowTypeImports: true }] }],
