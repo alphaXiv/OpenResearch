@@ -60,7 +60,7 @@ function useAnnouncement(models: RunModel[], names: string[] | null): string {
     else if (left) setAnnouncement("");
   }, [models, names]);
   useEffect(() => {
-    if (!announcement) return;
+    if (!announcement) return undefined;
     const timer = window.setTimeout(() => setAnnouncement(""), ANNOUNCED_MS);
     return () => window.clearTimeout(timer);
   }, [announcement]);
@@ -130,7 +130,7 @@ export function RunBanner({ sessionId, agent, members = [], onOpenRun, onOpenRun
     const inView = new Set<string>();
     if (!banner || !observed) {
       setVisible(inView);
-      return;
+      return undefined;
     }
     const observer = new IntersectionObserver((entries) => {
       for (const { target, isIntersecting } of entries) {
@@ -166,7 +166,7 @@ export function RunBanner({ sessionId, agent, members = [], onOpenRun, onOpenRun
   const announcement = useAnnouncement(models, single ? null : titles.map((title, index) => withOwner(index, title)));
 
   useEffect(() => {
-    if (!live) return;
+    if (!live) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [live]);
@@ -221,7 +221,7 @@ export function RunBanner({ sessionId, agent, members = [], onOpenRun, onOpenRun
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || runs.length === 0) return;
-    const row = single ? section.current : (event.target as HTMLElement).closest("[data-run]");
+    const row = single ? section.current : event.target instanceof Element ? event.target.closest("[data-run]") : null;
     const id = row?.querySelector<HTMLElement>('[data-run-toggle][aria-expanded="true"]')?.dataset.runToggle;
     const step = id ? () => toggle(id) : !single && rows ? toggleRows : null;
     if (!step) return;

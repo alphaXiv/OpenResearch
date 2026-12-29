@@ -44,7 +44,7 @@ export function LitSourceLogo({
 
 function doiFrom(id: string): string | null {
   const s = id.trim().replace(/^https?:\/\/doi\.org\//i, "").replace(/^doi:/i, "");
-  const m = s.match(/10\.\d+\/[^\s?#]+/);
+  const m = /10\.\d+\/[^\s?#]+/.exec(s);
   if (!m) return null;
   return m[0].replace(/[.,)]+$/, "").replace(/v\d+(\.[a-z][a-z-]*)*$/i, "");
 }

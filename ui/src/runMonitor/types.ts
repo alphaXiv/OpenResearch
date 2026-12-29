@@ -5,7 +5,7 @@ export type SignalValue = number | string | null;
 export type Point = [number, number | null];
 export type Bindings = Record<string, SignalValue | Versus>;
 
-export type FlagState = "raised" | "waking" | "agent_looking" | "waiting" | "asking";
+export type FlagState = "raised" | "waking" | "agent_looking" | "waiting" | "asking" | (string & {});
 
 export interface Versus {
   d: number;
@@ -93,7 +93,7 @@ export interface Look {
   at: number;
   kind: "change" | "ceiling" | "manual" | "terminal";
   whole: number | null;
-  said: "same" | "new" | "flag" | "error" | "interrupted";
+  said: "same" | "new" | "flag" | "error" | "interrupted" | (string & {});
   text: string;
   template: string | null;
   bindings: Bindings | null;
@@ -134,7 +134,7 @@ export interface Flag {
     moot?: boolean;
     unsettled?: boolean;
   };
-  source: "look" | "tripwire" | "rule";
+  source: "look" | "tripwire" | "rule" | (string & {});
   lookId?: string;
   noted?: { at: number; text: string; lookId: string }[];
 }
@@ -152,7 +152,7 @@ export interface StageOrder {
 }
 
 export interface RunMonitorSummary {
-  tone: "starting" | "running" | "flag" | "done" | "failed" | "stopped" | "revising";
+  tone: "starting" | "running" | "flag" | "done" | "failed" | "stopped" | "revising" | (string & {});
   whole: number | null;
   stage: { name: string; done: number | null; of: number | null; unit: string | null } | null;
   stageOrder: StageOrder;
@@ -163,7 +163,7 @@ export interface RunMonitorSummary {
   estimate: Omit<Estimate, "pastLimitMs"> | null;
   segments?: Progress["segments"];
   unavailable?: string;
-  availability?: { state: "stale" | "rebuilding"; reason: string | null };
+  availability?: { state: "stale" | "rebuilding" | (string & {}); reason: string | null };
   limitEndsAt: number | null;
   flag: { id: string; state: FlagState; handback?: number | null; template?: string | null; text?: string | null; bindings?: Bindings | null } | null;
   setup: Setup | null;
@@ -219,7 +219,7 @@ export interface Cost {
 }
 
 export interface Watch {
-  state: "on" | "off" | "no_model" | "needs_pick" | "none" | "unknown";
+  state: "on" | "off" | "no_model" | "needs_pick" | "none" | "unknown" | (string & {});
   model: string | null;
   why?: string | null;
   looks: Look[];
@@ -246,7 +246,7 @@ export interface RunMonitor {
   rev: number;
   generation: string;
   asOf: number;
-  availability: { state: "live" | "stale" | "rebuilding" | "unavailable"; reason: string | null; collectionIncomplete?: true };
+  availability: { state: "live" | "stale" | "rebuilding" | "unavailable" | (string & {}); reason: string | null; collectionIncomplete?: true };
   view: ViewTree;
   viewFrom: { experimentId: string; markup: string; isDefault: boolean };
   source: "declared" | "pattern" | "detected" | "trackio" | null;

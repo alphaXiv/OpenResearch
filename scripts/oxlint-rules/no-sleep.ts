@@ -7,7 +7,7 @@ const inlineTimer = /\bsetTimeout\s*\(/
 
 function resolvesPromise(call: Node<'CallExpression'>) {
   let node: Node<'CallExpression'>['parent'] | null = call.parent
-  while (node && !/Function/.test(node.type)) node = node.parent
+  while (node && !node.type.includes('Function')) node = node.parent
   const outer = node?.parent
   return outer?.type === 'NewExpression' && outer.callee.type === 'Identifier' && outer.callee.name === 'Promise'
 }

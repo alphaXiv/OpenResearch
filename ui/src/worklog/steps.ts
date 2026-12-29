@@ -191,7 +191,7 @@ function segmentStep(segment: ShellSegment, at: number, context: StepContext): S
     return target ? { ...writeStep(target, at, context), rank: RANK.files } : null;
   }
   if (segment.piped && !/^xargs\b/.test(segment.code.trimStart()) && !["sh", "bash", "zsh", "sqlite3", "python", "python3"].includes(name)) return null;
-  if (segment.piped && (name === "python" || name === "python3") && !args.some((arg) => /\.py$/.test(arg))) return null;
+  if (segment.piped && (name === "python" || name === "python3") && !args.some((arg) => arg.endsWith(".py"))) return null;
   if (NOISE.has(name)) {
     if (name === "sleep" && context.segments.every((other) => other === segment || NOISE.has(shellInvocation(other.raw)?.name ?? ":"))) {
       const seconds = durationSeconds(args[0]);
@@ -1021,14 +1021,15 @@ export function summarizeSteps(input: Step[]): ShellSummary | null {
 function mergeSteps(steps: Step[]): Step[] {
   const merged: Step[] = [];
   for (const step of steps) {
-    const same = step.phrase && step.targets && merged.find((other) => other.phrase === step.phrase);
+    const { phrase, targets } = step;
+    const same = phrase && targets && merged.find((other) => other.phrase === phrase);
     if (!same) {
       merged.push(step);
       continue;
     }
     const key = (target: Target) => target.file ? `${target.file.path}@${target.file.ref ?? ""}` : target.name;
     const known = new Set(same.targets?.map(key));
-    same.targets = [...same.targets ?? [], ...step.targets!.filter((target) => !known.has(key(target)))];
+    same.targets = [...same.targets ?? [], ...targets.filter((target) => !known.has(key(target)))];
   }
   return merged;
 }

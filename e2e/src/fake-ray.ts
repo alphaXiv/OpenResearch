@@ -1,13 +1,15 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buffer, json } from 'node:stream/consumers'
 import { startJob, type Job } from './fake-job.ts'
+import { listen } from './listen.ts'
+import { anything, checked, type Checked, object, optional, present, record, string } from './shape.ts'
 
-type Submission = { entrypoint: string; submission_id: string; metadata: object; runtime_env: { working_dir: string; env_vars: Record<string, string> } }
+const submissionCheck = object({ entrypoint: string, submission_id: string, metadata: anything, runtime_env: object({ working_dir: string, env_vars: optional(record(string)) }) })
+type Submission = Checked<typeof submissionCheck>
 
 export async function startRay() {
   const root = mkdtempSync(path.join(tmpdir(), 'fake-ray-'))
@@ -49,10 +51,10 @@ export async function startRay() {
     }
   }
 
-  const server = createServer(async (request, response) => {
+  const answer = async (request: IncomingMessage, response: ServerResponse) => {
     const reply = (value: object) => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
     const refuse = (status: number, reason: string) => response.writeHead(status, { 'content-type': 'text/plain' }).end(reason)
-    const [, , resource, id, action] = request.url!.split('/')
+    const [, , resource, id, action] = present(request.url).split('/')
 
     if (resource === 'version') return reply({ version: '4', ray_version: '2.61.0', ray_commit: 'e2e', session_name: 'e2e' })
     if (resource === 'packages' && request.method === 'GET') return existsSync(packageFile(action)) ? response.end() : refuse(404, `Package gcs://${action} does not exist`)
@@ -61,7 +63,7 @@ export async function startRay() {
       return response.end()
     }
     if (resource === 'jobs' && request.method === 'POST' && !id) {
-      const submission = (await json(request)) as Submission
+      const submission = checked(submissionCheck, await json(request))
       if (jobs.has(submission.submission_id)) return refuse(500, `Job with submission_id ${submission.submission_id} already exists.`)
       submit(submission)
       return reply({ job_id: submission.submission_id, submission_id: submission.submission_id })
@@ -75,11 +77,12 @@ export async function startRay() {
     }
     if (action === 'logs') return reply({ logs: found.job.queued() ? '' : logs(found) })
     return reply(details(found))
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  }
+  const server = createServer((request, response) => void answer(request, response))
+  const url = await listen(server)
 
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url,
     async close() {
       await Promise.all([...jobs.values()].map(({ job }) => job.stop()))
       server.closeAllConnections()

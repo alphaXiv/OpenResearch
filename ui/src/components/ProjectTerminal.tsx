@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { useTerminalSession } from "./useTerminalSession";
 import { useWorkspace } from "../workspace";
 import { useEffect, useRef, useState } from "react";
@@ -29,7 +30,7 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
     const { terminal } = mounted;
     setEnded(null);
     setReconnecting(false);
-    const url = socketUrl(`/api/projects/${encodeURIComponent(projectId)}/terminal`);
+    const url = socketUrl(routePath("projects.terminal", { id: projectId }));
     if (sessionId) url.searchParams.set("sessionId", sessionId);
     url.searchParams.set("terminalId", terminalId);
     let socket: WebSocket | null = null;
@@ -115,7 +116,7 @@ export function ProjectTerminal({ projectId, sessionId, terminalId, active, onRe
   });
 
   useEffect(() => {
-    if (!active || ended !== null) return;
+    if (!active || ended !== null) return undefined;
     const frame = requestAnimationFrame(() => {
       session.current?.mounted.fit();
       session.current?.mounted.terminal.focus();

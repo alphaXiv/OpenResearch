@@ -26,7 +26,7 @@ export function Picture({ ref, src = "", className, loading, onLoad, onError, ..
   }, queryClient);
 
   useEffect(() => {
-    if (near || !onMachine || !element) return;
+    if (near || !onMachine || !element) return undefined;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setNear(true);
     }, nearby);

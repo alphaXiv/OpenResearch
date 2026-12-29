@@ -28,7 +28,7 @@ export function QueryDevtools() {
 
   useEffect(() => {
     const root = document.getElementById("root");
-    if (!open || !root) return;
+    if (!open || !root) return undefined;
     root.style.height = `${100 - PANEL_SHARE}%`;
     return () => {
       root.style.height = "";

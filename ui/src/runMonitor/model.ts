@@ -145,6 +145,8 @@ export function statedFlag(run: Run, fetched: RunMonitor | null): RunMonitorSumm
   return flag && unsettled(flag.state) ? { id: flag.id, state: flag.state, handback: flag.handback } : null;
 }
 
+const isTone = (tone: string): tone is Tone => Object.hasOwn(TONE_INK, tone);
+
 export function runTone(run: Run, monitor: RunMonitor | null = null): Tone {
   const live = runActive(run.status);
   if (run.status === "lost" || (live && run.contact != null && run.contact.type !== "stopping")) return "lost";
@@ -153,7 +155,8 @@ export function runTone(run: Run, monitor: RunMonitor | null = null): Tone {
     const flagged = monitor.flagId !== null && (live || run.status === "done");
     return flagged ? "flag" : STATUS_TONE[run.status];
   }
-  return run.monitor?.tone ?? STATUS_TONE[run.status];
+  const tone = run.monitor?.tone;
+  return tone && isTone(tone) ? tone : STATUS_TONE[run.status];
 }
 
 export interface RunModelInput {
@@ -366,8 +369,8 @@ export function runModel({ item, monitor: fetched, monitorFailed = false, shown,
     : null;
 
   const staleState: NonNullable<RunModel["stale"]>["state"] = failing !== null ? "unavailable"
-    : monitorFailed || availability === "live" ? "failed"
-    : availability;
+    : monitorFailed ? "failed"
+    : (["stale", "rebuilding", "unavailable"] as const).find((state) => state === availability) ?? "failed";
   const words = {
     stale: m.run_view_stale,
     rebuilding: m.run_view_rebuilding,

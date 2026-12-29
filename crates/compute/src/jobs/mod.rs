@@ -44,7 +44,6 @@ pub struct Refused {
     pub message: String,
 }
 
-/// Yields the run's source as `git archive` writes it, for the Python launchers.
 const SOURCE_PY: &str = r#"
 def _source(spec):
     import subprocess, tempfile

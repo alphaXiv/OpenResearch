@@ -114,7 +114,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
         while (Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, RESTART_POLL_MS));
           if (done()) return;
-          const next = await queryClient.fetchQuery({ ...options, staleTime: 0 }).catch(() => null);
+          const next = await queryClient.query({ ...options, staleTime: 0 }).catch(() => null);
           if (done()) return;
           if (next && next.instance !== previous) {
             window.location.reload();
@@ -211,6 +211,13 @@ interface ServerStop {
   preferUpdate?: boolean;
 }
 
+declare global {
+  interface WindowEventMap {
+    "orx:server-stopped": CustomEvent<ServerStop | null>;
+    "orx:server-update-failed": CustomEvent<{ error?: string } | null>;
+  }
+}
+
 interface StoppedState {
   log: string;
   canUpdate: boolean;
@@ -237,8 +244,7 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
       setStopped({ ...meta, actions, details });
       return true;
     };
-    const onStopped = (event: Event) => {
-      const stop = (event as CustomEvent<ServerStop | null>).detail;
+    const onStopped = ({ detail: stop }: CustomEvent<ServerStop | null>) => {
       const meta = {
         log: stop?.log ?? "",
         canUpdate: Boolean(stop?.canUpdate),
@@ -248,8 +254,7 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
         window.ipc?.postMessage("server:asking");
       }
     };
-    const onUpdateFailed = (event: Event) => {
-      const { detail } = event as CustomEvent<{ error?: string } | null>;
+    const onUpdateFailed = ({ detail }: CustomEvent<{ error?: string } | null>) => {
       const meta = lastStop.current ?? { log: "", canUpdate: true, preferUpdate: false };
       showStopped(detail?.error || m.server_stopped_body(), meta);
     };
@@ -268,7 +273,7 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
       while (attempt.current === current) {
         await new Promise((resolve) => setTimeout(resolve, STARTING_POLL_MS));
         if (attempt.current !== current) return;
-        if (await workspace.queryClient.fetchQuery(options).catch(() => null)) {
+        if (await workspace.queryClient.query(options).catch(() => null)) {
           window.location.reload();
           return;
         }
@@ -286,8 +291,9 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
     const current = ++attempt.current;
     setStopped(null);
     window.orxUpdateOverlay?.show({ title: m.update_overlay_applying_title(), body: m.server_updating_body(), busy: true });
-    if (typeof window.__orxRequestServerUpdate === "function") {
-      window.__orxRequestServerUpdate();
+    const { __orxRequestServerUpdate: requestServerUpdate } = window;
+    if (typeof requestServerUpdate === "function") {
+      requestServerUpdate();
     } else {
       window.ipc?.postMessage("server:update");
     }

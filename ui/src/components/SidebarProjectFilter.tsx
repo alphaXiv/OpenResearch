@@ -5,6 +5,7 @@ import { Check, FlaskConical, Layers, ListFilter, Search } from "lucide-react";
 import type { Project } from "../api";
 import type { ProjectActivity } from "../api.gen";
 import { autoDir, fmtNumber } from "../i18n";
+import { isImeKey } from "../imeKey";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { ProjectIconTile } from "./ProjectIcon";
@@ -81,7 +82,7 @@ export function SidebarProjectFilter({
     event.preventDefault();
     const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, [data-nav]"));
     const step = event.key === "ArrowDown" ? 1 : -1;
-    stops[(stops.indexOf(document.activeElement as HTMLElement) + step + stops.length) % stops.length]?.focus();
+    stops[(stops.findIndex((stop) => stop === document.activeElement) + step + stops.length) % stops.length]?.focus();
   };
 
   return (
@@ -122,7 +123,7 @@ export function SidebarProjectFilter({
                   className="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-sm outline-none placeholder:text-muted"
                   onChange={(event) => setFilter(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key !== "Enter" || isImeKey(event.nativeEvent)) return;
                     if (!query) {
                       event.preventDefault();
                       choose(null);

@@ -90,7 +90,7 @@ export function SubagentTab({
   useEffect(() => {
     const el = scrollRef.current;
     const inner = innerRef.current;
-    if (!el || !inner) return;
+    if (!el || !inner) return undefined;
     const ro = new ResizeObserver(() => {
       if (stickToBottom.current) el.scrollTop = el.scrollHeight;
     });

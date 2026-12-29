@@ -31,7 +31,7 @@ interface HastNode {
 }
 
 function classNames(element: HastNode): string[] {
-  const value = element.properties?.["className"];
+  const value = element.properties?.className;
   return Array.isArray(value) ? value.filter((item: unknown): item is string => typeof item === "string") : [];
 }
 
@@ -49,7 +49,7 @@ function validate(value: string, displayMode: boolean): KatexValidation {
 }
 
 function trimDanglingEscape(value: string): string {
-  const trailingBackslashes = value.match(/\\+$/)?.[0].length ?? 0;
+  const trailingBackslashes = /\\+$/.exec(value)?.[0].length ?? 0;
   return trailingBackslashes % 2 === 0 ? value : value.slice(0, -1);
 }
 
@@ -88,7 +88,7 @@ function stripTrailingFailingToken(value: string): string | null {
   const withoutDanglingEscape = trimDanglingEscape(value);
   if (withoutDanglingEscape !== value) return withoutDanglingEscape;
   if (value.endsWith("_") || value.endsWith("^")) return value.slice(0, -1);
-  const trailingControlWord = value.match(/\\[A-Za-z]*$/)?.[0];
+  const trailingControlWord = /\\[A-Za-z]*$/.exec(value)?.[0];
   return trailingControlWord ? value.slice(0, -trailingControlWord.length) : null;
 }
 
@@ -178,7 +178,7 @@ function mathTarget(element: HastNode): { source: HastNode; displayMode: boolean
 }
 
 function replaceMath(parent: HastNode) {
-  parent.children?.forEach((child, index) => {
+  parent.children?.forEach((child, index, children) => {
     if (child.type !== "element") return;
     const target = mathTarget(child);
     if (!target) {
@@ -186,7 +186,7 @@ function replaceMath(parent: HastNode) {
       return;
     }
     const code = textContent(target.source).trim().replace(/^\$\$\s*([\s\S]*?)\s*\$\$$/, "$1");
-    parent.children![index] = {
+    children[index] = {
       type: "element",
       tagName: "katex-math",
       properties: { code, displayMode: target.displayMode ? "true" : "false" },

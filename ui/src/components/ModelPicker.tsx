@@ -44,7 +44,7 @@ import {
 } from "../api";
 import type { ModelNudge } from "../api.gen";
 import type { NativeOption } from "../acp";
-import { HarnessLogo, LABS, ModelGlyph, ModelMark } from "./HarnessLogo";
+import { HarnessLogo, ModelGlyph, ModelMark } from "./HarnessLogo";
 
 import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, SwitchIndicator, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
@@ -52,9 +52,10 @@ import { cn } from "./ui/cn";
 import { harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness } from "../modelSelection";
 import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
 import { AgentIconTile } from "./AgentIcon";
-import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
+import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, sectionName, type PickedFrom, type PickerLine } from "./ModelList";
 import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
 import { useAgentSignIn } from "./HarnessSetupDialog";
+import { isImeKey } from "../imeKey";
 
 const MODEL_GROUP_CLASS_NAME = [
   "model-group flex items-center justify-between gap-2",
@@ -104,7 +105,7 @@ export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const onDown = (e: MouseEvent) => {
       if (e.target instanceof Node && !ref.current?.contains(e.target) && !triggerRef?.current?.contains(e.target)) setOpen(false);
     };
@@ -380,7 +381,7 @@ export function ModelPicker({
   const release = released.find(
     (line) =>
       !line.offers[0].model.free &&
-      FRONTIER_LABS.includes(lineLab(line) as never) &&
+      FRONTIER_LABS.some((lab) => lab === lineLab(line)) &&
       !(installedDayBefore && localDay(releases[line.key]).getTime() < installedDayBefore),
   );
   const callouts: Callout[] = [
@@ -403,6 +404,7 @@ export function ModelPicker({
   ];
   const seenNudges = uiState?.seenNudges;
   const callout = canNudge && runtime.buildChannel !== "development" && !disabled && seenNudges && !calledOut.has(workspace) ? callouts.find(({ id, line }) => !seenNudges.includes(id) && line !== selectedLine) : undefined;
+  const calloutStyle: (CSSProperties & Record<`--${string}`, string>) | undefined = callout && { "--nudge-from": callout.colors.from, "--nudge-to": callout.colors.to };
   const leaving = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
 
@@ -516,7 +518,7 @@ export function ModelPicker({
   const variant = selectedOffer?.model.parsed.variant;
   const varies = (field: keyof ModelVariant) => new Set(siblings.map((offer) => offer.model.parsed.variant[field])).size > 1;
   const variantEfforts = varies("effort")
-    ? [...new Set(siblings.map((offer) => offer.model.parsed.variant.effort))].sort((a, b) => VARIANT_EFFORTS.indexOf(a as never) - VARIANT_EFFORTS.indexOf(b as never))
+    ? [...new Set(siblings.map((offer) => offer.model.parsed.variant.effort))].sort((a, b) => effortRank(a) - effortRank(b))
     : [];
   const variantContext = varies("context") ? siblings.find((offer) => offer.model.parsed.variant.context)?.model.parsed.variant.context : undefined;
   const pickVariant = (change: Partial<ModelVariant>) => {
@@ -539,7 +541,7 @@ export function ModelPicker({
   const fastChoice = serviceTiersFor(selectedHarness, value?.model).find((choice) => choice.id === "priority");
   const effortLabel = variant && variantEfforts.length ? effortName(variant.effort) : reasoningLabel;
   const speeds: (string | null)[] = variantSpeeds.length ? variantSpeeds : fastChoice ? [null, "fast"] : [];
-  const speed = variant?.speed ?? (fastChoice && effectiveServiceTier === fastChoice.id ? "fast" : null);
+  const speed = variant?.speed ?? (fastChoice?.id === effectiveServiceTier ? "fast" : null);
   const pickSpeed = (next: string | null) => {
     if (variantSpeeds.length) pickVariant({ speed: next });
     else if (value && fastChoice) onSelect({ ...value, serviceTier: next ? fastChoice.id : SERVICE_TIER_DEFAULT_ID });
@@ -548,7 +550,7 @@ export function ModelPicker({
   const speedLabel = (tier: string) => (tier === "fast" ? m.model_picker_fast_mode() : speedName(tier));
   const permissionSummary = permissionLabel ? `${m.model_picker_permissions()}: ${permissionLabel}` : m.model_picker_permissions();
   const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isImeKey(event.nativeEvent)) return;
 
     const typed = event.key.length === 1 && event.key !== " " ? filter + event.key : event.key === "Backspace" ? filter.slice(0, -1) : undefined;
     if (typed !== undefined && event.target !== searchRef.current && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -640,7 +642,7 @@ export function ModelPicker({
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229 || !filter.trim()) return;
+                      if (event.key !== "Enter" || isImeKey(event.nativeEvent) || !filter.trim()) return;
                       event.preventDefault();
                       event.currentTarget.closest(".model-menu")?.querySelector<HTMLElement>("[data-row] [data-nav]")?.click();
                     }}
@@ -719,7 +721,7 @@ export function ModelPicker({
                 finalFocus={false}
                 {...calloutHover}
                 className="outline-none motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-standard data-ending-style:opacity-0 data-starting-style:opacity-0"
-                style={callout && ({ "--nudge-from": callout.colors.from, "--nudge-to": callout.colors.to } as CSSProperties)}
+                style={calloutStyle}
               >
                 <button
                   type="button"
@@ -1003,7 +1005,7 @@ export function OptionPicker({
   useLayoutEffect(() => {
     const menu = menuRef.current;
     const anchor = ref.current;
-    if (!open || !floating || !menu || !anchor) return;
+    if (!open || !floating || !menu || !anchor) return undefined;
     if (!menu.matches(":popover-open")) {
       menu.showPopover();
       menu.querySelector("input")?.focus();
@@ -1213,6 +1215,8 @@ interface Callout {
   mark: ReactNode;
 }
 
+const effortRank = (effort: string | null) => VARIANT_EFFORTS.findIndex((known) => known === effort);
+
 const FRONTIER_LABS = ["claude", "openai", "gemini"] as const;
 
 function releaseColors(line: PickerLine) {
@@ -1256,7 +1260,7 @@ function nudgeMessage({ kind: known, until, message }: ModelNudge) {
 }
 
 function releaseText(line: PickerLine, day: string) {
-  const lab = LABS.find((entry) => entry.lab === lineLab(line))!.name;
+  const lab = sectionName(lineSection(line));
   const today = new Date();
   const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - localDay(day).getTime()) / 86_400_000);
   if (days === 0) return m.model_picker_released_today({ lab });

@@ -9,10 +9,10 @@ const RELEASES = "https://github.com/alphaXiv/OpenResearch/releases/latest";
 
 function asset(): string | null {
   const { platform } = navigator;
-  if (/Mac/.test(platform)) return "OpenResearch.dmg";
-  if (/Win/.test(platform)) return "OpenResearch-Setup.exe";
-  if (/Linux x86_64/.test(platform)) return "OpenResearch-x86_64.AppImage";
-  if (/Linux aarch64/.test(platform)) return "OpenResearch-aarch64.AppImage";
+  if (platform.includes("Mac")) return "OpenResearch.dmg";
+  if (platform.includes("Win")) return "OpenResearch-Setup.exe";
+  if (platform.includes("Linux x86_64")) return "OpenResearch-x86_64.AppImage";
+  if (platform.includes("Linux aarch64")) return "OpenResearch-aarch64.AppImage";
   return null;
 }
 

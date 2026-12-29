@@ -234,7 +234,7 @@ jobs:
         if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
         run: |
           if [ -f e2e/src/fake-ssh.ts ]; then
-            cp .ci-actions/e2e/src/fake-ssh.ts e2e/src/fake-ssh.ts
+            cp .ci-actions/e2e/src/fake-ssh.ts .ci-actions/e2e/src/shape.ts e2e/src/
           fi
       - name: Mount Playwright browsers
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
@@ -313,7 +313,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "+${BASELINE}:refs/remotes/origin/main"
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
-          node ui/scripts/api-gen.mjs --check
+          node ui/scripts/api-gen.* --check
       - name: Source builds disable production telemetry
         run: test "$("$CARGO_TARGET_DIR/debug/orx" --no-telemetry version --build-channel)" = "development"
       - name: Upload the report

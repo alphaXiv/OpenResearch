@@ -2,7 +2,7 @@
 
 import { execFileSync, spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, constants, copyFileSync, cpSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,7 +10,8 @@ import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { styleText } from 'node:util'
+import { stripVTControlCharacters as stripAnsi, styleText } from 'node:util'
+import { array, boolean, checked, either, literal, nothing, number, object, optional, parse, string, type Check } from '../e2e/src/shape.ts'
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const ROOT = path.dirname(path.dirname(SCRIPT))
@@ -129,6 +130,25 @@ type Request =
 type Client = { owner: boolean; send: (frame: Frame) => void }
 type Frame = { out?: string; entry?: Entry; status?: Status; key?: string; detached?: true; code?: number }
 
+const isLogSource = literal(...SOURCES)
+const isSource: Check<Source> = literal(...SOURCES, 'dev')
+const isSeed: Check<Seed> = either(object({ kind: literal('onboarding', 'copy') }), object({ kind: literal('state'), name: string }))
+const isStatus: Check<Status> = object({ pid: number, ready: boolean, problem: either(nothing, string), web: string, api: string, data: string, window: boolean, clients: number })
+const isAttachRequest: Check<AttachRequest> = object({ command: literal('attach'), owner: boolean, window: boolean, seed: either(nothing, isSeed) })
+const isCommandRequest: Check<Exclude<Request, AttachRequest>> = either(
+  object({ command: literal('ping', 'status', 'wait', 'restart', 'stop', 'window') }),
+  object({ command: literal('logs'), source: either(nothing, isSource), lines: number }),
+  object({ command: literal('load'), seed: isSeed }),
+)
+const isFrame: Check<Frame> = object({
+  out: optional(string),
+  entry: optional(object({ seq: number, source: isSource, text: string })),
+  status: optional(isStatus),
+  key: optional(string),
+  detached: optional(literal(true)),
+  code: optional(number),
+})
+
 export function parseArgs(argv: string[]): Options {
   if (argv.includes('--help') || argv.includes('-h')) return { command: 'help' }
   const [command, ...rest] = argv
@@ -155,7 +175,7 @@ export function parseArgs(argv: string[]): Options {
     for (let index = 0; index < rest.length; index += 1) {
       const arg = rest[index]
       if (arg === '-n') lines = Number(rest[++index])
-      else if ((SOURCES as readonly string[]).includes(arg)) source = arg as Source
+      else if (isLogSource(arg)) source = arg
       else throw new Error('Usage: node scripts/dev.ts logs [api|web|app|build] [-n LINES]')
     }
     if (!Number.isInteger(lines) || lines < 1) throw new Error('-n takes a positive number of lines')
@@ -168,7 +188,7 @@ export function parseArgs(argv: string[]): Options {
   if (command === 'remote') {
     const [host, flag, root] = rest
     if (!host || !/^[\w@.:[\]-]+$/.test(host) || host.startsWith('-') ||
-        (rest.length !== 1 && (rest.length !== 3 || flag !== '--root' || !root?.startsWith('/') || /[:\r\n]/.test(root)))) {
+        (rest.length !== 1 && (rest.length !== 3 || flag !== '--root' || !root.startsWith('/') || /[:\r\n]/.test(root)))) {
       throw new Error('Usage: node scripts/dev.ts remote SSH_HOST [--root /absolute/path]')
     }
     return { command, host, root }
@@ -194,8 +214,8 @@ function seedArgs(seed: Seed | null) {
 }
 
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 const elapsed = (since: number) => `${((performance.now() - since) / 1000).toFixed(1)}s`
-const stripAnsi = (text: string) => text.replaceAll(/\x1b\[[0-9;]*m/g, '')
 /** Cargo's per-crate lines, which only a person watching a cold build wants. */
 const isProgress = (entry: Entry) => entry.source === 'build' && /^\s*(Compiling|Checking|Downloaded|Downloading|Locking|Adding|Updating|Blocking)\b/.test(stripAnsi(entry.text))
 /** Styled regardless of where the server's output goes; each client strips color it can't show. */
@@ -299,8 +319,8 @@ export async function copyState(from: string, to: string) {
 function installedDataDir() {
   const config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
   try {
-    const { dataDir } = JSON.parse(readFileSync(path.join(config, 'openresearch', 'settings.json'), 'utf8'))
-    if (typeof dataDir === 'string' && dataDir) return dataDir
+    const { dataDir } = parse(object({ dataDir: string }), readFileSync(path.join(config, 'openresearch', 'settings.json'), 'utf8'))
+    if (dataDir) return dataDir
   } catch {}
   return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'openresearch')
 }
@@ -366,7 +386,7 @@ function emit(source: Source, text: string) {
   log.push(entry)
   if (log.length > 5000) log.shift()
   // The server's own stdout is .dev/server.log.
-  console.log(stripAnsi(text))
+  console.info(stripAnsi(text))
   for (const listener of listeners) listener(entry)
 }
 
@@ -384,7 +404,7 @@ let stopping = false
 /** Held for the server's lifetime: SQLite's exclusive lock makes the server single-instance per worktree. */
 let instanceLock: DatabaseSync | null = null
 
-const alive = (child: ChildProcess | null) => child !== null && child.exitCode === null && child.signalCode === null
+const alive = (child: ChildProcess | null) => child?.exitCode === null && child.signalCode === null
 
 function start(command: string, args: string[], options: SpawnOptions = {}) {
   if (stopping) throw new Error('Stopping')
@@ -400,11 +420,12 @@ function start(command: string, args: string[], options: SpawnOptions = {}) {
   return child
 }
 
-const GUTTERS = { api: 'magenta', web: 'cyan', app: 'yellow' } as const
+const GUTTERS: Partial<Record<Source, Parameters<typeof styleText>[0]>> = { api: 'magenta', web: 'cyan', app: 'yellow' }
 
 /** Emits a child's output, under a labeled gutter except for build tools; `rewrite` returns null to drop a line. */
 function forward(child: ChildProcess, source: Source, rewrite = (line: string): string | null => line) {
-  const gutter = source in GUTTERS ? `${paint(GUTTERS[source as keyof typeof GUTTERS], source)} ${paint('dim', '│')} ` : ''
+  const color = GUTTERS[source]
+  const gutter = color ? `${paint(color, source)} ${paint('dim', '│')} ` : ''
   for (const stream of [child.stdout, child.stderr]) {
     if (!stream) continue
     createInterface({ input: stream }).on('line', (line) => {
@@ -472,13 +493,13 @@ async function build() {
   }
 }
 
-async function installDevRemote(host: string, requestedRoot?: string) {
+function installDevRemote(host: string, requestedRoot?: string) {
   const targetProbe = spawnSync('cargo', ['zigbuild', '--help'], { stdio: 'ignore' })
   if (targetProbe.status !== 0) throw new Error('Install cargo-zigbuild with cargo install cargo-zigbuild --version 0.23.4 --locked')
   if (spawnSync('zig', ['version'], { stdio: 'ignore' }).status !== 0) throw new Error('Put Zig on PATH to build for Linux')
   if (!existsSync(path.join(ROOT, 'ui', 'dist', 'index.html'))) throw new Error('Build the dashboard with pnpm --dir ui build before cross-building')
 
-  const endpoint = host.match(/^((?:[^:]+@)?(?:\[[^\]]+\]|[^:]+)):(\d+)$/)
+  const endpoint = /^((?:[^:]+@)?(?:\[[^\]]+\]|[^:]+)):(\d+)$/.exec(host)
   const destination = endpoint?.[1] ?? host
   const sshArgs = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15']
   if (endpoint) sshArgs.push('-p', endpoint[2])
@@ -505,9 +526,7 @@ async function installDevRemote(host: string, requestedRoot?: string) {
   if (build.status !== 0) throw new Error(`Cross-build for ${target} failed`)
 
   const binary = path.resolve(process.env.CARGO_TARGET_DIR || path.join(ROOT, 'target'), target, 'release', 'orx')
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(binary)) hash.update(chunk)
-  const digest = hash.digest('hex')
+  const digest = createHash('sha256').update(readFileSync(binary)).digest('hex')
   const owner = WORKTREE_HASH.toString('hex')
   const defaultRoot = `"$HOME"/.orx-dev/${LABEL}-${owner.slice(0, 8)}`
   const fd = openSync(binary, 'r')
@@ -589,7 +608,7 @@ printf 'ORX_DEV_ROOT=%s\nORX_DEV_BUILD=%s\n' "$root" "$("$launcher" --no-telemet
   const temp = `${entry}.${process.pid}`
   writeFileSync(temp, JSON.stringify({ root, user }))
   renameSync(temp, entry)
-  console.log(`Installed ${buildId} (${target}, sha256 ${digest}) on ${host} at ${root}`)
+  console.info(`Installed ${buildId} (${target}, sha256 ${digest}) on ${host} at ${root}`)
 }
 
 async function startBackend() {
@@ -647,7 +666,7 @@ async function finishOnboarding() {
   while (true) {
     const response = await fetch(`http://127.0.0.1:${ports.backend}/api/harnesses?harness=claude-code`)
     if (!response.ok) throw new Error(`/api/harnesses: ${await response.text()}`)
-    const { harnesses } = await response.json() as { harnesses: { id: string; catalogPending?: boolean }[] }
+    const { harnesses } = checked(object({ harnesses: array(object({ id: string, catalogPending: optional(boolean) })) }), await response.json())
     if (!harnesses.find((harness) => harness.id === 'claude-code')?.catalogPending) break
     if (Date.now() > deadline) throw new Error('Claude Code was still checking its models after a minute')
     await delay(250)
@@ -733,7 +752,7 @@ function lifecycle(operation: () => Promise<void>) {
       await operation()
     } catch (error) {
       if (stopping) return
-      failure = (error as Error).message
+      failure = errorMessage(error)
       say(paint('red', failure))
     }
   }).finally(() => {
@@ -818,7 +837,7 @@ function tryOpenWindow() {
     openWindow()
     return null
   } catch (error) {
-    return `Could not open the window. ${(error as Error).message}`
+    return `Could not open the window. ${errorMessage(error)}`
   }
 }
 
@@ -834,7 +853,7 @@ async function shutdown(code = 0) {
   if (stopping) return
   stopping = true
   say(paint('dim', 'Stopping'))
-  await Promise.all([...children].map(stop))
+  await Promise.all([...children].map((child) => stop(child)))
   for (const socket of sockets) {
     socket.end(`${JSON.stringify({ code })}\n`)
   }
@@ -870,30 +889,40 @@ function handle(socket: net.Socket, request: Exclude<Request, AttachRequest>) {
     send({ code })
     socket.end()
   }
-  const finishWith = (result: Promise<number>) => void result.then((code) => finish(code), (error) => finish(1, String(error)))
+  const finishWith = (result: Promise<number>) => {
+    result.then((code) => finish(code), (error) => finish(1, String(error)))
+  }
 
   switch (request.command) {
     case 'ping':
-      return finish(0)
+      finish(0)
+      return
     case 'status':
-      return finish(0, JSON.stringify(status()))
+      finish(0, JSON.stringify(status()))
+      return
     case 'logs': {
       const entries = log.filter((entry) => request.source === null || entry.source === request.source).slice(-request.lines)
-      return finish(0, entries.map((entry) => entry.text).join('\n'))
+      finish(0, entries.map((entry) => entry.text).join('\n'))
+      return
     }
     case 'wait':
-      return finishWith(streamUntil(send, settled(), operations > 0 ? operationStart : sequence + 1))
+      finishWith(streamUntil(send, settled(), operations > 0 ? operationStart : sequence + 1))
+      return
     case 'restart':
-      return finishWith(streamUntil(send, lifecycle(restart), sequence + 1))
+      finishWith(streamUntil(send, lifecycle(restart), sequence + 1))
+      return
     case 'load':
-      return finishWith(streamUntil(send, lifecycle(() => load(request.seed)), sequence + 1))
+      finishWith(streamUntil(send, lifecycle(() => load(request.seed)), sequence + 1))
+      return
     case 'window': {
       const refused = requestWindow()
-      return refused ? finish(1, refused) : finish(0)
+      if (refused) finish(1, refused)
+      else finish(0)
+      return
     }
     case 'stop':
       finish(0)
-      return void shutdown()
+      void shutdown()
   }
 }
 
@@ -909,7 +938,7 @@ function attach(socket: net.Socket, request: AttachRequest): Client {
     listeners.delete(listener)
   })
 
-  const seed = request.seed
+  const { seed } = request
   if (seed) void lifecycle(() => load(seed))
   if (request.window) {
     const refused = requestWindow()
@@ -927,7 +956,10 @@ function handleKey(client: Client, socket: net.Socket, key: string) {
     if (refused) say(paint('red', refused))
   }
   if (key === 'q' || key === '\x03') {
-    if (client.owner && clients.size === 1) return void shutdown()
+    if (client.owner && clients.size === 1) {
+      void shutdown()
+      return
+    }
     client.send({ detached: true })
     socket.end()
   }
@@ -953,7 +985,7 @@ async function serve(seed: Seed | null) {
   try {
     ports = await choosePorts()
   } catch (error) {
-    console.error((error as Error).message)
+    console.error(errorMessage(error))
     process.exit(1)
   }
 
@@ -967,13 +999,15 @@ async function serve(seed: Seed | null) {
     socket.on('error', () => {})
     let client: Client | null = null
     readFrames(socket, (raw) => {
-      const frame = raw as Request & Frame
       if (client) {
-        if (typeof frame.key === 'string') handleKey(client, socket, frame.key)
-      } else if (frame.command === 'attach') {
-        client = attach(socket, frame)
+        if (isFrame(raw) && raw.key !== undefined) handleKey(client, socket, raw.key)
+      } else if (isAttachRequest(raw)) {
+        client = attach(socket, raw)
+      } else if (isCommandRequest(raw)) {
+        handle(socket, raw)
       } else {
-        handle(socket, frame)
+        sender(socket)({ out: 'The running dev server does not know this command', code: 1 })
+        socket.end()
       }
     })
   })
@@ -1013,7 +1047,7 @@ function request(message: Request, onFrame: (frame: Frame) => void = () => {}): 
     socket.on('error', () => {})
     socket.on('close', () => resolve(connected ? code ?? 1 : null))
     readFrames(socket, (raw) => {
-      const frame = raw as Frame
+      const frame = checked(isFrame, raw)
       if (typeof frame.code === 'number') code = frame.code
       onFrame(frame)
     })
@@ -1021,16 +1055,16 @@ function request(message: Request, onFrame: (frame: Frame) => void = () => {}): 
 }
 
 async function fetchStatus(): Promise<Status | null> {
-  let status: Status | null = null
-  const code = await request({ command: 'status' }, (frame) => {
-    if (frame.out) status = JSON.parse(frame.out)
+  const output: string[] = []
+  await request({ command: 'status' }, (frame) => {
+    if (frame.out) output.push(frame.out)
   })
-  return code === null ? null : status
+  return output.length > 0 ? parse(isStatus, output.join('')) : null
 }
 
 function printEntry(entry: Entry) {
-  if (process.stdout.isTTY) return console.log(entry.text)
-  if (!isProgress(entry)) console.log(stripAnsi(entry.text))
+  if (process.stdout.isTTY) console.info(entry.text)
+  else if (!isProgress(entry)) console.info(stripAnsi(entry.text))
 }
 
 function summary(status: Status) {
@@ -1057,14 +1091,10 @@ async function spawnServer(seed: Seed | null) {
   })
   closeSync(output)
   child.unref()
-  let exitCode: number | null = null
-  child.once('exit', (code) => {
-    exitCode = code ?? 1
-  })
   const deadline = Date.now() + 60_000
   while ((await request({ command: 'ping' })) === null) {
     // Exit code 3 means a launcher racing this one started the server first.
-    if ((exitCode !== null && exitCode !== 3) || Date.now() > deadline) {
+    if ((!alive(child) && child.exitCode !== 3) || Date.now() > deadline) {
       throw new Error(`The dev server did not start:\n${readFileSync(SERVER_LOG, 'utf8').trim().split('\n').slice(-20).join('\n')}`)
     }
     await delay(50)
@@ -1082,7 +1112,7 @@ function attachTerminal(options: { owner: boolean; window: boolean; seed: Seed |
   let detached = false
   let summarized = false
   readFrames(socket, (raw) => {
-    const frame = raw as Frame
+    const frame = checked(isFrame, raw)
     if (frame.entry) printEntry(frame.entry)
     if (frame.status && !summarized) {
       summarized = true
@@ -1108,7 +1138,7 @@ function attachTerminal(options: { owner: boolean; window: boolean; seed: Seed |
       stdin.off('data', onKey)
       stdin.setRawMode(false)
       stdin.pause()
-      if (detached) console.log(styleText('dim', 'Detached; the dev server keeps running. node scripts/dev.ts stop stops it.'))
+      if (detached) console.info(styleText('dim', 'Detached; the dev server keeps running. node scripts/dev.ts stop stops it.'))
       else if (code === null) console.error(`The dev server exited unexpectedly; see ${path.relative(process.cwd(), SERVER_LOG)}`)
       resolve(detached ? 0 : code ?? 1)
     })
@@ -1129,39 +1159,43 @@ async function main() {
   }
   const printFrame = (frame: Frame) => {
     if (frame.entry) printEntry(frame.entry)
-    if (frame.out) console.log(process.stdout.isTTY ? frame.out : stripAnsi(frame.out))
+    if (frame.out) console.info(process.stdout.isTTY ? frame.out : stripAnsi(frame.out))
   }
 
   switch (options.command) {
     case 'help':
-      return console.log(USAGE)
+      console.info(USAGE)
+      return
     case 'remote':
-      return installDevRemote(options.host, options.root)
+      installDevRemote(options.host, options.root)
+      return
     case 'save': {
       if (!existsSync(LIVE)) throw new Error('Nothing to save yet; run node scripts/dev.ts first')
       const destination = path.join(STATES, options.name)
       rmSync(destination, { recursive: true, force: true })
       await copyState(LIVE, destination)
-      return console.log(`Saved .dev/states/${options.name}. Load it with node scripts/dev.ts --state ${options.name}`)
+      console.info(`Saved .dev/states/${options.name}. Load it with node scripts/dev.ts --state ${options.name}`)
+      return
     }
     case 'status': {
       const status = await fetchStatus()
-      if (!status) return notRunning()
-      return console.log(options.json ? JSON.stringify(status, null, 2) : summary(status))
+      if (status) console.info(options.json ? JSON.stringify(status, null, 2) : summary(status))
+      else notRunning()
+      return
     }
     case 'logs': {
       const code = await request({ command: 'logs', source: options.source, lines: options.lines }, printFrame)
-      if (code === null) return notRunning()
+      if (code === null) notRunning()
       return
     }
     case 'restart': {
       const code = await request({ command: 'restart' }, printFrame)
-      if (code === null) return notRunning()
-      process.exitCode = code
+      if (code === null) notRunning()
+      else process.exitCode = code
       return
     }
     case 'stop': {
-      if ((await request({ command: 'stop' })) === null) console.log('The dev server is not running')
+      if ((await request({ command: 'stop' })) === null) console.info('The dev server is not running')
       return
     }
     case 'run': {
@@ -1176,7 +1210,7 @@ async function main() {
       const code = seed ? await request({ command: 'load', seed }, printFrame) : await request({ command: 'wait' }, printFrame)
       if (code === 0 && options.desktop) await request({ command: 'window' }, printFrame)
       const status = await fetchStatus()
-      if (status) console.log(stripAnsi(summary(status)))
+      if (status) console.info(stripAnsi(summary(status)))
       process.exitCode = code ?? 1
     }
   }

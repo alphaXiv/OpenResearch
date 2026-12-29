@@ -145,7 +145,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
   const statusInField = hits.length > 0 && !waiting && !results.isError && hits[selected]?.messageId !== pendingMessageId;
   const virtualItems = virtualizer.getVirtualItems();
   useLayoutEffect(() => {
-    if (!("highlights" in CSS) || typeof Highlight === "undefined") return;
+    if (!("highlights" in CSS) || typeof Highlight === "undefined") return undefined;
     const ranges = [...(list.current?.querySelectorAll<HTMLElement>(".chat-search-snippet") ?? [])].flatMap((root) => chatSearchRanges(root, query));
     const highlight = new Highlight(...ranges);
     CSS.highlights.set(highlightName, highlight);

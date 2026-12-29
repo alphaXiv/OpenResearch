@@ -137,14 +137,16 @@ const CHAR_WIDTH = 6.5;
 function Readout({ at, width, outside, onDismiss, children }: { at: number; width: number; outside: boolean; onDismiss: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const readout = ref.current!;
+    const readout = ref.current;
+    if (!readout) return undefined;
     if (!readout.matches(":popover-open")) readout.showPopover();
     window.addEventListener("scroll", onDismiss, true);
     return () => window.removeEventListener("scroll", onDismiss, true);
   }, [onDismiss]);
   useLayoutEffect(() => {
-    const readout = ref.current!;
-    const box = readout.parentElement!.getBoundingClientRect();
+    const readout = ref.current;
+    const box = readout?.parentElement?.getBoundingClientRect();
+    if (!readout || !box) return;
     const size = readout.getBoundingClientRect();
     const left = at > width / 2 ? box.left + at - size.width - 10 : box.left + at + 10;
     const under = box.bottom + 6;
@@ -183,7 +185,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const phase = block.phase === undefined ? current : monitor.phases.find((one) => one.name === block.phase);
   const ours = block.phase === undefined || phase === current;
   const total = ours ? monitor.x.max : monitor.x.name === "step" ? phase?.of ?? null : null;
-  const unstarted = !ours && phase !== undefined && phase.startedAt === null && !phase.skipped;
+  const unstarted = !ours && phase?.startedAt === null && !phase.skipped;
   const known = (points: Point[]) => points.filter((point): point is [number, number] => point[1] !== null && Number.isFinite(point[1]));
   const reported = known(data.series.flatMap((line) => line.points));
 
@@ -334,9 +336,10 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     const at = categories ? Math.round(x0 + ((hover - margin.start) / innerWidth) * (x1 - x0)) : null;
     const position = (hover - margin.start) / innerWidth;
     const height = pointer?.y ?? null;
-    const reach = (one: (typeof landmarks)[number]) => [Math.abs(x(one.point[0]) - hover), Math.abs(y(one.point[1]) - height!)];
-    const near = height === null ? [] : landmarks.filter((one) => reach(one).every((offset) => offset <= SNAP));
-    const landmark = near.sort((a, b) => Math.hypot(...reach(a)) - Math.hypot(...reach(b))).at(0);
+    const landmark = height === null ? undefined : landmarks
+      .map((one) => ({ one, reach: [Math.abs(x(one.point[0]) - hover), Math.abs(y(one.point[1]) - height)] }))
+      .filter(({ reach }) => reach.every((offset) => offset <= SNAP))
+      .sort((a, b) => Math.hypot(...a.reach) - Math.hypot(...b.reach)).at(0)?.one;
     const target = landmark?.point[0] ?? at ?? (xLog ? Math.exp(Math.log(x0) + position * (Math.log(x1) - Math.log(x0))) : x0 + position * (x1 - x0));
     const hits = samples.flatMap((line, index) => {
       const point = landmark?.line === line ? landmark.point : at === null ? nearest(line.points, target) : barsBySeries.get(line)?.get(at)?.[0];
@@ -345,7 +348,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
       const levels = series[index].points;
       const leadingEdge = levels[0]?.[0] < line.points[0][0] ? 1 : 0;
       const level = smoothOf(line) ? levels[line.points.indexOf(point) + leadingEdge]?.[1] ?? null : null;
-      return [{ line, point, level }];
+      return [{ line, point, level, value: point[1] }];
     });
     if (hits.length === 0) return null;
     const mine = hits.filter((hit) => !hit.line.ghost);
@@ -418,17 +421,17 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   );
 
   const cursorAt = readout && x(readout.anchor.point[0]);
-  const cursor = readout && <>
-    <line x1={cursorAt!} x2={cursorAt!} y1={margin.top} y2={margin.top + innerHeight} stroke={page ? "var(--subtext)" : "var(--border)"} />
-    {mark !== "bars" && readout.hits.map(({ line, point, level }) => (
+  const cursor = readout && cursorAt !== null && <>
+    <line x1={cursorAt} x2={cursorAt} y1={margin.top} y2={margin.top + innerHeight} stroke={page ? "var(--subtext)" : "var(--border)"} />
+    {mark !== "bars" && readout.hits.map(({ line, point, level, value }) => (
       <g key={line.name}>
-        {level !== null && <circle cx={x(point[0])} cy={y(point[1]!)} r="3" fill={line.color} stroke="var(--base)" strokeWidth="1.5" />}
-        <circle cx={x(point[0])} cy={y(level ?? point[1]!)} r="4" fill={line.color} stroke="var(--base)" strokeWidth="2" />
+        {level !== null && <circle cx={x(point[0])} cy={y(value)} r="3" fill={line.color} stroke="var(--base)" strokeWidth="1.5" />}
+        <circle cx={x(point[0])} cy={y(level ?? value)} r="4" fill={line.color} stroke="var(--base)" strokeWidth="2" />
       </g>
     ))}
   </>;
-  const readoutView = readout && readoutRows && (
-    <Readout at={cursorAt!} width={width} outside={!page} onDismiss={dismiss}>
+  const readoutView = readout && readoutRows && cursorAt !== null && (
+    <Readout at={cursorAt} width={width} outside={!page} onDismiss={dismiss}>
       <b className="font-medium text-text">{readoutTitle(readout)}</b>
       {readoutRows.map(({ line, name, value, smoothed, measure }) => (
         <span key={line.name} className="flex flex-col">

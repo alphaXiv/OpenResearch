@@ -1,3 +1,4 @@
+import { routePath } from "../apiPath";
 import { localMachineSummary } from "../localMachine";
 import { useMachines } from "../machineSelection";
 import { useSignIn } from "./AccountChip";
@@ -38,7 +39,7 @@ import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIc
 import type { SetupAction } from "./harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
 
-import { useMutation, useQuery, useQueries } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueries } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
 import {
   mutApplyUpdate,
@@ -321,7 +322,7 @@ type Tab = SettingsTab;
 const SETTINGS_COMMANDS = new Set(["gh auth login", "hf auth login", "claude auth status"]);
 
 function settingsCommandPath(command: string) {
-  return SETTINGS_COMMANDS.has(command) ? `/api/settings/commands/run?command=${encodeURIComponent(command)}` : undefined;
+  return SETTINGS_COMMANDS.has(command) ? `${routePath("settings.commands.run", null)}?command=${encodeURIComponent(command)}` : undefined;
 }
 
 type CommandRun = { command: string; path: string; attempt: number; owner?: string };
@@ -406,7 +407,7 @@ export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undef
   const action = command === setup.login ? "login" : command === setup.install ? "install" : command === setup.update ? "update" : installsSameSource ? "install" : null;
   if (!action) return undefined;
   if (action !== "install" && (!h.installed || h.installBroken)) return undefined;
-  return `/api/harnesses/setup?${new URLSearchParams({ harness: h.id, action, shell: "true" })}`;
+  return `${routePath("harnesses.setup", null)}?${new URLSearchParams({ harness: h.id, action, shell: "true" })}`;
 }
 
 function AgentsTab({ remote }: { remote: boolean }) {
@@ -1340,7 +1341,7 @@ function K8sSection({
     if (checking || saving || !unchanged) return;
     setChecking(true);
     try {
-      await queryClient.fetchQuery({ ...getK8sSettingsQuery(), staleTime: 0 });
+      await queryClient.query({ ...getK8sSettingsQuery(), staleTime: 0 });
     } catch (err) {
       showAlert(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -1348,7 +1349,7 @@ function K8sSection({
     }
   }
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     if (saving || checking) return;
     setSaving(true);
@@ -1459,7 +1460,7 @@ function ModalSection() {
     setRefreshing(true);
     setError(null);
     try {
-      await queryClient.fetchQuery({ ...getModalSettingsQuery(), staleTime: 0 });
+      await queryClient.query({ ...getModalSettingsQuery(), staleTime: 0 });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1467,7 +1468,7 @@ function ModalSection() {
     }
   }
 
-  async function submit(event: React.FormEvent) {
+  async function submit(event: React.SubmitEvent) {
     event.preventDefault();
     if (!tokenId.trim() || !tokenSecret.trim() || loading || saving || s?.processEnv) return;
     setSaving(true);
@@ -1557,8 +1558,7 @@ function VercelSection() {
     : null;
   const lookupQuery = useQuery({
     queryKey: workspace.workspaceKey("vercelScopes", lookup?.token, lookup?.teamId),
-    queryFn: () => getVercelScopes(lookup!.token, lookup!.teamId),
-    enabled: lookup !== null,
+    queryFn: lookup ? () => getVercelScopes(lookup.token, lookup.teamId) : skipToken,
     retry: false,
     gcTime: 0,
   });
@@ -1586,7 +1586,7 @@ function VercelSection() {
   const changed = !!typedToken || teamId !== savedScopes?.teamId || projectId !== s?.projectId;
   const canSave = !locked && !saving && !finding && changed && !!scopes && !!teamId && (!!typedToken || !!s?.maskedToken);
 
-  async function submit(event: React.FormEvent) {
+  async function submit(event: React.SubmitEvent) {
     event.preventDefault();
     if (!canSave || !teamId) return;
     setSaving(true);
@@ -2132,7 +2132,7 @@ function SlurmSection() {
 
   const unchanged = settings !== null && matchesSaved(settings);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     if (saving) return;
     setSaving(true);
@@ -2414,7 +2414,7 @@ function RaySection() {
 
   const unchanged = settings !== null && address === (settings.address ?? "");
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     if (saving) return;
     setSaving(true);
@@ -2684,8 +2684,9 @@ const TARGET_USAGE: Partial<Record<ComputeTargetId, () => string>> = {
 
 const CUSTOM_FLAVOR_ID = "__custom__";
 
-function isCustomFlavor(backend: string, flavor: string) {
-  return Boolean(flavor && !(FLAVOR_SUGGESTIONS[backend as ComputeTargetId] ?? []).includes(flavor));
+function isCustomFlavor(backend: ComputeTargetId | typeof DEFAULT_TARGET_ID, flavor: string) {
+  const suggestions = backend === DEFAULT_TARGET_ID ? undefined : FLAVOR_SUGGESTIONS[backend];
+  return Boolean(flavor && !(suggestions ?? []).includes(flavor));
 }
 
 function machineDefault(settings: ComputeSettings): ComputeDefault {
@@ -2915,8 +2916,8 @@ function DestinationPicker({
             dropDown
             disabled={saving}
             renderIcon={(choice) => {
-              const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : choice.id;
-              return id ? <TargetLogo id={id as ComputeTargetId} size={16} /> : null;
+              const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : settings.targets.find((target) => target.id === choice.id)?.id;
+              return id ? <TargetLogo id={id} size={16} /> : null;
             }}
             onSelect={changeBackend}
           />
@@ -3282,7 +3283,7 @@ function ComputeTab({
       onConfirm: () => {},
       onCancel: () => {
         if (editState.saving) return Promise.reject(new Error("Compute setup is still saving"));
-        if (!editState.dirty) return;
+        if (!editState.dirty) return undefined;
         return new Promise<void>((resolve, reject) => showConfirmDialog({
           title: TARGET_LABELS.k8s(),
           description: m.settings_k8s_discard_changes(),
@@ -3380,7 +3381,7 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
     setRefreshing(true);
     setError(null);
     try {
-      await queryClient.fetchQuery({ ...getTinkerSettingsQuery(), staleTime: 0 });
+      await queryClient.query({ ...getTinkerSettingsQuery(), staleTime: 0 });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -3388,7 +3389,7 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
     }
   }
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     if (!apiKey.trim() || saving || checking) return;
     setSaving(true);
@@ -3510,7 +3511,7 @@ export function HfSection({ remote }: { remote: boolean }) {
     setRefreshing(true);
     setError(null);
     try {
-      await queryClient.fetchQuery({ ...getHfSettingsQuery(), staleTime: 0 });
+      await queryClient.query({ ...getHfSettingsQuery(), staleTime: 0 });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -3518,7 +3519,7 @@ export function HfSection({ remote }: { remote: boolean }) {
     }
   }
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     if (!token.trim() || busy || (!settings && !loadError)) return;
     setSaving(true);
@@ -3532,6 +3533,8 @@ export function HfSection({ remote }: { remote: boolean }) {
       setSaving(false);
     }
   }
+
+  const personalNamespace = settings?.namespaceError && settings.namespaceSource === "syncedEnv" ? settings.username : null;
 
   return (
     <>
@@ -3588,14 +3591,14 @@ export function HfSection({ remote }: { remote: boolean }) {
             <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{settings.validationError}</p>
           )}
           {settings.namespaceError && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{settings.namespaceError}</p>}
-          {settings.namespaceError && settings.namespaceSource === "syncedEnv" && settings.username && (
+          {personalNamespace && (
             <Button
               type="button"
               className="mt-2 self-start"
               disabled={busy}
-              onClick={() => void chooseNamespace(settings.username!)}
+              onClick={() => void chooseNamespace(personalNamespace)}
             >
-              {m.settings_hf_namespace_use_personal({ name: ltr(settings.username) })}
+              {m.settings_hf_namespace_use_personal({ name: ltr(personalNamespace) })}
             </Button>
           )}
           {settings.namespaceSource === "env" && (
@@ -5010,7 +5013,7 @@ function StorageTab() {
 
   const envForced = settings?.source === "env";
   const trimmed = path.trim();
-  const unchanged = settings !== null && trimmed === settings.current;
+  const unchanged = trimmed === settings?.current;
 
   async function check() {
     if (checking || !trimmed) return;
@@ -5026,7 +5029,7 @@ function StorageTab() {
     }
   }
 
-  function startMove(e: React.FormEvent) {
+  function startMove(e: React.SubmitEvent) {
     e.preventDefault();
     if (move.kind === "moving" || !trimmed || unchanged) return;
     setError(null);
@@ -5812,7 +5815,7 @@ export function SettingsView({
   useLayoutEffect(() => {
     const section = sectionRef.current;
     const stack = section?.parentElement;
-    if (!section || !stack) return;
+    if (!section || !stack) return undefined;
     const reveal = () => section.scrollIntoView({ block: "start" });
     const observer = new ResizeObserver(reveal);
     observer.observe(stack);
@@ -5881,7 +5884,7 @@ export function SettingsView({
             projects={envProjects ? { value: envProject?.id ?? null, choices: envProjects, onChange: setEnvProjectId } : undefined}
           />
           {!targetConnected || !targetWorkspace ? (
-            <DisconnectedMachineSettings host={targetHost!} />
+            targetHost && <DisconnectedMachineSettings host={targetHost} />
           ) : (
             <ScopedSettingsWorkspace key={targetWorkspace.identity} workspace={targetWorkspace}>
               {tab === "agents" && (

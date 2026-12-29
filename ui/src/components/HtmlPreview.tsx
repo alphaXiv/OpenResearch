@@ -54,7 +54,7 @@ export function HtmlPreview({
   }, []);
 
   useEffect(() => {
-    if (!fitContent) return;
+    if (!fitContent) return undefined;
     const resize = (event: MessageEvent<unknown>) => {
       const { data } = event;
       if (event.source !== frame.current?.contentWindow || typeof data !== "object" || data === null) return;
@@ -94,7 +94,7 @@ export function HtmlPreview({
   useLayoutEffect(() => {
     const element = viewport.current;
     const iframe = frame.current;
-    if (!element || !iframe) return;
+    if (!element || !iframe) return undefined;
     const resize = () => {
       const width = element.clientWidth;
       const { height } = iframe.getBoundingClientRect();

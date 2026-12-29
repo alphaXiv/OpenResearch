@@ -211,7 +211,7 @@ export function SessionHoverCard({ session, runs, motion, modelName, harnessLogo
   const titles = latest.map((item) => item.experimentName ?? item.experimentSlug ?? item.run.experimentId);
   const summary = latest.length > 1 ? summarize(models, shortLabels(titles), latest[0].watch, now) : null;
   useEffect(() => {
-    if (!live) return;
+    if (!live) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [live]);

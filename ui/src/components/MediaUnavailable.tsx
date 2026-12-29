@@ -1,7 +1,8 @@
 import { m } from "../paraglide/messages.js";
 
 export function mediaUnavailable() {
-  return window.__ORX_MEDIA_DISABLED__ === true;
+  const { __ORX_MEDIA_DISABLED__: disabled } = window;
+  return disabled === true;
 }
 
 export function MediaUnavailable() {
