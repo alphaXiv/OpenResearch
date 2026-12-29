@@ -59,10 +59,11 @@ export function useOpenCodeOAuth({ integrations, run, freeNameFor, onNamed }: {
   const cancel = async () => {
     if (signIn) await api.cancelOpenCodeSignIn(signIn.attempt).catch(() => {});
   };
+  const clearSignIn = () => setSignIn(null);
   const clear = () => {
-    setSignIn(null);
+    clearSignIn();
     setQuestions(null);
   };
 
-  return { signIn, questions: questionForm(), start, cancel, clear };
+  return { signIn, questions: questionForm(), start, cancel, clearSignIn, clear };
 }

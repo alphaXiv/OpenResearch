@@ -211,7 +211,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const discard = async () => {
     if (!signedIn) await oauth.cancel();
     await record.remove();
-    oauth.clear();
+    oauth.clearSignIn();
     setIcon(null);
     setPinnedLogo(null);
   };
