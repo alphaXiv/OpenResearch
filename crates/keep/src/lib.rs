@@ -18,6 +18,8 @@ use system::error::{anyhow, Result};
 
 pub const ORPHAN: Duration = Duration::from_secs(5 * 60);
 
+const START_TIMEOUT: Duration = Duration::from_secs(15);
+
 const UNACKED_LIMIT: u64 = 64 << 20;
 
 pub const LOSSLESS: Retain = Retain::Unacked {
@@ -331,7 +333,7 @@ async fn start_keeper(dir: &Path, keep: &Keep<'_>) -> Result<()> {
         .take()
         .ok_or_else(|| anyhow!("keeper has no stdout"))?;
     let mut answer = Vec::new();
-    let read = tokio::time::timeout(Duration::from_secs(15), async {
+    let read = tokio::time::timeout(START_TIMEOUT, async {
         let mut byte = [0; 1];
         while stdout.read(&mut byte).await? == 1 && byte[0] != b'\n' {
             answer.push(byte[0]);
@@ -344,7 +346,8 @@ async fn start_keeper(dir: &Path, keep: &Keep<'_>) -> Result<()> {
     let answer = String::from_utf8_lossy(&answer).trim().to_string();
     match read {
         Err(_) => Err(anyhow!(
-            "The keeper did not start within 15 seconds; see {}",
+            "The keeper did not start within {} seconds; see {}",
+            START_TIMEOUT.as_secs(),
             dir.join(wire::LOG_FILE).display()
         )),
         Ok(Err(error)) => Err(anyhow!("Could not read the keeper's answer: {error}")),
@@ -411,13 +414,24 @@ async fn keeper_program() -> Result<PathBuf> {
     system::paths::spawnable_exe().map_err(|error| anyhow!("Could not find orx: {error}"))
 }
 
+async fn wait_for_endpoint(id: &str, dir: &Path) -> Result<Endpoint> {
+    loop {
+        let endpoint = read_json(&dir.join(wire::ENDPOINT_FILE))?;
+        if !lock_held(dir)? {
+            return Err(anyhow!("Keeper {id} is not running"));
+        }
+        if let Some(endpoint) = endpoint {
+            return Ok(endpoint);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 pub async fn attach(id: &str) -> Result<Kept> {
     let dir = root().join(id);
-    let endpoint: Endpoint = read_json(&dir.join(wire::ENDPOINT_FILE))?
-        .ok_or_else(|| anyhow!("Keeper {id} has no endpoint"))?;
-    if !lock_held(&dir)? {
-        return Err(anyhow!("Keeper {id} is not running"));
-    }
+    let endpoint = tokio::time::timeout(START_TIMEOUT, wait_for_endpoint(id, &dir))
+        .await
+        .map_err(|_| anyhow!("Keeper {id} has no endpoint"))??;
     let mut stream = TcpStream::connect(("127.0.0.1", endpoint.port))
         .await
         .map_err(|error| anyhow!("Could not reach keeper {id}: {error}"))?;

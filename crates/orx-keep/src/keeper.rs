@@ -66,16 +66,19 @@ pub fn run(dir: &Path) -> io::Result<()> {
         Ok(started) => started,
         Err(error) => return refuse(error),
     };
-    println!("ready");
-    let _ = io::stdout().flush();
+    answer("ready");
     platform::silence_stdout();
     serve(dir, spec, started)
 }
 
 fn refuse(error: io::Error) -> io::Result<()> {
-    println!("error: {error}");
-    let _ = io::stdout().flush();
+    answer(&format!("error: {error}"));
     Err(error)
+}
+
+fn answer(line: &str) {
+    let mut stdout = io::stdout();
+    let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
 }
 
 struct Started {
