@@ -29,7 +29,7 @@ const step = either(
 )
 export const steps = array(step)
 export const steerFault = object({ hold: optional(string), unread: optional(string), reject: optional(string), quiet: optional(boolean), fail: optional(literal('admitted', 'lost')) })
-export const requestFault = object({ hold: optional(string), error: optional(fault) })
+export const requestFault = object({ hold: optional(string), error: optional(fault), padding: optional(number) })
 export const oneShotReply = object({ say: optional(string) })
 export const sessionStart = object({ hold: optional(string) })
 export type Delegate = Checked<typeof delegate>
@@ -60,8 +60,8 @@ export const codexMessage = object({
 })
 const codexParams = {
   'thread/start': object({ cwd: string, config: nullish(object({ features: nullish(object({ apps: nullish(boolean) })), apps: nullish(object({})) })) }),
-  'thread/resume': object({ threadId: string, cwd: string }),
-  'thread/read': object({ threadId: string }),
+  'thread/resume': object({ threadId: string, cwd: string, excludeTurns: optional(boolean) }),
+  'thread/turns/list': object({ threadId: string, limit: number }),
   'thread/compact/start': object({ threadId: string }),
   'turn/start': object({ threadId: string, input: blocks, sandboxPolicy: object({ type: string }), collaborationMode: nullish(object({ mode: string })) }),
   'turn/steer': object({ input: blocks, expectedTurnId: string }),

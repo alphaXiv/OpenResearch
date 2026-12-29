@@ -284,11 +284,12 @@ export function createEvents(client: WorkspaceClient, machine: string) {
 
   const OFFLINE_AFTER_MS = 8_000;
 
-  function useOrxEventStream(handlers: OrxEventHandlers) {
+  function useOrxEventStream(handlers: OrxEventHandlers, enabled: boolean) {
     const ref = useRef(handlers);
     ref.current = handlers;
     const hasOpened = useRef(false);
     useEffect(() => {
+      if (!enabled) return undefined;
       let offlineTimer: number | undefined;
       let needsRepair = false;
 
@@ -386,7 +387,7 @@ export function createEvents(client: WorkspaceClient, machine: string) {
         window.clearTimeout(offlineTimer);
         close();
       };
-    }, []);
+    }, [enabled]);
   }
   const entityListeners = new Set<EntityObservers>();
   function useOrxEvents(handlers: EntityObservers) {

@@ -115,6 +115,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     await page.keyboard.press('ControlOrMeta+w')
     await expect(files).toBeVisible()
   })
+  await orx.call('swarms.control', { id: swarm.id }, { action: 'stop' })
 })
 
 test('starting a swarm while the planning reply is still running defers the Director handoff until idle', async ({ page, project, agent, orx }) => {
@@ -178,6 +179,7 @@ test('starting a swarm while the planning reply is still running defers the Dire
     )
     .toBe(true)
   await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
+  await orx.call('swarms.control', { id: swarm.id }, { action: 'stop' })
 })
 
 test('a Director check-in answer shows when another chat\'s message is the only work before it', async ({ page, agent, launchOrx }) => {

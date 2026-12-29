@@ -254,13 +254,16 @@ async function handle(message: CodexMessage) {
     case 'thread/resume': {
       const { threadId, cwd } = checked(codexRequest('thread/resume'), message).params
       folders.set(threadId, cwd)
-      reply({ thread: { id: threadId }, model: model.model })
+      const { padding } = await faultFor('thread/resume')
+      const result = { thread: { id: threadId }, model: model.model }
+      if (padding) process.stdout.write(`${JSON.stringify({ id: message.id, result, padding: 'x'.repeat(padding) })}\n`)
+      else reply(result)
       return
     }
-    case 'thread/read': {
-      const { threadId } = checked(codexRequest('thread/read'), message).params
+    case 'thread/turns/list': {
+      const { threadId, limit } = checked(codexRequest('thread/turns/list'), message).params
       const owned = [...turns.values()].filter((turn) => turn.threadId === threadId)
-      reply({ thread: { id: threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
+      reply({ data: owned.reverse().slice(0, limit).map((turn) => ({ id: turn.id, items: turn.items })) })
       return
     }
     case 'thread/compact/start':

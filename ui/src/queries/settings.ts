@@ -2,7 +2,7 @@ import type { WorkspaceEvents } from "../workspace";
 import { upsertEngineHost } from "../engineHosts";
 import type { Api } from "../api";
 import type { WorkspaceClient } from "./client";
-import { readLiveSnapshot } from "./live";
+import { markLiveUpdate, readLiveSnapshot, type LiveUpdates } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
 import { queryOptions, useQuery } from "@tanstack/react-query";
@@ -439,6 +439,30 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     getModelFeedQuery,
     getAnnouncementQuery,
     reportLocaleQuery,
+  };
+}
+
+export function settingsLiveUpdates(ws: Workspace): LiveUpdates {
+  const { queryClient } = ws;
+  const { invalidateFamilies } = ws.invalidation;
+  const { getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
+  const scope = ws.workspaceScope();
+
+  return {
+    usageChanged: () => invalidateFamilies(["getUsage"], scope),
+    dataDirMove: (event) => { if (event.type === "done") invalidateFamilies(["getDataDir"], scope); },
+    harnessAuth: ({ harness }) => {
+      void (harness === "*" ? refreshHarnesses(true) : refreshHarness(harness)).catch(() => {});
+    },
+    // The catalog fill already ran server-side; a plain read serves the
+    // updated cache — forcing a refresh here would spawn a second sweep. The
+    // query's 5-minute staleTime would swallow a bare query, so bypass it.
+    harnessCatalog: () => { void queryClient.query({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); },
+    updateStatus: (status) => {
+      const { queryKey } = getUpdateStatusQuery();
+      markLiveUpdate(queryClient, queryKey);
+      queryClient.setQueryData(queryKey, status);
+    },
   };
 }
 

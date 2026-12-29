@@ -9,7 +9,7 @@ import { WorkspaceDomContext } from "../../WorkspaceDom";
 import { BackendLogo, backendName } from "../BackendLogos";
 import { Button, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
-import { backendFamily } from "../machines/usage";
+import { backendFamily, usageQuery, useAgentMachines } from "../machines/usage";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { asAgentShape, memberToneClasses } from "./swarmConfig";
 
@@ -257,20 +257,21 @@ export function SwarmComputePill({
   onInspectMember: (member: SwarmMember) => void;
 }) {
   const workspace = useWorkspace();
+  const agent = useAgentMachines().of(workspace);
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
 
   const family = backendFamily(backend);
-  const gpuQuery = useQuery({
+  const local = family === "local";
+  const localQuery = useQuery({ ...usageQuery(agent, open && local), select: localReport });
+  const computeQuery = useQuery({
     queryKey: [...workspace.workspaceScope(), "computeUsage", family],
-    queryFn: async ({ signal }) => family === "local"
-      ? localReport(await workspace.api.getSystemMetrics(signal))
-      : reportOf(await workspace.api.getComputeUsage(signal, family)) ?? { machines: [], gaps: [m.metrics_update_to_see()], flavors: {} },
-    enabled: open,
-    refetchInterval: open ? GPU_POLL_MS : false,
-    retry: false,
+    queryFn: async ({ signal }) => reportOf(await workspace.api.getComputeUsage(signal, family)) ?? { machines: [], gaps: [m.metrics_update_to_see()], flavors: {} },
+    enabled: open && !local,
+    refetchInterval: GPU_POLL_MS,
     staleTime: 3_000,
   });
+  const gpuQuery = local ? localQuery : computeQuery;
 
   const { total, holders, owners } = useMemo(() => {
     const empty = (): Hold => ({ running: 0, starting: 0, queued: 0 });

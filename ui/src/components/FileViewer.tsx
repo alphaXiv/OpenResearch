@@ -1,8 +1,7 @@
 import { useWorkspace } from "../workspace";
 
-import { useQuery } from "@tanstack/react-query";
 import { useFileManagerLabel } from "./useFileManagerLabel";
-import { mutSaveArtifactFile, mutSaveProjectFile, type LoadedFile } from "../queries/files";
+import { mutSaveArtifactFile, mutSaveProjectFile } from "../queries/files";
 
 import { m } from "../paraglide/messages.js";
 import { fmtBytes, ltr } from "../i18n";
@@ -25,6 +24,7 @@ import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { FILE_PREVIEW_BYTES, FileChangedError } from "../api";
 import type { ArtifactEntry } from "../api.gen";
 import { useFileVersion } from "../useFileVersion";
+import { useResolvedFile, type LoadedFile } from "../useResolvedFile";
 import {
   conflictAfterRefresh,
   confirmingFileDiscard,
@@ -184,9 +184,7 @@ export function FileViewer({
   showSource?: boolean;
   onShowSourceChange?: (showSource: boolean) => void;
 }) {
-  const { resolvedFileQuery, refreshFile } = useWorkspace().queries;
   const workspace = useWorkspace();
-  const { queryClient } = workspace;
   const {
     absoluteFileUrl,
     absoluteFileViewUrl,
@@ -198,10 +196,9 @@ export function FileViewer({
     revealFileInManager,
   } = useWorkspace().api;
 
-  const fileOptions = resolvedFileQuery(projectId, path, source, sessionId, gitRef);
-  const fileQuery = useQuery({ ...fileOptions, enabled: !bufferSession.saving });
-  const loaded = fileQuery.data ?? null;
-  const error = fileQuery.error?.message ?? null;
+  const { loaded, error: loadError, isFetching, cancelRereads, refresh } =
+    useResolvedFile({ projectId, path, source, sessionId, gitRef }, !bufferSession.saving);
+  const error = loadError?.message ?? null;
   const [nonce, setNonce] = useState(0);
   const isArtifacts = source === "artifacts";
   const isAbsolute = source === "abs";
@@ -346,7 +343,7 @@ export function FileViewer({
   const dirty = editable && editState !== null && isDirtyFileBuffer(editState);
   const staleBuffer = editState !== null && !hasDraft
     && typeof data?.version === "string" && editState.version !== data.version;
-  const settledLineScrollRequest = fileQuery.isFetching || staleBuffer ? undefined : lineScrollRequest;
+  const settledLineScrollRequest = isFetching || staleBuffer ? undefined : lineScrollRequest;
 
   const save = async (expectedVersion?: string): Promise<boolean> => {
     const savingState = bufferSession.getSnapshot();
@@ -363,7 +360,7 @@ export function FileViewer({
     setSaving(true);
     setSaveError(null);
     try {
-      await queryClient.cancelQueries(fileOptions);
+      await cancelRereads();
       const result = artifactsMode
         ? await mutSaveArtifactFile.runAsHeadlessPromise(
           workspace, projectId, filePath, content, expectedVersion ?? savingState.version, {},
@@ -588,7 +585,7 @@ export function FileViewer({
       setSaveError(null);
     }
   }, [loaded, bufferSession, sessionId, gitRef, saving, saveRevision, editState, updateEditState, setSaveError]);
-  const sourceKey = JSON.stringify(fileOptions.queryKey);
+  const sourceKey = JSON.stringify([projectId, path, source, sessionId, gitRef]);
   const previousVersion = useRef({ sourceKey, nonce, artifactVersion, diskVersion });
   useEffect(() => {
     const previous = previousVersion.current;
@@ -596,9 +593,9 @@ export function FileViewer({
     if (previous.sourceKey !== sourceKey) return;
     if (previous.nonce !== nonce || (previous.diskVersion !== null && previous.diskVersion !== diskVersion)
       || (previous.artifactVersion != null && previous.artifactVersion !== artifactVersion)) {
-      void refreshFile(projectId, path, source, sessionId, gitRef);
+      void refresh();
     }
-  }, [sourceKey, nonce, artifactVersion, diskVersion, projectId, path, source, sessionId, gitRef, refreshFile]);
+  }, [sourceKey, nonce, artifactVersion, diskVersion, refresh]);
 
   // Stays a layout effect: the code views scroll to a `file:line` target in
   // passive effects, which run after this and so win over the restore.

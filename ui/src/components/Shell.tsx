@@ -577,8 +577,15 @@ function Sidebar({
       startChatIn(null, filteredProject.id);
       return;
     }
-    const failure = await queryClient.query({ ...listProjectActivityQuery(), staleTime: 0 }).then(() => null, (error: unknown) => error);
-    const latest = [{ machine: null, workspace }, ...reachableSidebarMachines.map((machine) => ({ machine, workspace: machine.workspace }))]
+    const { owner } = machineSelection;
+    const sessionsKey = owner.queries.listRemoteSessionsQuery().queryKey;
+    const [failure] = await Promise.all([
+      queryClient.query({ ...listProjectActivityQuery(), staleTime: 0 }).then(() => null, (error: unknown) => error),
+      owner.queryClient.refetchQueries({ queryKey: sessionsKey, exact: true }),
+    ]);
+    const connected = new Set(owner.queryClient.getQueryData(sessionsKey)?.filter((session) => usable(session.status)).map((session) => session.id));
+    const reachableMachines = sidebarMachines.filter((machine) => machine.status === null || connected.has(machine.id));
+    const latest = [{ machine: null, workspace }, ...reachableMachines.map((machine) => ({ machine, workspace: machine.workspace }))]
       .flatMap(({ machine, workspace: { queries } }) => (queryClient.getQueryData(queries.listProjectActivityQuery().queryKey) ?? [])
         .map((row) => ({ machine, projectId: row.projectId, at: row.lastActivityAt })))
       .reduce<{ machine: SidebarMachine | null; projectId: string; at: number } | null>((current, item) => !current || item.at > current.at ? item : current, null);

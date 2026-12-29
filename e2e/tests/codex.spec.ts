@@ -414,6 +414,33 @@ test.fail('a Codex steer in flight when orx up crashes is recorded once and not 
   expect(requests(orx, 'turn/start')).toHaveLength(1)
 })
 
+test('a Codex message over the output limit fails its turn with the cause, and the chat works again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-oversized')
+  const feed = page.getByRole('feed', { name: 'Messages' })
+  agent.script('Summarize the baseline.', [{ say: 'Baseline reaches 78.4% accuracy.' }])
+  await send(page, 'Summarize the baseline.')
+  await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  expect(requests(orx, 'thread/turns/list').map(({ message }) => message.params)).toEqual([expect.objectContaining({ limit: 1, itemsView: 'full' })])
+
+  agent.script('Crash now.', [{ exit: 1 }])
+  await send(page, 'Crash now.')
+  await expect(feed.getByText(/codex app-server exited mid-turn/)).toBeVisible()
+
+  agent.fault('thread/resume', { padding: 65 << 20 })
+  await send(page, 'Try cosine decay.')
+  await expect(feed.getByText('Codex sent a message over 64 MiB, which is more than OpenResearch can read. Try again, or start a new chat.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  expect(requests(orx, 'thread/resume')).toHaveLength(1)
+
+  agent.script('Try linear decay.', [{ say: 'Switching to linear decay.' }])
+  await send(page, 'Try linear decay.')
+  await expect(page.getByText('Switching to linear decay.', { exact: true })).toBeVisible()
+  expect(requests(orx, 'thread/resume').map(({ message }) => message.params.excludeTurns)).toEqual([true, true])
+  expect(requests(orx, 'thread/start')).toHaveLength(1)
+})
+
 test('native Codex compaction runs thread/compact/start and keeps the same thread for the next turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-compact')

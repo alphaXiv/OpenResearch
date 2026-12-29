@@ -15,7 +15,10 @@ export const mutSaveOverleafToken = mutations.define({
   id: "overleaf/token-save",
   mutate: (ws: Workspace, token: string) => ws.api.saveOverleafToken(token),
   optimistic({ args: [ws], onSuccess }) {
-    onSuccess((saved) => showCredentials(ws, saved));
+    onSuccess((saved) => {
+      showCredentials(ws, saved);
+      void ws.queryClient.resetQueries({ queryKey: [...ws.workspaceScope(), "getOverleafStatus"] });
+    });
   },
   describe: "save the Overleaf token",
   describeResult: null,
@@ -101,7 +104,10 @@ export const mutSyncOverleaf = mutations.define({
   id: "overleaf/sync",
   mutate: (ws: Workspace, projectId: string, path: string, sessionId: string | null, resolve: Record<string, OverleafResolution> | null) =>
     ws.api.syncOverleaf(projectId, path, { sessionId: sessionId ?? undefined, resolve: resolve ?? undefined }),
-  optimistic: () => {},
+  optimistic({ args: [ws, projectId, path, sessionId], onSuccess }) {
+    const options = ws.queries.getOverleafStatusQuery(projectId, path, { sessionId: sessionId ?? undefined });
+    onSuccess(() => ws.setScopedQueryData(options.queryKey, { remoteChanged: false }));
+  },
   key: ({ args: [ws, projectId, path] }) => [ws.identity, "overleaf", projectId, path],
   describe: "sync with Overleaf",
   describeResult: null,

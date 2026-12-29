@@ -331,12 +331,11 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
     const timer = window.setInterval(() => tick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, [streaming, message.completedAt, work.length, checkinAt]);
-  if (work.length === 0 && checkinAt === undefined) return <>{renderParts(answer, answerOptions)}</>;
   const turnParts = [...work.flatMap((turn) => turn.parts), ...answer];
-  const sources = finished ? answerSources(answer, turnParts) : [];
+  const sources = finished && (work.length > 0 || checkinAt !== undefined) ? answerSources(answer, turnParts) : [];
   const openFigure = (path: string, intent: TabOpenIntent) => options.onOpenFile?.(`artifacts/${path}`, undefined, undefined, undefined, intent);
   const answerBlock = (
-    <div className="turn-answer">
+    <>
       {renderParts(answer, answerOptions)}
       {sources.length > 0 && (
         <SourceStrip
@@ -344,7 +343,7 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
           discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
         />
       )}
-    </div>
+    </>
   );
   const segments = partitionWork(work, messages, streaming, options.activePermissionId).flatMap((segment): WorkSegment[] => {
     if (segment.kind === "part") return [segment];
