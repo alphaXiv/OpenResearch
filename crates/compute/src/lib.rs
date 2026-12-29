@@ -211,7 +211,7 @@ fn ready() -> Result<Preflight> {
 
 macro_rules! backend_adapter {
     (
-        $name:ident, $id:literal, $label:literal, $remote:literal, $flavors:literal,
+        $name:ident, $id:literal, $label:literal, $remote:literal,
         $requires_flavor:literal,
         preflight |$preflight_args:ident| $preflight:expr,
         prepare |$prepare_args:ident, $source:ident, $run_id:ident, $command:ident| $prepare:expr
@@ -225,7 +225,6 @@ macro_rules! backend_adapter {
                     id: $id,
                     label: $label,
                     remote: $remote,
-                    flavors: $flavors,
                     requires_flavor: $requires_flavor,
                 }
             }
@@ -258,7 +257,6 @@ backend_adapter!(
     "This machine",
     false,
     false,
-    false,
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -270,7 +268,6 @@ backend_adapter!(
     TinkerCompute,
     "tinker",
     "Tinker",
-    false,
     false,
     false,
     preflight | _spec | {
@@ -287,7 +284,6 @@ backend_adapter!(
     HuggingFaceCompute,
     "hf",
     "Hugging Face Jobs",
-    true,
     true,
     true,
     preflight | spec | {
@@ -310,7 +306,6 @@ backend_adapter!(
     "Modal",
     true,
     true,
-    true,
     preflight | spec | {
         if spec.flavor.is_none() {
             return Ok(not_ready("Modal requires --flavor."));
@@ -328,7 +323,6 @@ backend_adapter!(
     VercelCompute,
     "vercel",
     "Vercel Sandbox",
-    true,
     true,
     false,
     preflight | spec | {
@@ -349,7 +343,6 @@ backend_adapter!(
     "k8s",
     "Kubernetes",
     true,
-    false,
     false,
     preflight | spec | {
         let settings = prepare::k8s::settings_for(spec)?;
@@ -382,7 +375,6 @@ backend_adapter!(
     "SSH",
     true,
     false,
-    false,
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -396,7 +388,6 @@ backend_adapter!(
     "Slurm",
     true,
     false,
-    false,
     preflight | _spec | ready(),
     prepare | spec,
     _source,
@@ -409,7 +400,6 @@ backend_adapter!(
     "ray",
     "Ray Jobs",
     true,
-    false,
     false,
     preflight | _spec | {
         let address = crate::jobs::ray::resolve_address(None);
@@ -426,7 +416,6 @@ backend_adapter!(
     OpenResearchCompute,
     "openresearch",
     "OpenResearch",
-    true,
     true,
     true,
     preflight | spec | {
