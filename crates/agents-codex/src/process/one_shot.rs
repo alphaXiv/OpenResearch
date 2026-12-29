@@ -1,8 +1,9 @@
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::process::native::{find_codex, SPEC};
 use agents_contract::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
@@ -68,8 +69,8 @@ async fn codex_exec_one_shot(
     if tool_free {
         cmd.args(NO_TOOLS.iter().flat_map(|switch| ["-c", switch]));
     }
-    cmd.arg(&message)
-        .stdin(Stdio::null())
+    cmd.arg("-")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -89,11 +90,25 @@ async fn codex_exec_one_shot(
         &format!("sqlite_home={}", super::home::toml_string(&sqlite)),
     ]);
     cmd.env("NO_COLOR", "1");
-    let deadline = tokio::time::Instant::now() + request.timeout;
-    let timeout = request.timeout.as_secs();
+    run_codex_exec_cmd(cmd, message, request.timeout, tool_free).await
+}
+
+async fn run_codex_exec_cmd(
+    mut cmd: tokio::process::Command,
+    message: String,
+    timeout: Duration,
+    tool_free: bool,
+) -> Result<OneShotReply> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let timeout_secs = timeout.as_secs();
     let mut child = cmd.spawn()?;
+    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
-    let (status, last, error, usage) = tokio::spawn(async move {
+    let stdin_writer = tokio::spawn(async move {
+        stdin.write_all(message.as_bytes()).await?;
+        stdin.shutdown().await
+    });
+    let (status, last, error, usage, stdin_result) = tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         let mut last = None;
         let mut error = None;
@@ -118,18 +133,27 @@ async fn codex_exec_one_shot(
         })
         .await;
         let Ok(status) = finished else {
+            stdin_writer.abort();
             system::process::ask_agent_to_stop(&mut child, None).await;
-            return Err(anyhow!("timed out after {timeout}s"));
+            return Err(anyhow!("timed out after {timeout_secs}s"));
         };
-        Ok((status?, last, error, usage))
+        let stdin_result = match tokio::time::timeout(Duration::from_secs(2), stdin_writer).await {
+            Ok(Ok(result)) => {
+                result.map_err(|err| anyhow!("failed to write prompt to codex stdin: {err}"))
+            }
+            Ok(Err(err)) => Err(anyhow!("codex stdin writer task failed: {err}")),
+            Err(_) => Err(anyhow!("timed out closing codex stdin")),
+        };
+        Ok((status?, last, error, usage, stdin_result))
     })
     .await??;
-    match (status.success(), last, error) {
-        (_, _, Some(error)) if error.is::<agents_contract::OneShotAuthError>() => Err(error),
-        (true, Some(text), _) => Ok(OneShotReply { text, usage }),
-        (_, _, Some(error)) => Err(error),
-        (true, None, None) => Err(anyhow!("returned no reply")),
-        (false, _, None) => Err(anyhow!("{status}")),
+    match (status.success(), last, error, stdin_result) {
+        (_, _, Some(error), _) if error.is::<agents_contract::OneShotAuthError>() => Err(error),
+        (true, Some(text), _, Ok(())) => Ok(OneShotReply { text, usage }),
+        (_, _, Some(error), _) => Err(error),
+        (_, _, None, Err(stdin_err)) => Err(stdin_err),
+        (true, None, None, Ok(())) => Err(anyhow!("returned no reply")),
+        (false, _, None, Ok(())) => Err(anyhow!("{status}")),
     }
 }
 
