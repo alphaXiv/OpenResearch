@@ -538,7 +538,13 @@ export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
 export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; needsUser: NeedsUser | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean; connections: number };
 
-export type Operation = { phase: "downloading" | "unpacking" | "opening" | "preparing" | "uploading"; bytes: number; totalBytes?: number | null; result?: { sharedProject: PublishedProject; skipped: string[] } | { project: ProjectView; missingBranches: string[] } | null; error?: string | null };
+export type Operation = { phase: OperationPhase; bytes: number; totalBytes?: number | null; result?: OperationResult | null; error?: string | null };
+
+export type OperationAnswer = OperationResult | { operationId: string };
+
+export type OperationPhase = "downloading" | "unpacking" | "opening" | "preparing" | "uploading";
+
+export type OperationResult = { sharedProject: PublishedProject; skipped: string[]; project: ProjectView; counts: ShareCounts } | { project: ProjectView; missingBranches: string[]; counts: ShareCounts };
 
 export type OptionChoice = { id: string; label: string; description?: string | null };
 
@@ -778,6 +784,8 @@ export type RunStatus = "submitting" | "starting" | "running" | "done" | "failed
 
 export type RunView = { run: ApiRun };
 
+export type RuntimeInfo = { version: string; buildChannel: "production" | "development"; kind: "local" } | { version: string; buildChannel: "production" | "development"; session: RemoteSessionInfo; kind: "ssh" };
+
 export type SaveAcpKeyReq = { apiKey: string };
 
 export type SaveFileError = ErrorDetail;
@@ -884,6 +892,8 @@ export type SetVercelReq = { token?: string | null; teamId: string; projectId?: 
 
 export type SetupCommand = { install: string; installUrl: string | null; managedFrom: string; login: string; update: string; requiresNpm: boolean };
 
+export type ShareCounts = { experiments: number; runs: number; chats: number };
+
 export type ShellCommandReq = { command: string };
 
 export type ShownRunPath = { id: string; run_id: string };
@@ -969,6 +979,8 @@ export type StatusQuery = { scheduler?: boolean; run?: string | null };
 export type StatusView = { experiment: LocalExperiment; parentBranch?: string | null; projectRunCommand?: string | null; runs: ApiRun[]; selected?: string | null; monitor: unknown; monitorError?: string | null; scheduler?: unknown };
 
 export type StopBy = "user" | "agent" | "rule";
+
+export type StopHostPreview = { instanceId: string; activeTurnCount: number; queuedMessageCount: number; pendingPermissionCount: number; activeRunCount: number; attachmentCount: number };
 
 export type StoredAgentSelection = { profile?: string | null; harness: HarnessId; model: string | null; serviceTier?: string | null; permissionMode: string | null; reasoningLevel: string | null };
 
@@ -3222,11 +3234,11 @@ export interface Routes {
   "harnesses.setup": { params: null; output: unknown };
   "headless.hand-off": { params: null; output: unknown };
   "pictures.content": { params: { machine: string; name: string; content: string }; output: unknown };
-  "projects.import": { params: null; output: { sharedProject: PublishedProject; skipped: string[] } | { project: ProjectView; missingBranches: string[] } | { operationId: string } };
+  "projects.import": { params: null; output: OperationAnswer };
   "projects.file.overleaf.upload": { params: { id: string }; output: unknown };
   "projects.file.raw": { params: { id: string }; output: unknown };
   "projects.files.file": { params: { id: string }; output: unknown };
-  "projects.publish": { params: { id: string }; output: { sharedProject: PublishedProject; skipped: string[] } | { project: ProjectView; missingBranches: string[] } | { operationId: string } };
+  "projects.publish": { params: { id: string }; output: OperationAnswer };
   "projects.share": { params: { id: string }; output: unknown };
   "projects.terminal": { params: { id: string }; output: unknown };
   "projects.view.path": { params: { id: string; root: string; path: string }; output: unknown };
@@ -3241,13 +3253,13 @@ export interface Routes {
   "settings.openresearch.login": { params: null; output: unknown };
   "settings.ssh.connect": { params: null; output: unknown };
   "uploads.token": { params: { token: string }; output: unknown };
-  "_orx.runtime": { params: null; output: { kind: "local"; version: string; buildChannel: "production" | "development" } | { kind: "ssh"; version: string; buildChannel: "production" | "development"; session: RemoteSessionInfo } };
+  "_orx.runtime": { params: null; output: RuntimeInfo };
   "_orx.install": { params: null; output: RemoteSessionInfo };
   "_orx.update": { params: null; output: RemoteSessionInfo };
   "_orx.reconnect": { params: null; output: RemoteSessionInfo };
   "_orx.start-host": { params: null; output: RemoteSessionInfo };
   "_orx.disconnect": { params: null; output: RemoteSessionInfo };
-  "_orx.stop-host": { params: null; output: { instanceId: string; activeTurnCount: number; queuedMessageCount: number; pendingPermissionCount: number; activeRunCount: number; attachmentCount: number } };
+  "_orx.stop-host": { params: null; output: StopHostPreview };
 }
 
 export const routes = {

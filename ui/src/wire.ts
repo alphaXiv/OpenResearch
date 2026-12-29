@@ -21,7 +21,7 @@ export function toRunMonitorEvent(value: unknown): RunMonitorEvent | null {
   return { runId: value.runId, rev: Number(value.rev), generation: String(value.generation), reset: true };
 }
 
-const isMonitorSummary = (value: unknown): value is RunMonitorSummary => holds(value, [], ["signals", "bindings"]);
+const isMonitorSummary = (value: unknown): value is RunMonitorSummary => isRecord(value);
 
 const isRule = (value: unknown): value is RunRule =>
   isRecord(value) && typeof value.name === "string" && typeof value.text === "string";

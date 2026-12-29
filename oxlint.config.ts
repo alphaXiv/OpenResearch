@@ -71,7 +71,7 @@ export default defineConfig({
     "typescript/no-base-to-string": ["error", { ignoredTypeNames: ["Error", "RegExp", "URL", "URLSearchParams"] }],
     // allow `.catch((err) => console.error(...))`
     "typescript/no-confusing-void-expression": ["error", { ignoreArrowShorthand: true }],
-    "typescript/no-deprecated": ["error", { allow: [{ from: "lib", name: "execCommand" }] }],
+    "typescript/no-deprecated": ["error", { allow: [{ from: "lib", name: ["execCommand", "keyCode"] }] }],
     "typescript/no-empty-object-type": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-floating-promises": "error",

@@ -86,6 +86,8 @@ import type {
   ModelVariant,
   OpenCodeFormField,
   OpenResearchSettings,
+  OperationAnswer,
+  OperationResult,
   OptionChoice,
   PendingAgent,
   PendingRun,
@@ -849,9 +851,6 @@ export interface OpenedSharedProject {
 export type SharedSource = File | string | { link: string };
 
 export type OperationProgress = Pick<Commands["operations.get"]["output"], "phase" | "bytes"> & { totalBytes: number | null };
-
-type OperationResult = NonNullable<Commands["operations.get"]["output"]["result"]>;
-type StartedOperation = Routes["projects.import"]["output"] | Routes["projects.publish"]["output"];
 
 export function createApi(
   client: WorkspaceClient,
@@ -1670,7 +1669,7 @@ export function createApi(
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
     call("projects.link", { id: projectId }, null, signal);
 
-  async function followOperation(started: StartedOperation, invalidate: (scope: ReturnType<typeof workspaceScope>) => void, onProgress?: (progress: OperationProgress) => void): Promise<OperationResult> {
+  async function followOperation(started: OperationAnswer, invalidate: (scope: ReturnType<typeof workspaceScope>) => void, onProgress?: (progress: OperationProgress) => void): Promise<OperationResult> {
     if (!("operationId" in started)) return started;
     const scope = workspaceScope();
     let missed = 0;

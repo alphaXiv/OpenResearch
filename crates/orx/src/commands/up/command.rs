@@ -819,70 +819,10 @@ commands![
     chats::commands::tools::ProposeInstructions,
 ];
 
-fn gateway_outputs(session: &schemars::Schema) -> [(&'static str, serde_json::Value); 7] {
-    let string = serde_json::json!({ "type": "string" });
-    let count = serde_json::json!({ "type": "integer" });
-    let channel = serde_json::json!({ "enum": ["production", "development"] });
-    let session = serde_json::json!(session);
-    [
-        (
-            "/_orx/runtime",
-            serde_json::json!({ "oneOf": [
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": { "const": "local" },
-                        "version": string,
-                        "buildChannel": channel,
-                    },
-                    "required": ["kind", "version", "buildChannel"],
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": { "const": "ssh" },
-                        "version": string,
-                        "buildChannel": channel,
-                        "session": session,
-                    },
-                    "required": ["kind", "version", "buildChannel", "session"],
-                },
-            ] }),
-        ),
-        ("/_orx/install", session.clone()),
-        ("/_orx/update", session.clone()),
-        ("/_orx/reconnect", session.clone()),
-        ("/_orx/start-host", session.clone()),
-        ("/_orx/disconnect", session),
-        (
-            "/_orx/stop-host",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "instanceId": string,
-                    "activeTurnCount": count,
-                    "queuedMessageCount": count,
-                    "pendingPermissionCount": count,
-                    "activeRunCount": count,
-                    "attachmentCount": count,
-                },
-                "required": [
-                    "instanceId",
-                    "activeTurnCount",
-                    "queuedMessageCount",
-                    "pendingPermissionCount",
-                    "activeRunCount",
-                    "attachmentCount",
-                ],
-            }),
-        ),
-    ]
-}
-
 fn describe_routes(
     generator: &mut SchemaGenerator,
 ) -> system::error::Result<Vec<serde_json::Value>> {
-    let operation = super::publish::operation_schema(generator);
+    let operation = generator.subschema_for::<super::publish::OperationAnswer>();
     let session = generator.subschema_for::<remote::gateway::RemoteSessionInfo>();
     let mut outputs = std::collections::BTreeMap::from([
         (
@@ -892,7 +832,22 @@ fn describe_routes(
         ("/api/projects/import", operation.clone()),
         ("/api/projects/{id}/publish", operation),
     ]);
-    let gateway = gateway_outputs(&session)
+    let gateway = [
+        (
+            "/_orx/runtime",
+            generator.subschema_for::<remote::gateway::RuntimeInfo>(),
+        ),
+        ("/_orx/install", session.clone()),
+        ("/_orx/update", session.clone()),
+        ("/_orx/reconnect", session.clone()),
+        ("/_orx/start-host", session.clone()),
+        ("/_orx/disconnect", session),
+        (
+            "/_orx/stop-host",
+            generator.subschema_for::<remote::gateway::StopHostPreview>(),
+        ),
+    ];
+    let gateway = gateway
         .into_iter()
         .map(|(path, output)| serde_json::json!({ "path": path, "output": output }));
     let routes = super::frozen::dashboard_route_paths()?

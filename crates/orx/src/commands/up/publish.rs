@@ -20,12 +20,19 @@ pub(super) struct ShareProjectReq {
     out: Option<String>,
 }
 
-fn share_counts(manifest: &local::share::Manifest) -> Value {
-    json!({
-        "experiments": manifest.experiments.len(),
-        "runs": manifest.runs.len(),
-        "chats": manifest.chats.len(),
-    })
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub(super) struct ShareCounts {
+    experiments: usize,
+    runs: usize,
+    chats: usize,
+}
+
+fn share_counts(manifest: &local::share::Manifest) -> ShareCounts {
+    ShareCounts {
+        experiments: manifest.experiments.len(),
+        runs: manifest.runs.len(),
+        chats: manifest.chats.len(),
+    }
 }
 
 pub(super) async fn share_project(
@@ -137,9 +144,9 @@ pub(super) async fn publish_project_link(
         &state.lifecycle.operations,
         query.background,
         PendingSession::in_project(SessionKind::Share, &id),
-        "preparing",
+        OperationPhase::Preparing,
         move |progress| async move {
-            let shared = project_json(&project);
+            let shared = ProjectView::of(project.clone());
             let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let _admission = admission;
                 let scratch = system::paths::TemporaryDirectory::new("orx-share")?;
@@ -149,19 +156,19 @@ pub(super) async fn publish_project_link(
             })
             .await
             .map_err(|error| anyhow!("Preparing the project stopped unexpectedly: {error}"))??;
-            progress.phase("uploading");
+            progress.phase(OperationPhase::Uploading);
             let reporter = progress.clone();
             let link = account::openresearch::OpenResearch::new(&creds)
                 .publish_project(&id, &manifest, &out, move |sent, total| {
                     reporter.bytes(sent, Some(total))
                 })
                 .await?;
-            Ok(json!({
-                "sharedProject": link,
-                "skipped": manifest.skipped,
-                "project": shared,
-                "counts": share_counts(&manifest),
-            }))
+            Ok(OperationResult::Published {
+                shared_project: link,
+                counts: share_counts(&manifest),
+                skipped: manifest.skipped,
+                project: shared,
+            })
         },
     )
     .await
@@ -272,53 +279,46 @@ pub(super) struct BackgroundQuery {
     background: bool,
 }
 
-fn operation_result(generator: &mut schemars::SchemaGenerator) -> [schemars::Schema; 2] {
-    let strings = generator.subschema_for::<Vec<String>>();
-    let published = generator.subschema_for::<account::openresearch::PublishedProject>();
-    let project = generator.subschema_for::<ProjectView>();
-    [
-        schemars::json_schema!({
-            "type": "object",
-            "properties": { "sharedProject": published, "skipped": strings },
-            "required": ["sharedProject", "skipped"],
-        }),
-        schemars::json_schema!({
-            "type": "object",
-            "properties": { "project": project, "missingBranches": strings },
-            "required": ["project", "missingBranches"],
-        }),
-    ]
+#[derive(Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum OperationPhase {
+    Downloading,
+    Unpacking,
+    Opening,
+    Preparing,
+    Uploading,
 }
 
-fn nullable_operation_result(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    let [published, imported] = operation_result(generator);
-    schemars::json_schema!({ "anyOf": [published, imported, { "type": "null" }] })
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(super) enum OperationResult {
+    Published {
+        shared_project: account::openresearch::PublishedProject,
+        skipped: Vec<String>,
+        project: ProjectView,
+        counts: ShareCounts,
+    },
+    Imported {
+        project: ProjectView,
+        missing_branches: Vec<String>,
+        counts: ShareCounts,
+    },
 }
 
-pub(super) fn operation_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    let [published, imported] = operation_result(generator);
-    schemars::json_schema!({
-        "anyOf": [
-            published,
-            imported,
-            {
-                "type": "object",
-                "properties": { "operationId": { "type": "string" } },
-                "required": ["operationId"],
-            },
-        ],
-    })
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(super) enum OperationAnswer {
+    Finished(Box<OperationResult>),
+    Started { operation_id: String },
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Operation {
-    #[schemars(extend("enum" = ["downloading", "unpacking", "opening", "preparing", "uploading"]))]
-    phase: &'static str,
+    phase: OperationPhase,
     bytes: u64,
     total_bytes: Option<u64>,
-    #[schemars(default, schema_with = "nullable_operation_result")]
-    result: Option<Value>,
+    result: Option<OperationResult>,
     error: Option<String>,
     #[serde(skip)]
     finished: Option<std::time::Instant>,
@@ -332,7 +332,7 @@ pub(super) type Operations = Arc<std::sync::Mutex<HashMap<String, Operation>>>;
 pub(super) struct Progress(Option<(Operations, String)>);
 
 impl Progress {
-    fn phase(&self, phase: &'static str) {
+    fn phase(&self, phase: OperationPhase) {
         self.update(|operation| {
             operation.phase = phase;
             operation.bytes = 0;
@@ -360,11 +360,11 @@ async fn run_operation<F>(
     operations: &Operations,
     background: bool,
     session: PendingSession,
-    phase: &'static str,
+    phase: OperationPhase,
     work: impl FnOnce(Progress) -> F,
 ) -> std::result::Result<Response, ApiError>
 where
-    F: std::future::Future<Output = Result<Value>> + Send + 'static,
+    F: std::future::Future<Output = Result<OperationResult>> + Send + 'static,
 {
     let id = uuid::Uuid::new_v4().to_string();
     let progress = Progress(background.then(|| {
@@ -403,13 +403,17 @@ where
         result
     });
     if background {
-        return Ok((StatusCode::ACCEPTED, Json(json!({ "operationId": id }))).into_response());
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(OperationAnswer::Started { operation_id: id }),
+        )
+            .into_response());
     }
     let result = task
         .await
         .map_err(|error| ApiError::from(anyhow!("The work stopped unexpectedly: {error}")))?
         .map_err(bad_request)?;
-    Ok(Json(result).into_response())
+    Ok(Json(OperationAnswer::Finished(Box::new(result))).into_response())
 }
 
 pub(super) struct GetOperation;
@@ -504,9 +508,9 @@ pub(super) async fn import_shared_project(
     let leases = state.lifecycle.leases.clone();
     let target = query.path;
     let phase = if slug.is_some() {
-        "downloading"
+        OperationPhase::Downloading
     } else {
-        "unpacking"
+        OperationPhase::Unpacking
     };
     run_operation(
         &state.lifecycle.operations,
@@ -522,17 +526,19 @@ pub(super) async fn import_shared_project(
                     |received, total| progress.bytes(received, total),
                 )
                 .await?;
-                progress.phase("unpacking");
+                progress.phase(OperationPhase::Unpacking);
             }
             let creation_guard = creation_lock.lock_owned().await;
-            tokio::task::spawn_blocking(move || -> Result<Value> {
+            tokio::task::spawn_blocking(move || -> Result<OperationResult> {
                 let (_creation_guard, _admission, _staged) = (creation_guard, admission, staged);
                 let target = system::paths::expand_path(&target)?;
                 let mut on_progress = |step| match step {
                     local::share::ImportProgress::Unpacking { done, total } => {
                         progress.bytes(done, Some(total))
                     }
-                    local::share::ImportProgress::Opening => progress.phase("opening"),
+                    local::share::ImportProgress::Opening => {
+                        progress.phase(OperationPhase::Opening)
+                    }
                 };
                 let imported = local::share::import(
                     &Store::open()?,
@@ -541,11 +547,11 @@ pub(super) async fn import_shared_project(
                     &target,
                     &mut on_progress,
                 )?;
-                Ok(json!({
-                    "project": project_json(&imported.project),
-                    "missingBranches": imported.missing_branches,
-                    "counts": share_counts(&imported.manifest),
-                }))
+                Ok(OperationResult::Imported {
+                    project: ProjectView::of(imported.project),
+                    missing_branches: imported.missing_branches,
+                    counts: share_counts(&imported.manifest),
+                })
             })
             .await
             .map_err(|error| anyhow!("Opening the project stopped unexpectedly: {error}"))?

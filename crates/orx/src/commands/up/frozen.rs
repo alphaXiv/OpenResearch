@@ -219,7 +219,7 @@ async fn raw(generator: &mut SchemaGenerator, refusal: &Value) -> Result<Vec<Val
     };
     let stop_preview = with_counts(vec![("instanceId", string())]);
     let gateway_error = object(&[("error", string())], &[]);
-    let local_runtime = shape(&super::local_runtime().await.0);
+    let local_runtime = shape(&serde_json::json!(super::local_runtime().await.0));
     Ok(vec![
         route("GET", "/_orx/runtime", SERVER, none(), local_runtime),
         route(

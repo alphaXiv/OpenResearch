@@ -39,55 +39,7 @@
     {
       "path": "/api/projects/import",
       "output": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "sharedProject": {
-                "$ref": "#/$defs/PublishedProject"
-              },
-              "skipped": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "sharedProject",
-              "skipped"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "project": {
-                "$ref": "#/$defs/ProjectView"
-              },
-              "missingBranches": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "project",
-              "missingBranches"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "operationId": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "operationId"
-            ]
-          }
-        ]
+        "$ref": "#/$defs/OperationAnswer"
       }
     },
     {
@@ -102,55 +54,7 @@
     {
       "path": "/api/projects/{id}/publish",
       "output": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "sharedProject": {
-                "$ref": "#/$defs/PublishedProject"
-              },
-              "skipped": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "sharedProject",
-              "skipped"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "project": {
-                "$ref": "#/$defs/ProjectView"
-              },
-              "missingBranches": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "project",
-              "missingBranches"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "operationId": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "operationId"
-            ]
-          }
-        ]
+        "$ref": "#/$defs/OperationAnswer"
       }
     },
     {
@@ -198,56 +102,7 @@
     {
       "path": "/_orx/runtime",
       "output": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "local"
-              },
-              "version": {
-                "type": "string"
-              },
-              "buildChannel": {
-                "enum": [
-                  "production",
-                  "development"
-                ]
-              }
-            },
-            "required": [
-              "kind",
-              "version",
-              "buildChannel"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "ssh"
-              },
-              "version": {
-                "type": "string"
-              },
-              "buildChannel": {
-                "enum": [
-                  "production",
-                  "development"
-                ]
-              },
-              "session": {
-                "$ref": "#/$defs/RemoteSessionInfo"
-              }
-            },
-            "required": [
-              "kind",
-              "version",
-              "buildChannel",
-              "session"
-            ]
-          }
-        ]
+        "$ref": "#/$defs/RuntimeInfo"
       }
     },
     {
@@ -283,35 +138,7 @@
     {
       "path": "/_orx/stop-host",
       "output": {
-        "type": "object",
-        "properties": {
-          "instanceId": {
-            "type": "string"
-          },
-          "activeTurnCount": {
-            "type": "integer"
-          },
-          "queuedMessageCount": {
-            "type": "integer"
-          },
-          "pendingPermissionCount": {
-            "type": "integer"
-          },
-          "activeRunCount": {
-            "type": "integer"
-          },
-          "attachmentCount": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "instanceId",
-          "activeTurnCount",
-          "queuedMessageCount",
-          "pendingPermissionCount",
-          "activeRunCount",
-          "attachmentCount"
-        ]
+        "$ref": "#/$defs/StopHostPreview"
       }
     }
   ],
@@ -14081,14 +13908,7 @@
       "type": "object",
       "properties": {
         "phase": {
-          "type": "string",
-          "enum": [
-            "downloading",
-            "unpacking",
-            "opening",
-            "preparing",
-            "uploading"
-          ]
+          "$ref": "#/$defs/OperationPhase"
         },
         "bytes": {
           "type": "integer",
@@ -14106,46 +13926,12 @@
         "result": {
           "anyOf": [
             {
-              "type": "object",
-              "properties": {
-                "sharedProject": {
-                  "$ref": "#/$defs/PublishedProject"
-                },
-                "skipped": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": [
-                "sharedProject",
-                "skipped"
-              ]
-            },
-            {
-              "type": "object",
-              "properties": {
-                "project": {
-                  "$ref": "#/$defs/ProjectView"
-                },
-                "missingBranches": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": [
-                "project",
-                "missingBranches"
-              ]
+              "$ref": "#/$defs/OperationResult"
             },
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "error": {
           "type": [
@@ -14157,6 +13943,86 @@
       "required": [
         "phase",
         "bytes"
+      ]
+    },
+    "OperationAnswer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OperationResult"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "operationId"
+          ]
+        }
+      ]
+    },
+    "OperationPhase": {
+      "type": "string",
+      "enum": [
+        "downloading",
+        "unpacking",
+        "opening",
+        "preparing",
+        "uploading"
+      ]
+    },
+    "OperationResult": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sharedProject": {
+              "$ref": "#/$defs/PublishedProject"
+            },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "project": {
+              "$ref": "#/$defs/ProjectView"
+            },
+            "counts": {
+              "$ref": "#/$defs/ShareCounts"
+            }
+          },
+          "required": [
+            "sharedProject",
+            "skipped",
+            "project",
+            "counts"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/ProjectView"
+            },
+            "missingBranches": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "counts": {
+              "$ref": "#/$defs/ShareCounts"
+            }
+          },
+          "required": [
+            "project",
+            "missingBranches",
+            "counts"
+          ]
+        }
       ]
     },
     "OptionChoice": {
@@ -17348,6 +17214,62 @@
         "run"
       ]
     },
+    "RuntimeInfo": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "buildChannel": {
+              "type": "string",
+              "enum": [
+                "production",
+                "development"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "local"
+            }
+          },
+          "required": [
+            "kind",
+            "version",
+            "buildChannel"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "buildChannel": {
+              "type": "string",
+              "enum": [
+                "production",
+                "development"
+              ]
+            },
+            "session": {
+              "$ref": "#/$defs/RemoteSessionInfo"
+            },
+            "kind": {
+              "type": "string",
+              "const": "ssh"
+            }
+          },
+          "required": [
+            "kind",
+            "version",
+            "buildChannel",
+            "session"
+          ]
+        }
+      ]
+    },
     "SaveAcpKeyReq": {
       "type": "object",
       "properties": {
@@ -18812,6 +18734,31 @@
         "requiresNpm"
       ]
     },
+    "ShareCounts": {
+      "type": "object",
+      "properties": {
+        "experiments": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "chats": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "experiments",
+        "runs",
+        "chats"
+      ]
+    },
     "ShellCommandReq": {
       "type": "object",
       "properties": {
@@ -20036,6 +19983,47 @@
         "user",
         "agent",
         "rule"
+      ]
+    },
+    "StopHostPreview": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        },
+        "activeTurnCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "queuedMessageCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pendingPermissionCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "activeRunCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "attachmentCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "instanceId",
+        "activeTurnCount",
+        "queuedMessageCount",
+        "pendingPermissionCount",
+        "activeRunCount",
+        "attachmentCount"
       ]
     },
     "StoredAgentSelection": {
