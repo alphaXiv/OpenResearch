@@ -159,6 +159,7 @@ export default defineConfig({
       files: ["ui/src/queries/**"],
       rules: {
         "no-restricted-imports": ["error", { patterns: [componentValues, { group: ["**/mutations/**", "@clo/react-mutation"] }] }],
+        "no-restricted-properties": ["error", { object: "ws", property: "api" }],
       },
     },
     {
