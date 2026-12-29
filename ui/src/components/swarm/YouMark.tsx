@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { User } from "lucide-react";
-import { useMachines } from "../../machineSelection";
-import { m } from "../../paraglide/messages.js";
-import { cn } from "../ui/cn";
+import { useMachines } from "@/hooks/useMachines";
+import { m } from "@/paraglide/messages.js";
+import { cn } from "@/components/ui/cn";
 
 export function useOwnName(): string {
   const { useOpenResearchAccount, useAlphaXivMe } = useMachines().owner.queries;

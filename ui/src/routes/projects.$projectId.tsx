@@ -1,9 +1,9 @@
 import { noop } from "@tanstack/react-query";
 import { createFileRoute, notFound, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
-import App from "../App";
-import { useRuntime } from "../RemoteRuntime";
-import { parseDestination, parsePane, type Pane } from "../workspaceState";
+import App from "@/components/layout/App";
+import { useRuntime } from "@/components/layout/RemoteRuntime";
+import { parseDestination, parsePane, type Pane } from "@/utils/workspaceState";
 
 export const Route = createFileRoute("/projects/$projectId")({
   validateSearch: (search): { pane?: Pane } => ({ pane: parsePane(search.pane) }),

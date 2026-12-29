@@ -5,7 +5,7 @@ const rawColor = /#[\da-fA-F]{3,8}(?![\da-fA-F])|(?:color-mix|color|hsla?|lab|lc
 const colorValue = /^(?:#|[a-z]+$|var\(--|(?:color-mix|color|hsla?|lab|lch|light-dark|oklab|oklch|rgba?)\()/i
 const svgPaintAttribute = /\b(?:fill|floodColor|lightingColor|stopColor|stroke)\s*=\s*["'][^"']*$/
 
-const useToken = 'Use a token from ui/src/theme.css.'
+const useToken = 'Use a token from ui/src/css/theme.css.'
 
 function isSvgPaintValue(source: string, index: number) {
   return svgPaintAttribute.test(source.slice(Math.max(0, index - 120), index))

@@ -1,8 +1,8 @@
-import { WorkspaceDomContext } from "../../WorkspaceDom";
+import { WorkspaceDomContext } from "./WorkspaceDom";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { EscapeScope } from "../EscapeScope";
+import { EscapeScope } from "./EscapeScope";
 import { cn } from "./cn";
 
 type StringClass<T> = Omit<T, "className"> & { className?: string };

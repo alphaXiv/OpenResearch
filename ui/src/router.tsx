@@ -1,7 +1,7 @@
 import { createRouter, createMemoryHistory } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
-import { RouteFailure, RouteNotFound, RoutePending } from "./routePages";
-import type { Workspace } from "./workspace";
+import { RouteFailure, RouteNotFound, RoutePending } from "@/components/layout/routePages";
+import type { Workspace } from "@/hooks/useWorkspace";
 
 export function createWorkspaceRouter(workspace: Workspace, initialLocation = "/") {
   let resolved = false;

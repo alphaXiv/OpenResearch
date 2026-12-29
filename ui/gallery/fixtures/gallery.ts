@@ -1,8 +1,8 @@
-import type { Run, RunStatus } from "../../src/api";
-import type { RunBannerLevel } from "../../src/api.gen";
-import { runActive } from "../../src/runDisplay";
-import { bindingsOf, runTone, statedFlag } from "../../src/runMonitor/model";
-import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "../../src/runMonitor/types";
+import type { Run, RunStatus } from "@/api/api";
+import type { RunBannerLevel } from "@/api/api.gen";
+import { runActive } from "@/utils/runs/runDisplay";
+import { bindingsOf, runTone, statedFlag } from "@/utils/runs/monitor/model";
+import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "@/api/runMonitorTypes";
 import { flagged as flaggedReport } from "./flagged";
 import { pipeline as pipelineReport } from "./pipeline";
 import { running as runningReport } from "./running";

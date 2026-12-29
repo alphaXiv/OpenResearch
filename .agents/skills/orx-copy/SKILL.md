@@ -73,8 +73,8 @@ orx-flows lists what a request must answer. The words:
 
 - **Every user-visible string is a message:** `m.key()` from `ui/src/paraglide/messages.js`, never a literal in JSX, including `aria-label` and tooltip text.
 - **Keys name the place and the gist,** in the existing style: `onboarding_install_git`, `settings_page_…`, `chat_…`. Reuse `common_cancel`, `common_confirm` and the other `common_` keys rather than making copies.
-- **Wrap every interpolated value** so it can't reorder the sentence around it: `ltr(value)` for paths, IPs, commands and IDs, `autoDir(value)` for things users name, like a project, chat or host (`ui/src/i18n.ts`). No lint checks this.
-- **Format through the locale:** `fmtNumber`, `fmtClock` and `fmtBytes` from `ui/src/i18n.ts`, and `new Intl.ListFormat(getLocale())` to join a list, never `", "` and "and".
+- **Wrap every interpolated value** so it can't reorder the sentence around it: `ltr(value)` for paths, IPs, commands and IDs, `autoDir(value)` for things users name, like a project, chat or host (`ui/src/utils/i18n.ts`). No lint checks this.
+- **Format through the locale:** `fmtNumber`, `fmtClock` and `fmtBytes` from `ui/src/utils/i18n.ts`, and `new Intl.ListFormat(getLocale())` to join a list, never `", "` and "and".
 - **Add each key to every catalog in `ui/messages/`,** translated, never English pasted into the others. Keep `{placeholders}` identical in each. `pnpm lint` fails on a missing key, a mismatched placeholder or an HTML entity.
 - **Rewording a string rewrites it in every catalog.** If the meaning changes, rename the key so a stale translation can't survive.
 - **A new catalog, or a large batch of keys, gets a review pass in that language** before it ships.
