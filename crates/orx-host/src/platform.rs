@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
 
-const UNREADABLE_SETTLE: Duration = Duration::from_millis(1000);
-const BRIEF_SETTLE: Duration = Duration::from_millis(15);
+pub const QUICK_RETRY: Duration = Duration::from_millis(15);
+pub const THOROUGH_RETRY: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Clone)]
 pub struct Process {
@@ -136,11 +136,11 @@ pub(crate) struct ProcessTable {
 }
 
 impl ProcessTable {
-    pub(crate) fn read(born_after: Option<u64>, settle: Duration) -> io::Result<Self> {
+    pub(crate) fn read(born_after: Option<u64>, retry_for: Duration) -> io::Result<Self> {
         Ok(Self::from_pids(
             pids()?,
             born_after,
-            settle,
+            retry_for,
             process,
             process_uid,
             environment,
@@ -150,7 +150,7 @@ impl ProcessTable {
     fn from_pids(
         pids: Vec<u32>,
         born_after: Option<u64>,
-        settle: Duration,
+        retry_for: Duration,
         process: impl Fn(u32) -> io::Result<Process>,
         process_uid: impl Fn(u32) -> io::Result<u32>,
         environment: impl Fn(u32) -> io::Result<Vec<u8>>,
@@ -164,7 +164,7 @@ impl ProcessTable {
             .into_iter()
             .filter(|&pid| !table.inspect(pid, &process, &process_uid, &environment))
             .collect();
-        let deadline = Instant::now() + settle;
+        let deadline = Instant::now() + retry_for;
         let mut delay = Duration::from_millis(5);
         loop {
             unreadable.retain(|pid| {
@@ -276,23 +276,11 @@ impl ProcessTable {
     }
 }
 
-pub fn scan(wrapper: Option<&ProcessIdentity>, tag: &str, subreaper: bool) -> io::Result<Scan> {
-    scan_within(wrapper, tag, subreaper, UNREADABLE_SETTLE)
-}
-
-pub(crate) fn scan_brief(
+pub fn scan(
     wrapper: Option<&ProcessIdentity>,
     tag: &str,
     subreaper: bool,
-) -> io::Result<Scan> {
-    scan_within(wrapper, tag, subreaper, BRIEF_SETTLE)
-}
-
-fn scan_within(
-    wrapper: Option<&ProcessIdentity>,
-    tag: &str,
-    subreaper: bool,
-    settle: Duration,
+    retry_for: Duration,
 ) -> io::Result<Scan> {
     if let Some(wrapper) = wrapper {
         if wrapper.node != node()? || wrapper.boot_id != boot_id()? {
@@ -303,7 +291,7 @@ fn scan_within(
         }
     }
     let born_after = wrapper.map(|wrapper| wrapper.starttime);
-    Ok(ProcessTable::read(born_after, settle)?.select(wrapper, tag, subreaper))
+    Ok(ProcessTable::read(born_after, retry_for)?.select(wrapper, tag, subreaper))
 }
 
 pub fn signal(process: &Process, signal: i32) -> io::Result<()> {
