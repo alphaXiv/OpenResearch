@@ -11,13 +11,16 @@ test('chats an agent starts at the same time in its own worktree all answer', as
 
   await project.open(page)
   await send(page, 'Check every split.')
+  const sent = Date.now()
   await expect(page.getByText('Checks started.')).toBeVisible()
+  const started = Date.now()
   await expect.poll(async () => {
     const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
     const sideChats = sessions.filter((session) => session.sideParentSessionId)
     const states = await Promise.all(sideChats.map(({ id }) => chatState(page, id)))
     return states.map(({ messages }) => messages.find(({ role }) => role === 'assistant')?.parts)
   }).toMatchObject(tasks.map(() => [{ state: { status: 'completed' } }, { text: 'Split checked.' }]))
+  console.log(`TIMING started=${started - sent} answered=${Date.now() - started}`)
 })
 
 test('a side chat and its sub-agent open in tabs beside the main chat', async ({ page, project, agent }) => {
