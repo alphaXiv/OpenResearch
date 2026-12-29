@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::thread::JoinHandle;
 
 pub struct Delivery {
@@ -20,7 +20,7 @@ impl Delivery {
         fs::create_dir_all(dir)?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
         let part = fresh_part(dir)?;
-        let mut tar = Command::new("tar")
+        let mut tar = crate::exec::command("tar")
             .args(["-xf", "-", "-C"])
             .arg(&part)
             .stdin(Stdio::piped())

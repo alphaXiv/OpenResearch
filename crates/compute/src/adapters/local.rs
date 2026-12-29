@@ -239,7 +239,6 @@ impl Local {
                     .arg(&binary)
                     .args(["verify-self", &sha])
                     .envs(&env)
-                    .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .output()
                     .map_err(|error| {
@@ -281,7 +280,6 @@ impl Local {
                 .args(["wrap", "--keep-awake"])
                 .arg(system::paths::canonicalize(&dir)?)
                 .envs(&env)
-                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(diagnostics)
                 .status()?;

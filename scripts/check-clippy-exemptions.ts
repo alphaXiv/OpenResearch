@@ -35,7 +35,7 @@ const exemptions: Record<string, { lifts: string[]; imports?: RegExp; sites?: Re
       'Client::builder()': 2,
     },
   },
-  'crates/supervisor': { lifts: ['std::process::Command::new'] },
+  'crates/supervisor': { lifts: ['std::process::Command::new'], sites: { 'Command::new(': 1 } },
   'crates/keeper': { lifts: ['std::process::Command::new'] },
   'packaging/windows/launcher': { lifts: ['std::process::Command::new'] },
 }

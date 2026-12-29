@@ -269,7 +269,10 @@ pub(crate) fn exec(command: &mut std::process::Command) -> std::io::Error {
     use std::os::unix::process::CommandExt as _;
 
     flush_stderr();
-    let error = command.stderr(successor_stderr()).exec();
+    let error = command
+        .stdin(std::process::Stdio::inherit())
+        .stderr(successor_stderr())
+        .exec();
     if let Some(relay) = STDERR_RELAY.get() {
         // SAFETY: a plain syscall on descriptors this process owns.
         unsafe {

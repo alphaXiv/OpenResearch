@@ -542,7 +542,6 @@ fn validate_block(block: &Block) -> Result<std::result::Result<(), String>> {
         .arg(&check)
         .arg("-G")
         .arg(&block.host)
-        .stdin(std::process::Stdio::null())
         .output()
         .map_err(|error| anyhow!("Could not run ssh to check {}: {error}", block.host));
     let _ = std::fs::remove_file(&check);
