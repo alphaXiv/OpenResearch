@@ -8,7 +8,8 @@ import { m } from "@/paraglide/messages.js";
 import { mutSetChatLitSources, mutSetLitSources, mutUpdateProjectSettings } from "@/queries/settings";
 
 import { LitSourceLogo, LIT_SOURCE_NAME, type LitSource } from "@/components/projects/LitSourceLogo";
-import { IconButton, MenuItem, SwitchIndicator, Tooltip, showAlert } from "@/components/ui";
+import { IconButton, MenuItem, SwitchIndicator, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export const LIT_SOURCES: LitSource[] = ["alphaxiv", "openalex", "biorxiv", "pubmed"];
 

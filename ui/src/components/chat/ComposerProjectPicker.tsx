@@ -13,7 +13,8 @@ import { useMachines } from "@/hooks/useMachines";
 import { ProjectIconTile } from "@/components/projects/ProjectIcon";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { MachineIcon } from "@/components/settings/RemoteIcon";
-import { Button, IconButton, MENU_LABEL, MenuItem, Spinner, Tooltip, showAlert } from "@/components/ui";
+import { Button, IconButton, MENU_LABEL, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export interface MachineProjectGroup {
   id: string;

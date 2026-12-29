@@ -2,7 +2,7 @@ import type { AgentSelection, Api, UploadedAttachment } from "@/api/api";
 import type { TextAnnotation } from "@/api/api.gen";
 import type { WorkspaceClient } from "@/api/client";
 import type { WorkspaceEvents } from "@/hooks/useWorkspace";
-import { showAlert } from "@/components/ui/Toast";
+import { showAlert } from "@/utils/showAlert";
 import { ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { isRecord } from "@/utils/workspaceState";

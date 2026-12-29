@@ -2,7 +2,7 @@ import { MutationClient } from "@clo/react-mutation";
 import { queryClientOptimisticHelpers } from "@clo/react-mutation/tanstack-query";
 import type { QueryClient } from "@tanstack/react-query";
 
-import { showAlert } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 type Helpers = ReturnType<ReturnType<typeof queryClientOptimisticHelpers>>;
 

@@ -32,7 +32,8 @@ import { MachineIcon, RemoteIcon } from "@/components/settings/RemoteIcon";
 import { useUpdateStatus } from "./UpdateBanner";
 
 import { disconnectMachine, forgetMachine } from "@/components/settings/RemoteStopDialog";
-import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { cn } from "@/components/ui/cn";
 import { MachineGlance, RunningMenuSection, showFleetDialog, UsageLine } from "@/components/settings/MachineViews";
 import { usageBlocked, useActiveRuns, useAgentMachines, useMachineSample, type AgentMachine } from "@/utils/usage";

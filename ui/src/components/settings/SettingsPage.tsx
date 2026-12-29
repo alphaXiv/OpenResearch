@@ -70,6 +70,8 @@ import {
   mutSetBugReports,
   mutSignOutOpenResearch,
   mutUpdateUiState,
+  moveDataDir,
+  type DataDirMove,
 } from "@/queries/settings";
 import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/queries/overleaf";
 
@@ -170,27 +172,8 @@ import { StatusBadge } from "@/components/runs/StatusBadge";
 import { SettingsCommandTerminal, SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
 import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
-import {
-  Badge,
-  Button,
-  ButtonLink,
-  DialogActions,
-  DialogActionsSlot,
-  IconButton,
-  IconButtonLink,
-  Input,
-  LoadingRow,
-  MENU_POPUP,
-  MENU_SEPARATOR,
-  MenuItem,
-  SEGMENTED_CLASS_NAME,
-  showAlert,
-  Spinner,
-  Switch,
-  Textarea,
-  Tooltip,
-  type BadgeVariant,
-} from "@/components/ui";
+import { Badge, Button, ButtonLink, DialogActions, DialogActionsSlot, IconButton, IconButtonLink, Input, LoadingRow, MENU_POPUP, MENU_SEPARATOR, MenuItem, SEGMENTED_CLASS_NAME, Spinner, Switch, Textarea, Tooltip, type BadgeVariant } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 const SETTINGS_CARD_CLASS_NAME = [
   "settings-card [&_>_.error]:text-accent-red [&_>_.error]:text-base",
@@ -4962,18 +4945,11 @@ const MOVE_PHASE_LABELS: Partial<Record<string, () => string>> = {
 };
 const movePhaseLabel = (phase: string) => MOVE_PHASE_LABELS[phase]?.() ?? phase;
 
-type MoveState =
-  | { kind: "idle" }
-  | { kind: "moving"; phase: string; copied: number; total: number }
-  | { kind: "done"; oldPathLeft?: string | null }
-  | { kind: "error"; message: string };
-
 function StorageTab() {
-  const { showConfirmDialog } = useWorkspace().dialogs;
-
-  const { getDataDirQuery } = useWorkspace().queries;
-  const { listen } = useWorkspace().events;
-  const { validateDataDir, moveDataDir } = useWorkspace().api;
+  const workspace = useWorkspace();
+  const { showConfirmDialog } = workspace.dialogs;
+  const { getDataDirQuery, dataDirMoveQuery } = workspace.queries;
+  const { validateDataDir } = workspace.api;
 
   const settingsOptions = getDataDirQuery();
   const settingsQuery = useQuery(settingsOptions);
@@ -4982,34 +4958,19 @@ function StorageTab() {
   const [path, setPath] = useState("");
   const [checking, setChecking] = useState(false);
   const [validation, setValidation] = useState<DataDirValidation | null>(null);
-  const [move, setMove] = useState<MoveState>({ kind: "idle" });
+  const move: DataDirMove = useQuery(dataDirMoveQuery()).data ?? { kind: "idle" };
+  const [shownCurrent, setShownCurrent] = useState<string | null>(null);
+  const [shownMove, setShownMove] = useState(move.kind);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (settings) setPath((current) => current || settings.current);
-  }, [settings]);
-
-  useEffect(() => {
-    return listen({
-      "datadir.move.progress"({ phase, copiedBytes, totalBytes }) {
-        setMove((m) => {
-          const prevTotal = m.kind === "moving" ? m.total : 0;
-          return {
-            kind: "moving",
-            phase,
-            copied: copiedBytes,
-            total: totalBytes || prevTotal,
-          };
-        });
-      },
-      "datadir.move.done"({ oldPathLeft }) {
-        setMove({ kind: "done", oldPathLeft });
-        setValidation(null);
-        setPath("");
-      },
-      "datadir.move.error": ({ error }) => setMove({ kind: "error", message: error }),
-    });
-  }, [listen]);
+  if (settings && settings.current !== shownCurrent) {
+    setShownCurrent(settings.current);
+    setPath(settings.current);
+  }
+  if (move.kind !== shownMove) {
+    setShownMove(move.kind);
+    if (move.kind === "done") setValidation(null);
+  }
 
   const envForced = settings?.source === "env";
   const trimmed = path.trim();
@@ -5038,15 +4999,7 @@ function StorageTab() {
       description: m.storage_move_confirm({ path: ltr(trimmed) }),
       confirmLabel: m.storage_move_here(),
       onCancel: "close",
-      onConfirm: async () => {
-        setMove({ kind: "moving", phase: "preparing", copied: 0, total: validation && "treeBytes" in validation ? validation.treeBytes : 0 });
-        try {
-          await moveDataDir(trimmed);
-        } catch (err) {
-          setMove({ kind: "idle" });
-          throw err;
-        }
-      },
+      onConfirm: () => moveDataDir(workspace, trimmed, validation && "treeBytes" in validation ? validation.treeBytes : 0),
     });
   }
 
