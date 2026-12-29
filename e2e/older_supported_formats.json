@@ -12,13 +12,13 @@
     "code": ["crates/orx/src/commands/up/api_v2.rs"]
   },
   {
-    "protects": "Lines and environment a run script relies on",
+    "protects": "Environment and notify file a run script relies on",
     "until": "current",
     "tests": ["payload.spec.ts"],
     "code": []
   },
   {
-    "protects": "Unfinished runs with a saved source archive, their stored handles, server discovery and shared SSH connections",
+    "protects": "Unfinished runs with a saved source archive, their stored handles and server discovery",
     "until": "0.3.0",
     "tests": ["upgrade.spec.ts"],
     "code": ["crates/compute/src/adapters/k8s.rs", "crates/compute/src/jobs/kubernetes.rs", "crates/compute/src/jobs/ssh/cleanup.rs", "crates/supervisor/src/wrap/mod.rs"],
@@ -146,7 +146,7 @@
     }
   },
   {
-    "protects": "Unfinished runs, their stored handles, server discovery and shared SSH connections",
+    "protects": "Unfinished runs, their stored handles and server discovery",
     "until": "current",
     "tests": ["upgrade.spec.ts"],
     "code": [],

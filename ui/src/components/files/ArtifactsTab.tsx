@@ -20,7 +20,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "@/api/api";
 import type { ArtifactEntry, ArtifactsListing } from "@/api/api.gen";
-import { mutDeleteArtifact, mutManageArtifactFile } from "@/queries/files";
+import { mutDeleteArtifact, mutManageArtifactFile } from "@/mutations/files";
 import { CodeView } from "./CodeView";
 import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
 import { MarkdownEditor } from "./MarkdownEditor";
@@ -36,7 +36,8 @@ import {
   type FileContextMenuEvent,
   type FileContextMenuTarget,
 } from "./FileTreeActions";
-import { IconButton, IconButtonLink, LoadingRow, showAlert, Spinner } from "@/components/ui";
+import { IconButton, IconButtonLink, LoadingRow, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 const TREE_WIDTH_KEY = "orx:files-tree-width";
 const COLLAPSED_DIRS_KEY_PREFIX = "orx:artifacts-collapsed:";

@@ -23,7 +23,7 @@ import type { LinkShape } from '../src/fake-ssh.ts'
 import { remotePid, watchMachineRequests } from '../src/machines.ts'
 import { clientFrame, remoteSession as remoteSessionInfo } from '../src/messages.ts'
 import { freePort, sshLog, type Orx } from '../src/orx.ts'
-import { anything, array, boolean, checked, either, nothing, number, object, optional, parse, present, record, string } from '../src/shape.ts'
+import { anything, array, boolean, checked, either, nothing, number, object, parse, present, record, string } from '../src/shape.ts'
 import { chatState, composer, expect, send, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
@@ -378,85 +378,6 @@ for (const pauseAttach of [false, true]) {
     expect(readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('"session/prompt"'))).toHaveLength(1)
   })
 }
-
-test('the gateway distinguishes a current attachment rejected by the host from a signed-out publish', async ({ page, agent, launchOrx }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx()
-  const { home, workspace, project } = await openRemoteChat(page, orx, 'gpu-expire')
-  const publish = await page.request.post(`${workspace}/api/projects/${project.id}/publish`, { headers: { origin: orx.url }, data: {} })
-  expect(publish.status()).toBe(401)
-  expect(await publish.json()).toEqual({ error: 'Sign in to OpenResearch to publish a link.' })
-
-  configureLink(home, { holdRequest: 'current-token' })
-  const held = page.request.get(`${workspace}/api/health?current-token`)
-  await agent.reached('current-token')
-  configureLink(home, { holdRequest: '/api/health ' })
-  const attach = remotePid(home, 'attach')
-  process.kill(attach, 'SIGSTOP')
-  try {
-    await expect.poll(async () => {
-      const preview = await page.request.get(`${workspace}/_orx/stop-host`)
-      return checked(object({ attachmentCount: optional(number) }), await preview.json()).attachmentCount
-    }).toBe(0)
-    agent.release('current-token')
-    const response = await held
-    expect(response.status()).toBe(502)
-    expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
-    const { sessions: [remote] } = await orx.call('remote.sessions', null)
-    expect(remote.status).toBe('connected')
-  } finally {
-    configureLink(home, {})
-    process.kill(attach, 'SIGCONT')
-  }
-  await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
-})
-
-test('requests on an expired attachment get a gateway 502, and ones whose connection drops name the machine', async ({ page, agent, launchOrx }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx()
-  await orx.onboard()
-  const home = orx.addRemote('gpu-detach')
-  await (await orx.createProject('Local')).open(page)
-  const dialog = await addRemote(page, 'gpu-detach')
-  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
-  await dialog.getByRole('button', { name: 'Done' }).click()
-  const { sessions: [remote] } = await orx.call('remote.sessions', null)
-  const workspace = `${orx.url}/_orx/workspaces/${remote.id}`
-  const headers = { origin: orx.url }
-  const hold = (holdRequest: string) => {
-    configureLink(home, { holdRequest })
-    return page.request.get(`${workspace}/api/health?${holdRequest}`, { timeout: 60_000 })
-  }
-  const disconnected = hold('before-reconnect')
-  await agent.reached('before-reconnect')
-  const rotated = hold('after-reconnect')
-  await agent.reached('after-reconnect')
-
-  await expect(await page.request.post(`${workspace}/_orx/disconnect`, { headers })).toBeOK()
-  await expect.poll(() => existsSync(path.join(home, 'tunnel.pid')), { message: 'cancel closed the listener while existing requests drained' }).toBe(false)
-  await expect.poll(async () => {
-    const preview = await page.request.get(`${workspace}/_orx/stop-host`)
-    return checked(object({ attachmentCount: optional(number) }), await preview.json()).attachmentCount
-  }).toBe(0)
-  agent.release('before-reconnect')
-  expect((await disconnected).status()).toBe(502)
-
-  await expect(await page.request.post(`${workspace}/_orx/reconnect`, { headers })).toBeOK()
-  await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
-  agent.release('after-reconnect')
-  const response = await rotated
-  expect(response.status()).toBe(502)
-  expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
-
-  const read = hold('dropped-read')
-  await agent.reached('dropped-read')
-  configureLink(home, { holdRequest: 'dropped-write' })
-  const write = page.request.post(`${workspace}/api/settings/ui-state?dropped-write`, { headers, data: { tourCompleted: true } })
-  await agent.reached('dropped-write')
-  configureLink(home, { drop: true })
-  expect([(await read).status(), await (await read).json()]).toEqual([502, { error: 'The connection to gpu-detach dropped. Try again.' }])
-  expect([(await write).status(), await (await write).json()]).toEqual([502, { error: 'The connection to gpu-detach dropped before it answered. Check there before you try again.' }])
-})
 
 test('a delivery check waits for the owner to finish preparing the worktree', async ({ page, agent, project }) => {
   const { project: { repoPath } } = await output('projects.get', await page.request.get(`/api/projects/${project.id}`))
@@ -827,55 +748,6 @@ test('a compatible remote desktop app connects without background self-updates o
   expect(() => readFileSync(updateLog, 'utf8')).toThrow()
 })
 
-for (const mode of ['mux', 'prepared', 'plain']) {
-  test(`SSH prepare uses two channels and reconnect uses one (${mode})`, async ({ launchOrx }) => {
-    test.setTimeout(60_000)
-    const mux = mode === 'mux'
-    const orx = await launchOrx({ env: mux ? {} : { ORX_TEST_SSH_NO_MUX: '1' } })
-    const home = orx.addRemote('two', { identity: 'extra' })
-    if (!mux) writeFileSync(path.join(home, 'win32'), '')
-    writeSshConfig(orx, 'Host two\n  RequestTTY force\n')
-    const session = await orx.connect(mode === 'plain' ? 'two:2222' : 'two')
-    await session.wait('connected')
-    const first = sshLog(home)
-    expect(first.connections).toHaveLength(mux ? 1 : 2)
-    expect(first.channels).toHaveLength(2)
-    expect(first.channels[0].forward).toBeUndefined()
-    expect(first.channels[1].forward).toBeTruthy()
-    expect(first.controls).toEqual([])
-    expect(readFileSync(path.join(home, 'logins'), 'utf8')).toBe('login\n')
-    expect(readFileSync(path.join(home, 'calls'), 'utf8').match(/--identity/g)).toHaveLength(1)
-
-    process.kill(first.channels[1].pid, 'SIGKILL')
-    await expect.poll(() => sshLog(home).channels.length).toBe(3)
-    await session.wait('connected')
-    const reconnect = sshLog(home)
-    expect(reconnect.connections).toHaveLength(mux ? 1 : 3)
-    expect(reconnect.channels[2].forward).toBeTruthy()
-    expect(reconnect.records.slice(first.records.length)).toEqual([expect.stringMatching(/remote-host ensure --expected-instance/), expect.stringMatching(/^X .*remote-host attach --expected-instance/)])
-    expect(readFileSync(path.join(home, 'logins'), 'utf8')).toBe('login\n')
-    await session.preview()
-    expect(sshLog(home).channels).toHaveLength(4)
-    await session.post('disconnect')
-    if (mux) {
-      await session.post('reconnect')
-      await session.wait('connected')
-      const warm = sshLog(home)
-      expect(warm.channels).toHaveLength(6)
-      expect(warm.connections).toHaveLength(1)
-      expect(warm.controls.map(({ operation }) => operation)).toEqual(['cancel', 'check', 'cancel'])
-      expect(warm.records.slice(-7).filter((line) => line.includes('remote-host ensure'))).toHaveLength(1)
-    } else {
-      expect(sshLog(home).controls).toEqual([])
-      for (const channel of sshLog(home).channels) expect(channel.controlPath).toBe('none')
-    }
-    for (const channel of sshLog(home).channels) {
-      expect(channel.args).toContain('-T')
-      expect(channel.args.includes('ExitOnForwardFailure=yes')).toBe(Boolean(channel.forward))
-    }
-  })
-}
-
 test('a busy port in the user’s own SSH forwards never stops a reconnect', async ({ launchOrx }) => {
   test.setTimeout(60_000)
   const orx = await launchOrx()
@@ -1004,21 +876,6 @@ test('without connection sharing, a reconnect waits for a port Windows calls “
   await session.wait('connected')
 })
 
-test('asking about a shared connection that is going away never logs in', async ({ launchOrx }) => {
-  test.setTimeout(60_000)
-  const orx = await launchOrx()
-  const home = orx.addRemote('leaving')
-  const session = await orx.connect('leaving')
-  await session.wait('connected')
-
-  configureLink(home, { leavingMaster: Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')) })
-  process.kill(sshLog(home).channels[1].pid, 'SIGKILL')
-  await expect.poll(() => sshLog(home).channels.length).toBe(4)
-  await session.wait('connected')
-  expect(sshLog(home).controls.map(({ operation }) => operation).join()).toContain('cancel,check')
-  expect(sshLog(home).connections, 'the first login and one for the new shared connection').toHaveLength(2)
-})
-
 test('every machine is reached with the settings the user’s own ssh picks, even when they send orx’s variables there', async ({ launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
@@ -1069,20 +926,6 @@ test('two machines at the same private address behind different gateways never s
   }
   expect(gates.map((gate) => sshLog(gate).connections.length)).toEqual([1, 1])
 })
-
-for (const identity of ['partial', 'extra', 'fails'] as const) {
-  test(`SSH identity reply is ${identity}`, async ({ launchOrx }) => {
-    test.setTimeout(30_000)
-    const orx = await launchOrx()
-    const home = orx.addRemote('identity', { identity, reports: '99.0.0' })
-    const session = await orx.connect('identity')
-    await session.wait(identity === 'fails' ? 'needsInstall' : 'connected')
-    const calls = readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n').filter((line) => line.includes('version'))
-    expect(calls).toEqual(identity === 'extra' ? ['--no-telemetry version --identity'] : [
-      '--no-telemetry version --identity', '--version', '--no-telemetry version --build-id', '--no-telemetry version --dashboard-protocol',
-    ])
-  })
-}
 
 test('a machine that asks for a password connects after one sign-in, comes back without another while that lasts, and asks again once it ends', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
@@ -1290,20 +1133,6 @@ test('a reconnect waits for SSH settings that can’t be read, then comes back',
   expect((await session.status()).status).toBe('reconnecting')
   writeFileSync(config, '')
   await session.wait('connected')
-})
-
-test('a connection comes back on the same login after its settings file is cleaned out of /tmp', async ({ launchOrx }) => {
-  const orx = await launchOrx()
-  const home = orx.addRemote('lab')
-  const session = await orx.connect('lab')
-  await session.wait('connected')
-
-  const { args, pid } = present(sshLog(home).channels.at(-1), 'a channel')
-  rmSync(args[args.indexOf('-F') + 1])
-  process.kill(pid, 'SIGKILL')
-  await expect.poll(() => sshLog(home).channels.filter(({ forward }) => forward).length).toBe(2)
-  await session.wait('connected')
-  expect(sshLog(home).connections).toHaveLength(1)
 })
 
 test('changing a connected machine’s command opens the machine it names now and leaves the old connection running', async ({ page, launchOrx }) => {

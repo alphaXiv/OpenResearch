@@ -9,17 +9,18 @@ import { chatStatus, chatStatusWorking } from "@/utils/chat/chatStatus";
 import { markDemoSessionRead } from "@/utils/chat/demoSessionState";
 import { errorText } from "@/utils/errorText";
 import { appHotkeys } from "@/utils/hotkeys";
-import { autoDir, ltr } from "@/utils/i18n";
+import { autoDir, ltr, pluralMessage } from "@/utils/i18n";
 import { useMachines } from "@/hooks/useMachines";
 import { RAIL_DEFAULT_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel, sidebarFitsWithPanel } from "@/utils/panelLayout";
 import { m } from "@/paraglide/messages.js";
-import { mutDeleteChatSession, mutPatchChatSession, sortsAfter, useSidebarLists } from "@/queries/chat";
-import { mutCreateScratchProject } from "@/queries/projects";
+import { sortsAfter, useSidebarLists } from "@/queries/chat";
+import { mutDeleteChatSession, mutPatchChatSession } from "@/mutations/chat";
+import { mutCreateScratchProject } from "@/mutations/projects";
 import { RuntimeContext, usable } from "@/components/layout/RemoteRuntime";
 import type { ShownRun } from "@/api/runMonitorTypes";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarMachine, type SidebarRow } from "@/utils/sidebarLayout";
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "@/utils/sidebarPrefs";
-import { useTitleReveals } from "@/utils/chat/titleReveals";
+import { useTitleReveals } from "@/hooks/useTitleReveals";
 import { useWorkspace, WorkspaceContext } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { getTaskWorkspace, parseDestination, taskLocation } from "@/utils/workspaceState";
@@ -29,13 +30,13 @@ import { DesktopAppBanner } from "@/components/layout/DesktopAppBanner";
 import { RailHeader, SidebarToggle } from "@/components/layout/Header";
 import { projectLabel, showCreateProject } from "@/components/projects/NoProject";
 import { OfflineBanner } from "@/components/layout/OfflineBanner";
-import { pluralMessage } from "@/components/chat/ResearchCards";
+import { showAlert } from "@/utils/showAlert";
 import { SidebarHostRow } from "./SidebarHostRow";
 import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { StatusStrip } from "./StatusStrip";
 import { UpdateBanner, useUpdateStatus } from "@/components/layout/UpdateBanner";
 import { canUpdate } from "@/components/layout/WorkspaceConnection";
-import { Button, IconButton, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, Spinner, Tooltip } from "@/components/ui";
 import {
   MachineStatusRow,
   SidebarProjectCard,
@@ -340,7 +341,7 @@ function Sidebar({
   const settingsOpen = openDestination?.kind === "skills" || (openDestination?.kind === "settings" && openDestination.section !== "project");
   const chatOpen = openDestination?.kind === "task";
   const tourCompleted = useQuery(getUiStateQuery()).data?.tourCompleted;
-  const titleReveals = useTitleReveals(workspace.events.listen);
+  const titleReveals = useTitleReveals();
 
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
   const { data: projectActivity = [] } = useQuery(listProjectActivityQuery());

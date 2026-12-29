@@ -15,7 +15,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
 } from "react";
-import { useTitleReveals } from "@/utils/chat/titleReveals";
+import { useFollowOpenChat } from "@/hooks/useFollowOpenChat";
+import { useTitleReveals } from "@/hooks/useTitleReveals";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
@@ -24,8 +25,8 @@ import { chatSearchRanges } from "@/utils/chat/chatSearch";
 import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";
 import { LibraryPicker } from "./LibraryPicker";
 import { PendingProjectMove, showCreateProject } from "@/components/projects/NoProject";
-import { mutCreateScratchProject, mutUpdateProject } from "@/queries/projects";
-import { mutSetChatLitSources, mutClearUsageLimit } from "@/queries/settings";
+import { mutCreateScratchProject, mutUpdateProject } from "@/mutations/projects";
+import { mutSetChatLitSources, mutClearUsageLimit } from "@/mutations/settings";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
@@ -33,6 +34,7 @@ import { delegateStatus, delegatesOf, parentChat, type DelegateRow } from "@/uti
 import { taskLocation } from "@/utils/workspaceState";
 import { useShell } from "@/components/sidebar/Shell";
 import { markLiveUpdate } from "@/queries/live";
+import { syncChatSessions } from "@/queries/chat";
 import {
   mutCancelQueuedMessage,
   mutCompactChatSession,
@@ -53,8 +55,7 @@ import {
   mutSteerQueuedMessage,
   mutStopResearch,
   mutEditQueuedMessage,
-  syncChatSessions,
-} from "@/queries/chat";
+} from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "@/utils/chat/modelSelection";
@@ -77,7 +78,7 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { isImeKey } from "@/utils/imeKey";
 import { copyToClipboard } from "@/utils/clipboard";
 import { readClipboardImage } from "@/utils/chat/clipboardImage";
-import { autoDir, fmtClock, ltr } from "@/utils/i18n";
+import { autoDir, fmtClock, ltr, pluralMessage } from "@/utils/i18n";
 import {
   ArrowDown,
   ArrowLeft,
@@ -156,7 +157,7 @@ import {
   type ComposerStash,
 } from "@/utils/chat/composerStash";
 import type { OpenTranscriptTarget } from "./ActivityLabel";
-import { pluralMessage } from "./ResearchCards";
+import { showAlert } from "@/utils/showAlert";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import { ChatImageScope } from "@/components/files/Md";
 import { SteerUserBubble } from "./MessageAttachments";
@@ -205,7 +206,7 @@ import { ResumeDialog } from "./ResumeDialog";
 import { bashCommand, withoutBashPrefix } from "@/utils/chat/bashCommand";
 import { loadReadDemoSessions } from "@/utils/chat/demoSessionState";
 import type { TabOpenIntent } from "@/utils/tabPreview";
-import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { EnvRequestDock } from "./EnvRequestCard";
 import { PaperTitle } from "@/components/projects/PaperTitle";
@@ -553,7 +554,6 @@ export function ChatPanel({
   const agentSwitch = useMutate(mutPatchChatSession);
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
-  const { listen } = useWorkspace().events;
 
   const navigate = useNavigate();
   const { data: sidebarProjects = [] } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
@@ -672,7 +672,7 @@ export function ChatPanel({
   const activeLeafRef = useRef<string | null>(null);
   const preparingSend = useRef(false);
   const [launch, setLaunch] = useState<{ projectId: string; sessionId: string | null; reached?: boolean; left?: boolean; message: ChatMessage } | null>(null);
-  const titleReveals = useTitleReveals(listen);
+  const titleReveals = useTitleReveals();
   // Tombstones: a turn finishing in the same instant as a delete can emit its
   // final chat.session upsert *after* chat.session.deleted; ignoring upserts
   // for known-deleted ids keeps the ghost row from coming back.
@@ -1435,17 +1435,7 @@ export function ChatPanel({
     };
   }, [projectId, workspace]);
 
-  useEffect(() => listen({
-    "chat.session"({ session }) {
-      if (session.id === composerScopeRef.current.activeId && session.projectId !== projectId) {
-        onActiveSessionChangeRef.current(session.id, { projectId: session.projectId, replace: true });
-      }
-    },
-    "chat.session.deleted"({ sessionId }) {
-      const open = composerScopeRef.current;
-      if (sessionId === open.activeId && open.mainView === "chat") onActiveSessionChangeRef.current(null, { replace: true });
-    },
-  }), [projectId, listen]);
+  useFollowOpenChat(projectId, composerScopeRef, onActiveSessionChangeRef);
 
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {

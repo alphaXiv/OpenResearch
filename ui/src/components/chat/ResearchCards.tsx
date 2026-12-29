@@ -3,7 +3,7 @@ import { ChartSpline, ChevronRight, FlaskConical, NotebookText } from "lucide-re
 import { useContext, useId, useLayoutEffect, useState } from "react";
 import { fmtDuration, fmtNumber } from "@/api/api";
 import type { MetricSummary, RunStatus } from "@/api/api.gen";
-import { autoDir, ltr } from "@/utils/i18n";
+import { autoDir, ltr, pluralMessage } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { familyName, headlineMetric, paperHeader, type CitedPaper, type PaperMeta } from "@/utils/chat/researchActivity";
@@ -16,10 +16,6 @@ import { fileNameOf } from "@/utils/download";
 import { LitSourceLogo, paperUrl, type LitSource } from "@/components/projects/LitSourceLogo";
 import { Picture } from "@/components/files/Picture";
 import { StatusBadge } from "@/components/runs/StatusBadge";
-
-export function pluralMessage<T>(count: number, one: (params: T) => string, other: (params: T) => string) {
-  return new Intl.PluralRules(getLocale()).select(count) === "one" ? one : other;
-}
 
 const fmtYear = (year: number) => new Intl.NumberFormat(getLocale(), { useGrouping: false }).format(year);
 

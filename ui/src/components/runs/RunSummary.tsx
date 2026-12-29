@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import { mutDismissShownRun } from "@/queries/projects";
+import { mutDismissShownRun } from "@/mutations/projects";
 import { TONE_INK, type RunModel } from "@/utils/runs/monitor/model";
 import type { SummaryPart } from "@/utils/runs/monitor/summary";
 import { useWorkspace } from "@/hooks/useWorkspace";

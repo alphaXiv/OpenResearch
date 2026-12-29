@@ -4,7 +4,7 @@ import { useMutate } from "@clo/react-mutation";
 import { Monitor } from "lucide-react";
 import { useMachines } from "@/hooks/useMachines";
 import { m } from "@/paraglide/messages.js";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 import type { Workspace } from "@/hooks/useWorkspace";
 import { AgentIconTile, IconPicker, IconPickerButton, type TILE_SIZES } from "./AgentIcon";
 import { initialsMark } from "@/components/projects/ProjectIcon";

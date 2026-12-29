@@ -11,11 +11,11 @@ import { chatLiveUpdates, createChatQueries } from "@/queries/chat";
 import { createChatStore } from "@/queries/chatStore";
 import { createGlobalPersistence } from "@/mutations/workspacePersistence";
 import { createProjectPersistence } from "./useProjectWorkspace";
-import { createDialogs } from "@/components/ui/dialogs";
+import type { createDialogs } from "@/components/ui/dialogs";
 import { createComposerState } from "@/utils/chat/composerStash";
 import { createUnreadChats } from "@/utils/chat/unreadChats";
 
-export function createWorkspace(identity: string, basePath = "", queryClient = createQueryClient(), machine = "local") {
+export function createWorkspace(dialogs: ReturnType<typeof createDialogs>, identity: string, basePath = "", queryClient = createQueryClient(), machine = "local") {
   const client = createWorkspaceClient(queryClient, identity, basePath);
   const invalidation = createInvalidation(client);
   const api = createApi(client, invalidation);
@@ -36,7 +36,6 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
       projects.resumeSaves();
     },
   });
-  const dialogs = createDialogs();
   const composers = createComposerState(machine, api, events);
   client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };

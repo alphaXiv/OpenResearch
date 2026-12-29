@@ -4,7 +4,7 @@ import { ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import type { MediaGallery, MediaItem } from "@/api/runMonitorTypes";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { backendName } from "@/components/settings/BackendLogos";
+import { backendName } from "@/utils/computeTargets";
 import { ImageMenu } from "@/components/files/ImageMenu";
 import { ImageModal } from "@/components/files/ImageModal";
 import { Picture } from "@/components/files/Picture";

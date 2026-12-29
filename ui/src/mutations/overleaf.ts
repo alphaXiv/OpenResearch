@@ -1,7 +1,7 @@
 import type { OverleafResolution } from "@/api/api";
 import type { OverleafSettings, OverleafState } from "@/api/api.gen";
 import type { Workspace } from "@/hooks/useWorkspace";
-import { mutations } from "./mutations";
+import { mutations } from "./client";
 
 function showCredentials(ws: Workspace, credentials: Partial<OverleafSettings>) {
   ws.setScopedQueryData(ws.queries.getOverleafSettingsQuery().queryKey, (settings) => settings && { ...settings, ...credentials });
