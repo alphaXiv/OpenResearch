@@ -1,7 +1,8 @@
 import type { Api } from "../api";
 import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
-import { isCommit } from "./invalidation";
+import { artifactFamilies, isCommit } from "./invalidation";
+import type { LiveUpdates } from "./live";
 import { mutations } from "./mutations";
 import { queryOptions } from "@tanstack/react-query";
 import type * as api from "../api";
@@ -108,6 +109,13 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
     getOverleafStateQuery,
     getOverleafStatusQuery,
     getAbsoluteFileQuery,
+  };
+}
+
+export function fileLiveUpdates(ws: Workspace): LiveUpdates {
+  return {
+    artifacts: (projectId) =>
+      ws.invalidation.invalidateFamilies(artifactFamilies, ws.workspaceScope(), (query) => query.queryKey[3] === projectId),
   };
 }
 

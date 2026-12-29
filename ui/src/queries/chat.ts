@@ -4,8 +4,9 @@ import type { SidebarTotals, RespondReq } from "../api.gen";
 import type { ChatEvent } from "../events";
 import type { WorkspaceClient } from "./client";
 
-import { LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
-import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
+import { inputSummaryChanged, LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
+import { streamsSidebarRows } from "./invalidation";
+import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer, type LiveUpdates } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
 import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
@@ -395,6 +396,136 @@ function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: Side
     const totals = cardTotals ?? next.pages[0]?.totals;
     return totals ? withCounts(next, filter, withPendingMoves(identity, totals)) : next;
   });
+}
+
+export function markFinishedChatsUnread({ queryClient, isCurrentScope, unread }: Workspace) {
+  const busyByList = new Map<string, Set<string>>();
+  return queryClient.getQueryCache().subscribe((event) => {
+    const key = event.query.queryKey as QueryKey;
+    if (event.type !== "updated" || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
+    const data = event.query.state.data as SidebarList | undefined;
+    const sessions = data?.pages.flatMap((page) => page.sessions) ?? [];
+    const wasBusy = busyByList.get(event.query.queryHash);
+    for (const session of sessions) if (!session.busy && wasBusy?.has(session.id)) unread.finished(session.id);
+    busyByList.set(event.query.queryHash, new Set(sessions.filter((session) => session.busy).map((session) => session.id)));
+  });
+}
+
+export function chatLiveUpdates(ws: Workspace): LiveUpdates {
+  const { queryClient, deletedSessionIds, unread } = ws;
+  const { invalidateFamilies, removeSession } = ws.invalidation;
+  const { listChatSessionsQuery, listChatShownRunsQuery } = ws.queries;
+  const { dispatchChat } = ws.chat;
+  const scope = ws.workspaceScope();
+  const sessionLists = [...scope, "listChatSessions"];
+
+  const promptStates = new Map<string, string>();
+  const refreshSessionExperiments = coalesce(() => invalidateFamilies(["getSessionExperiments"], scope), 200);
+  const refreshChatLists = () =>
+    invalidateFamilies(streamsSidebarRows(queryClient, scope) ? ["listChatSessions"] : ["listSidebarChatSessions", "listChatSessions"], scope);
+  const refreshChatListsSoon = coalesce(refreshChatLists, 100);
+
+  let swarmListChanged = false;
+  const refreshSwarmsSoon = coalesce(() => {
+    invalidateFamilies(["getSessionSwarm", "getSwarm", ...(swarmListChanged ? ["listProjectSwarms"] : [])], scope);
+    swarmListChanged = false;
+  }, 250);
+
+  function showSession(session: ChatSession) {
+    for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: sessionLists })) {
+      if (key[3] !== session.projectId && rows?.some((row) => row.id === session.id)) {
+        queryClient.setQueryData(key, rows.filter((row) => row.id !== session.id));
+      }
+    }
+    queryClient.setQueryData(listChatSessionsQuery(session.projectId).queryKey, (rows) => {
+      if (!rows) return undefined;
+      const old = rows.find((row) => row.id === session.id);
+      if (!old) return [session, ...rows];
+      return upsertNewer(rows, { ...session, contextUsage: session.contextUsage ?? old.contextUsage, awaitingInput: session.awaitingInput ?? old.awaitingInput });
+    });
+  }
+
+  function editSession(sessionId: string, fields: Partial<ChatSession>) {
+    const update = (row: ChatSession) => row.id === sessionId ? { ...row, ...fields } : row;
+    queryClient.setQueriesData<ChatSession[]>({ queryKey: sessionLists }, (rows) => rows?.map(update));
+    editSidebarLists(queryClient, [...scope, "listSidebarChatSessions"], (data) => ({
+      ...data, pages: data.pages.map((page) => ({ ...page, sessions: page.sessions.map(update) })),
+    }));
+  }
+
+  return {
+    experiment: refreshSessionExperiments,
+    run(run) {
+      refreshSessionExperiments();
+      const { queryKey } = listChatShownRunsQuery();
+      markLiveUpdate(queryClient, queryKey, run.id);
+      queryClient.setQueryData(queryKey, (shown) => shown && {
+        ...shown,
+        runs: shown.runs.map((item) => item.run.id === run.id && item.run.updatedAt <= run.updatedAt ? { ...item, run } : item),
+      });
+    },
+    runMonitor(event) {
+      const looked = event.watch?.looks.filter((look) => look.said !== "error" && look.said !== "interrupted").at(-1)?.id;
+      const shown = queryClient.getQueryData(listChatShownRunsQuery().queryKey)?.runs.find((item) => item.run.id === event.runId);
+      if (looked !== undefined && shown && Number(looked) > Number(shown.watch?.lookId ?? 0)) {
+        invalidateFamilies(["listChatShownRuns"], scope);
+      }
+    },
+    usageChanged: () => invalidateFamilies(["getSessionSwarm", "getSwarm"], scope),
+    chat(event) {
+      if (inputSummaryChanged(event, promptStates)) refreshChatListsSoon();
+      else if (event.type === "busy" && !streamsSidebarRows(queryClient, scope)) invalidateFamilies(["listSidebarChatSessions"], scope);
+
+      switch (event.type) {
+        case "sidebar":
+          applySidebarCards(queryClient, scope, event);
+          break;
+        case "session":
+          markLiveUpdate(queryClient, listChatSessionsQuery(event.session.projectId).queryKey, event.session.id);
+          if (!deletedSessionIds.has(event.session.id)) showSession(event.session);
+          break;
+        case "sessionDeleted":
+          invalidateFamilies(["chatSearch"], scope);
+          removeSession(event.sessionId);
+          unread.forget(event.sessionId);
+          break;
+        case "busy":
+          markLiveUpdate(queryClient, sessionLists, event.sessionId);
+          if (!event.busy) {
+            unread.finished(event.sessionId);
+            invalidateFamilies(["chatSearch"], scope);
+          }
+          refreshSwarmsSoon();
+          editSession(event.sessionId, { busy: event.busy });
+          break;
+        case "usage":
+          markLiveUpdate(queryClient, sessionLists, event.sessionId);
+          editSession(event.sessionId, { contextUsage: event.usage ?? undefined });
+          break;
+        case "background":
+          refreshChatLists();
+          break;
+        case "message":
+          dispatchChat("", { type: "upsertMessage", sessionId: event.sessionId, message: event.message }, true);
+          break;
+        case "queued":
+          dispatchChat("", { type: "setQueued", sessionId: event.sessionId, items: event.items }, true);
+          break;
+        case "branch":
+          invalidateFamilies(["chatSearch"], scope);
+          dispatchChat("", { type: "activeLeaf", sessionId: event.sessionId, leafId: event.activeLeafId }, true);
+          break;
+        case "runsChanged":
+          invalidateFamilies(["listChatShownRuns"], scope);
+          refreshSwarmsSoon();
+          break;
+        case "swarmUpdated":
+          swarmListChanged = true;
+          refreshSwarmsSoon();
+          break;
+      }
+    },
+  };
 }
 
 export const mutPatchChatSession = mutations.define({
