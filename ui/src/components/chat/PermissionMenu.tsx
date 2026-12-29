@@ -1,12 +1,12 @@
-import { useContext, type ReactNode } from "react";
+import { useContext } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Check, ChevronDown, ListChecks, Lock, LockOpen, Pencil, ShieldCheck, type LucideIcon } from "lucide-react";
+import { ChevronDown, ListChecks, Lock, LockOpen, Pencil, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { AgentSelection, OptionChoice } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 import { MENU_LABEL, MENU_POPUP, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { PILL, SETTINGS_ROW } from "./pickerStyles";
+import { PickerRadioItem, PickerTrigger } from "./PickerMenu";
 
 const PERMISSION_ICONS: Record<string, { icon: LucideIcon; tone: string }> = {
   ask: { icon: Lock, tone: "text-accent-amber" },
@@ -27,26 +27,6 @@ function PermissionIcon({ id }: { id: string | null | undefined }) {
   const permission = id ? PERMISSION_ICONS[id] : undefined;
   const Icon = permission?.icon ?? ShieldCheck;
   return <Icon size={14} aria-hidden="true" className={cn("shrink-0", permission?.tone ?? "text-subtext")} />;
-}
-
-function DescribedRadioItem({ choice, icon, isDefault }: { choice: OptionChoice; icon?: ReactNode; isDefault: boolean }) {
-  return (
-    <Menu.RadioItem value={choice.id} closeOnClick label={choice.label} className={cn(SETTINGS_ROW, "items-start")}>
-      <span className="flex min-w-0 items-start gap-2">
-        {icon && <span className="flex h-5 items-center">{icon}</span>}
-        <span className="flex min-w-0 flex-col items-start gap-0.5">
-          <span>
-            {choice.label}
-            {isDefault && <span className="text-muted"> {m.model_picker_default()}</span>}
-          </span>
-          {choice.description && <span className="text-sm leading-snug text-muted">{choice.description}</span>}
-        </span>
-      </span>
-      <Menu.RadioItemIndicator className="flex h-5 shrink-0 items-center">
-        <Check size={14} aria-hidden="true" />
-      </Menu.RadioItemIndicator>
-    </Menu.RadioItem>
-  );
 }
 
 export function PermissionMenu({
@@ -80,7 +60,7 @@ export function PermissionMenu({
       onOpenChange={onOpenChange}
     >
       <Tooltip interactive content={permissionSummary} className="rounded-md">
-        <Menu.Trigger disabled={disabled} className={PILL} aria-label={permissionSummary}>
+        <Menu.Trigger disabled={disabled} render={<PickerTrigger />} aria-label={permissionSummary}>
           <PermissionIcon id={effectivePermissionId} />
           <ChevronDown size={14} className="shrink-0 text-muted" />
         </Menu.Trigger>
@@ -101,7 +81,7 @@ export function PermissionMenu({
                 }}
               >
                 {permissionChoices.map((choice) => (
-                  <DescribedRadioItem key={choice.id} choice={choice} icon={<PermissionIcon id={choice.id} />} isDefault={choice.id === defaultPermissionId} />
+                  <PickerRadioItem key={choice.id} choice={choice} icon={<PermissionIcon id={choice.id} />} isDefault={choice.id === defaultPermissionId} />
                 ))}
               </Menu.RadioGroup>
             </Menu.Group>

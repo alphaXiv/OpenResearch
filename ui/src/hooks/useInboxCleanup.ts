@@ -4,6 +4,7 @@ import { m } from "@/paraglide/messages.js";
 import { ltr, pluralMessage } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 import type { InboxChat, SidebarMachine } from "@/utils/sidebarLayout";
+import { markInboxIntroPendingUnlessSeen, markInboxIntroSeen } from "@/utils/sidebarPrefs";
 import { useWorkspace } from "./useWorkspace";
 
 export function useInboxCleanup({ inboxChats, setArchived }: {
@@ -29,15 +30,11 @@ export function useInboxCleanup({ inboxChats, setArchived }: {
   latestMarkIdleDone.current = markIdleDone;
   const cleanupScanning = useRef(false);
   const offerInboxCleanup = async () => {
-    if (cleanupScanning.current) return;
-    try {
-      if (localStorage.getItem("sidebar-inbox-intro") === "seen") return;
-      localStorage.setItem("sidebar-inbox-intro", "pending");
-    } catch { return; }
+    if (cleanupScanning.current || !markInboxIntroPendingUnlessSeen()) return;
     cleanupScanning.current = true;
     const stale = await idleChats().catch(() => null).finally(() => { cleanupScanning.current = false; });
     if (!stale) return;
-    try { localStorage.setItem("sidebar-inbox-intro", "seen"); } catch {}
+    markInboxIntroSeen();
     if (!stale.length) return;
     const count = fmtNumber(stale.length);
     showConfirmDialog({

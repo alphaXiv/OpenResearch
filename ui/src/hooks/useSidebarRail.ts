@@ -138,22 +138,20 @@ export function useSidebarRail({
     if (!changed) return undefined;
     if (railReducedMotion) return undefined;
 
-    const delay = 0;
-
     const moves: { el: HTMLElement; key: string; at: number; to: number; height: number; offset: number; from: number | undefined }[] = [];
     for (const { el, key, drawn, at, to, height } of rows) {
       const known = previous.layout.get(key)?.top;
       const returning = railReturns.current.get(key);
       const was = returning !== undefined ? returning - previous.scrollTop : before.get(key) ?? (known === undefined ? undefined : known - previous.scrollTop);
       if (was === undefined) {
-        el.animate([{ opacity: 0 }, { opacity: 1 }], { id: "rail-arrive", duration: RAIL_FADE_MS, delay, easing: "ease-out", fill: "backwards" });
+        el.animate([{ opacity: 0 }, { opacity: 1 }], { id: "rail-arrive", duration: RAIL_FADE_MS, easing: "ease-out", fill: "backwards" });
         continue;
       }
       if (el.getAnimations().some((animation) => animation.id === "rail-arrive")) continue;
       moves.push({ el, key, at, to, height, offset: was + drawn - at, from: returning ?? known });
     }
 
-    const move = { duration: RAIL_MOVE_MS, delay, easing: RAIL_EASE, fill: "backwards" } as const;
+    const move = { duration: RAIL_MOVE_MS, easing: RAIL_EASE, fill: "backwards" } as const;
     const offsets = new Map(moves.map(({ key, offset }) => [key, offset]));
     for (const { el, key, at, to, height, offset, from } of moves) {
       el.getAnimations().forEach((animation) => animation.cancel());

@@ -158,7 +158,7 @@ import { claudeProviderLabel } from "@/utils/claudeProvider";
 import { BackendBadge, BackendLogo } from "./BackendLogos";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { ModelPicker } from "@/components/chat/ModelPicker";
-import { OptionPicker } from "@/components/chat/OptionPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { LIT_SOURCES, LitSourcesList, useProjectLitSources } from "@/components/chat/LitSourcesPicker";
 import { LIT_SOURCE_NAME } from "@/components/projects/LitSourceLogo";
 import { useDebouncedValue } from "@/components/projects/NewProjectForm";
@@ -1260,9 +1260,7 @@ function AutoReviewerRow() {
             const model = opencode.models.find((item) => item.id === choice.id);
             return model ? <ModelMark model={model} harness="opencode" size={16} /> : <MessageSquare size={16} className="block shrink-0 text-muted" aria-hidden="true" />;
           }}
-          variant="field"
           floating
-          dropDown
           onSelect={(id) => mutUpdateUiState.run(workspace, { opencodeReviewModel: id })}
         />
       </div>
@@ -1388,8 +1386,6 @@ function K8sSection({
                   ...settings.contexts.map((item) => ({ id: item, label: item })),
                 ]}
                 value={context}
-                variant="field"
-                dropDown
                 disabled={saving || checking}
                 onSelect={setContext}
               />
@@ -1643,9 +1639,7 @@ function VercelSection() {
               <OptionPicker
                 choices={scopes.teams.map((item) => ({ id: item.id, label: item.name }))}
                 value={teamId}
-                variant="field"
                 floating
-                dropDown
                 disabled={locked || saving}
                 onSelect={(id) => {
                   setPickedTeam(id);
@@ -1659,9 +1653,7 @@ function VercelSection() {
               <OptionPicker
                 choices={projectChoices}
                 value={projectId}
-                variant="field"
                 floating
-                dropDown
                 disabled={locked || saving || finding}
                 onSelect={setPickedProject}
               />
@@ -2167,8 +2159,6 @@ function SlurmSection() {
                     ...settings.hosts.map((item) => ({ id: item.host, label: item.host })),
                   ]}
                   value={host}
-                  variant="field"
-                  dropDown
                   disabled={saving || connecting}
                   onSelect={(id) => {
                     setHost(id);
@@ -2895,8 +2885,6 @@ function DestinationPicker({
           <OptionPicker
             choices={choices}
             value={backend}
-            variant="field"
-            dropDown
             disabled={saving}
             renderIcon={(choice) => {
               const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : settings.targets.find((target) => target.id === choice.id)?.id;
@@ -2957,8 +2945,6 @@ function DestinationPicker({
                     { id: CUSTOM_FLAVOR_ID, label: m.settings_page_custom_flavor_1c8a207() },
                   ]}
                   value={flavor}
-                  variant="field"
-                  dropDown
                   disabled={saving}
                   onSelect={changeFlavor}
                 />
@@ -3553,9 +3539,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                     value={settings.namespaceError ? null : (settings.namespace ?? settings.username)}
                     placeholder={m.settings_hf_namespace_choose()}
                     ariaLabelledBy={namespaceLabelId}
-                    variant="field"
                     floating
-                    dropDown
                     disabled={settings.namespaceSource === "env" || busy}
                     onSelect={(id) => void chooseNamespace(id)}
                   />
@@ -4149,8 +4133,6 @@ function AppearanceTab() {
               <OptionPicker
                 choices={LOCALE_CHOICES}
                 value={locale}
-                variant="field"
-                dropDown
                 onSelect={(next) => {
                   if (isLocale(next)) setLocale(next);
                 }}

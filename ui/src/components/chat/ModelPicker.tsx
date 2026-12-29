@@ -41,7 +41,7 @@ import { ModelCallout, modelCallouts, type Callout } from "./ModelCallout";
 import { lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
 import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
 import { PermissionMenu } from "./PermissionMenu";
-import { PILL } from "./pickerStyles";
+import { PickerTrigger } from "./PickerMenu";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { isImeKey } from "@/utils/imeKey";
 
@@ -290,9 +290,8 @@ export function ModelPicker({
           {trigger ? <Popover.Trigger ref={modelTriggerRef} disabled={disabled} render={trigger} onKeyDown={openOnArrowDown} /> : <Tooltip interactive disabled={Boolean(callout)} content={hint} className="min-w-0 max-w-full rounded-md">
             <Popover.Trigger
               ref={modelTriggerRef}
-              type="button"
               disabled={disabled}
-              className={cn(PILL, "max-w-full", className)}
+              render={<PickerTrigger className={cn("max-w-full", className)} />}
               aria-label={m.a11y_chat_model({ label: hint })}
               aria-description={callout ? `${lineName(callout.line)}, ${callout.text}` : undefined}
               {...(callout && calloutHover)}

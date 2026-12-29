@@ -6,7 +6,7 @@ import { UnlistedError, type LocalModelConnection } from "@/api/api";
 import { fmtMemory, ltr } from "@/utils/i18n";
 
 import { m } from "@/paraglide/messages.js";
-import { OptionPicker } from "@/components/chat/OptionPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import lmStudioLogo from "@/assets/lm-studio-logo.svg";
 import ollamaLogo from "@/assets/ollama-logo.png";
 import omlxLogo from "@/assets/omlx-logo.svg";
@@ -188,7 +188,7 @@ export function useLocalModelForm(disabled: boolean) {
         </>
       )}
       {found && <>
-        <OptionPicker choices={models.map((id) => ({ id, label: id }))} value={model} searchPlaceholder={m.model_picker_search_models()} title={m.model_picker_model()} header={m.model_picker_model()} variant="field" floating dropDown disabled={busy} onSelect={setModel} />
+        <OptionPicker choices={models.map((id) => ({ id, label: id }))} value={model} searchPlaceholder={m.model_picker_search_models()} title={m.model_picker_model()} header={m.model_picker_model()} floating disabled={busy} onSelect={setModel} />
         <label className="grid gap-1 text-sm text-subtext">
           <span>{m.local_models_context()}</span>
           <Input type="number" min={4096} step={1024} value={contextWindow} disabled={busy} onChange={(e) => setContextWindow(e.target.value)} />
@@ -266,9 +266,7 @@ export function LocalModelGuide({ disabled, onFound }: { disabled: boolean; onFo
         value={runtime.id}
         title={m.local_models_server()}
         header={m.local_models_server()}
-        variant="field"
         floating
-        dropDown
         disabled={disabled || detect.isFetching}
         renderLabel={(choice) => <>{choice.label}{choice.id === recommended && <span className="ms-1 text-xs font-normal text-subtext">{m.add_agent_recommended()}</span>}</>}
         renderIcon={(choice) => <EndpointMark server={SERVERS.find((server) => server.id === choice.id)} size={14} />}

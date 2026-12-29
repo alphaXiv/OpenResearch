@@ -19,7 +19,7 @@ import { mutCreateScratchProject } from "@/mutations/projects";
 import { usable } from "@/components/layout/RemoteRuntime";
 import type { ShownRun } from "@/api/runMonitorTypes";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, groupKey, machinePrefix, pinKey, sidebarRowHeight, sidebarRowKey, type InboxChat, type SidebarMachine, type SidebarRow } from "@/utils/sidebarLayout";
-import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "@/utils/sidebarPrefs";
+import { hasStoredSidebarGrouping, sidebarGroupingEverStored, skipInboxIntroForInboxUsers, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "@/utils/sidebarPrefs";
 import { useTitleReveals } from "@/hooks/useTitleReveals";
 import { useWorkspace, WorkspaceContext } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
@@ -112,11 +112,8 @@ export function Sidebar({
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
   const { data: projectActivity = [] } = useQuery(listProjectActivityQuery());
   const [groupingChosen, setGroupingChosen] = useState(() => {
-    try {
-      const stored = localStorage.getItem("sidebar-grouping");
-      if (stored && stored !== "projects" && !localStorage.getItem("sidebar-inbox-intro")) localStorage.setItem("sidebar-inbox-intro", "seen");
-      return stored !== null;
-    } catch { return true; }
+    skipInboxIntroForInboxUsers();
+    return sidebarGroupingEverStored();
   });
   const [storedSidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
   const sidebarGrouping: SidebarGrouping = groupingChosen || hasStoredSidebarGrouping() ? storedSidebarGrouping : "projects";

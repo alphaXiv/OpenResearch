@@ -107,7 +107,7 @@ import { ChatPanel } from "@/components/chat/ChatPanel";
 import { findPartById } from "@/components/chat/ToolRows";
 import { spawnRowTitle } from "@/components/chat/SubagentTranscript";
 import type { FocusedMessage } from "@/components/chat/Transcript";
-import { OptionPicker } from "@/components/chat/OptionPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { usePopover } from "@/hooks/usePopover";
 import { SubagentTab } from "@/components/chat/SubagentTab";
 import { CodeTab, type CodeView } from "@/components/files/CodeTab";
@@ -2295,9 +2295,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                         value={tableOrder}
                         header={m.history_order()}
                         title={m.history_order()}
-                        variant="bare"
-                        dropDown
-                        align="left"
                         onSelect={(id) => {
                           if (id === "lineage" || id === "oldest" || id === "newest") setTableOrder(id);
                         }}

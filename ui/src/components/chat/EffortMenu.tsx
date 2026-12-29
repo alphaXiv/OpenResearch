@@ -1,6 +1,6 @@
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Brain, Check, ChevronDown, ChevronRight, Minus, Rocket, Ruler, Settings, Turtle, Workflow, Zap, type LucideIcon } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, Minus, Rocket, Ruler, Settings, Turtle, Workflow, Zap, type LucideIcon } from "lucide-react";
 import {
   reconcileReasoning,
   reconcileServiceTier,
@@ -20,7 +20,7 @@ import { cn } from "@/components/ui/cn";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import type { PickerAgent } from "./pickerAgents";
-import { PILL, SETTINGS_ROW } from "./pickerStyles";
+import { PickerRadioItem, PickerRow, PickerTrigger } from "./PickerMenu";
 
 const EFFORT_DOTS: Partial<Record<string, { dots: number[]; tone: string }>> = {
   minimal: { dots: [4], tone: "text-muted" },
@@ -70,8 +70,35 @@ function SpeedIcon({ speed }: { speed: string | null }) {
   return <Icon size={14} aria-hidden="true" className={cn("shrink-0", speed && "text-accent-amber")} />;
 }
 
-const SPEED_SEGMENT =
-  "inline-flex h-6 w-7 cursor-default items-center justify-center rounded-sm text-subtext outline-none transition-[background,color] duration-120 ease-standard data-[highlighted]:text-text data-[checked]:bg-background data-[checked]:text-text data-[checked]:shadow-segment focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus";
+function EffortGroup({ choices, value, defaultId, onSelect }: { choices: OptionChoice[]; value?: string; defaultId?: string | null; onSelect: (id: string) => void }) {
+  return (
+    <Menu.Group>
+      <Menu.GroupLabel className={MENU_LABEL}>{m.model_picker_effort()}</Menu.GroupLabel>
+      <Menu.RadioGroup
+        value={value}
+        onValueChange={(id) => {
+          if (typeof id === "string") onSelect(id);
+        }}
+      >
+        {choices.map((choice) => (
+          <PickerRadioItem key={choice.id} choice={choice} icon={<EffortIcon id={choice.id} />} isDefault={choice.id === defaultId && choice.id !== REASONING_DEFAULT_ID} />
+        ))}
+      </Menu.RadioGroup>
+    </Menu.Group>
+  );
+}
+
+function SwitchRow({ icon, label, checked, onCheckedChange }: { icon: ReactNode; label: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+  return (
+    <Menu.CheckboxItem render={<PickerRow />} checked={checked} onCheckedChange={onCheckedChange}>
+      <span className="inline-flex items-center gap-2">
+        {icon}
+        {label}
+      </span>
+      <SwitchIndicator checked={checked} aria-hidden="true" />
+    </Menu.CheckboxItem>
+  );
+}
 
 function SettingsSubmenu({
   label,
@@ -94,7 +121,7 @@ function SettingsSubmenu({
 
   return (
     <Menu.SubmenuRoot open={open} onOpenChange={setOpen}>
-      <Menu.SubmenuTrigger delay={0} label={label} className={SETTINGS_ROW}>
+      <Menu.SubmenuTrigger delay={0} label={label} render={<PickerRow />}>
         <span>{label}</span>
         <span className="ms-auto max-w-36 truncate text-muted">{detail}</span>
         <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-muted rtl:rotate-180" />
@@ -116,30 +143,7 @@ function SettingsSubmenu({
               }}
             >
               {choices.map((choice) => (
-                <Menu.RadioItem
-                  key={choice.id}
-                  value={choice.id}
-                  closeOnClick
-                  label={choice.label}
-                  className={cn(SETTINGS_ROW, "items-start")}
-                >
-                  <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span>
-                      {choice.label}
-                      {choice.id === defaultId && (
-                        <span className="text-muted"> {m.model_picker_default()}</span>
-                      )}
-                    </span>
-                    {choice.description && (
-                      <span className="text-sm font-normal leading-snug text-muted">
-                        {choice.description}
-                      </span>
-                    )}
-                  </span>
-                  <Menu.RadioItemIndicator className="shrink-0">
-                    <Check size={14} aria-hidden="true" />
-                  </Menu.RadioItemIndicator>
-                </Menu.RadioItem>
+                <PickerRadioItem key={choice.id} choice={choice} isDefault={choice.id === defaultId} />
               ))}
             </Menu.RadioGroup>
           </Menu.Popup>
@@ -223,7 +227,7 @@ export function EffortMenu({
       <Tooltip interactive content={m.model_picker_effort_options()} className="rounded-md">
         <Menu.Trigger
           disabled={disabled}
-          className={PILL}
+          render={<PickerTrigger />}
           aria-label={[
             effortLabel ? `${m.model_picker_effort()}: ${effortLabel}` : m.model_picker_effort(),
             speed ? speedLabel(speed) : null,
@@ -245,51 +249,19 @@ export function EffortMenu({
         <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
           <Menu.Popup aria-label={m.model_picker_effort_options()} className={MENU_POPUP} style={{ width: "min(240px, calc(100vw - 16px))", maxHeight: "min(400px, var(--available-height))" }}>
             {effortChoices.length > 0 && (
-              <Menu.Group>
-                <Menu.GroupLabel className={MENU_LABEL}>{m.model_picker_effort()}</Menu.GroupLabel>
-                <Menu.RadioGroup
-                  value={ultracode ? "xhigh" : effectiveReasoningId}
-                  onValueChange={(id) => {
-                    if (typeof id === "string") onSelectReasoning?.(id);
-                  }}
-                >
-                  {effortChoices.map((choice) => (
-                    <Menu.RadioItem key={choice.id} value={choice.id} closeOnClick label={choice.label} className={SETTINGS_ROW}>
-                      <span className="inline-flex items-center gap-2">
-                        <EffortIcon id={choice.id} />
-                        {choice.label}
-                        {choice.id === defaultReasoningId && choice.id !== REASONING_DEFAULT_ID && <span className="text-muted">{m.model_picker_default()}</span>}
-                      </span>
-                      <Menu.RadioItemIndicator>
-                        <Check size={14} />
-                      </Menu.RadioItemIndicator>
-                    </Menu.RadioItem>
-                  ))}
-                </Menu.RadioGroup>
-              </Menu.Group>
+              <EffortGroup
+                choices={effortChoices.map(({ id, label }) => ({ id, label }))}
+                value={ultracode ? "xhigh" : effectiveReasoningId}
+                defaultId={defaultReasoningId}
+                onSelect={(id) => onSelectReasoning?.(id)}
+              />
             )}
             {variant && variantEfforts.length > 0 && (
-              <Menu.Group>
-                <Menu.GroupLabel className={MENU_LABEL}>{m.model_picker_effort()}</Menu.GroupLabel>
-                <Menu.RadioGroup
-                  value={variant.effort ?? ""}
-                  onValueChange={(id) => {
-                    if (typeof id === "string") pickVariant({ effort: id || null });
-                  }}
-                >
-                  {variantEfforts.map((effort) => (
-                    <Menu.RadioItem key={effort ?? ""} value={effort ?? ""} closeOnClick label={effortName(effort)} className={SETTINGS_ROW}>
-                      <span className="inline-flex items-center gap-2">
-                        <EffortIcon id={effort} />
-                        {effortName(effort)}
-                      </span>
-                      <Menu.RadioItemIndicator>
-                        <Check size={14} />
-                      </Menu.RadioItemIndicator>
-                    </Menu.RadioItem>
-                  ))}
-                </Menu.RadioGroup>
-              </Menu.Group>
+              <EffortGroup
+                choices={variantEfforts.map((effort) => ({ id: effort ?? "", label: effortName(effort) }))}
+                value={variant.effort ?? ""}
+                onSelect={(id) => pickVariant({ effort: id || null })}
+              />
             )}
             {nativeOptions.map((option) => (
               <SettingsSubmenu
@@ -306,27 +278,21 @@ export function EffortMenu({
             )}
             {ultracodeChoice && (
               <Tooltip interactive side="start" content={m.model_picker_ultracode_description()} className="flex w-full rounded-sm">
-                <Menu.CheckboxItem
-                  className={SETTINGS_ROW}
+                <SwitchRow
+                  icon={<EffortIcon id={ULTRACODE} />}
+                  label={ultracodeChoice.label}
                   checked={ultracode}
                   onCheckedChange={(checked) => onSelectReasoning?.(checked ? ULTRACODE : "xhigh")}
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <EffortIcon id={ULTRACODE} />
-                    {ultracodeChoice.label}
-                  </span>
-                  <SwitchIndicator checked={ultracode} aria-hidden="true" />
-                </Menu.CheckboxItem>
+                />
               </Tooltip>
             )}
             {switchTier && (
-              <Menu.CheckboxItem className={SETTINGS_ROW} checked={speed === switchTier} onCheckedChange={(checked) => pickSpeed(checked ? switchTier : null)}>
-                <span className="inline-flex items-center gap-2">
-                  <SpeedIcon speed={switchTier} />
-                  {speedLabel(switchTier)}
-                </span>
-                <SwitchIndicator checked={speed === switchTier} aria-hidden="true" />
-              </Menu.CheckboxItem>
+              <SwitchRow
+                icon={<SpeedIcon speed={switchTier} />}
+                label={speedLabel(switchTier)}
+                checked={speed === switchTier}
+                onCheckedChange={(checked) => pickSpeed(checked ? switchTier : null)}
+              />
             )}
             {speeds.length > 1 && !switchTier && (
               <Menu.Group className="flex min-h-8 items-center justify-between gap-3 px-2 py-1">
@@ -341,7 +307,7 @@ export function EffortMenu({
                 >
                   {speeds.map((tier) => (
                     <Tooltip key={tier ?? ""} interactive content={speedName(tier)} className="flex rounded-sm">
-                      <Menu.RadioItem value={tier ?? ""} closeOnClick={false} label={speedName(tier)} aria-label={speedName(tier)} className={SPEED_SEGMENT}>
+                      <Menu.RadioItem value={tier ?? ""} closeOnClick={false} label={speedName(tier)} aria-label={speedName(tier)} className="inline-flex h-6 w-7 cursor-default items-center justify-center rounded-sm text-subtext outline-none transition-[background,color] duration-120 ease-standard data-[highlighted]:text-text data-[checked]:bg-background data-[checked]:text-text data-[checked]:shadow-segment focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus">
                         <SpeedIcon speed={tier} />
                       </Menu.RadioItem>
                     </Tooltip>
@@ -350,22 +316,20 @@ export function EffortMenu({
               </Menu.Group>
             )}
             {variant && varies("thinking") && (
-              <Menu.CheckboxItem className={SETTINGS_ROW} checked={variant.thinking} onCheckedChange={(checked) => pickVariant({ thinking: checked })}>
-                <span className="inline-flex items-center gap-2">
-                  <Brain size={14} aria-hidden="true" className="text-accent-purple" />
-                  {m.model_picker_thinking()}
-                </span>
-                <SwitchIndicator checked={variant.thinking} aria-hidden="true" />
-              </Menu.CheckboxItem>
+              <SwitchRow
+                icon={<Brain size={14} aria-hidden="true" className="text-accent-purple" />}
+                label={m.model_picker_thinking()}
+                checked={variant.thinking}
+                onCheckedChange={(checked) => pickVariant({ thinking: checked })}
+              />
             )}
             {variant && variantContext && (
-              <Menu.CheckboxItem className={SETTINGS_ROW} checked={variant.context !== null} onCheckedChange={(checked) => pickVariant({ context: checked ? variantContext : null })}>
-                <span className="inline-flex items-center gap-2">
-                  <Ruler size={14} aria-hidden="true" className="text-accent-teal" />
-                  {m.model_picker_context_size({ size: variantContext.toUpperCase() })}
-                </span>
-                <SwitchIndicator checked={variant.context !== null} aria-hidden="true" />
-              </Menu.CheckboxItem>
+              <SwitchRow
+                icon={<Ruler size={14} aria-hidden="true" className="text-accent-teal" />}
+                label={m.model_picker_context_size({ size: variantContext.toUpperCase() })}
+                checked={variant.context !== null}
+                onCheckedChange={(checked) => pickVariant({ context: checked ? variantContext : null })}
+              />
             )}
           </Menu.Popup>
         </Menu.Positioner>
