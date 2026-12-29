@@ -325,8 +325,7 @@ impl OpenResearch {
             let handle = Handle::OpenResearch {
                 descriptor: Box::new(descriptor.clone()),
             };
-            let metadata = BackendDescriptor::from_value(&stored.backend_json)?;
-            stored.backend_json = handle::backend_json(&stored.id, Some(&handle), &metadata)?;
+            stored.backend_json = handle::backend_json(&stored.id, Some(&handle))?;
             self.ledger
                 .set_backend_json(&stored.id, &stored.backend_json)?;
         }

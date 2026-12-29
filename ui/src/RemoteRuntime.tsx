@@ -171,7 +171,7 @@ export function DebugWithAgent({ host, error, variant = "primary", onStarted }: 
     try {
       const project = await mutCreateScratchProject.runAsHeadlessPromise(owner, {});
       owner.composers.seedComposer(project.id, m.remote_debug_prompt({ host, error }));
-      owner.events.requestNewChat(project.id, true);
+      owner.requests.newChat.send({ projectId: project.id, newProject: true });
       await machines.open("local", taskLocation(project.id, null));
       onStarted?.();
     } catch (failure) {

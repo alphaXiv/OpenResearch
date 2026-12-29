@@ -34,8 +34,8 @@ function Specimen({ entry, client, locale }: { entry: Entry; client: QueryClient
     return () => observer.disconnect();
   }, [entry.pin, pinned, portalContainer, locale]);
 
-  useEffect(() => workspace.events.onHostConnectRequest(() => {
-    const host = workspace.events.takeHostConnect();
+  useEffect(() => workspace.requests.hostConnect.onSent(() => {
+    const host = workspace.requests.hostConnect.take();
     setAction(`Connect to ${host} in the dashboard.`);
   }), [workspace]);
 

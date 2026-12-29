@@ -59,7 +59,7 @@ export function useOverleafSync({
   const workspace = useWorkspace();
   const { getOverleafStateQuery, getOverleafStatusQuery } = workspace.queries;
   const { startOverleafLive, stopOverleafLive, overleafUploadUrl } = workspace.api;
-  const { onOverleafEvent } = workspace.events;
+  const { listen } = workspace.events;
 
   const options = useMemo(() => getOverleafStateQuery(projectId, filePath, { sessionId }), [getOverleafStateQuery, projectId, filePath, sessionId]);
   const stateQuery = useQuery({ ...options, enabled, subscribed: enabled });
@@ -189,17 +189,17 @@ export function useOverleafSync({
   }, [liveReady, liveAttempt, projectId, filePath, sessionId, startOverleafLive, stopOverleafLive]);
 
   useEffect(() => {
-    return onOverleafEvent((ev) => {
-      if (ev.key !== liveKey.current) return;
-      if (ev.type === "live") {
-        setLive(ev.status);
-        return;
-      }
-      if (!ev.paths.includes(filePath)) return;
-      if (dirtyRef.current) setStaleOnDisk(true);
-      else pulledRef.current(ev.paths);
+    return listen({
+      "overleaf.live"({ key, status }) {
+        if (key === liveKey.current) setLive(status);
+      },
+      "overleaf.pulled"({ key, paths }) {
+        if (key !== liveKey.current || !paths.includes(filePath)) return;
+        if (dirtyRef.current) setStaleOnDisk(true);
+        else pulledRef.current(paths);
+      },
     });
-  }, [filePath, onOverleafEvent]);
+  }, [filePath, listen]);
 
   // A sync that fails leaves Overleaf's head unrecorded, so the poll would see
   // "changed" forever and clone every thirty seconds. Wait for the user.

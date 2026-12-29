@@ -1773,7 +1773,7 @@ function SshSection() {
   const { id: elementId } = useContext(WorkspaceDomContext);
   const workspace = useWorkspace();
   const { useEngineHosts, getSshSettingsQuery } = workspace.queries;
-  const { takeHostConnect, onHostConnectRequest } = workspace.events;
+  const { hostConnect } = workspace.requests;
   const { testSshExecution } = workspace.api;
   const { dialogs } = workspace;
 
@@ -1811,14 +1811,14 @@ function SshSection() {
 
   useEffect(() => {
     const take = () => {
-      const host = takeHostConnect();
+      const host = hostConnect.take();
       if (!host) return;
       connect(host);
       requestAnimationFrame(() => document.getElementById(elementId(`ssh-host-${host}`))?.scrollIntoView({ block: "center" }));
     };
     take();
-    return onHostConnectRequest(take);
-  }, [takeHostConnect, onHostConnectRequest, elementId]);
+    return hostConnect.onSent(take);
+  }, [hostConnect, elementId]);
 
   async function hostAction(host: string, action: () => Promise<void>) {
     setBusyHost(host);
@@ -3241,7 +3241,7 @@ function ComputeTab({
   const scoped = useWorkspace();
   const usageAgent = useAgentMachines().of(scoped);
   const { useEngineHosts } = useWorkspace().queries;
-  const { pendingHostConnect, onHostConnectRequest } = useWorkspace().events;
+  const { hostConnect } = useWorkspace().requests;
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
   const { getComputeSettingsQuery, getLocalMachineQuery } = useWorkspace().queries;
@@ -3257,10 +3257,10 @@ function ComputeTab({
   const localMachineError = localMachineQuery.error?.message ?? null;
   useEffect(() => setSelectedTarget(null), [project?.id]);
   useEffect(() => {
-    const open = () => { if (pendingHostConnect()) setSelectedTarget("ssh"); };
+    const open = () => { if (hostConnect.peek()) setSelectedTarget("ssh"); };
     open();
-    return onHostConnectRequest(open);
-  }, [pendingHostConnect, onHostConnectRequest]);
+    return hostConnect.onSent(open);
+  }, [hostConnect]);
   const needsConnect = [...worstPerAlias(useEngineHosts() ?? []).values()].filter((host) => host.status === "needs_auth");
 
   const defaultBackend = settings ? (settings.projectDefault ?? machineDefault(settings)).backend : undefined;
@@ -4965,14 +4965,14 @@ const movePhaseLabel = (phase: string) => MOVE_PHASE_LABELS[phase]?.() ?? phase;
 type MoveState =
   | { kind: "idle" }
   | { kind: "moving"; phase: string; copied: number; total: number }
-  | { kind: "done"; oldPathLeft?: string }
+  | { kind: "done"; oldPathLeft?: string | null }
   | { kind: "error"; message: string };
 
 function StorageTab() {
   const { showConfirmDialog } = useWorkspace().dialogs;
 
   const { getDataDirQuery } = useWorkspace().queries;
-  const { onDataDirMove } = useWorkspace().events;
+  const { listen } = useWorkspace().events;
   const { validateDataDir, moveDataDir } = useWorkspace().api;
 
   const settingsOptions = getDataDirQuery();
@@ -4990,26 +4990,26 @@ function StorageTab() {
   }, [settings]);
 
   useEffect(() => {
-    return onDataDirMove((ev) => {
-      if (ev.type === "progress") {
+    return listen({
+      "datadir.move.progress"({ phase, copiedBytes, totalBytes }) {
         setMove((m) => {
           const prevTotal = m.kind === "moving" ? m.total : 0;
           return {
             kind: "moving",
-            phase: ev.phase,
-            copied: ev.copiedBytes,
-            total: ev.totalBytes || prevTotal,
+            phase,
+            copied: copiedBytes,
+            total: totalBytes || prevTotal,
           };
         });
-      } else if (ev.type === "done") {
-        setMove({ kind: "done", oldPathLeft: ev.oldPathLeft });
+      },
+      "datadir.move.done"({ oldPathLeft }) {
+        setMove({ kind: "done", oldPathLeft });
         setValidation(null);
         setPath("");
-      } else {
-        setMove({ kind: "error", message: ev.error });
-      }
+      },
+      "datadir.move.error": ({ error }) => setMove({ kind: "error", message: error }),
     });
-  }, [onDataDirMove]);
+  }, [listen]);
 
   const envForced = settings?.source === "env";
   const trimmed = path.trim();

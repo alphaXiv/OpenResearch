@@ -1,4 +1,4 @@
-import type { ClientFrame, ServerFrame, UiEventMap } from "./api.gen";
+import { uiEventNames, type ClientFrame, type ServerFrame, type UiEventMap } from "./api.gen";
 import { routePath } from "./apiPath";
 import { isRecord } from "./workspaceState";
 
@@ -6,12 +6,14 @@ const REOPEN_AFTER_MS = 3_000;
 const HELLO_WITHIN_MS = 10_000;
 const PROBE_AFTER_MS = 30_000;
 
+type UiEvent = { [K in keyof UiEventMap]: { name: K; data: UiEventMap[K] } }[keyof UiEventMap];
+
 export interface EventFeed {
   machine: string;
   url: (path: string) => string;
   onOpen: () => void;
   onError: () => void;
-  handlers: { [K in keyof UiEventMap]: (data: UiEventMap[K]) => void };
+  onEvent: (event: UiEvent) => void;
 }
 
 type Outcome = Response | "down" | "closed" | "aborted";
@@ -242,7 +244,7 @@ function openSource(feed: EventFeed): () => void {
       if (failed && feed.machine === "local") connect();
       failed = false;
     };
-    for (const name of Object.keys(feed.handlers)) {
+    for (const name of uiEventNames) {
       es.addEventListener(name, ({ data }: MessageEvent<string>) => deliver(feed, name, parse(data)));
     }
   };
@@ -263,19 +265,14 @@ function leaveSources() {
 const isServerFrame = (frame: unknown): frame is ServerFrame =>
   isRecord(frame) && typeof frame.type === "string" && (frame.type === "hello" || typeof frame.id === "number");
 
-const isHandled = (feed: EventFeed, name: string): name is keyof UiEventMap => Object.hasOwn(feed.handlers, name);
+const eventNames = new Set<string>(uiEventNames);
 
-function payload<K extends keyof UiEventMap>(name: K, data: unknown): UiEventMap[K];
-function payload(_name: string, data: unknown): unknown {
-  return data;
-}
-
-function handle<K extends keyof UiEventMap>(handlers: Pick<EventFeed["handlers"], K>, name: K, data: unknown) {
-  handlers[name](payload(name, data));
-}
+const isUiEvent = (event: { name: string; data: unknown }): event is UiEvent =>
+  event.data !== undefined && eventNames.has(event.name);
 
 function deliver(feed: EventFeed, name: string, data: unknown) {
-  if (data !== undefined && isHandled(feed, name)) handle(feed.handlers, name, data);
+  const event = { name, data };
+  if (isUiEvent(event)) feed.onEvent(event);
 }
 
 function parse(text: string): unknown {

@@ -1,5 +1,4 @@
 import type { ChatMessage, ChatPart, QueuedMessage } from "../api";
-import type { ChatEvent } from "../events";
 
 export interface ChatState {
   messagesBySession: Record<string, ChatMessage[]>;
@@ -34,14 +33,12 @@ export const SHELL_TOOL = "bash";
 export const outlastsNewMessage = ({ id, submitted }: ChatMessage) =>
   !id.startsWith(LOCAL_PREFIX) || (id.startsWith(LOCAL_UPLOAD_PREFIX) && !submitted);
 
-export function inputSummaryChanged(event: ChatEvent, promptStates: Map<string, string>): boolean {
-  if (event.type === "session" || event.type === "sessionDeleted" || event.type === "branch") return true;
-  if (event.type !== "message") return false;
-  const key = JSON.stringify(event.message.parts.filter((part) => part.type === "prompt")
+export function promptsChanged(message: ChatMessage, promptStates: Map<string, string>): boolean {
+  const key = JSON.stringify(message.parts.filter((part) => part.type === "prompt")
     .map((part) => [part.id, part.prompt?.resolved]));
-  const previous = promptStates.get(event.message.id) ?? "[]";
-  if (key === "[]") promptStates.delete(event.message.id);
-  else promptStates.set(event.message.id, key);
+  const previous = promptStates.get(message.id) ?? "[]";
+  if (key === "[]") promptStates.delete(message.id);
+  else promptStates.set(message.id, key);
   return key !== previous;
 }
 
