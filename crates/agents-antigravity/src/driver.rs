@@ -3,7 +3,6 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -385,7 +384,7 @@ pub(super) async fn compact(
         .ok_or_else(|| anyhow!("This Antigravity chat has no saved conversation to compact"))?;
     let result = compact_native(&input, events, &native_id).await;
     if result.is_err() {
-        let _ = tokio::time::timeout(Duration::from_secs(5), host().stop(&input.session_id)).await;
+        host().stop(&input.session_id).await;
     }
     result.map(|()| CompactOutcome::Native)
 }

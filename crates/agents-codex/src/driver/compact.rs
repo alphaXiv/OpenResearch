@@ -145,11 +145,17 @@ pub(crate) async fn run(
     match tokio::time::timeout(input.timeout, settle).await {
         Ok(result) => result?,
         Err(_) => {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(5),
-                host().interrupt_session(&input.session_id),
-            )
-            .await;
+            if let Some(turn_id) = compaction_turn {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    client.request(
+                        "turn/interrupt",
+                        serde_json::json!({ "threadId": thread_id, "turnId": turn_id }),
+                    ),
+                )
+                .await;
+            }
+            host().kill_session(&input.session_id).await;
             return Err(anyhow!(
                 "codex did not finish compacting within {}s",
                 input.timeout.as_secs()

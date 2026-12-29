@@ -166,6 +166,29 @@ test('Codex compaction uses the configured timeout', async ({ page, agent, launc
   } finally {
     agent.release('compact-start-stall')
   }
+
+  agent.holdStart('compacting-hung')
+  agent.fault('turn/interrupt', { hold: 'interrupt-stall' })
+  await orx.call('chats.compact', { id: sessionId })
+  await agent.reached('compacting-hung')
+  try {
+    await agent.reached('interrupt-stall')
+    await expect.poll(async () => {
+      const state = await chatState(page)
+      return state.messages.flatMap(({ parts }) => parts).filter(({ state }) => state?.error?.includes('within 1s')).length
+    }).toBe(3)
+  } finally {
+    agent.release('interrupt-stall')
+    agent.release('compacting-hung')
+  }
+
+  agent.script('Confirm fresh Codex process.', [{ say: 'Fresh Codex process answered.' }])
+  await send(page, 'Confirm fresh Codex process.')
+  await expect(page.getByText('Fresh Codex process answered.', { exact: true })).toBeVisible()
+  const finalLog = readFileSync(orx.agentLog, 'utf8')
+  const hungPid = present([...finalLog.matchAll(/^codex (\d+) ← .*turn\/interrupt/gm)].at(-1)?.[1], 'a hung Codex pid')
+  const freshPid = present([...finalLog.matchAll(/^codex (\d+) ← .*Confirm fresh Codex process\./gm)].at(-1)?.[1], 'a fresh Codex pid')
+  expect(freshPid).not.toBe(hungPid)
 })
 
 test('Claude Code compaction uses the configured timeout', async ({ page, agent, launchOrx }) => {

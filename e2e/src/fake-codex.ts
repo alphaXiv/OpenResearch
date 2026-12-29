@@ -184,7 +184,9 @@ async function faultFor(method: string): Promise<Fault> {
   return fault
 }
 
-function interrupt(request: CodexRequest<'turn/interrupt'>) {
+async function interrupt(request: CodexRequest<'turn/interrupt'>) {
+  const fault = await faultFor('turn/interrupt')
+  if (fault.error) { send({ id: request.id, error: fault.error }); return }
   const turn = turns.get(request.params.turnId)
   send({ id: request.id, result: {} })
   if (!turn || turn !== active) return
@@ -290,7 +292,7 @@ async function handle(message: CodexMessage) {
       void steer(checked(codexRequest('turn/steer'), message))
       return
     case 'turn/interrupt':
-      interrupt(checked(codexRequest('turn/interrupt'), message))
+      void interrupt(checked(codexRequest('turn/interrupt'), message))
       return
     default:
       if (message.id !== undefined) send({ id: message.id, error: { code: -32601, message: `${message.method} is not scripted` } })
