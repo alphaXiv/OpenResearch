@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { isDemoProjectId } from "./api";
 import {
   createWorkspaceWriter,
@@ -60,7 +61,7 @@ export function createProjectPersistence(
   api: Api,
   queries: WorkspaceQueries,
 ) {
-  const { queryClient, workspaceScope, isCurrentScope } = client;
+  const { queryClient, workspaceScope, isCurrentScope, setScopedQueryData } = client;
   const lifetimeScope = workspaceScope();
   const { saveProjectUiState } = api;
   const { getProjectUiStateQuery } = queries;
@@ -71,11 +72,12 @@ export function createProjectPersistence(
   const notifyErrors = () => { for (const listener of errorListeners) listener(); };
   const subscribeErrors = (listener: () => void) => { errorListeners.add(listener); return () => { errorListeners.delete(listener); }; };
   const newTaskPromotions = new Map<string, string>();
-  const projectCache = new Map<string, ProjectWorkspace>();
   const getCachedProjectWorkspace = (projectId: string) =>
-    isCurrentScope(lifetimeScope) ? projectCache.get(projectId) : undefined;
+    isCurrentScope(lifetimeScope) ? queryClient.getQueryData(getProjectUiStateQuery(projectId).queryKey) : undefined;
+  const setCachedProjectWorkspace = (projectId: string, workspace: ProjectWorkspace) =>
+    setScopedQueryData(getProjectUiStateQuery(projectId).queryKey, workspace);
   function inheritNewTaskWorkspace(projectId: string, sessionId: string) {
-    const current = projectCache.get(projectId);
+    const current = getCachedProjectWorkspace(projectId);
     if (!current?.tasks.new || getTaskWorkspace(current, sessionId)) return;
     const source = current.tasks.new;
     const remap = <T>(values: Record<string, T>) => Object.fromEntries(source.tabs.flatMap((pane) => {
@@ -88,7 +90,7 @@ export function createProjectPersistence(
     const tasks = { ...current.tasks, [sessionId]: { ...source, scroll: remap(source.scroll), sourceModes: remap(source.sourceModes) } };
     delete tasks.new;
     newTaskPromotions.set(projectId, sessionId);
-    projectCache.set(projectId, { ...current, tasks });
+    setCachedProjectWorkspace(projectId, { ...current, tasks });
   }
 
   function writerFor(id: string) {
@@ -98,9 +100,7 @@ export function createProjectPersistence(
         client,
         async (value, unloading) => {
           if (!isCurrentScope(lifetimeScope)) return;
-          const saved = await saveProjectUiState(id, value, unloading);
-          if (isCurrentScope(lifetimeScope))
-            queryClient.setQueryData(getProjectUiStateQuery(id).queryKey, saved);
+          await saveProjectUiState(id, value, unloading);
           if (isCurrentScope(lifetimeScope) && saveErrors.delete(id))
             notifyErrors();
         },
@@ -125,7 +125,7 @@ export function createProjectPersistence(
     key?: string,
     task?: TaskWorkspace,
   ) {
-    const previous = projectCache.get(id);
+    const previous = getCachedProjectWorkspace(id);
     if (!previous || (key === "new" && newTaskPromotions.has(id))) return;
     const lastLocation = safeLocation(location) ?? previous.lastLocation;
     const lastTaskId = key ? (key === "new" ? null : key) : previous.lastTaskId;
@@ -134,7 +134,7 @@ export function createProjectPersistence(
     const next = { ...previous, lastLocation, lastTaskId, tasks: key && task ? { ...previous.tasks, [key]: task } : previous.tasks };
     const metadataOnly = oldTask && task && lastLocation === previous.lastLocation
       && JSON.stringify({ ...oldTask, scroll: {}, sourceModes: {} }) === JSON.stringify({ ...task, scroll: {}, sourceModes: {} });
-    projectCache.set(id, next);
+    setCachedProjectWorkspace(id, next);
     writerFor(id).queue(next, metadataOnly ? 250 : 0);
   }
 
@@ -161,14 +161,11 @@ export function createProjectPersistence(
     const saveError = useSyncExternalStore(subscribeErrors, () =>
       projectId ? (saveErrors.get(projectId) ?? null) : null,
     );
-    const [readError, setReadError] = useState<string | null>(null);
-    const [attempt, setAttempt] = useState(0);
-    if (projectId && !projectCache.has(projectId)) {
-      const prefetched = queryClient.getQueryState(getProjectUiStateQuery(projectId).queryKey);
-      if (prefetched?.status === "success") projectCache.set(projectId, prefetched.data ?? emptyProjectWorkspace());
-    }
-    const [loadedProject, setLoadedProject] = useState<string | null>(() => (projectId && projectCache.has(projectId) ? projectId : null));
-    const projectLoaded = projectId === null || loadedProject === projectId || projectCache.has(projectId);
+    const { isSuccess, error: readError, refetch } = useQuery({
+      ...getProjectUiStateQuery(projectId ?? ""),
+      enabled: projectId !== null,
+    });
+    const projectLoaded = projectId === null || isSuccess;
     const [renderedScope, setRenderedScope] = useState<string | null>(null);
     const appliedScope = useRef<string | null>(null);
     const appliedPane = useRef<string | null>(null);
@@ -185,27 +182,6 @@ export function createProjectPersistence(
       save(previous.projectId, previous.location, previous.taskKey, task);
     }, []);
 
-    useEffect(() => {
-      let live = true;
-      setReadError(null);
-      setLoadedProject(null);
-      if (!projectId) return undefined;
-      if (projectCache.has(projectId)) setLoadedProject(projectId);
-      else
-        void queryClient
-          .query(getProjectUiStateQuery(projectId))
-          .then((saved) => {
-            if (!live || !isCurrentScope(lifetimeScope)) return;
-            projectCache.set(projectId, saved ?? emptyProjectWorkspace());
-            setLoadedProject(projectId);
-          })
-          .catch((error: unknown) => {
-            if (live && isCurrentScope(lifetimeScope))
-              setReadError(error instanceof Error ? error.message : String(error));
-          });
-      return () => { live = false; };
-    }, [projectId, attempt]);
-
     useLayoutEffect(() => {
       if (committed.current && committed.current.scope !== scope) {
         const previousProject = committed.current.projectId;
@@ -214,7 +190,7 @@ export function createProjectPersistence(
         committed.current = null;
       }
       if (!projectId || !projectLoaded) return;
-      const document = projectCache.get(projectId);
+      const document = getCachedProjectWorkspace(projectId);
       if (!document) return;
       workspace.current = document;
       if (appliedScope.current !== scope) {
@@ -240,7 +216,7 @@ export function createProjectPersistence(
         save(projectId, location, taskKey, snapshot({ state: resolvedState, pane, getScroll, sourceModes }, projectId, taskKey));
         committed.current = { projectId, taskKey, scope, location, pane, state: resolvedState };
       } else save(projectId, location);
-      workspace.current = projectCache.get(projectId) ?? document;
+      workspace.current = getCachedProjectWorkspace(projectId) ?? document;
     }, [projectId, taskKey, location, pane, paneKey, isTask, firstDemoOpen, state, apply, getScroll, sourceModes, revision, projectLoaded, scope, renderedScope, capture]);
 
     useEffect(() => {
@@ -256,11 +232,11 @@ export function createProjectPersistence(
 
     const retry = useCallback(() => {
       if (!projectId) return;
-      if (readError) setAttempt((value) => value + 1);
+      if (readError) void refetch();
       else void writers.get(projectId)?.retry();
-    }, [projectId, readError]);
+    }, [projectId, readError, refetch]);
 
-    return { ready: projectLoaded && (projectId === null || renderedScope === scope), loaded: projectLoaded, error: readError ?? saveError, retry, capture, workspace };
+    return { ready: projectLoaded && (projectId === null || renderedScope === scope), loaded: projectLoaded, error: readError?.message ?? saveError, retry, capture, workspace };
   }
 
   return {

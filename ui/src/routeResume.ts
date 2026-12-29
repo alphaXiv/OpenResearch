@@ -35,10 +35,8 @@ export async function globalResumeLocation(workspace: Workspace, kind: RuntimeIn
 export async function projectResumeLocation(projectId: string, workspace: Workspace): Promise<string> {
   const { queryClient: client } = workspace;
   const { getProjectUiStateQuery, listChatSessionsQuery, getUiStateQuery } = workspace.queries;
-  const { getCachedProjectWorkspace } = workspace.projects;
-  const [loaded, sessions] = await Promise.all([client.query(getProjectUiStateQuery(projectId)), client.query(listChatSessionsQuery(projectId))]);
-  const state = getCachedProjectWorkspace(projectId) ?? loaded;
-  const location = safeLocation(state?.lastLocation);
+  const [state, sessions] = await Promise.all([client.query(getProjectUiStateQuery(projectId)), client.query(listChatSessionsQuery(projectId))]);
+  const location = safeLocation(state.lastLocation);
   if (location && parseDestination(location.split("?")[0])?.projectId === projectId
     && validSessionLocation(location, sessions)) return location;
   const newest = sessions.find((session) => !session.archived && !session.sideParentSessionId && !session.delegate && !session.swarmId);
