@@ -1933,7 +1933,7 @@ async fn connect_once(
     mut cancelled: watch::Receiver<bool>,
     attempt: Attempt<'_>,
 ) -> ConnectionEnd {
-    let local_port = match reserve_loopback_port() {
+    let local_port = match free_forward_port() {
         Ok(port) => port,
         Err(error) => return ConnectionEnd::Terminal(error),
     };
@@ -2294,9 +2294,20 @@ fn can_start_new_host(error: &str, expected_instance: bool) -> bool {
             || error.contains("A different OpenResearch host is running"))
 }
 
-fn reserve_loopback_port() -> Result<u16> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-    Ok(listener.local_addr()?.port())
+fn free_forward_port() -> Result<u16> {
+    const NEVER_AUTO_ASSIGNED: std::ops::Range<u16> = 12_000..20_000;
+    let count = NEVER_AUTO_ASSIGNED.len();
+    let start = (uuid::Uuid::new_v4().as_u128() % count as u128) as usize;
+    let mut refused = String::new();
+    for port in NEVER_AUTO_ASSIGNED.cycle().skip(start).take(count) {
+        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+            Ok(_) => return Ok(port),
+            Err(error) => refused = error.to_string(),
+        }
+    }
+    Err(anyhow!(
+        "Could not find a free local port for the SSH forward: {refused}"
+    ))
 }
 
 async fn authenticated_health(
