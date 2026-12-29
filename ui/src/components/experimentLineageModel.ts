@@ -57,7 +57,7 @@ export function splitExperimentTitle(experiment: LocalExperiment): {
   const raw = (experiment.title || experiment.description || experiment.slug)
     .split(/\r?\n/)[0]
     .trim();
-  const match = raw.match(CODE_PREFIX);
+  const match = CODE_PREFIX.exec(raw);
   const rest = match ? raw.slice(match[0].length) : raw;
   return {
     code: match ? match[1] : null,

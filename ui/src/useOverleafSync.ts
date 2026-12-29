@@ -155,14 +155,14 @@ export function useOverleafSync({
   refusedRef.current = live?.state === "stopped" && live.error != null;
   const retryRef = useRef(false);
   useEffect(() => {
-    if (!liveReady) return;
+    if (!liveReady) return undefined;
     let cancelled = false;
     const ask = () => {
       const retry = retryRef.current;
       retryRef.current = false;
       if (!retry && refusedRef.current) return;
       settling.current = settling.current.then(() => {
-        if (cancelled) return;
+        if (cancelled) return undefined;
         return startOverleafLive(projectId, filePath, { sessionId, retry })
           .then((result) => {
             if (cancelled) return;
@@ -209,10 +209,10 @@ export function useOverleafSync({
   }, [filePath, onOverleafEvent]);
 
   useEffect(() => {
-    if (!enabled || !autoRun || !loaded || !hasToken || !link || dirty || liveActive) return;
+    if (!enabled || !autoRun || !loaded || !hasToken || !link || dirty || liveActive) return undefined;
     const timer = setInterval(() => {
       if (syncingRef.current || failedRef.current) return;
-      queryClient.fetchQuery({ ...getOverleafStatusQuery(projectId, filePath, { sessionId }), staleTime: 0 })
+      queryClient.query({ ...getOverleafStatusQuery(projectId, filePath, { sessionId }), staleTime: 0 })
         .then((status) => {
           if (status.remoteChanged) sync();
         })
@@ -225,7 +225,7 @@ export function useOverleafSync({
   }, [enabled, autoRun, loaded, hasToken, link, dirty, projectId, filePath, sessionId, sync, liveActive, queryClient, getOverleafStatusQuery]);
 
   useEffect(() => {
-    if (!enabled || !autoRun || !loaded || !hasToken || !link || !liveActive) return;
+    if (!enabled || !autoRun || !loaded || !hasToken || !link || !liveActive) return undefined;
     const timer = setInterval(sync, LIVE_FILE_SYNC_MS);
     return () => clearInterval(timer);
   }, [enabled, autoRun, loaded, hasToken, link, liveActive, sync]);

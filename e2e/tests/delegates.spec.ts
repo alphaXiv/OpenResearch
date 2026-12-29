@@ -1,4 +1,4 @@
-import type { ChatSessionList } from '../../ui/src/api.gen.ts'
+import { object, parse, present, string } from '../src/shape.ts'
 import { chatState, expect, send, test } from '../src/test.ts'
 
 test('chats an agent starts at the same time in its own worktree all answer', async ({ page, project, agent, orx }) => {
@@ -13,8 +13,7 @@ test('chats an agent starts at the same time in its own worktree all answer', as
   await send(page, 'Check every split.')
   await expect(page.getByText('Checks started.')).toBeVisible()
   await expect.poll(async () => {
-    const response = await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)
-    const { sessions } = (await response.json()) as ChatSessionList
+    const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
     const sideChats = sessions.filter((session) => session.sideParentSessionId)
     const states = await Promise.all(sideChats.map(({ id }) => chatState(page, id)))
     return states.map(({ messages }) => messages.find(({ role }) => role === 'assistant')?.parts)
@@ -48,7 +47,7 @@ test('a side chat and its sub-agent open in tabs beside the main chat', async ({
   await subAgentCard.click()
   await expect(subAgent.getByText('Warmup is stable.')).toBeVisible()
   await expectMainChat()
-  const { sessionId } = JSON.parse(new URL(page.url()).searchParams.get('pane')!) as { sessionId: string }
+  const { sessionId } = parse(object({ sessionId: string }), present(new URL(page.url()).searchParams.get('pane'), 'an open pane'))
 
   await test.step('Back returns to the side chat', async () => {
     await subAgent.getByRole('button', { name: /^Back to .*Which schedule is best/ }).click()

@@ -1,28 +1,15 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { Fault, SteerFault, Step } from './agent.ts'
+import { askTest, control } from './control.ts'
+import { codexMessage, type CodexMessage, codexRequest, type CodexRequest, type Fault, requestFault, sessionStart, steerFault, type SteerFault, steps as stepList } from './messages.ts'
+import { checked, parse } from './shape.ts'
 
-type Id = number | string
-export type Message = { id?: Id; method?: string; params?: object; result?: { decision?: string; thread?: { id: string } }; error?: object }
-type Input = { text?: string }[]
-type Params = {
-  'thread/start': { cwd: string; config?: { features?: { apps?: boolean }; apps?: object } }
-  'thread/resume': { threadId: string; cwd: string }
-  'thread/read': { threadId: string }
-  'thread/compact/start': { threadId: string }
-  'turn/start': { threadId: string; input: Input; sandboxPolicy: { type: string }; collaborationMode?: { mode: string } }
-  'turn/steer': { input: Input; expectedTurnId: string }
-  'turn/interrupt': { turnId: string }
-}
-export type Method = keyof Params
-export type Request<M extends Method> = { id: Id; method: M; params: Params[M] }
 type Item = { id: string; type: string; [key: string]: unknown }
 type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; onCancel?: 'exit' }
 
-const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
-const reverse = new Map<string, (message: Message) => void>()
+const reverse = new Map<string, (message: CodexMessage) => void>()
 const folders = new Map<string, string>()
 const turns = new Map<string, Turn>()
 let nextId = 0
@@ -37,7 +24,7 @@ function send(message: object) {
 
 const notify = (method: string, params: object) => send({ method, params })
 
-function ask(method: string, params: object): Promise<Message> {
+function ask(method: string, params: object): Promise<CodexMessage> {
   const id = nextId++
   send({ id, method, params })
   return new Promise((resolve) => reverse.set(String(id), resolve))
@@ -105,7 +92,7 @@ function finish(turn: Turn, status: 'completed' | 'interrupted') {
 }
 
 async function play(turn: Turn, text: string) {
-  const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
+  const steps = control ? await askTest(stepList, '/turn', { text }) : []
   try {
     for (const step of steps) {
       if ('usageLimit' in step) {
@@ -164,7 +151,7 @@ async function play(turn: Turn, text: string) {
   }
 }
 
-async function startTurn(request: Request<'turn/start'>) {
+async function startTurn(request: CodexRequest<'turn/start'>) {
   const fault = await faultFor('turn/start')
   if (fault.error) { send({ id: request.id, error: fault.error }); return }
   const { threadId, input } = request.params
@@ -177,9 +164,9 @@ async function startTurn(request: Request<'turn/start'>) {
   void play(turn, text)
 }
 
-async function steer(request: Request<'turn/steer'>) {
+async function steer(request: CodexRequest<'turn/steer'>) {
   const text = request.params.input.map((block) => block.text ?? '').join('\n')
-  const fault: SteerFault = control ? ((await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as SteerFault) : {}
+  const fault: SteerFault = control ? await askTest(steerFault, '/steer', { text }) : {}
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   const turn = turns.get(request.params.expectedTurnId)
   if (fault.reject || !turn || turn !== active) {
@@ -192,12 +179,12 @@ async function steer(request: Request<'turn/steer'>) {
 
 async function faultFor(method: string): Promise<Fault> {
   if (!control) return {}
-  const fault = (await (await fetch(`${control}/fault`, { method: 'POST', body: JSON.stringify({ method }) })).json()) as Fault
+  const fault = await askTest(requestFault, '/fault', { method })
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   return fault
 }
 
-function interrupt(request: Request<'turn/interrupt'>) {
+function interrupt(request: CodexRequest<'turn/interrupt'>) {
   const turn = turns.get(request.params.turnId)
   send({ id: request.id, result: {} })
   if (!turn || turn !== active) return
@@ -206,13 +193,13 @@ function interrupt(request: Request<'turn/interrupt'>) {
   finish(turn, 'interrupted')
 }
 
-async function compact(request: Request<'thread/compact/start'>) {
+async function compact(request: CodexRequest<'thread/compact/start'>) {
   const { threadId } = request.params
   const id = `turn-${nextId++}`
   send({ id: request.id, result: {} })
   notify('turn/started', { threadId, turn: { id, status: 'inProgress', items: [] } })
   if (control) {
-    const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
+    const { hold } = await askTest(sessionStart, '/session')
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
   notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
@@ -220,7 +207,7 @@ async function compact(request: Request<'thread/compact/start'>) {
 
 const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }
 
-async function handle(message: Message) {
+async function handle(message: CodexMessage) {
   if (message.method === undefined) {
     reverse.get(String(message.id))?.(message)
     reverse.delete(String(message.id))
@@ -255,7 +242,7 @@ async function handle(message: Message) {
       reply({ config: { model_provider: null, openai_base_url: null } })
       return
     case 'thread/start': {
-      const { cwd } = (message as Request<'thread/start'>).params
+      const { cwd } = checked(codexRequest('thread/start'), message).params
       const id = `thread-${crypto.randomUUID()}`
       const dir = `${process.env.CODEX_HOME}/sessions`
       mkdirSync(dir, { recursive: true })
@@ -265,25 +252,28 @@ async function handle(message: Message) {
       return
     }
     case 'thread/resume': {
-      const { threadId, cwd } = (message as Request<'thread/resume'>).params
+      const { threadId, cwd } = checked(codexRequest('thread/resume'), message).params
       folders.set(threadId, cwd)
       reply({ thread: { id: threadId }, model: model.model })
       return
     }
     case 'thread/read': {
-      const { threadId } = (message as Request<'thread/read'>).params
+      const { threadId } = checked(codexRequest('thread/read'), message).params
       const owned = [...turns.values()].filter((turn) => turn.threadId === threadId)
       reply({ thread: { id: threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
       return
     }
     case 'thread/compact/start':
-      return void compact(message as Request<'thread/compact/start'>)
+      void compact(checked(codexRequest('thread/compact/start'), message))
+      return
     case 'turn/start':
-      return void startTurn(message as Request<'turn/start'>)
+      void startTurn(checked(codexRequest('turn/start'), message))
+      return
     case 'turn/steer':
-      return void steer(message as Request<'turn/steer'>)
+      void steer(checked(codexRequest('turn/steer'), message))
+      return
     case 'turn/interrupt':
-      interrupt(message as Request<'turn/interrupt'>)
+      interrupt(checked(codexRequest('turn/interrupt'), message))
       return
     default:
       if (message.id !== undefined) send({ id: message.id, error: { code: -32601, message: `${message.method} is not scripted` } })
@@ -293,6 +283,6 @@ async function handle(message: Message) {
 const input = createInterface({ input: process.stdin })
 input.on('line', (line) => {
   if (log) appendFileSync(log, `codex ${process.pid} ← ${line}\n`)
-  void handle(JSON.parse(line) as Message)
+  void handle(parse(codexMessage, line))
 })
 input.on('close', () => process.exit(0))

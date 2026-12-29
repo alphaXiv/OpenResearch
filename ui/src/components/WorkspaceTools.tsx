@@ -15,6 +15,7 @@ import { mainChatId } from "../delegates";
 import { SwarmIcon } from "./swarm/SwarmIcon";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
+import { isImeKey } from "../imeKey";
 
 type WorkspaceTool = {
   id: WorkspacePane | "board";
@@ -237,7 +238,7 @@ function SideChatPicker({ sideChats, onSelect, onRename, onDelete }: {
                             if (next && next !== event.currentTarget.defaultValue) onRename(session, next);
                           }}
                           onKeyDown={(event) => {
-                            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                            if (isImeKey(event.nativeEvent)) return;
                             if (event.key !== "Enter" && event.key !== "Escape") return;
                             event.preventDefault();
                             event.stopPropagation();

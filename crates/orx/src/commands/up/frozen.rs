@@ -12,6 +12,7 @@ use tower::ServiceExt;
 
 use super::caller::VERSION_HEADER;
 
+pub(super) const API_PREFIX: &str = "/api/";
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const SNAPSHOT: &str = "crates/orx/src/commands/up/frozen.json";
 const PREFIXES: [&str; 6] = [
@@ -440,36 +441,20 @@ fn record_mounts(routes: &mut Vec<Value>) -> Result<()> {
         *listed.entry((path, method)).or_default() += 1;
     }
     let mut mounted: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
-    let this = Path::new(ROOT).join(file!());
-    for file in rust_files(Path::new(ROOT))?
-        .into_iter()
-        .filter(|file| *file != this)
+    for Mount {
+        method,
+        path,
+        router,
+        file,
+    } in mounts()?
     {
-        let text = std::fs::read_to_string(&file)
-            .with_context(|| format!("Couldn't read {}", file.display()))?;
-        let name = file
-            .strip_prefix(ROOT)
-            .unwrap_or(&file)
-            .display()
-            .to_string();
-        let router = if file.ends_with("src/commands/up_remote.rs")
-            || file.ends_with("crates/remote/src/gateway.rs")
-        {
-            GATEWAY
-        } else {
-            SERVER
-        };
-        for (path, methods) in routes_in(&text).with_context(|| format!("In {name}"))? {
-            for method in methods {
-                if !frozen(&path) {
-                    routes.push(json!({ "method": method, "path": path, "router": router }));
-                    continue;
-                }
-                let entry = mounted.entry((path.clone(), method)).or_default();
-                entry.0 += 1;
-                entry.1.push(name.clone());
-            }
+        if !frozen(&path) {
+            routes.push(json!({ "method": method, "path": path, "router": router }));
+            continue;
         }
+        let entry = mounted.entry((path, method)).or_default();
+        entry.0 += 1;
+        entry.1.push(file);
     }
     let mut problems = Vec::new();
     for ((path, method), (count, files)) in &mounted {
@@ -500,6 +485,54 @@ fn record_mounts(routes: &mut Vec<Value>) -> Result<()> {
     } else {
         bail!("{}", problems.join("\n"))
     }
+}
+
+struct Mount {
+    method: String,
+    path: String,
+    router: &'static str,
+    file: String,
+}
+
+fn mounts() -> Result<Vec<Mount>> {
+    let mut found = Vec::new();
+    let this = Path::new(ROOT).join(file!());
+    for file in rust_files(Path::new(ROOT))?
+        .into_iter()
+        .filter(|file| *file != this)
+    {
+        let text = std::fs::read_to_string(&file)
+            .with_context(|| format!("Couldn't read {}", file.display()))?;
+        let name = file
+            .strip_prefix(ROOT)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        let router = if file.ends_with("src/commands/up_remote.rs")
+            || file.ends_with("crates/remote/src/gateway.rs")
+        {
+            GATEWAY
+        } else {
+            SERVER
+        };
+        for (path, methods) in routes_in(&text).with_context(|| format!("In {name}"))? {
+            found.extend(methods.into_iter().map(|method| Mount {
+                method,
+                path: path.clone(),
+                router,
+                file: name.clone(),
+            }));
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn dashboard_route_paths() -> Result<BTreeSet<String>> {
+    Ok(mounts()?
+        .into_iter()
+        .filter(|mount| mount.router == SERVER && !frozen(&mount.path))
+        .map(|mount| mount.path)
+        .collect())
 }
 
 fn rust_files(root: &Path) -> Result<Vec<PathBuf>> {
@@ -539,7 +572,7 @@ fn routes_in(text: &str) -> Result<Vec<(String, BTreeSet<String>)>> {
         let Some(path) = literal(first.trim()) else {
             continue;
         };
-        if !path.starts_with("/api/") && !frozen(&path) {
+        if !path.starts_with(API_PREFIX) && !frozen(&path) {
             continue;
         }
         let mut expression = second.trim().to_owned();

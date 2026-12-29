@@ -59,8 +59,8 @@ function useChipFileActions(path: string, exp: string | undefined) {
   return {
     copyPath: () => {
       const root = location.kind === "artifact"
-        ? queryClient.fetchQuery(getArtifactsQuery(projectId)).then((data) => data.dir)
-        : queryClient.fetchQuery(getCodeTreeQuery(projectId, sessionId ? { sessionId } : {})).then((data) => data.path);
+        ? queryClient.query(getArtifactsQuery(projectId)).then((data) => data.dir)
+        : queryClient.query(getCodeTreeQuery(projectId, sessionId ? { sessionId } : {})).then((data) => data.path);
       copyPathText(root.then((dir) => {
         if (!dir) throw new Error(m.file_viewer_os_action_not_on_disk());
         return filePathIn(dir, location.path);

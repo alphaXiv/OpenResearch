@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { noop, useQueries, useQuery } from "@tanstack/react-query";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useVirtualizer, defaultRangeExtractor } from "@tanstack/react-virtual";
 import { ChevronRight, FolderPlus, SquarePen } from "lucide-react";
@@ -371,7 +371,7 @@ function Sidebar({
   const sidebarExpanded = sidebarExpandedAll || Object.keys(chatLimits).length > 0;
   const setRailBody = useCallback((body: HTMLDivElement | null) => {
     railBodyRef.current = body;
-    if (!body) return;
+    if (!body) return undefined;
     const resize = () => setRailHeight(body.clientHeight);
     const observer = new ResizeObserver(resize);
     observer.observe(body);
@@ -547,7 +547,7 @@ function Sidebar({
   const prefetchDone = () => {
     if (filteredProject) return;
     [workspace, ...otherMachines.map((machine) => machine.workspace)].forEach((listed, index) => {
-      if (listReachable(index)) void queryClient.prefetchInfiniteQuery(listed.queries.listSidebarChatSessionsQuery("archived"));
+      if (listReachable(index)) void queryClient.infiniteQuery(listed.queries.listSidebarChatSessionsQuery("archived")).catch(noop);
     });
   };
 
@@ -577,7 +577,7 @@ function Sidebar({
       startChatIn(null, filteredProject.id);
       return;
     }
-    const failure = await queryClient.fetchQuery({ ...listProjectActivityQuery(), staleTime: 0 }).then(() => null, (error: unknown) => error);
+    const failure = await queryClient.query({ ...listProjectActivityQuery(), staleTime: 0 }).then(() => null, (error: unknown) => error);
     const latest = [{ machine: null, workspace }, ...reachableSidebarMachines.map((machine) => ({ machine, workspace: machine.workspace }))]
       .flatMap(({ machine, workspace: { queries } }) => (queryClient.getQueryData(queries.listProjectActivityQuery().queryKey) ?? [])
         .map((row) => ({ machine, projectId: row.projectId, at: row.lastActivityAt })))
@@ -708,7 +708,7 @@ function Sidebar({
         if (!session || !usable(session.status) || collapsed) continue;
         if (machine?.error) sidebarRows.push({ kind: "machine", machine, error: machine.error });
         const unnamed = otherProjectGroups.find((group) => group.machine === machine)?.unnamed ?? [];
-        pushProjectRows(queriedProjectEntries.filter((entry) => entry.machine !== null && entry.machine.host === host), unnamed, machine);
+        pushProjectRows(queriedProjectEntries.filter((entry) => entry.machine?.host === host), unnamed, machine);
       }
     }
   }
@@ -728,7 +728,7 @@ function Sidebar({
   };
   const inboxChats = async () => {
     if (filteredProject) {
-      const read = (await queryClient.fetchQuery({ ...listChatSessionsQuery(filteredProject.id), staleTime: 0 })).filter(sidebarListed);
+      const read = (await queryClient.query({ ...listChatSessionsQuery(filteredProject.id), staleTime: 0 })).filter(sidebarListed);
       const fetched = new Set(read.map((session) => session.id));
       return listedChats(read.filter((session) => !session.archived), false).filter((chat) => fetched.has(chat.session.id) && !atWork(chat));
     }
@@ -754,8 +754,9 @@ function Sidebar({
       showAlert(m.chat_inbox_mark_below_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }), "error");
       return null;
     });
-    const at = chats?.findIndex((chat) => chat.machine?.id === machine?.id && chat.session.id === session.id) ?? -1;
-    if (at >= 0) chats!.slice(at + 1).forEach((chat) => setArchived(chat.session, true, false, chat.machine));
+    if (!chats) return;
+    const at = chats.findIndex((chat) => chat.machine?.id === machine?.id && chat.session.id === session.id);
+    if (at >= 0) chats.slice(at + 1).forEach((chat) => setArchived(chat.session, true, false, chat.machine));
   };
   const idleChats = async () => {
     const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
@@ -900,9 +901,10 @@ function Sidebar({
   const railCommitted = useRef<{ grouping: SidebarGrouping; filter: string; layout: typeof railLayout; scrollTop: number } | null>(null);
   const railGhosts = useRef(new Map<string, { row: SidebarRow; top: number }>());
   const [, setRailGhostsSettled] = useState(0);
-  const railReducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const railReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const railFilter = `${filteredProject?.id ?? ""}\0${allMachineKeys.filter(machineSelection.isMachineVisible).join("\0")}`;
-  const railSameList = railCommitted.current?.grouping === sidebarGrouping && railCommitted.current.filter === railFilter && sidebarScrollable && !railReducedMotion;
+  const committedRail = railCommitted.current;
+  const railSameList = committedRail?.grouping === sidebarGrouping && committedRail.filter === railFilter && sidebarScrollable && !railReducedMotion;
   if (!railSameList) railGhosts.current.clear();
   const railFlight = useRef(new Map<string, number>());
   const railReturns = useRef(new Map<string, number>());
@@ -914,9 +916,9 @@ function Sidebar({
     railReturns.current.set(key, ghost.top);
     railFlight.current.set(key, now + RAIL_MOVE_MS);
   }
-  if (railSameList && railSettled(railCommitted.current!.layout)) {
+  if (railSameList && railSettled(committedRail.layout)) {
     const viewTop = sidebarVirtualizer.scrollOffset ?? 0;
-    for (const [key, was] of railCommitted.current?.layout ?? []) {
+    for (const [key, was] of committedRail.layout) {
       const onScreen = was.top < viewTop + railHeight && was.top + sidebarRowHeight(was.row) > viewTop;
       if (!onScreen || was.row.kind === "spacer") continue;
       const next = railLayout.get(key);
@@ -933,7 +935,7 @@ function Sidebar({
     const previous = railCommitted.current;
     const body = railBodyRef.current;
     railCommitted.current = { grouping: sidebarGrouping, filter: railFilter, layout: railLayout, scrollTop: body?.scrollTop ?? 0 };
-    if (!body) return;
+    if (!body) return undefined;
 
     const reveal = railReveal.current;
     const start = sidebarRows.findIndex((row) => row.kind === "section" && row.section === reveal);
@@ -951,26 +953,31 @@ function Sidebar({
     syncRailPins();
     const pinnedSections = [...railPins.current?.querySelectorAll<HTMLElement>("[data-pin]") ?? []].filter((pin) => pin.style.visibility === "visible");
     const shown = [
-      ...[...body.querySelectorAll<HTMLElement>("[data-rail-key]")].filter((el) => el.style.visibility !== "hidden").map((el) => ({ el, key: el.dataset.railKey! })),
+      ...[...body.querySelectorAll<HTMLElement>("[data-rail-key]")].flatMap((el) => {
+        const { railKey: key } = el.dataset;
+        return key === undefined || el.style.visibility === "hidden" ? [] : [{ el, key }];
+      }),
       ...pinnedSections.map((el) => ({ el, key: `section:${el.dataset.pin}` })),
     ];
-    const rows = shown.map(({ el, key }) => {
+    const rows = shown.flatMap(({ el, key }) => {
+      const laid = railLayout.get(key);
+      if (!laid) return [];
       const transform = el.getAnimations().length ? getComputedStyle(el).transform : "none";
       const drawn = transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
-      return { el, key, drawn, at: el.getBoundingClientRect().top - viewTop - drawn };
+      return [{ el, key, drawn, at: el.getBoundingClientRect().top - viewTop - drawn, to: laid.top, height: sidebarRowHeight(laid.row) }];
     });
     const before = railRest.current;
     railRest.current = new Map(rows.map(({ key, at }) => [key, at]));
 
-    if (!previous || previous.grouping !== sidebarGrouping || previous.filter !== railFilter || previous.layout === railLayout || !railSettled(previous.layout)) return;
+    if (!previous || previous.grouping !== sidebarGrouping || previous.filter !== railFilter || previous.layout === railLayout || !railSettled(previous.layout)) return undefined;
     const changed = previous.layout.size !== railLayout.size || [...railLayout].some(([key, { top }]) => previous.layout.get(key)?.top !== top);
-    if (!changed) return;
-    if (railReducedMotion) return;
+    if (!changed) return undefined;
+    if (railReducedMotion) return undefined;
 
     const delay = 0;
 
-    const moves: { el: HTMLElement; key: string; at: number; offset: number; from: number | undefined }[] = [];
-    for (const { el, key, drawn, at } of rows) {
+    const moves: { el: HTMLElement; key: string; at: number; to: number; height: number; offset: number; from: number | undefined }[] = [];
+    for (const { el, key, drawn, at, to, height } of rows) {
       const known = previous.layout.get(key)?.top;
       const returning = railReturns.current.get(key);
       const was = returning !== undefined ? returning - previous.scrollTop : before.get(key) ?? (known === undefined ? undefined : known - previous.scrollTop);
@@ -979,31 +986,28 @@ function Sidebar({
         continue;
       }
       if (el.getAnimations().some((animation) => animation.id === "rail-arrive")) continue;
-      moves.push({ el, key, at, offset: was + drawn - at, from: returning ?? known });
+      moves.push({ el, key, at, to, height, offset: was + drawn - at, from: returning ?? known });
     }
 
     const move = { duration: RAIL_MOVE_MS, delay, easing: RAIL_EASE, fill: "backwards" } as const;
-    const heightOf = (key: string) => sidebarRowHeight(railLayout.get(key)!.row);
     const offsets = new Map(moves.map(({ key, offset }) => [key, offset]));
-    for (const { el, key, at, offset, from } of moves) {
+    for (const { el, key, at, to, height, offset, from } of moves) {
       el.getAnimations().forEach((animation) => animation.cancel());
       if (Math.abs(offset) < 0.5) continue;
       el.animate([{ transform: `translateY(${offset}px)` }, { transform: "none" }], move);
 
-      const to = railLayout.get(key)!.top;
       const passed = from === undefined ? 0 : [...railLayout].filter(([other, { top }]) => {
         const otherWas = previous.layout.get(other)?.top;
         return other !== key && otherWas !== undefined && (otherWas < from) !== (top < to);
       }).length;
       if (passed < 2) continue;
-      const height = heightOf(key);
       const frames = Array.from({ length: 25 }, (_, step) => {
         const progress = railEase(step / 24);
         const top = at + offset * (1 - progress);
         const covered = rows.reduce((sum, other) => {
           if (other.key === key) return sum;
           const otherTop = other.at + (offsets.get(other.key) ?? 0) * (1 - progress);
-          return sum + Math.max(0, Math.min(top + height, otherTop + heightOf(other.key)) - Math.max(top, otherTop));
+          return sum + Math.max(0, Math.min(top + height, otherTop + other.height) - Math.max(top, otherTop));
         }, 0);
         return { offset: step / 24, opacity: 1 - 0.8 * Math.min(1, covered / height) };
       });
@@ -1014,8 +1018,9 @@ function Sidebar({
 
     const scrolled = previous.scrollTop - body.scrollTop;
     for (const el of body.querySelectorAll<HTMLElement>("[data-rail-ghost]:not([data-fading])")) {
+      const { railGhost: key } = el.dataset;
+      if (key === undefined) continue;
       el.dataset.fading = "";
-      const key = el.dataset.railGhost!;
       const held = `translateY(${-scrolled}px)`;
       el.animate([{ opacity: 1, transform: held }, { opacity: 0, transform: held }], { duration: RAIL_FADE_MS / 2, easing: "ease-out", fill: "forwards" }).finished.then(() => {
         railGhosts.current.delete(key);
@@ -1023,10 +1028,9 @@ function Sidebar({
       }, () => {});
     }
 
-    if (railFlight.current.size) {
-      const landed = window.setTimeout(() => setRailGhostsSettled((settled) => settled + 1), RAIL_MOVE_MS + 20);
-      return () => window.clearTimeout(landed);
-    }
+    if (!railFlight.current.size) return undefined;
+    const landed = window.setTimeout(() => setRailGhostsSettled((settled) => settled + 1), RAIL_MOVE_MS + 20);
+    return () => window.clearTimeout(landed);
   });
   const pendingSidebarFocus = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -1055,8 +1059,7 @@ function Sidebar({
     setCollapsedProjects(next);
     try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next)); } catch {}
   };
-  const sidebarActions = useRef<SidebarActions>(null!);
-  sidebarActions.current = {
+  const actions: SidebarActions = {
     toggleProjectCollapsed: (project, machine) => toggleCollapsed(groupKey(sidebarMachine(machine), project)),
     pinProject: (project, machine) => {
       const key = pinKey(sidebarMachine(machine), project);
@@ -1111,6 +1114,8 @@ function Sidebar({
     },
     remove: (s, machine) => removeSession(s, sidebarMachine(machine)),
   };
+  const sidebarActions = useRef(actions);
+  sidebarActions.current = actions;
 
   const railStickyBottom = (section: RailSection) => {
     const start = sidebarRows.findIndex((row) => row.kind === "section" && row.section === section);
@@ -1137,9 +1142,10 @@ function Sidebar({
       below += sidebarRowHeight(row);
     }
     for (const pin of pins.querySelectorAll<HTMLElement>("[data-pin]")) {
-      const shown = pinnedSections.has(pin.dataset.pin!);
+      const { pin: section } = pin.dataset;
+      const shown = section !== undefined && pinnedSections.has(section);
       pin.style.visibility = shown ? "visible" : "hidden";
-      const inList = body.querySelector<HTMLElement>(`[data-rail-key="section:${pin.dataset.pin}"]`);
+      const inList = body.querySelector<HTMLElement>(`[data-rail-key="section:${section}"]`);
       if (!inList) continue;
       inList.style.visibility = shown ? "hidden" : "";
       const [from, to] = shown ? [inList, pin] : [pin, inList];

@@ -1,5 +1,5 @@
 import { useWorkspace } from "./workspace";
-import { isCancelledError, useQuery } from "@tanstack/react-query";
+import { CancelledError, useQuery } from "@tanstack/react-query";
 
 import { useRouteContext, Link, useNavigate, type ErrorComponentProps } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -52,7 +52,7 @@ function Resume({ projectId }: { projectId?: string }) {
       .then((href) => { if (current) void navigate({ href, replace: true }); })
       .catch((cause: unknown) => {
         if (!current) return;
-        if (isCancelledError(cause)) setAttempt((value) => value + 1);
+        if (cause instanceof CancelledError) setAttempt((value) => value + 1);
         else setError(cause instanceof Error ? cause : new Error(String(cause)));
       });
     return () => { current = false; };

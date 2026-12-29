@@ -1,10 +1,16 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
-import type { ApiError, PendingWork } from '../../ui/src/api.gen.ts'
-import type { Message } from '../src/fake-agent.ts'
-import { openTerminal } from '../src/terminal.ts'
+import { agentMessage } from '../src/messages.ts'
+import { checked, object, parse, present, string } from '../src/shape.ts'
+import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
 import { expect, send, test } from '../src/test.ts'
+
+declare global {
+  interface Window {
+    postedToShell: string[]
+  }
+}
 
 test.skip(process.platform === 'win32', 'the hand-off signal is Unix-only')
 
@@ -25,8 +31,8 @@ test('an approval and a terminal in flight carry over to another executable with
   const before = await openTerminal(orx, project.id, 'one')
   before.write('echo SHELL=$$; (i=0; while :; do i=$((i+1)); echo "N:$i"; sleep 0.05; done) &\n')
   await expect.poll(() => numbers(before.output()).length, { message: 'the loop is printing' }).toBeGreaterThan(5)
-  const shell = Number(/SHELL=(\d+)\r?$/m.exec(before.output())![1])
-  const printed = numbers(before.output()).at(-1)!
+  const shell = Number(present(/SHELL=(\d+)\r?$/m.exec(before.output()), 'the shell pid')[1])
+  const printed = present(numbers(before.output()).at(-1), 'a printed number')
 
   const binary = orx.replaceBuild()
   await orx.restart('SIGUSR2', { binary })
@@ -60,7 +66,7 @@ test('an approval and a terminal in flight carry over to another executable with
     .filter(Boolean)
     .map((line) => {
       const [pid, arrow, ...json] = line.split(' ')
-      return { pid, arrow, message: JSON.parse(json.join(' ')) as Message }
+      return { pid, arrow, message: parse(agentMessage, json.join(' ')) }
     })
   const asked = log.filter(({ arrow, message }) => arrow === '→' && message.method === 'session/request_permission')
   expect(asked, 'the agent asked once').toHaveLength(1)
@@ -76,14 +82,14 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
   updateReady(orx.config)
 
   const startSignIn = async () => {
-    const socket = new (WebSocket as unknown as new (url: URL, options: { headers: Record<string, string> }) => WebSocket)(
+    const socket = new NodeWebSocket(
       new URL('/api/settings/commands/run?command=gh+auth+login', orx.url.replace('http', 'ws')),
       { headers: { origin: orx.url } },
     )
     await new Promise((resolve) => socket.addEventListener('open', resolve))
     return socket
   }
-  const running = async () => ((await (await page.request.get(`${orx.url}/api/pending-work`)).json()) as PendingWork).sessions
+  const running = async () => (await orx.call('pendingWork.get', null)).sessions
   const finished = await startSignIn()
   await expect.poll(running).toHaveLength(1)
   finished.send(new TextEncoder().encode('\r'))
@@ -95,7 +101,7 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
 
   const olderDashboard = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: true } })
   expect(olderDashboard.status(), 'a dashboard that never showed the sign-in cannot stop it').toBe(409)
-  expect(((await olderDashboard.json()) as ApiError).error).toBe("OpenResearch can't restart yet: `gh auth login` is still running in Settings. Try again once it finishes.")
+  expect(checked(object({ error: string }), await olderDashboard.json()).error).toBe("OpenResearch can't restart yet: `gh auth login` is still running in Settings. Try again once it finishes.")
 
   await project.open(page)
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
@@ -185,7 +191,7 @@ test('Apply names a change still being made, then applies once it finishes', asy
   await send(page, 'Log the run.')
   await agent.reached('logging')
   await expect(page.getByText('Logging.', { exact: true })).toBeVisible()
-  const chat = new URL(page.url()).pathname.split('/').at(-1)!
+  const chat = present(new URL(page.url()).pathname.split('/').at(-1), 'a chat in the address')
 
   const starting = request(`${orx.url}/api/runs`, { method: 'POST', headers: { origin: orx.url, 'content-type': 'application/json', 'content-length': 2, 'x-orx-chat': chat } })
   const answered = new Promise((resolve) => starting.on('response', (response) => resolve(response.resume())))
@@ -242,19 +248,11 @@ test('the stopped screen offers Update when self-updates are available and repor
   const project = await orx.createProject('stopped-update')
   await page.addInitScript(() => {
     const messages: string[] = []
-    const win = window as unknown as {
-      __ORX_DESKTOP__: boolean
-      __orxIpc: string[]
-      __orxRequestServerUpdate?: () => void
-      ipc: { postMessage: (msg: string) => void }
-    }
-    win.__ORX_DESKTOP__ = true
-    win.__orxIpc = messages
-    win.ipc = Object.freeze({
-      postMessage: (msg: string) => messages.push(msg),
-    })
+    const ipc = Object.freeze({ postMessage: (msg: string) => messages.push(msg) })
+    window.postedToShell = messages
+    Object.assign(window, { __ORX_DESKTOP__: true, ipc })
     Object.defineProperty(window, '__orxRequestServerUpdate', {
-      value: () => win.ipc.postMessage('server:update:signed'),
+      value: () => ipc.postMessage('server:update:signed'),
       configurable: false,
       writable: false,
     })
@@ -287,7 +285,7 @@ test('the stopped screen offers Update when self-updates are available and repor
   const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
   await expect(updating).toBeVisible()
   await expect(updating).toContainText('Downloading and installing…')
-  const posted = await page.evaluate(() => (window as unknown as { __orxIpc: string[] }).__orxIpc)
+  const posted = await page.evaluate(() => window.postedToShell)
   expect(posted).toContain('server:update:signed')
 
   await page.evaluate(() => {

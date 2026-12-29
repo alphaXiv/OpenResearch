@@ -1,5 +1,4 @@
 import { expect, send, test } from '../src/test.ts'
-import type { ChatSessionList, PendingWork } from '../../ui/src/api.gen.ts'
 
 test('a chat stops after its turn unless the agent starts research, and Stop ends it', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx()
@@ -43,7 +42,7 @@ test('a chat stops after its turn unless the agent starts research, and Stop end
 
   await test.step('Stop between turns ends research without pausing the chat', async () => {
     agent.release('reviewing')
-    await expect.poll(async () => ((await (await page.request.get(`${orx.url}/api/pending-work`)).json()) as PendingWork).agents).toEqual([])
+    await expect.poll(async () => (await orx.call('pendingWork.get', null)).agents).toEqual([])
     await expect(page.getByText('Reviewed its progress')).toHaveCount(1)
     await stop.click()
     await expect(stop).toBeHidden()
@@ -60,7 +59,7 @@ test('a chat stops after its turn unless the agent starts research, and Stop end
     await edit.press('Enter')
     await agent.reached('scheduling')
     agent.release('scheduling')
-    await expect.poll(async () => ((await (await page.request.get(`${orx.url}/api/pending-work`)).json()) as PendingWork).agents).toEqual([])
+    await expect.poll(async () => (await orx.call('pendingWork.get', null)).agents).toEqual([])
     await stop.click()
     await expect(stop).toBeHidden()
   })
@@ -121,7 +120,7 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
   ])
   agent.script('Judge the runs.', [{ hold: 'judging' }, { say: 'The gain is one seed.' }])
   agent.script('The gain is one seed.', [{ run: 'orx research stop "Needs more seeds"' }, { say: 'Stopping: it needs more seeds.' }])
-  const chats = async () => ((await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()) as ChatSessionList).sessions
+  const chats = async () => (await orx.call('chats.list', null, { projectId: project.id })).sessions
   await send(page, 'Lower the loss.')
   await agent.reached('training')
   const [main] = await chats()

@@ -3,7 +3,7 @@ import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
 import { isCommit } from "./invalidation";
 import { mutations } from "./mutations";
-import { queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryExecuteOptions } from "@tanstack/react-query";
 import type * as api from "../api";
 import type { ArtifactEntry } from "../api.gen";
 
@@ -120,9 +120,9 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
       refetchOnMount: gitRef ? true : "always",
       refetchOnWindowFocus: gitRef ? true : "always",
       queryFn: async ({ signal, client }): Promise<LoadedFile> => {
-        const read = async <T>(options: FetchQueryOptions<T, Error, T, ReturnType<typeof workspaceKey>>) => {
+        const read = async <T>(options: QueryExecuteOptions<T, Error, T, T, ReturnType<typeof workspaceKey>>) => {
           signal.throwIfAborted();
-          const data = await client.fetchQuery({ ...options, staleTime: gitRef ? options.staleTime : 0 });
+          const data = await client.query({ ...options, staleTime: gitRef ? options.staleTime : 0 });
           signal.throwIfAborted();
           return data;
         };

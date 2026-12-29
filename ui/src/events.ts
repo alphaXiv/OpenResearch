@@ -14,6 +14,7 @@ import type { OverleafLiveStatus, SidebarTotals, UpdateStatus, LocalExperiment, 
 import type { RunMonitorEvent } from "./runMonitor/types";
 import type { SettingsSection } from "./workspaceState";
 import { openEventFeed } from "./eventSocket";
+import { toMessage, toProject, toRun, toRunMonitorEvent } from "./wire";
 
 export interface RunLogEvent {
   generation?: string;
@@ -42,7 +43,7 @@ export type ChatEvent =
 type ChatListener = (ev: ChatEvent) => void;
 
 export interface HarnessAuthEvent {
-  harness: HarnessId | "*";
+  harness: HarnessId;
   authState: string;
 }
 
@@ -321,11 +322,11 @@ export function createEvents(client: WorkspaceClient, machine: string) {
           },
           "run.updated": (d) => {
             emitProjectActivityEvent();
-            ref.current.onRun(d.run as Run);
+            ref.current.onRun(toRun(d.run));
           },
           "run.monitor": (d) => {
-            const event = d as RunMonitorEvent;
-            if (event.runId) ref.current.onRunMonitor?.(event);
+            const event = toRunMonitorEvent(d);
+            if (event?.runId) ref.current.onRunMonitor?.(event);
           },
           "experiment.updated": (d) => {
             emitProjectActivityEvent();
@@ -333,7 +334,7 @@ export function createEvents(client: WorkspaceClient, machine: string) {
           },
           "project.updated": (d) => {
             emitProjectActivityEvent();
-            ref.current.onProject?.(d.project as Project);
+            ref.current.onProject?.(toProject(d.project));
           },
           "files.updated": (d) => ref.current.onArtifacts?.(d.projectId),
           "run.log": (d) => {
@@ -347,23 +348,23 @@ export function createEvents(client: WorkspaceClient, machine: string) {
           "chat.runs": () => emitChat({ type: "runsChanged" }),
           "chat.session": (d) => {
             emitProjectActivityEvent();
-            emitChat({ type: "session", session: d.session as ChatSession });
+            emitChat({ type: "session", session: d.session });
           },
-          "chat.sidebar": (d) => emitChat({ type: "sidebar", cards: d.cards as SidebarCard[], totals: d.totals }),
+          "chat.sidebar": (d) => emitChat({ type: "sidebar", cards: d.cards, totals: d.totals }),
           "chat.session.deleted": (d) => {
             emitProjectActivityEvent();
             emitChat({ type: "sessionDeleted", sessionId: d.sessionId });
           },
           "chat.message": (d) => {
             emitProjectActivityEvent();
-            emitChat({ type: "message", sessionId: d.sessionId, message: d.message as ChatMessage });
+            emitChat({ type: "message", sessionId: d.sessionId, message: toMessage(d.message) });
           },
           "chat.busy": (d) => {
             emitProjectActivityEvent();
             emitChat({ type: "busy", sessionId: d.sessionId, busy: d.busy });
           },
           "chat.background": (d) => emitChat({ type: "background", sessionId: d.sessionId }),
-          "chat.usage": (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }),
+          "chat.usage": (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage ?? null }),
           "chat.queued": (d) => emitChat({ type: "queued", sessionId: d.sessionId, items: d.items }),
           "chat.branch": (d) => emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null }),
           "swarm.updated": (d) => {

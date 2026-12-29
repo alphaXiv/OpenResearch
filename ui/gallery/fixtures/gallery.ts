@@ -3,37 +3,37 @@ import type { RunBannerLevel } from "../../src/api.gen";
 import { runActive } from "../../src/runDisplay";
 import { bindingsOf, runTone, statedFlag } from "../../src/runMonitor/model";
 import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "../../src/runMonitor/types";
-import flaggedJson from "./flagged.json" with { type: "json" };
-import pipelineJson from "./pipeline.json" with { type: "json" };
-import runningJson from "./running.json" with { type: "json" };
-import sweepJson from "./sweep.json" with { type: "json" };
+import { flagged as flaggedReport } from "./flagged";
+import { pipeline as pipelineReport } from "./pipeline";
+import { running as runningReport } from "./running";
+import { sweep as sweepReport } from "./sweep";
 
 export const now = Date.now();
 export const sessionId = "fixture-chat";
 
-function fixture(raw: typeof runningJson | typeof flaggedJson | typeof pipelineJson | typeof sweepJson): RunMonitor {
-  // Older JSON snapshots predate these required wire fields and JSON imports widen enum values to string.
-  const data = raw as unknown as RunMonitor;
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("A gallery fixture is missing a value it is built from");
+  return value;
+}
+
+function fixture(data: RunMonitor): RunMonitor {
   const delta = now - data.asOf;
   const shift = (at: number | null) => at === null ? null : at + delta;
   return {
     ...data,
-    brief: data.brief ?? [],
-    rules: data.rules ?? [],
-    logError: data.logError ?? null,
     asOf: now,
     phases: data.phases.map((phase) => ({ ...phase, startedAt: shift(phase.startedAt), endedAt: shift(phase.endedAt) })),
     progress: data.progress && { ...data.progress, lastAt: shift(data.progress.lastAt) },
-    estimate: data.estimate && { ...data.estimate, at: data.estimate.at + delta, floor: false },
+    estimate: data.estimate && { ...data.estimate, at: data.estimate.at + delta },
     sentence: data.sentence && { ...data.sentence, t: now },
     flags: data.flags.map((flag) => ({ ...flag, at: flag.at + delta })),
   };
 }
 
-const running = fixture(runningJson);
-const flagged = fixture(flaggedJson);
-const pipeline = fixture(pipelineJson);
-const sweep = fixture(sweepJson);
+const running = fixture(runningReport);
+const flagged = fixture(flaggedReport);
+const pipeline = fixture(pipelineReport);
+const sweep = fixture(sweepReport);
 const plain: RunMonitor = {
   ...running,
   sentence: null,
@@ -43,7 +43,7 @@ const silent = { ...plain, estimate: null, progress: null, phases: [], stageOrde
   headline: null, view: { ...plain.view, headline: [], blocks: [] }, latest: {}, series: {} };
 const barePhase = { ...plain.phases[0], name: "", unit: null };
 const bare = { ...plain, phases: [barePhase], stageOrder: { index: 0, count: null, first: 0 } };
-const estimate = { ...running.estimate!, at: now };
+const estimate = { ...present(running.estimate), at: now };
 const automaticFormat: RunMonitor["view"] = {
   ...plain.view,
   signals: { loss: { label: "Loss", better: "lower" } },
@@ -131,7 +131,7 @@ const stopped = end("cancelled");
 const setup: RunMonitor = {
   ...plain, latest: {}, series: {},
   setup: { line: "Caching tokenized training data", stage: null, startsAt: null },
-  progress: { ...plain.progress!, done: null, whole: null },
+  progress: { ...present(plain.progress), done: null, whole: null },
   stageOrder: { index: 0, count: 2, first: 1 },
   phases: [{ ...plain.phases[0], name: "Setup", of: null }, plain.phases[0]],
   estimate: null,
@@ -159,7 +159,7 @@ const folded: RunMonitor = {
     skipped: index === 5,
   })),
   stageOrder: { index: 7, count: phases.length, first: 6 },
-  progress: { ...pipeline.progress!, phase: 7, done: 210 },
+  progress: { ...present(pipeline.progress), phase: 7, done: 210 },
 };
 
 function warning(source: Flag["source"], state: Flag["state"], changes: Partial<Flag> = {}): RunMonitor {
@@ -196,15 +196,15 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Submitting", silent, { status: "submitting", startedAt: null }),
     one("Starting · queued on Slurm", silent, { status: "starting", startedAt: null, waitingReason: "Waiting for a GPU allocation.", backend: { kind: "slurm_job", partition: "gpu" } }),
     one("Setup · before the first count", setup),
-    one("Setup · first report expected", { ...setup, setup: { ...setup.setup!, startsAt: now + 40_000 } }),
-    one("Setup · named preparation stage", { ...setup, phases: [{ ...setup.phases[0], name: "tokenize" }, plain.phases[0]], setup: { ...setup.setup!, stage: "tokenize", startsAt: now - 1000 } }),
+    one("Setup · first report expected", { ...setup, setup: { ...present(setup.setup), startsAt: now + 40_000 } }),
+    one("Setup · named preparation stage", { ...setup, phases: [{ ...setup.phases[0], name: "tokenize" }, plain.phases[0]], setup: { ...present(setup.setup), stage: "tokenize", startsAt: now - 1000 } }),
     one("Running · named stage with count", pipeline, {}, { level: "line" }),
     one("Running · a bare step and total", bare),
-    one("Running · a bare step, no total", { ...bare, phases: [{ ...barePhase, of: null }], estimate: null, progress: { ...bare.progress!, whole: null, segments: [{ weight: 1, fill: null }] } }),
+    one("Running · a bare step, no total", { ...bare, phases: [{ ...barePhase, of: null }], estimate: null, progress: { ...present(bare.progress), whole: null, segments: [{ weight: 1, fill: null }] } }),
     one("Running · no counter or estimate", silent),
     one("Running · count in batches", { ...plain, phases: [{ ...plain.phases[0], unit: "batches" }] }),
     one("Running · count in rounds", { ...plain, phases: [{ ...plain.phases[0], name: "rollout", unit: "rounds" }] }),
-    one("Running · finishing the last stage", { ...plain, estimate: { ...estimate, loMs: 0, midMs: 0, hiMs: 0 }, progress: { ...plain.progress!, done: 5000, whole: 1, segments: [{ weight: 1, fill: 1 }] } }),
+    one("Running · finishing the last stage", { ...plain, estimate: { ...estimate, loMs: 0, midMs: 0, hiMs: 0 }, progress: { ...present(plain.progress), done: 5000, whole: 1, segments: [{ weight: 1, fill: 1 }] } }),
     one("Estimating time left", { ...plain, estimate: { ...estimate, pending: true, midMs: null } }),
     one("Known time left · range", plain, {}, { level: "line", pin: "eta" }),
     one("Stop control · tooltip", plain, {}, { level: "line", pin: "stop" }),
@@ -214,9 +214,9 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Unknown time left · time limit", { ...plain, estimate: null, limit: { endsAt: now + 12 * 60_000 } }),
     one("Time limit from a run rule", { ...plain, estimate: null, limit: { endsAt: now + 12 * 60_000 }, rules: [{ ...askRule, does: "stop" }] }),
     one("Estimate exceeds the time limit", { ...plain, estimate: { ...estimate, pastLimitMs: 15 * 60_000 }, limit: { endsAt: now + 75 * 60_000 } }),
-    one("Stalled before the estimated finish", { ...plain, progress: { ...plain.progress!, stallMs: 140_000 } }),
-    one("Past the estimate midpoint", { ...plain, estimate: { ...estimate, at: now - estimate.midMs! - 30_000 } }),
-    one("Past the latest estimated finish", { ...plain, estimate: { ...estimate, at: now - estimate.hiMs! - 90_000 } }),
+    one("Stalled before the estimated finish", { ...plain, progress: { ...present(plain.progress), stallMs: 140_000 } }),
+    one("Past the estimate midpoint", { ...plain, estimate: { ...estimate, at: now - present(estimate.midMs) - 30_000 } }),
+    one("Past the latest estimated finish", { ...plain, estimate: { ...estimate, at: now - present(estimate.hiMs) - 90_000 } }),
     one("Done", plain, end("done")),
     one("Failed · exit code", plain, { ...end("failed"), exitCode: 137 }),
     one("Failed · error from the log", { ...plain, logError: "RuntimeError: CUDA out of memory while allocating a training batch." }, end("failed")),
@@ -249,7 +249,7 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Watcher sentence · a count from the log", {
       ...plain, counts: { "loss=": 18 }, sentence: { t: now, template: '**{count:"loss="}** lines like "loss=" so far.' },
     }, {}, { level: "line" }),
-    one("Old watcher sentence · automatic fallback", { ...running, sentence: { ...running.sentence!, t: now - 4 * 60_000 } }),
+    one("Old watcher sentence · automatic fallback", { ...running, sentence: { ...present(running.sentence), t: now - 4 * 60_000 } }),
     ...(["look", "tripwire", "rule"] as const).flatMap((source) => [
       one(`Flag · ${source === "rule" ? "Ask rule" : source} · agent reading`, warning(source, "agent_looking")),
       one(`Flag · ${source === "rule" ? "Ask rule" : source} · waiting for you`, warning(source, "waiting"), {}, { level: "line" }),
@@ -258,10 +258,10 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Flag · waking the agent", warning("look", "waking")),
     one("Flag · reading without log evidence", warning("rule", "agent_looking", { evidence: null })),
     one("Flag · log evidence across several lines", warning("look", "waiting", {
-      evidence: { ...flagged.flags[0].evidence!, to: 93, lines: ["epoch=3 loss=2.32", "epoch=4 loss=NaN", "skip: non-finite gradient"] },
+      evidence: { ...present(flagged.flags[0].evidence), to: 93, lines: ["epoch=3 loss=2.32", "epoch=4 loss=NaN", "skip: non-finite gradient"] },
     })),
     one("Flag · log evidence without line numbers", warning("look", "waiting", {
-      evidence: { ...flagged.flags[0].evidence!, from: null, to: null },
+      evidence: { ...present(flagged.flags[0].evidence), from: null, to: null },
     })),
     one("Flag · Ask sent to the agent", warning("look", "asking", { choice: { c: "ask", by: "user", at: now } })),
     one("Flag · returned for your choice and noted again", warning("look", "waiting", { handback: 12,
@@ -334,7 +334,7 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     { label: "2 runs · one leader in a shared label group", runs: batch(2, sweepNames), level: "line" },
     { label: "2 runs · watcher summary", runs: watchedBatch, level: "line" },
     { label: "2 runs · counted Setup takes priority", runs: [
-      sample(sweepNames(0), { ...setup, progress: { ...setup.progress!, done: 35 } }),
+      sample(sweepNames(0), { ...setup, progress: { ...present(setup.progress), done: 35 } }),
       sample(sweepNames(1), plain, {}, "r2"),
     ], level: "line" },
     { label: "2 runs · time until the next finishes", runs: batch(2, sweepNames, plain, true, (index) => index === 0 ? "done" : "running"), level: "line" },
@@ -362,7 +362,7 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Huge value and count", {
       ...plain, view: automaticFormat, latest: { loss: 8.7654321e21 },
       phases: [{ ...plain.phases[0], of: 1e19 }],
-      progress: { ...plain.progress!, done: 1234567890123456 },
+      progress: { ...present(plain.progress), done: 1234567890123456 },
       series: { loss: [[0, 3e22], [1234567890123456, 8.7654321e21]] },
       x: { name: "step", max: 1e19 },
     }),

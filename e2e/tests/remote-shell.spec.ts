@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { CreatedProject, SessionReply } from '../../ui/src/api.gen.ts'
+import { output } from '../src/api.ts'
 import { sshLog } from '../src/orx.ts'
+import { present } from '../src/shape.ts'
 import { expect, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
@@ -112,7 +113,7 @@ test('login noise streams past without growing the dashboard by 32 MiB', async (
   const home = orx.addRemote('loud')
   profile(home, 'head -c 67108864 /dev/zero')
   const rss = () => process.platform === 'linux'
-    ? Number(readFileSync(`/proc/${orx.pid()}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)![1])
+    ? Number(present(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${orx.pid()}/status`, 'utf8')), 'VmRSS')[1])
     : Number(execFileSync('ps', ['-o', 'rss=', '-p', String(orx.pid())]))
   const before = rss()
   const session = await orx.connect('loud')
@@ -126,7 +127,7 @@ test('the error retains the end of a megabyte of unterminated stderr', async ({ 
   orx.addRemote('stderr', { script: `if [ "$2" = ensure ]; then head -c 1048576 /dev/zero | tr '\\000' x >&2; printf final >&2; exit 1; fi` })
   const { error } = await (await orx.connect('stderr')).wait('disconnected')
   expect(error).toMatch(/^ssh stderr failed \(exit 1\): x+final$/)
-  expect(error!.split(': ')[1].length).toBeLessThanOrEqual(4096)
+  expect(present(error, 'an error').split(': ')[1].length).toBeLessThanOrEqual(4096)
 })
 
 test('control characters in settings, trailing newlines in roots and invalid setup input stop at their source', async ({ launchOrx }) => {
@@ -345,7 +346,7 @@ for (const branch of ['python', 'fresh', 'identical', 'different', 'concurrent']
     const { installPaths } = await session.wait('needsInstall')
     renameSync(path.join(home, 'hidden'), binary(home))
     if (branch === 'concurrent') faults(home, { before: { match: 'create_fresh', run: `echo '{"other":1}' > '${file}'` } })
-    const setup = session.post('install', installPaths!)
+    const setup = session.post('install', present(installPaths, 'install paths'))
     if (branch === 'different' || branch === 'concurrent') {
       await expect(setup).rejects.toThrow('python3 is not available')
       expect(readFileSync(file, 'utf8')).toBe(branch === 'different' ? '{"theme":"blue"}' : '{"other":1}\n')
@@ -382,9 +383,9 @@ test('a held turn after the preview refuses stop and leaves the host attached', 
     headers, data: { name: 'Alive', path: path.join(home, 'alive'), createFolder: true, requireNewFolder: true, initializeGit: true },
   })
   await expect(project).toBeOK()
-  const { project: { id } } = (await project.json()) as CreatedProject
+  const { project: { id } } = await output('projects.create', project)
   const chat = await page.request.post(`${api}/chat/sessions`, { headers, data: { projectId: id } })
-  const { session: { id: chatId } } = (await chat.json()) as SessionReply
+  const { session: { id: chatId } } = await output('chats.create', chat)
   const { instanceId, ...expectedPreview } = await session.preview()
   agent.script('Hold this turn', [{ hold: 'stop-review' }])
   const turn = await page.request.post(`${api}/chat/sessions/${chatId}/message`, { headers, data: { text: 'Hold this turn' } })

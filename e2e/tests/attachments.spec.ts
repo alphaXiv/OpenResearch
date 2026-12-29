@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { TINY_WEBM_BASE64 } from '../src/machines.ts'
+import { present } from '../src/shape.ts'
 import { composer, expect, test } from '../src/test.ts'
 
 const listEntries = (dir: string) => (existsSync(dir) ? readdirSync(dir) : [])
@@ -44,10 +45,11 @@ async function pasteScreenshot(page: Page) {
     const canvas = document.createElement('canvas')
     canvas.width = 320
     canvas.height = 160
-    const context = canvas.getContext('2d')!
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('No 2D canvas')
     context.fillStyle = '#4f46e5'
     context.fillRect(0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), 'image/png'))
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((png) => (png ? resolve(png) : reject(new Error('No PNG'))), 'image/png'))
     const data = new DataTransfer()
     data.items.add(new File([blob], 'image.png', { type: 'image/png' }))
     editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
@@ -67,7 +69,7 @@ test('a pasted screenshot is a chip, and the agent reads it at a short path', as
   await test.step('the composer shows one chip with the file name and size', async () => {
     await expect(chip).toHaveCount(1)
     await expect(chip).toContainText(/^image\.png\s*\d+(\.\d+)? [KM]?i?B$/)
-    expect((await chip.boundingBox())!.height).toBeLessThan(28)
+    expect(present(await chip.boundingBox(), 'a visible chip').height).toBeLessThan(28)
   })
 
   await test.step('hovering the chip shows the picture', async () => {
@@ -117,7 +119,7 @@ test('a pasted text file is a chip: hovering peeks at it and clicking opens it',
   await test.step('the composer shows one chip with the file name and size', async () => {
     await expect(chip).toHaveCount(1)
     await expect(chip).toContainText(/^notes\.md\s*\d+ B$/)
-    expect((await chip.boundingBox())!.height).toBeLessThan(28)
+    expect(present(await chip.boundingBox(), 'a visible chip').height).toBeLessThan(28)
   })
 
   await test.step('hovering the chip shows the start of the file', async () => {
@@ -157,7 +159,7 @@ test('a pasted video is a chip, plays inline in the sent bubble and modal, and r
   await test.step('the composer shows one compact video chip and hover/modal previews', async () => {
     await expect(chip).toHaveCount(1)
     await expect(chip).toContainText(/^demo\.webm\s*\d+(\.\d+)? [KM]?i?B$/)
-    expect((await chip.boundingBox())!.height).toBeLessThan(28)
+    expect(present(await chip.boundingBox(), 'a visible chip').height).toBeLessThan(28)
     await chip.hover()
     await expect(page.locator('video').first()).toBeVisible()
     await chip.click()

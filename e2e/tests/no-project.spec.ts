@@ -1,13 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Orx } from '../src/orx.ts'
 import { composer, expect, openChatRow, send, test } from '../src/test.ts'
-import type { ChatSessionList, ProjectList } from '../../ui/src/api.gen.ts'
 
 const commit = 'git -c user.name=E2E -c user.email=e2e@example.com commit -qm'
 
-async function projectsOf(page: Page, orx: { url: string }) {
-  const { projects } = (await (await page.request.get(`${orx.url}/api/projects`)).json()) as ProjectList
+async function projectsOf(orx: Orx) {
+  const { projects } = await orx.call('projects.list', null)
   return projects
 }
 
@@ -41,9 +40,9 @@ test('a new project is saved from the button under the composer, with a suggeste
   })
 
   await test.step('the title model suggests a name, and saving moves the chat into the project', async () => {
-    const [{ id: projectId }] = (await projectsOf(page, orx)).filter((candidate) => candidate.name === 'No project')
+    const [{ id: projectId }] = (await projectsOf(orx)).filter((candidate) => candidate.name === 'No project')
     await expect.poll(async () => {
-      const { sessions } = (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${projectId}`)).json()) as ChatSessionList
+      const { sessions } = await orx.call('chats.list', null, { projectId })
       return sessions.at(0)?.suggestedProjectName
     }).toBe('Tokenizer Probes')
     await page.getByRole('button', { name: 'Save project' }).click()
@@ -81,7 +80,7 @@ test('naming a new project makes it a project of its own, which outlives its las
   await page.getByRole('menuitem', { name: 'Delete Forever', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Forever', exact: true }).click()
   await expect(page.getByRole('complementary').getByRole('button', { name: /^Compare tokenizers on a small corpus\./ })).toHaveCount(0)
-  expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
+  expect((await projectsOf(orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
   await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
   await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
 })
@@ -98,7 +97,7 @@ test('starting a regular chat leaves the new project draft', async ({ page, proj
 
   await send(page, 'Stay in this project.')
   await expect(page.getByText('Staying.', { exact: true })).toBeVisible()
-  expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).not.toContain('No project')
+  expect((await projectsOf(orx)).map((candidate) => candidate.name)).not.toContain('No project')
 })
 
 test('switching projects keeps the new chat in place while the project loads', async ({ page, project, orx }) => {

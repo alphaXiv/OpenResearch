@@ -56,7 +56,7 @@ export function shortLabels(titles: string[]): { labels: string[]; groups: (numb
       const [title, own] = [distinct[group[0]], words[group[0]]];
       const before = title.slice(0, own[start]?.start ?? title.length).replace(/[\s_\-\p{Ps}\p{Pi}]+$/u, "");
       const after = title.slice(own[own.length - 1 - end]?.end ?? 0).replace(/^[\s_\-\p{Pe}\p{Pf},;:.、。，；：]+/u, "");
-      const between = new Intl.ListFormat(getLocale(), { type: "unit", style: "short" }).format(group.map((index) => label.get(distinct[index])!.text));
+      const between = new Intl.ListFormat(getLocale(), { type: "unit", style: "short" }).format(group.map((index) => label.get(distinct[index])?.text ?? distinct[index]));
       const clause = !after && DANGLING.test(before) ? before.replace(DANGLING, "") : null;
       context = { whole: [before, between, after].filter(Boolean).join(" "), short: clause ?? [before, "…", after].filter(Boolean).join(" ") };
     }

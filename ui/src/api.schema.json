@@ -1,6 +1,320 @@
 {
   "protocol": 10,
   "restartRefused": "OpenResearch can't restart yet:",
+  "apiPrefix": "/api/",
+  "routes": [
+    {
+      "path": "/api/chat/attachments",
+      "output": {
+        "$ref": "#/$defs/UploadedAttachment"
+      }
+    },
+    {
+      "path": "/api/chat/attachments/{*name}"
+    },
+    {
+      "path": "/api/events"
+    },
+    {
+      "path": "/api/events/ws"
+    },
+    {
+      "path": "/api/experiments/{id}/view"
+    },
+    {
+      "path": "/api/files/abs/raw"
+    },
+    {
+      "path": "/api/files/abs/view/{*path}"
+    },
+    {
+      "path": "/api/harnesses/setup"
+    },
+    {
+      "path": "/api/headless/hand-off"
+    },
+    {
+      "path": "/api/pictures/{machine}/{name}/{content}"
+    },
+    {
+      "path": "/api/projects/import",
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sharedProject": {
+                "$ref": "#/$defs/PublishedProject"
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "sharedProject",
+              "skipped"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "project": {
+                "$ref": "#/$defs/ProjectView"
+              },
+              "missingBranches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "project",
+              "missingBranches"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/projects/{id}/file/overleaf/upload"
+    },
+    {
+      "path": "/api/projects/{id}/file/raw"
+    },
+    {
+      "path": "/api/projects/{id}/files/file"
+    },
+    {
+      "path": "/api/projects/{id}/publish",
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "sharedProject": {
+                "$ref": "#/$defs/PublishedProject"
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "sharedProject",
+              "skipped"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "project": {
+                "$ref": "#/$defs/ProjectView"
+              },
+              "missingBranches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "project",
+              "missingBranches"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/api/projects/{id}/share"
+    },
+    {
+      "path": "/api/projects/{id}/terminal"
+    },
+    {
+      "path": "/api/projects/{id}/view/{root}/{*path}"
+    },
+    {
+      "path": "/api/run-events"
+    },
+    {
+      "path": "/api/runs/{id}/media"
+    },
+    {
+      "path": "/api/runs/{id}/monitor"
+    },
+    {
+      "path": "/api/runs/{id}/view/chart"
+    },
+    {
+      "path": "/api/runs/{id}/view/check"
+    },
+    {
+      "path": "/api/runs/{id}/view/show"
+    },
+    {
+      "path": "/api/settings/alphaxiv/login"
+    },
+    {
+      "path": "/api/settings/commands/run"
+    },
+    {
+      "path": "/api/settings/openresearch/login"
+    },
+    {
+      "path": "/api/settings/ssh/connect"
+    },
+    {
+      "path": "/api/uploads/{token}"
+    },
+    {
+      "path": "/_orx/runtime",
+      "output": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "local"
+              },
+              "version": {
+                "type": "string"
+              },
+              "buildChannel": {
+                "enum": [
+                  "production",
+                  "development"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "buildChannel"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "ssh"
+              },
+              "version": {
+                "type": "string"
+              },
+              "buildChannel": {
+                "enum": [
+                  "production",
+                  "development"
+                ]
+              },
+              "session": {
+                "$ref": "#/$defs/RemoteSessionInfo"
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "buildChannel",
+              "session"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/_orx/install",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/update",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/reconnect",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/start-host",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/disconnect",
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "path": "/_orx/stop-host",
+      "output": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string"
+          },
+          "activeTurnCount": {
+            "type": "integer"
+          },
+          "queuedMessageCount": {
+            "type": "integer"
+          },
+          "pendingPermissionCount": {
+            "type": "integer"
+          },
+          "activeRunCount": {
+            "type": "integer"
+          },
+          "attachmentCount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instanceId",
+          "activeTurnCount",
+          "queuedMessageCount",
+          "pendingPermissionCount",
+          "activeRunCount",
+          "attachmentCount"
+        ]
+      }
+    }
+  ],
   "commands": [
     {
       "name": "account.openresearch",
@@ -7657,7 +7971,7 @@
               "$ref": "#/$defs/ProjectView"
             },
             "pending": {
-              "type": "boolean"
+              "const": false
             }
           },
           "required": [
@@ -7669,7 +7983,7 @@
           "type": "object",
           "properties": {
             "pending": {
-              "type": "boolean"
+              "const": true
             }
           },
           "required": [
@@ -8345,7 +8659,12 @@
       "type": "object",
       "properties": {
         "root": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "worktree",
+            "clone",
+            "branch"
+          ]
         },
         "path": {
           "type": [
@@ -13762,7 +14081,14 @@
       "type": "object",
       "properties": {
         "phase": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "downloading",
+            "unpacking",
+            "opening",
+            "preparing",
+            "uploading"
+          ]
         },
         "bytes": {
           "type": "integer",
@@ -13777,7 +14103,50 @@
           "format": "uint64",
           "minimum": 0
         },
-        "result": true,
+        "result": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "sharedProject": {
+                  "$ref": "#/$defs/PublishedProject"
+                },
+                "skipped": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "sharedProject",
+                "skipped"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "project": {
+                  "$ref": "#/$defs/ProjectView"
+                },
+                "missingBranches": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "project",
+                "missingBranches"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "error": {
           "type": [
             "string",
@@ -15206,7 +15575,13 @@
           "type": "boolean"
         },
         "root": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "worktree",
+            "clone",
+            "branch",
+            "abs"
+          ]
         },
         "presentation": {
           "$ref": "#/$defs/FilePresentation"
@@ -22460,6 +22835,27 @@
         "contentBase64"
       ]
     },
+    "UploadedAttachment": {
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "fileName",
+        "displayName",
+        "size"
+      ]
+    },
     "UsageLimit": {
       "type": "object",
       "properties": {
@@ -22960,10 +23356,7 @@
           "type": "string"
         },
         "text": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "phase": {
           "anyOf": [
@@ -22976,10 +23369,7 @@
           ]
         },
         "tool": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "state": {
           "anyOf": [
@@ -23047,33 +23437,21 @@
           "default": false
         },
         "plan": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "synthesized": {
           "type": "boolean",
           "default": false
         },
         "tool": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "toolInput": true,
         "question": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "header": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "options": {
           "type": "array",
@@ -23090,10 +23468,7 @@
           "default": false
         },
         "nativeId": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "answers": {
           "type": "array",
@@ -23102,16 +23477,10 @@
           }
         },
         "approved": {
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         },
         "note": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "annotations": {
           "type": "array",
@@ -23120,10 +23489,7 @@
           }
         },
         "answeredBy": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "variables": {
           "type": "array",
@@ -23132,22 +23498,13 @@
           }
         },
         "instructions": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "instructionsVersion": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "diff": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "swarmSetup": true
       },
@@ -23162,10 +23519,7 @@
           "type": "string"
         },
         "description": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [
@@ -23180,22 +23534,13 @@
         },
         "input": true,
         "output": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "error": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "title": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [

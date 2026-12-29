@@ -46,9 +46,11 @@ export interface TextDialogOptions {
   validateInput?: (str: string) => boolean;
 }
 
+type CallerProps<Props> = Omit<Props, keyof DialogContentProps<unknown>>;
+
 export interface CustomDialogOptions<Result, Props> {
-  component: FC<DialogContentProps<Result> & Props>;
-  props: Omit<Props, keyof DialogContentProps<Result>>;
+  component: FC<Props> & FC<DialogContentProps<Result> & CallerProps<Props>>;
+  props: CallerProps<Props>;
 }
 
 export interface DialogContentProps<Result> {
@@ -211,6 +213,10 @@ function DialogError({ children }: { children: ReactNode }) {
   );
 }
 
+interface DialogControls extends Omit<DialogContentProps<unknown>, "confirm"> {
+  submit: (onConfirm: () => Awaitable<void>) => void;
+}
+
 interface DialogItem {
   id: string;
   open: boolean;
@@ -218,9 +224,7 @@ interface DialogItem {
   isPending: boolean;
   error?: unknown;
   isError: boolean;
-  component: FC<DialogContentProps<unknown> & object>;
-  props: object;
-  onConfirm: (result: unknown) => Awaitable<void>;
+  render: (controls: DialogControls) => ReactNode;
   onCancel: (() => Awaitable<void>) | null;
 }
 
@@ -259,14 +263,16 @@ export function createDialogs() {
   }
 
   function showCustomDialog<FormResult, Props>(opts: CustomDialogOptions<FormResult, Props> & DialogOptions<FormResult>) {
+    const { props, onConfirm } = opts;
+    const Component: FC<DialogContentProps<FormResult> & CallerProps<Props>> = opts.component;
     requestAnimationFrame(() => {
       const push = pushDialog ?? ((item: DialogItem) => { waiting.push(item); });
       push({
         id: crypto.randomUUID(),
         onCancel: opts.onCancel === "disable" ? null : opts.onCancel === "close" ? () => {} : opts.onCancel,
-        component: opts.component as FC<DialogContentProps<unknown> & object>,
-        props: opts.props,
-        onConfirm: opts.onConfirm as (result: unknown) => Awaitable<void>,
+        render: ({ submit, ...controls }) => (
+          <Component {...props} {...controls} confirm={(result) => submit(() => onConfirm(result))} />
+        ),
         open: true,
         isDisabled: false,
         isPending: false,
@@ -317,11 +323,11 @@ export function createDialogs() {
         .catch(() => updateDialog(id, { isDisabled: false }));
     };
 
-    const confirmDialog = (id: string, value: unknown) => {
+    const confirmDialog = (id: string, onConfirm: () => Awaitable<void>) => {
       const dialog = getDialog(id);
       if (!dialog?.open || dialog.isDisabled) return;
       updateDialog(id, { isDisabled: true, isPending: true, isError: false });
-      new Promise<void>((resolve) => resolve(dialog.onConfirm(value)))
+      new Promise<void>((resolve) => resolve(onConfirm()))
         .then(() => closeDialog(id))
         .catch((error) => {
           updateDialog(id, { isDisabled: false, isPending: false, isError: false });
@@ -335,8 +341,7 @@ export function createDialogs() {
         open,
         isDisabled,
         isPending,
-        component: Component,
-        props,
+        render,
         onCancel,
         isError,
         error,
@@ -356,21 +361,18 @@ export function createDialogs() {
           }}
           error={isError}
         >
-          <Component
-            {...props}
-            confirm={(value: unknown) => confirmDialog(id, value)}
-            cancel={() => cancelDialog(id)}
-            isDisabled={isDisabled}
-            isPending={isPending}
-            errorMessage={
-              isError
-                ? error instanceof Error
-                  ? error.message
-                  : String(error)
-                : null
-            }
-            cancelable={onCancel != null && !isDisabled}
-          />
+          {render({
+            submit: (onConfirm) => confirmDialog(id, onConfirm),
+            cancel: () => cancelDialog(id),
+            isDisabled,
+            isPending,
+            errorMessage: isError
+              ? error instanceof Error
+                ? error.message
+                : String(error)
+              : null,
+            cancelable: onCancel != null && !isDisabled,
+          })}
         </Dialog>
       ),
     );

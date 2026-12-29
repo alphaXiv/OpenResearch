@@ -105,25 +105,25 @@ export function jobKind(id: string): string {
   return id.endsWith("_job") ? id : `${id}_job`;
 }
 
-const COMPUTE_SLOTS: Partial<Record<ComputeTargetId, { defaultSlots: number; maxSlots: number }>> = {
-  local: { defaultSlots: 2, maxSlots: 8 },
-  k8s: { defaultSlots: 4, maxSlots: 32 },
-  ssh: { defaultSlots: 4, maxSlots: 16 },
-  modal: { defaultSlots: 4, maxSlots: 32 },
-  slurm: { defaultSlots: 4, maxSlots: 32 },
-  hf: { defaultSlots: 2, maxSlots: 16 },
-  openresearch: { defaultSlots: 2, maxSlots: 16 },
-};
+const COMPUTE_SLOTS = new Map<ComputeTargetId, { defaultSlots: number; maxSlots: number }>([
+  ["local", { defaultSlots: 2, maxSlots: 8 }],
+  ["k8s", { defaultSlots: 4, maxSlots: 32 }],
+  ["ssh", { defaultSlots: 4, maxSlots: 16 }],
+  ["modal", { defaultSlots: 4, maxSlots: 32 }],
+  ["slurm", { defaultSlots: 4, maxSlots: 32 }],
+  ["hf", { defaultSlots: 2, maxSlots: 16 }],
+  ["openresearch", { defaultSlots: 2, maxSlots: 16 }],
+]);
 
 function computeSpec(id: ComputeTargetId, summary: string | null, ready: boolean | null): SwarmComputeSpec {
-  const slots = COMPUTE_SLOTS[id] ?? { defaultSlots: 2, maxSlots: 16 };
+  const slots = COMPUTE_SLOTS.get(id) ?? { defaultSlots: 2, maxSlots: 16 };
   return { kind: jobKind(id), name: TARGET_LABELS[id](), summary, ready, ...slots };
 }
 
 export function computeBackendsFromSettings(settings?: ComputeSettings | null): SwarmComputeSpec[] {
   const targets = settings?.targets ?? [];
   if (targets.length === 0) {
-    return (Object.keys(COMPUTE_SLOTS) as ComputeTargetId[]).map((id) => computeSpec(id, null, id === "local" ? true : null));
+    return [...COMPUTE_SLOTS.keys()].map((id) => computeSpec(id, null, id === "local" ? true : null));
   }
   return targets.map((target) => computeSpec(target.id, target.summary || null, target.configured && target.enabled));
 }
@@ -284,6 +284,7 @@ export function timeLimitToMs(limit: SwarmDraftConfig["timeLimit"]): number | nu
     case "h": return n * 3_600_000;
     case "d": return n * 86_400_000;
     case "w": return n * 7 * 86_400_000;
+    default: return limit.unit satisfies never;
   }
 }
 
@@ -292,15 +293,13 @@ export function draftConfigToApi(
   billed: { agents: boolean; compute: boolean },
   extra?: { kickoffNotes?: string; autoPostRuns?: boolean; assignReviewers?: boolean; allowModelSwap?: boolean },
 ): ApiSwarmConfig {
-  const agents: SwarmAgentConfig[] = draft.agents
-    .filter((entry) => entry.count > 0 && entry.selection.model)
-    .map((entry) => ({
-      harness: entry.selection.harness,
-      profileId: entry.selection.profile ?? null,
-      model: entry.selection.model!,
-      reasoningLevel: entry.selection.reasoningLevel ?? defaultSwarmThinking(entry.selection.model),
-      count: entry.count,
-    }));
+  const agents: SwarmAgentConfig[] = draft.agents.flatMap(({ count, selection }) => count > 0 && selection.model ? [{
+    harness: selection.harness,
+    profileId: selection.profile ?? null,
+    model: selection.model,
+    reasoningLevel: selection.reasoningLevel ?? defaultSwarmThinking(selection.model),
+    count,
+  }] : []);
   return {
     agents,
     computeBackend: draft.compute.kind,

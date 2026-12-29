@@ -272,12 +272,52 @@ pub(super) struct BackgroundQuery {
     background: bool,
 }
 
+fn operation_result(generator: &mut schemars::SchemaGenerator) -> [schemars::Schema; 2] {
+    let strings = generator.subschema_for::<Vec<String>>();
+    let published = generator.subschema_for::<account::openresearch::PublishedProject>();
+    let project = generator.subschema_for::<ProjectView>();
+    [
+        schemars::json_schema!({
+            "type": "object",
+            "properties": { "sharedProject": published, "skipped": strings },
+            "required": ["sharedProject", "skipped"],
+        }),
+        schemars::json_schema!({
+            "type": "object",
+            "properties": { "project": project, "missingBranches": strings },
+            "required": ["project", "missingBranches"],
+        }),
+    ]
+}
+
+fn nullable_operation_result(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let [published, imported] = operation_result(generator);
+    schemars::json_schema!({ "anyOf": [published, imported, { "type": "null" }] })
+}
+
+pub(super) fn operation_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let [published, imported] = operation_result(generator);
+    schemars::json_schema!({
+        "anyOf": [
+            published,
+            imported,
+            {
+                "type": "object",
+                "properties": { "operationId": { "type": "string" } },
+                "required": ["operationId"],
+            },
+        ],
+    })
+}
+
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Operation {
+    #[schemars(extend("enum" = ["downloading", "unpacking", "opening", "preparing", "uploading"]))]
     phase: &'static str,
     bytes: u64,
     total_bytes: Option<u64>,
+    #[schemars(default, schema_with = "nullable_operation_result")]
     result: Option<Value>,
     error: Option<String>,
     #[serde(skip)]

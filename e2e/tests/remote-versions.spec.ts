@@ -2,10 +2,10 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
-import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import type { HealthOutput } from '../../ui/src/api.gen.ts'
+import { portOf } from '../src/listen.ts'
 import { sshLog } from '../src/orx.ts'
+import { present } from '../src/shape.ts'
 import { expect, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
@@ -159,7 +159,7 @@ async function installer(dir: string, outcome: string) {
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const url = `https://127.0.0.1:${(server.address() as AddressInfo).port}/install.sh`
+  const url = `https://127.0.0.1:${portOf(server)}/install.sh`
   return {
     env: { ORX_TEST_REMOTE_INSTALLER: url },
     prepare(home: string) {
@@ -196,7 +196,7 @@ for (const [outcome, message] of Object.entries({
       faults(home, { trace: true })
       const session = await orx.connect('install')
       const { installPaths } = await session.wait('needsInstall')
-      const result = session.post('install', installPaths!)
+      const result = session.post('install', present(installPaths, 'install paths'))
       if (message) {
         await expect(result).rejects.toThrow(message)
         const { error } = await session.wait('disconnected')
@@ -223,7 +223,7 @@ for (const mode of ['hold', 'refuse', 'manual']) {
     const fixture = await installer(info.outputPath('https'), 'success')
     try {
       const orx = await launchOrx({ env: fixture.env })
-      const { version } = (await (await fetch(`${orx.url}/api/health`)).json()) as HealthOutput
+      const { version } = await orx.call('health', null)
       const home = orx.addRemote('legacy', {
         legacy: true, reports: '0.1.0', protocol: 10,
         runningAs: { version, build: '0.1.0', protocol: 10 },
@@ -326,7 +326,7 @@ for (const partial of [false, true]) {
         const session = await orx.connect('lost', action === 'restart')
         if (action === 'install') {
           const { installPaths } = await session.wait('needsInstall')
-          await expect(session.post('install', installPaths!)).rejects.toThrow('ssh lost failed (exit 255)')
+          await expect(session.post('install', present(installPaths, 'install paths'))).rejects.toThrow('ssh lost failed (exit 255)')
         }
         expect((await session.wait('disconnected')).error).toContain('ssh lost failed (exit 255)')
         expect(existsSync(path.join(home, 'tunnel.pid'))).toBe(false)

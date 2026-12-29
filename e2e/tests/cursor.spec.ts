@@ -2,20 +2,21 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
-import type { ChatSessionList } from '../../ui/src/api.gen.ts'
 import type { Orx } from '../src/orx.ts'
+import { array, object, parse, present, string } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
 function turns(orx: Orx) {
   const lines = readFileSync(orx.agentLog, 'utf8').split('\n')
   return lines.flatMap((line) => {
     const match = /^cursor (\d+) argv (.*)$/.exec(line)
-    const argv = match ? (JSON.parse(match[2]) as string[]) : []
+    if (!match) return []
+    const argv = parse(array(string), match[2])
     if (!argv.includes('stream-json')) return []
-    const pid = Number(match![1])
+    const pid = Number(match[1])
     const emitted = lines.flatMap((other) => {
       const event = new RegExp(`^cursor ${pid} → (.*)$`).exec(other)
-      return event ? [JSON.parse(event[1]) as { session_id: string }] : []
+      return event ? [parse(object({ session_id: string }), event[1])] : []
     })
     return [{ pid, argv, session: emitted.at(0)?.session_id }]
   })
@@ -60,7 +61,7 @@ test('a Cursor turn streams thinking, a command and text, and the next turn resu
   expect(turns(orx)).toHaveLength(2)
   expect(first.argv).toEqual(expect.arrayContaining(['--force', '--trust', '--model', 'cursor-e2e']))
   expect(first.argv).not.toContain('--resume')
-  expect(second.argv).toEqual(expect.arrayContaining(['--resume', first.session!]))
+  expect(second.argv).toEqual(expect.arrayContaining(['--resume', present(first.session, 'a session')]))
 
   await page.reload()
   await expect(page.getByText('The ablation plan is ready.')).toHaveCount(1)
@@ -155,7 +156,7 @@ test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes
   await expect(page.getByText('The checkpoint loaded.')).toBeVisible()
   const [crashed, resumed] = turns(orx)
   expect(turns(orx)).toHaveLength(2)
-  expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', crashed.session!]))
+  expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', present(crashed.session, 'a session')]))
 })
 
 test('a Cursor turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {
@@ -235,7 +236,7 @@ test('marking a chat done stops its running Cursor turn', async ({ page, agent, 
   const [turn] = turns(orx)
   await expect.poll(() => alive(turn.pid), { message: 'marking the chat done stops Cursor' }).toBe(false)
   await expect
-    .poll(async () => ((await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()) as ChatSessionList).sessions, { message: 'the chat is done' })
+    .poll(async () => (await orx.call('chats.list', null, { projectId: project.id })).sessions, { message: 'the chat is done' })
     .toMatchObject([{ archived: true }])
   await expect(page.getByText('Never sent.')).toBeHidden()
 })

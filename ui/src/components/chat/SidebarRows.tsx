@@ -26,7 +26,7 @@ import { CARD_FADE_MS, SessionHoverCard } from "../SessionHoverCard";
 import type { SidebarMachine } from "../../sidebarLayout";
 import { sessionAcpHarness } from "../../acp";
 import { selectionHarness } from "../../modelSelection";
-import { useQuery } from "@tanstack/react-query";
+import { noop, useQuery } from "@tanstack/react-query";
 import { m } from "../../paraglide/messages.js";
 import { useLocale } from "../../locale";
 import {
@@ -226,6 +226,8 @@ function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }
         return unread
           ? [<CircleCheck key="icon" size={12} />, m.chat_status_done(), "text-accent-green", timeAgo(status.since)]
           : [null, timeAgo(status.since), "text-muted", null];
+      default:
+        return status satisfies never;
     }
   })();
   const body = (
@@ -304,7 +306,7 @@ function SessionRow({
   const runFlag = runMark === "waiting" || runMark === "flagged";
   const swarmDetailQuery = useQuery({
     ...workspace.queries.getSessionSwarmQuery(session.id),
-    enabled: Boolean(inbox && swarm && swarm.status === "running"),
+    enabled: inbox && swarm?.status === "running",
   });
   const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions ?? 0 : 0;
   const openSwarmQuestionsTip = openSwarmQuestionsCount > 0 ? questionsCountLabel(openSwarmQuestionsCount) : null;
@@ -319,7 +321,7 @@ function SessionRow({
     </span>
   ) : null;
   const swarmMiddle = useMemo(() => {
-    if (!inbox || !swarm || swarm.status !== "running") return null;
+    if (!inbox || swarm?.status !== "running") return null;
     const detail = swarmDetailQuery.data;
     const backendRaw = swarm.config.computeBackend;
     const backendLabel = backendRaw === "k8s_job" || backendRaw === "k8s"
@@ -395,7 +397,7 @@ function SessionRow({
 
   useLayoutEffect(() => {
     const element = titleRef.current;
-    if (!element) return;
+    if (!element) return undefined;
 
     const measure = () => element.toggleAttribute("data-overflow", element.scrollWidth > element.clientWidth);
     measure();
@@ -471,7 +473,7 @@ function SessionRow({
     stopAim();
   }, [stopAim]);
   useEffect(() => {
-    if (!anchor) return;
+    if (!anchor) return undefined;
     const update = (event: Event) => {
       if (event.target instanceof Node && cardRef.current?.contains(event.target)) return;
       const row = ref.current;
@@ -556,8 +558,8 @@ function SessionRow({
         if (!editing && !open) {
           preloadSession();
           const { queryClient, queries } = workspace;
-          void queryClient.prefetchQuery(queries.getSessionExperimentsQuery(session.id));
-          for (const { run } of runs) if (run.monitor) void queryClient.prefetchQuery(queries.getRunMonitorQuery(run.id));
+          void queryClient.query(queries.getSessionExperimentsQuery(session.id)).catch(noop);
+          for (const { run } of runs) if (run.monitor) void queryClient.query(queries.getRunMonitorQuery(run.id)).catch(noop);
           const settle = () => {
             const wait = (cardHover.current.aim?.until ?? 0) - Date.now();
             if (wait > 0) openTimer.current = window.setTimeout(settle, wait);

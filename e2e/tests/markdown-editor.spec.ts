@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { output } from '../src/api.ts'
 import { expect, send, test } from '../src/test.ts'
-import type { ArtifactsListing } from '../../ui/src/api.gen.ts'
 
 const MOD_SAVE = process.platform === 'darwin' ? 'Meta+s' : 'Control+s'
 const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -9,7 +9,7 @@ const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 test('project checkout markdown file opens for reading, then edits, saves via shortcut and blur, and persists to disk', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = (await listing.json()) as ArtifactsListing
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Create research notes.', [
     { run: `printf '%s' "$PWD" > '${dir}/.wt'` },
     { say: 'Worktree ready.' },
@@ -143,7 +143,7 @@ test('project checkout markdown file opens for reading, then edits, saves via sh
 test('artifact and chat-linked markdown files edit inline, preview read-only in Artifacts, and open for editing from there', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = (await listing.json()) as ArtifactsListing
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Write the report.', [
     { run: `printf '# Report\\n\\nInitial artifact finding.\\n' > '${dir}/report.md'` },
     { say: 'See <file path="report.md" /> for the summary.' },
@@ -187,7 +187,7 @@ test('artifact and chat-linked markdown files edit inline, preview read-only in 
 test('markdown opens read-only, Edit toggles editing in both views, and the source toggle keeps unsaved drafts', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = (await listing.json()) as ArtifactsListing
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Set up draft.', [
     { run: `printf '%s' "$PWD" > '${dir}/.wt'` },
     { say: 'Ready.' },
@@ -243,7 +243,7 @@ test('markdown opens read-only, Edit toggles editing in both views, and the sour
 test('external disk edits surface conflict banner with overwrite and reload actions', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = (await listing.json()) as ArtifactsListing
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Set up conflict file.', [
     { run: `printf '%s' "$PWD" > '${dir}/.wt'` },
     { say: 'Conflict test ready.' },

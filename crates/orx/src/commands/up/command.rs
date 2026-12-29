@@ -819,28 +819,121 @@ commands![
     chats::commands::tools::ProposeInstructions,
 ];
 
-fn schema() -> serde_json::Value {
+fn gateway_outputs(session: &schemars::Schema) -> [(&'static str, serde_json::Value); 7] {
+    let string = serde_json::json!({ "type": "string" });
+    let count = serde_json::json!({ "type": "integer" });
+    let channel = serde_json::json!({ "enum": ["production", "development"] });
+    let session = serde_json::json!(session);
+    [
+        (
+            "/_orx/runtime",
+            serde_json::json!({ "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "const": "local" },
+                        "version": string,
+                        "buildChannel": channel,
+                    },
+                    "required": ["kind", "version", "buildChannel"],
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "const": "ssh" },
+                        "version": string,
+                        "buildChannel": channel,
+                        "session": session,
+                    },
+                    "required": ["kind", "version", "buildChannel", "session"],
+                },
+            ] }),
+        ),
+        ("/_orx/install", session.clone()),
+        ("/_orx/update", session.clone()),
+        ("/_orx/reconnect", session.clone()),
+        ("/_orx/start-host", session.clone()),
+        ("/_orx/disconnect", session),
+        (
+            "/_orx/stop-host",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "instanceId": string,
+                    "activeTurnCount": count,
+                    "queuedMessageCount": count,
+                    "pendingPermissionCount": count,
+                    "activeRunCount": count,
+                    "attachmentCount": count,
+                },
+                "required": [
+                    "instanceId",
+                    "activeTurnCount",
+                    "queuedMessageCount",
+                    "pendingPermissionCount",
+                    "activeRunCount",
+                    "attachmentCount",
+                ],
+            }),
+        ),
+    ]
+}
+
+fn describe_routes(
+    generator: &mut SchemaGenerator,
+) -> system::error::Result<Vec<serde_json::Value>> {
+    let operation = super::publish::operation_schema(generator);
+    let session = generator.subschema_for::<remote::gateway::RemoteSessionInfo>();
+    let mut outputs = std::collections::BTreeMap::from([
+        (
+            "/api/chat/attachments",
+            generator.subschema_for::<chats::wire::UploadedAttachment>(),
+        ),
+        ("/api/projects/import", operation.clone()),
+        ("/api/projects/{id}/publish", operation),
+    ]);
+    let gateway = gateway_outputs(&session)
+        .into_iter()
+        .map(|(path, output)| serde_json::json!({ "path": path, "output": output }));
+    let routes = super::frozen::dashboard_route_paths()?
+        .into_iter()
+        .map(|path| match outputs.remove(path.as_str()) {
+            Some(output) => serde_json::json!({ "path": path, "output": output }),
+            None => serde_json::json!({ "path": path }),
+        })
+        .chain(gateway)
+        .collect();
+    if let Some(path) = outputs.keys().next() {
+        system::error::bail!("{path} has a described response but no router mounts it");
+    }
+    Ok(routes)
+}
+
+fn schema() -> system::error::Result<serde_json::Value> {
     let mut generator = SchemaGenerator::default();
     let commands = describe(&mut generator);
     let errors = generator.subschema_for::<ErrorDetail>();
     let events = generator.subschema_for::<crate::ui_event::UiEvent>();
     let client_frames = generator.subschema_for::<ClientFrame>();
     let server_frames = generator.subschema_for::<ServerFrame>();
+    let routes = describe_routes(&mut generator)?;
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
-    serde_json::json!({
+    Ok(serde_json::json!({
         "protocol": remote::gateway::DASHBOARD_PROTOCOL,
         "restartRefused": remote::host::RESTART_REFUSED,
+        "apiPrefix": super::frozen::API_PREFIX,
+        "routes": routes,
         "commands": commands,
         "errors": errors,
         "events": events,
         "clientFrames": client_frames,
         "serverFrames": server_frames,
         "$defs": definitions,
-    })
+    }))
 }
 
 pub(crate) fn print_schema() -> system::error::Result<()> {
-    println!("{}", serde_json::to_string_pretty(&schema())?);
+    println!("{}", serde_json::to_string_pretty(&schema()?)?);
     Ok(())
 }

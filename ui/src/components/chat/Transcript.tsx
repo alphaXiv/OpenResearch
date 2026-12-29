@@ -458,7 +458,7 @@ export const Transcript = memo(({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const feed = feedRef.current;
-    if (!scroll || !feed || targetIndex === undefined || focusNonce === undefined || handledFocusNonce === focusNonce) return;
+    if (!scroll || !feed || targetIndex === undefined || focusNonce === undefined || handledFocusNonce === focusNonce) return undefined;
     handledFocusNonce = focusNonce;
     const rowId = virtualizer.options.getItemKey(targetIndex);
     const selector = `[data-message-id="${CSS.escape(String(rowId))}"]`;
@@ -514,16 +514,16 @@ export const Transcript = memo(({
   }, [focusedRowId, focusedPartId, focusNonce, targetIndex, searchQuery, scrollRef, virtualizer, stickToBottom]);
   const virtualItems = virtualizer.getVirtualItems();
   useLayoutEffect(() => {
-    if (!("highlights" in CSS) || typeof Highlight === "undefined") return;
+    if (!("highlights" in CSS) || typeof Highlight === "undefined") return undefined;
     const row = focusedRowId ? feedRef.current?.querySelector<HTMLElement>("[data-search-target=true]") : null;
-    if (!row || !searchQuery) { CSS.highlights.delete(highlightName); return; }
+    if (!row || !searchQuery) { CSS.highlights.delete(highlightName); return undefined; }
     const part = focusedPartId ? row.querySelector<HTMLElement>(`[data-part-id="${CSS.escape(focusedPartId)}"]`) : null;
     const highlight = new Highlight(...chatSearchRanges(part ?? row, searchQuery));
     CSS.highlights.set(highlightName, highlight);
     return () => { if (CSS.highlights.get(highlightName) === highlight) CSS.highlights.delete(highlightName); };
   }, [focusedRowId, focusedPartId, searchQuery, highlightName, virtualItems]);
   useEffect(() => {
-    if (!markedRowId) return;
+    if (!markedRowId) return undefined;
     const timer = window.setTimeout(() => setMarkedRowId(null), 1600);
     return () => window.clearTimeout(timer);
   }, [markedRowId]);

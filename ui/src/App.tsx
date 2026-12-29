@@ -206,9 +206,9 @@ function parseFilePath(
     path = cloneRel;
   } else {
     const slugPat = slug ? escapeRegExp(slug) : "[^/]+";
-    const fd = path.match(new RegExp(`/files/${slugPat}/(.+)$`));
-    const wt = fd ? null : path.match(/\/openresearch\/worktrees\/[^/]+\/([^/]+)\/(.+)$/);
-    const hub = fd || wt ? null : path.match(/\/openresearch\/repos\/[^/]+\/[^/]+\/(.+)$/);
+    const fd = new RegExp(`/files/${slugPat}/(.+)$`).exec(path);
+    const wt = fd ? null : /\/openresearch\/worktrees\/[^/]+\/([^/]+)\/(.+)$/.exec(path);
+    const hub = fd || wt ? null : /\/openresearch\/repos\/[^/]+\/[^/]+\/(.+)$/.exec(path);
     if (fd) {
       return { path: fd[1], source: "artifacts" };
     } else if (wt) {
@@ -319,7 +319,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [activeSwarmTabKey, setActiveSwarmTabKey] = useState<string | null>(null);
   const [swarmQuestionsState, setSwarmQuestionsState] = useState<{ swarmId: string; hidden: boolean; focusId: string | null; focusNonce: number } | null>(null);
   const shownSwarmId = shownSwarm?.detail.swarm.id ?? null;
-  const swarmQuestionsHidden = swarmQuestionsState !== null && swarmQuestionsState.swarmId === shownSwarmId && swarmQuestionsState.hidden;
+  const swarmQuestionsHidden = swarmQuestionsState?.swarmId === shownSwarmId && swarmQuestionsState.hidden;
   const focusedSwarmQuestionId = swarmQuestionsState?.swarmId === shownSwarmId ? swarmQuestionsState.focusId : null;
   const focusedSwarmQuestionNonce = swarmQuestionsState?.swarmId === shownSwarmId ? swarmQuestionsState.focusNonce : 0;
   const shownSwarmTabs = swarmTabs.filter((tab) => tab.swarmId === shownSwarm?.detail.swarm.id);
@@ -1210,11 +1210,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [projectId, activeSessionId, panelCoversChat, activeSwarmTab, rightTab, openChat]);
   const clearSearch = useCallback(() => setRequestedFocus((current) => current?.query ? { ...current, query: undefined } : current), []);
   useLayoutEffect(() => {
-    if (!focusedMessage?.query || typeof rightTab !== "object" || !("kind" in rightTab)) return;
+    if (!focusedMessage?.query || typeof rightTab !== "object" || !("kind" in rightTab)) return undefined;
     const relevant = rightTab.kind === "subagent" && rightTab.spawnPartId === focusedMessage.spawnPartId
       || rightTab.kind === "plan" && rightTab.promptId === focusedMessage.partId;
     const pane = document.querySelector<HTMLElement>(".right-pane");
-    if (!relevant || !pane) return;
+    if (!relevant || !pane) return undefined;
     let frame = 0, anchoredAt: number | undefined;
     let holdPosition = true;
     let measuring = true, stable = 0, attempts = 0;
@@ -1346,7 +1346,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const focusSwarmPostInSession = useCallback(
     async (sessionId: string, target: SwarmPostJumpTarget) => {
       try {
-        const transcript = await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+        const transcript = await queryClient.query(getChatMessagesQuery(sessionId));
         const match = findSwarmPostInTranscript(transcript.messages, target);
         if (!match) return;
         setRequestedFocus({ sessionId, messageId: match.messageId, partId: match.partId, nonce: nextSwarmFocusNonce() });
@@ -1493,7 +1493,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
     const messageId = `${LOCAL_PREFIX}${clientTurnId}`;
     try {
-      await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+      await queryClient.query(getChatMessagesQuery(sessionId));
       if (!active()) return;
       workspace.chat.dispatchChat(projectId, {
         type: "optimisticUser", sessionId, id: messageId, text: question, attachments: [], annotations: [],
@@ -1533,7 +1533,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       if (Object.keys(prev).every((id) => open.has(id))) return prev;
       return Object.fromEntries(Object.entries(prev).filter(([id]) => open.has(id)));
     });
-    if (subagentTabs.length === 0) return;
+    if (subagentTabs.length === 0) return undefined;
     let live = true;
     // Spawn ids a live event already updated: the initial fetch can resolve
     // AFTER newer stream frames and must not roll those tabs back (a stale
@@ -1564,7 +1564,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const seed = (afterGap = false) => {
       const gen = ++seedGen;
       for (const sid of new Set(subagentTabs.map((t) => t.sessionId))) {
-        (afterGap ? refreshChatMessages(sid) : queryClient.fetchQuery({ ...getChatMessagesQuery(sid), staleTime: 0 }))
+        (afterGap ? refreshChatMessages(sid) : queryClient.query({ ...getChatMessagesQuery(sid), staleTime: 0 }))
           .then(({ messages }) => {
             if (live && gen === seedGen)
               apply(messages, subagentTabs.filter((t) => t.sessionId === sid), true);

@@ -5,7 +5,6 @@ import { markLiveUpdate } from "./live";
 
 import { inputSummaryChanged } from "./chatState";
 import { useEffect, useMemo } from "react";
-import type { QueryKey } from "@tanstack/react-query";
 
 import { artifactFamilies, streamsSidebarRows } from "./invalidation";
 import { applySidebarCards, editSidebarLists } from "./chat";
@@ -81,9 +80,9 @@ export function QueryEvents() {
   useEffect(() => {
     const busyByList = new Map<string, Set<string>>();
     return queryClient.getQueryCache().subscribe((event) => {
-      const key = event.query.queryKey as QueryKey;
-      if (event.type !== "updated" || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
-      const data = event.query.state.data as { pages: { sessions: ChatSession[] }[] } | undefined;
+      const key: unknown = event.query.queryKey;
+      if (event.type !== "updated" || !Array.isArray(key) || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
+      const data = queryClient.getQueryData<{ pages: { sessions: ChatSession[] }[] }>(key);
       const sessions = data?.pages.flatMap((page) => page.sessions) ?? [];
       const wasBusy = busyByList.get(event.query.queryHash);
       for (const session of sessions) if (!session.busy && wasBusy?.has(session.id)) unread.finished(session.id);
@@ -253,8 +252,8 @@ export function QueryEvents() {
     });
     // The catalog fill already ran server-side; a plain read serves the
     // updated cache — forcing a refresh here would spawn a second sweep. The
-    // query's 5-minute staleTime would swallow a bare fetchQuery, so bypass it.
-    const offCatalog = onHarnessCatalog(() => { if (isCurrentScope(scope)) void queryClient.fetchQuery({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); });
+    // query's 5-minute staleTime would swallow a bare query, so bypass it.
+    const offCatalog = onHarnessCatalog(() => { if (isCurrentScope(scope)) void queryClient.query({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); });
     const offUpdate = onUpdateStatus((status) => {
       if (!isCurrentScope(scope)) return;
       markLiveUpdate(queryClient, getUpdateStatusQuery().queryKey);

@@ -431,7 +431,7 @@ function activeRun(agent: AgentMachine, entry: ChatActiveRun, query: UseQueryRes
   });
   const gpus = places.flatMap((place) => place.gpus);
   const [first] = places;
-  const cluster = places.length > 1 && first.machine ? groups.find((group) => group.machines.includes(first.machine!))?.name : null;
+  const cluster = places.length > 1 ? groups.find((group) => group.machines.some((machine) => machine === first.machine))?.name : null;
   return {
     run: entry.run,
     name: runName(entry),

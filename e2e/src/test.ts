@@ -1,6 +1,8 @@
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
+import type { ChatMessages } from '../../ui/src/api.gen.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
+import { output } from './api.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'
 import { listedEgress, startOutside, type Outside } from './outside.ts'
 import { startRunScripts, type Runs } from './run.ts'
@@ -17,16 +19,12 @@ export async function send(page: Page, text: string) {
   await composer(page).press('Enter')
 }
 
-export type ChatState = {
-  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string }; prompt?: { plan?: string } }[] }[]
-  queued: { text: string; dispatchState: string; error?: string }[]
-}
+export type ChatState = ChatMessages
 
 export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]): Promise<ChatState> {
   if (!id) throw new Error(`No chat is open at ${page.url()}`)
   const response = await page.request.get(new URL(`/api/chat/sessions/${id}/messages`, page.url()).toString())
-  if (!response.ok()) throw new Error(`Reading chat ${id} failed: ${response.status()}`)
-  return (await response.json()) as ChatState
+  return output('chats.messages', response)
 }
 
 export const told = (state: ChatState, text: string) => ({

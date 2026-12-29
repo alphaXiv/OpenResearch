@@ -14,8 +14,8 @@ export function useRunMonitors(runs: Run[], reads: (run: Run) => boolean): Strip
 
   const behind = runs.flatMap((run, index) => {
     const { data } = queries[index];
-    if (!data || !reads(run) || !monitorBehind(run.monitor, data)) return [];
-    const regenerated = run.monitor!.generation !== data.generation;
+    if (!data || !run.monitor || !reads(run) || !monitorBehind(run.monitor, data)) return [];
+    const regenerated = run.monitor.generation !== data.generation;
     return [{ index, runId: run.id, regenerated, key: `${run.id}:${data.generation}:${data.rev}:${regenerated}` }];
   });
 

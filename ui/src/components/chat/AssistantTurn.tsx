@@ -227,7 +227,8 @@ function WorkFold({
   const hasOpened = opened || expanded;
   useLayoutEffect(() => {
     if (options.revealNonce === undefined) return;
-    if (options.revealPartId && !turns.some((turn) => containsPartId(turn.parts, options.revealPartId!))) return;
+    const { revealPartId } = options;
+    if (revealPartId && !turns.some((turn) => containsPartId(turn.parts, revealPartId))) return;
     options.expansionState?.set(foldKey, true);
     setOpened(true);
     setChosen(true);
@@ -326,7 +327,7 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
   const { artifactUrl } = useWorkspace().api;
   const projectId = useContext(FileScopeContext)?.projectId;
   useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return;
+    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return undefined;
     const timer = window.setInterval(() => tick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, [streaming, message.completedAt, work.length, checkinAt]);
@@ -515,7 +516,7 @@ export function renderParts(
         <Md
           key={part.id}
           partId={part.id}
-          text={part.text!}
+          text={part.text ?? ""}
           onOpenFile={onOpenFile}
           onOpenRun={onOpenRun}
           predict={predictTextTail && part.id === visibleTail?.id}

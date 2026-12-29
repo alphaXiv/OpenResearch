@@ -1,23 +1,24 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import type { Message, Open, Prompt } from '../src/fake-agent.ts'
+import { type AgentMessage, agentMessage, agentOpen, agentPrompt } from '../src/messages.ts'
 import type { Orx } from '../src/orx.ts'
+import { checked, parse } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
-type Logged = { pid: number; direction: '→' | '←'; message: Message }
+type Logged = { pid: number; direction: string; message: AgentMessage }
 
 function agentLog(orx: Orx): Logged[] {
   return readFileSync(orx.agentLog, 'utf8')
     .split('\n')
     .flatMap((line) => {
       const match = /^(\d+) (→|←) (.*)$/.exec(line)
-      return match ? [{ pid: Number(match[1]), direction: match[2] as Logged['direction'], message: JSON.parse(match[3]) as Message }] : []
+      return match ? [{ pid: Number(match[1]), direction: match[2], message: parse(agentMessage, match[3]) }] : []
     })
 }
 
 const prompts = (orx: Orx) => agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/prompt')
-const promptText = ({ message }: Logged) => (message as Prompt).params.prompt.map((block) => block.text ?? '').join('\n')
+const promptText = ({ message }: Logged) => checked(agentPrompt, message).params.prompt.map((block) => block.text ?? '').join('\n')
 const steerPrompts = (orx: Orx) => {
   const log = agentLog(orx)
   const answered = (request: Logged, until: number) => log.slice(0, until).some(({ pid, direction, message }) => pid === request.pid && direction === '→' && message.id === request.message.id && !message.method)
@@ -100,9 +101,9 @@ test('Antigravity gets its playbook as a system prompt when its session starts, 
   await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
   const opened = agentLog(orx).filter(({ direction, message }) => direction === '←' && /^session\/(new|load|resume)$/.test(message.method ?? ''))
   expect(opened.map(({ message }) => message.method)).toEqual(['session/new', 'session/load'])
-  const created = (opened[0].message as Open).params
-  expect(created._meta?.antigravity.systemPrompt.append).toBe(readFileSync(path.join(created.cwd, '.openresearch/agent/autoresearch-local.md'), 'utf8'))
-  expect((opened[1].message as Open).params._meta).toBeUndefined()
+  const [{ cwd, _meta: created }, { _meta: loaded }] = opened.map(({ message }) => checked(agentOpen, message).params)
+  expect(created?.antigravity.systemPrompt.append).toBe(readFileSync(path.join(cwd, '.openresearch/agent/autoresearch-local.md'), 'utf8'))
+  expect(loaded).toBeUndefined()
   expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
   expect(prompts(orx).map(promptText).filter((text) => text.includes('Read and follow'))).toEqual([])
 })
@@ -113,8 +114,9 @@ test('an Antigravity build without the system-prompt append is told to read its 
   agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }])
   await send(page, 'Plan the ablation.')
   await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
-  const created = agentLog(orx).find(({ direction, message }) => direction === '←' && message.method === 'session/new')!
-  expect((created.message as Open).params._meta).toBeUndefined()
+  const created = agentLog(orx).find(({ direction, message }) => direction === '←' && message.method === 'session/new')
+  const { _meta: meta } = checked(agentOpen, created?.message).params
+  expect(meta).toBeUndefined()
   expect(prompts(orx).map(promptText)).toEqual([expect.stringMatching(/^Read and follow \.openresearch\/agent\/autoresearch-local\.md\.\n\n[\s\S]*Plan the ablation\./)])
 })
 
@@ -207,8 +209,8 @@ test('an Antigravity permission prompt is answered during the turn', async ({ pa
   await expect(page.getByRole('button', { name: 'Allow this action', exact: true })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const answer = agentLog(orx).find(({ direction, message }) => direction === '←' && message.result?.outcome)
-  expect(answer!.message.result?.outcome).toMatchObject({ outcome: 'selected', optionId: 'opaque-allow' })
-  expect(agentLog(orx).find(({ message }) => message.method === 'session/new')!.message.params).toBeTruthy()
+  expect(answer?.message.result?.outcome).toMatchObject({ outcome: 'selected', optionId: 'opaque-allow' })
+  expect(agentLog(orx).find(({ message }) => message.method === 'session/new')?.message.params).toBeTruthy()
 })
 
 test('an Antigravity steer the agent has not answered survives orx up crashing and is recorded once', async ({ page, agent, launchOrx }) => {

@@ -105,10 +105,10 @@ export function createChatQueries(
   async function refreshChatMessages(sessionId: string) {
     const options = { ...getChatMessagesQuery(sessionId), staleTime: 0 };
     if (client.queryClient.isFetching({ queryKey: options.queryKey, exact: true })) {
-      await client.queryClient.fetchQuery(options).catch(() => {});
+      await client.queryClient.query(options).catch(() => {});
     }
-    return client.queryClient.fetchQuery(options).catch((error: unknown) => {
-      if (error instanceof CancelledError && error.silent) return client.queryClient.fetchQuery(options);
+    return client.queryClient.query(options).catch((error: unknown) => {
+      if (error instanceof CancelledError && error.silent) return client.queryClient.query(options);
       throw error;
     });
   }
@@ -132,7 +132,7 @@ export function createChatQueries(
         offCards();
         offFetch();
         cardsDuringFetch.delete(query.queryHash);
-        if (event.action.type === "success") replaySidebarCards(client.queryClient, queryKey, [...cards.values()], totals);
+        if (event.action.type === "success") replaySidebarCards(client.queryClient, queryKey, filter, [...cards.values()], totals);
       });
     }
 
@@ -252,7 +252,8 @@ function inChatTurn<T>(id: string, ws: Workspace, sessionId: string, write: () =
   return turn.run(write);
 }
 
-type SidebarFilter = "active" | "archived" | "all";
+const SIDEBAR_FILTERS = ["active", "archived", "all"] as const;
+type SidebarFilter = (typeof SIDEBAR_FILTERS)[number];
 type SidebarList = InfiniteData<SidebarChatPage>;
 
 export function useSidebarLists(lists: { workspace: Workspace; enabled: boolean }[], filter: SidebarFilter) {
@@ -348,10 +349,11 @@ function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean
 
 export function editSidebarLists(client: QueryClient, family: QueryKey, edit: (data: SidebarList, filter: SidebarFilter) => SidebarList) {
   for (const query of client.getQueryCache().findAll({ queryKey: family })) {
-    const data = query.state.data as SidebarList | undefined;
-    if (!data) continue;
+    const data = client.getQueryData<SidebarList>(query.queryKey);
+    const filter = SIDEBAR_FILTERS.find((known) => known === query.queryKey.at(-1));
+    if (!data || !filter) continue;
     const invalidated = query.state.isInvalidated;
-    client.setQueryData(query.queryKey, edit(data, query.queryKey.at(-1) as SidebarFilter));
+    client.setQueryData(query.queryKey, edit(data, filter));
     if (invalidated) query.invalidate();
   }
 }
@@ -381,9 +383,8 @@ export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards,
     withCounts(cards.reduce((list, card) => putCard(identity, list, filter, card), data), filter, counts));
 }
 
-function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: SidebarCard[], cardTotals: SidebarTotals | undefined) {
+function replaySidebarCards(client: QueryClient, queryKey: QueryKey, filter: SidebarFilter, cards: SidebarCard[], cardTotals: SidebarTotals | undefined) {
   const identity = queryKey[1];
-  const filter = queryKey.at(-1) as SidebarFilter;
   cards.forEach((card) => acknowledge(identity, card));
   client.setQueryData<SidebarList>(queryKey, (data) => {
     if (!data) return data;

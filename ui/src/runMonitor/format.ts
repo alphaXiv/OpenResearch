@@ -74,7 +74,8 @@ export function fillSentence(template: string, bindings: Bindings, signals: Part
 
   const labels = [...tokensOf(text)].flatMap((key) => {
     const name = key.replace(/\.vs$/u, "");
-    const label = Object.hasOwn(signals, name) ? signals[name]!.label ?? name : "";
+    const signal = Object.hasOwn(signals, name) ? signals[name] : undefined;
+    const label = signal ? signal.label ?? name : "";
     return label ? [label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")] : [];
   });
   const literalLabel = labels.length

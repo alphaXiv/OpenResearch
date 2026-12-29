@@ -6,28 +6,29 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { boolean, type Checked, either, literal, number, object, optional, parse, present, string } from './shape.ts'
 
-type Faults = {
-  prompt?: string
-  pauseAt?: 'prompt' | 'reuse'
-  refuse?: true | string
-  forwardOnly?: boolean
-  quiet?: boolean
-  busyForward?: string
-  beforeForward?: string
-  trace?: boolean
-  killShellAt?: string
-  dropAfter?: string
-  before?: { match: string; run: string }
-  hold?: string
-  coalesce?: boolean
-  sentinel?: boolean
-  flushBytes?: number
-  inject?: { after: string; bytes: string }
-  replace?: { from: string; to: string }
-  cut?: { at: string; exit?: number }
-  partial?: boolean
-}
+const faultsCheck = object({
+  prompt: optional(string),
+  pauseAt: optional(literal('prompt', 'reuse')),
+  refuse: optional(either(literal(true), string)),
+  forwardOnly: optional(boolean),
+  quiet: optional(boolean),
+  busyForward: optional(string),
+  beforeForward: optional(string),
+  trace: optional(boolean),
+  killShellAt: optional(string),
+  dropAfter: optional(string),
+  before: optional(object({ match: string, run: string })),
+  hold: optional(string),
+  coalesce: optional(boolean),
+  sentinel: optional(boolean),
+  flushBytes: optional(number),
+  inject: optional(object({ after: string, bytes: string })),
+  replace: optional(object({ from: string, to: string })),
+  cut: optional(object({ at: string, exit: optional(number) })),
+  partial: optional(boolean),
+})
 
 const args = process.argv.slice(2)
 if (args.includes('-G') || args.includes('-V')) {
@@ -47,16 +48,19 @@ if (separator < 0) {
   process.stderr.write(`fake ssh: no destination in ${args.join(' ')}\n`)
   process.exit(255)
 }
-const [destination, command] = args.slice(isJump ? separator : separator + 1) as [string, string | undefined]
+const target = isJump ? separator : separator + 1
+const destination = args[target]
+const hostname = destination.slice(destination.lastIndexOf('@') + 1)
+const command = args.at(target + 1)
 const forward = args.includes('-L') ? args[args.indexOf('-L') + 1] : undefined
-const home = path.join(process.env.ORX_E2E_REMOTES!, destination.split('@').pop()!)
+const home = path.join(present(process.env.ORX_E2E_REMOTES, 'ORX_E2E_REMOTES'), hostname)
 const file = (name: string) => path.join(home, name)
 const read = (name: string) => existsSync(file(name)) ? readFileSync(file(name), 'utf8').trim() : ''
 const log = (event: string, data: object = {}) => appendFileSync(file('ssh.log'), `${JSON.stringify({ event, pid: process.pid, ...data })}\n`)
 const controlPath = args.includes('-S') ? args[args.indexOf('-S') + 1] : args.find((arg) => arg.startsWith('ControlPath='))?.slice('ControlPath='.length)
 const mux = controlPath && controlPath !== 'none'
 const nonce = command?.match(/N=([0-9a-f]{32});/)?.[1]
-const faults = JSON.parse(read('faults.json') || '{}') as Faults
+const faults = parse(faultsCheck, read('faults.json') || '{}')
 if (faults.forwardOnly && !forward) delete faults.cut
 const matches = (pattern: string | undefined, value: string) => pattern && new RegExp(pattern).test(value)
 mkdirSync(path.join(home, 'tmp'), { recursive: true })
@@ -73,7 +77,7 @@ if (!existsSync(shell)) {
 
 const inherited = ['LANG', 'ORX_E2E_AGENT', 'ORX_E2E_AGENT_LOG', 'OPENRESEARCH_API_URL', 'NO_PROXY', 'no_proxy', 'ORX_SKIP_DEMO_PREWARM', 'ORX_TEST_SPEEDUP', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
 const env = {
-  ...Object.fromEntries(inherited.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]!])),
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => inherited.includes(name))),
   HOME: home,
   ORX_APPS_DIR: path.join(home, 'Applications'),
   USER: process.env.USER ?? 'e2e',
@@ -85,7 +89,22 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { uplink?: number; bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'requests' | 'responses'; holdRequest?: string; stallRequest?: string; dropRequest?: string; breakAnswer?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
+const linkShape = object({
+  uplink: optional(number),
+  bytesPerSecond: optional(number),
+  latencyMs: optional(number),
+  drop: optional(boolean),
+  frozen: optional(either(boolean, literal('requests', 'responses'))),
+  holdRequest: optional(string),
+  stallRequest: optional(string),
+  dropRequest: optional(string),
+  breakAnswer: optional(string),
+  refuseSession: optional(boolean),
+  health: optional(literal('protocol', 'unhealthy')),
+  leavingMaster: optional(number),
+  master: optional(number),
+})
+export type LinkShape = Checked<typeof linkShape>
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -93,7 +112,7 @@ changes.setMaxListeners(0)
 const sockets = new Set<Socket>()
 
 function readShape() {
-  shape = existsSync(shapeFile) ? (JSON.parse(readFileSync(shapeFile, 'utf8')) as LinkShape) : {}
+  shape = existsSync(shapeFile) ? parse(linkShape, readFileSync(shapeFile, 'utf8')) : {}
   if (shape.master && shape.master !== process.pid) shape = {}
   if (shape.drop) for (const socket of sockets) socket.destroy()
   changes.emit('shape')
@@ -191,19 +210,19 @@ let transport: ChildProcess | undefined
 
 async function signIn() {
   const resolved = spawnSync('/usr/bin/ssh', ['-vv', '-G', ...args.slice(0, separator), destination, ...(command ? ['true'] : [])], { argv0: 'ssh', encoding: 'utf8' })
-  const setting = (name: string) => resolved.stdout.match(new RegExp(`^${name} (.*)$`, 'im'))?.[1] ?? 'none'
+  const setting = (name: string) => new RegExp(`^${name} (.*)$`, 'im').exec(resolved.stdout)?.[1] ?? 'none'
   const patience = Number(process.env.ORX_E2E_SSH_PATIENCE) || Infinity
   if (isJump) log('jump', { seconds: Number(setting('connecttimeout')), controlPath: setting('controlpath') })
-  const implicit = resolved.stderr.match(/^debug1: Setting implicit ProxyCommand from ProxyJump: (.*)$/m)?.[1]
+  const implicit = /^debug1: Setting implicit ProxyCommand from ProxyJump: (.*)$/m.exec(resolved.stderr)?.[1]
   const proxy = implicit?.replace(' -vv -W ', ' -W ') ?? setting('proxycommand')
   if (proxy !== 'none') {
-    const line = `exec ${proxy.replaceAll('%h', setting('hostname')).replaceAll('%p', setting('port')).replaceAll('%n', destination.split('@').pop()!)}`
+    const line = `exec ${proxy.replaceAll('%h', setting('hostname')).replaceAll('%p', setting('port')).replaceAll('%n', hostname)}`
     const hidesProxy = setting('controlpath') !== 'none' && setting('controlpersist') !== 'no'
     transport = spawn(process.env.SHELL ?? '/bin/sh', ['-c', line], {
       env: { ...process.env, ORX_E2E_SSH_PATIENCE: String(Math.min(patience, Number(setting('connecttimeout')) || Infinity)) },
       stdio: ['pipe', 'pipe', hidesProxy ? 'ignore' : 'inherit'],
     })
-    const [open] = (await Promise.race([once(transport.stdout!, 'data'), once(transport, 'exit')])) as unknown[]
+    const [open] = (await Promise.race([once(present(transport.stdout, 'the proxy output'), 'data'), once(transport, 'exit')])) as unknown[]
     if (!Buffer.isBuffer(open)) {
       process.stderr.write('kex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535\n')
       process.exit(255)
@@ -217,7 +236,7 @@ async function signIn() {
   }
   let answer: string
   if (args.includes('-M')) {
-    answer = spawnSync(process.env.SSH_ASKPASS!, [faults.prompt], { encoding: 'utf8' }).stdout.trim()
+    answer = spawnSync(present(process.env.SSH_ASKPASS, 'SSH_ASKPASS'), [faults.prompt], { encoding: 'utf8' }).stdout.trim()
   } else if (isJump) {
     log('asked')
     const terminal = openSync('/dev/tty', 'r+')
@@ -231,8 +250,8 @@ async function signIn() {
     await pause('prompt')
     log('asked')
     process.stdout.write(faults.prompt)
-    const [line] = (await once(createInterface({ input: process.stdin }), 'line')) as [string]
-    answer = line
+    const typed: unknown[] = await once(createInterface({ input: process.stdin }), 'line')
+    answer = String(typed[0])
   }
   if (answer !== 'fixture-answer') {
     log('wrong-answer')
@@ -281,7 +300,7 @@ async function listen(spec: string) {
 }
 
 async function request(operation: string) {
-  const socket = connect(controlPath!)
+  const socket = connect(present(controlPath, 'a control path'))
   let connected = false
   let reply = ''
   try {
@@ -332,7 +351,7 @@ if (isJump) {
         for (const socket of sockets) socket.destroy()
       }
     } else if (op === 'cancel' && listeners.has(spec)) {
-      listeners.get(spec)!.close()
+      listeners.get(spec)?.close()
       listeners.delete(spec)
       if (!listeners.size && existsSync(pidFile)) unlinkSync(pidFile)
     } else if (op === 'forward') {
@@ -520,7 +539,8 @@ if (isJump) {
       }
       if (pending) await send(Buffer.from(pending))
     } else {
-      for await (const chunk of child.stdout) await send(chunk as Buffer)
+      const output: AsyncIterable<Buffer> = child.stdout
+      for await (const chunk of output) await send(chunk)
     }
     const code = await exit
     while (shape.frozen === true) await once(changes, 'shape')

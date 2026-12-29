@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent, orx }) => {
@@ -43,7 +44,7 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
   })
 
   await test.step('a local run installs the sibling orx-host beside orx', () => {
-    const sibling = readFileSync(path.join(path.dirname(process.env.ORX_E2E_BINARY!), 'orx-host'))
+    const sibling = readFileSync(path.join(path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')), 'orx-host'))
     const sha = createHash('sha256').update(sibling).digest('hex')
     expect(existsSync(path.join(orx.data, 'host-bin', `orx-host-${sha}`)), 'the host cache holds the digest of the sibling orx-host').toBe(true)
   })

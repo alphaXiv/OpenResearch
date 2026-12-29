@@ -1,23 +1,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { listen } from './listen.ts'
+import type { Fault, SteerFault, Step } from './messages.ts'
+import { object, parse, present, string } from './shape.ts'
 
-export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean; worktree?: 'own' }
+export type { Fault, SteerFault, Step } from './messages.ts'
 
-export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit'; tool?: true } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
-  | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
-  | { permissionAfterReply: string }
-  | { question: string; options: string[] }
-  | { questions: { question: string; options: string[] }[] }
-  | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
-  | { signOut: true }
-  | { background: string }
-  | { nativeRetry: string }
-  | { denied: string }
-  | { fail: string; wake: string }
-  | { subagent: string }
-
-export type SteerFault = { hold?: string; unread?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
-export type Fault = { hold?: string; error?: { code: number; message: string } }
+const textBody = object({ text: string })
+const methodBody = object({ method: string })
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 
@@ -42,7 +31,7 @@ export async function startAgentScripts() {
     let body = ''
     for await (const chunk of request) body += chunk
     if (request.url === '/turn') {
-      const { text } = JSON.parse(body) as { text: string }
+      const { text } = parse(textBody, body)
       const index = scripts.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
       if (index < 0) unclaimed.push(text)
       const steps = index < 0 ? [{ say: 'No e2e script matched this prompt.' }] : scripts.splice(index, 1)[0].steps
@@ -50,7 +39,7 @@ export async function startAgentScripts() {
       return
     }
     if (request.url === '/one-shot') {
-      const { text } = JSON.parse(body) as { text: string }
+      const { text } = parse(textBody, body)
       const index = answers.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
       const say = answers[index]?.say
       if (typeof say === 'string') answers.splice(index, 1)
@@ -58,12 +47,12 @@ export async function startAgentScripts() {
       return
     }
     if (request.url === '/steer') {
-      steers.push((JSON.parse(body) as { text: string }).text)
+      steers.push(parse(textBody, body).text)
       response.setHeader('content-type', 'application/json').end(JSON.stringify(steerFaults.shift() ?? {}))
       return
     }
     if (request.url === '/fault') {
-      const { method } = JSON.parse(body) as { method: string }
+      const { method } = parse(methodBody, body)
       const index = faults.findIndex((entry) => entry.method === method)
       response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : faults.splice(index, 1)[0].fault))
       return
@@ -72,16 +61,16 @@ export async function startAgentScripts() {
       response.setHeader('content-type', 'application/json').end(JSON.stringify({ hold: starts.shift() }))
       return
     }
-    const name = decodeURIComponent(request.url!.slice('/hold/'.length))
+    const name = decodeURIComponent(present(request.url, 'a request URL').slice('/hold/'.length))
     const entry = hold(name)
     entry.response = response
     entry.reached.resolve()
   }
   const server = createServer((request, response) => void answer(request, response))
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = await listen(server)
 
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url,
     script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
     },

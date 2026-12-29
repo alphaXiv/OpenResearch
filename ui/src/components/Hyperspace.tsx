@@ -26,7 +26,7 @@ export function Hyperspace({ className }: { className?: string }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!canvas || !ctx || matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
 
     const stars = Array.from({ length: STAR_COUNT }, () => spawn());
     let width = 0;

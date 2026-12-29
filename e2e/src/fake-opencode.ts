@@ -1,11 +1,12 @@
 import { appendFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
-import type { Fault, SteerFault, Step } from './agent.ts'
+import { askTest, control } from './control.ts'
+import { listen } from './listen.ts'
+import { type Fault, oneShotReply, opencodeBody, requestFault, steerFault, type SteerFault, steps as stepList } from './messages.ts'
+import { parse, present } from './shape.ts'
 
 type Message = { id: string; type: 'user' | 'assistant'; text?: string; content?: object[]; time?: { created: number; completed: number | null }; error?: object }
-export type RequestBody = { id?: string; text?: string; prompt?: string; decision?: string; location?: { directory?: string } }
 type Permission = { id: string; action: string; message: string; resources: string[]; metadata: { input: object }; answer: (decision: string) => void }
 type Session = {
   id: string
@@ -16,7 +17,6 @@ type Session = {
   outcome: string | null
 }
 
-const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const database = new DatabaseSync(process.env.OPENCODE_DB ?? ':memory:')
 database.exec(`
@@ -42,17 +42,13 @@ function emit(type: string, data: object, durable?: boolean) {
   for (const listener of listeners) listener.write(`data: ${line}\n\n`)
 }
 
-async function post<T>(route: string, body: object): Promise<T> {
-  return (await (await fetch(`${control}${route}`, { method: 'POST', body: JSON.stringify(body) })).json()) as T
-}
-
 async function hold(name: string, signal?: AbortSignal) {
   await fetch(`${control}/hold/${encodeURIComponent(name)}`, { method: 'POST', signal })
 }
 
 async function fault(method: string): Promise<Fault> {
   if (!control) return {}
-  const found = await post<Fault>('/fault', { method })
+  const found = await askTest(requestFault, '/fault', { method })
   if (found.hold) await hold(found.hold)
   return found
 }
@@ -87,7 +83,7 @@ async function permission(chat: Session, command: string, signal: AbortSignal) {
   const request = { id: id('per'), action: 'shell', message: `Run ${command}`, resources: [command], metadata: { input: { command } } }
   const decision = await new Promise<string>((resolve, reject) => {
     chat.permissions.push({ ...request, answer: resolve })
-    signal.addEventListener('abort', () => reject(signal.reason as Error))
+    signal.addEventListener('abort', () => reject(new Error('interrupted')))
     emit('permission.asked', { sessionID: chat.id, id: request.id })
   })
   chat.permissions = chat.permissions.filter((waiting) => waiting.id !== request.id)
@@ -103,7 +99,7 @@ async function execute(chat: Session, first: { id: string; text: string }) {
   chat.running = abort
   chat.outcome = null
   deliver(chat, first)
-  const steps = control ? await post<Step[]>('/turn', { text: first.text }) : []
+  const steps = control ? await askTest(stepList, '/turn', { text: first.text }) : []
   try {
     for (const step of steps) {
       if ('say' in step) say(chat, step.say)
@@ -129,7 +125,7 @@ async function execute(chat: Session, first: { id: string; text: string }) {
 }
 
 async function steer(chat: Session, item: { id: string; text: string }, response: ServerResponse) {
-  const found: SteerFault = control ? await post<SteerFault>('/steer', { text: item.text }) : {}
+  const found: SteerFault = control ? await askTest(steerFault, '/steer', { text: item.text }) : {}
   if (found.reject) { reply(response, 400, { error: found.reject }); return }
   if (found.fail !== 'lost') chat.inbox.push({ ...item, held: !!found.hold })
   if (found.fail) reply(response, 500, { error: 'OpenCode failed while admitting the message' })
@@ -139,7 +135,7 @@ async function steer(chat: Session, item: { id: string; text: string }, response
   const waiting = chat.inbox.find((entry) => entry.id === item.id)
   if (!waiting) return
   waiting.held = false
-  if (!chat.running) return void execute(chat, item)
+  if (!chat.running) { void execute(chat, item); return }
   deliver(chat, item, !found.quiet)
   if (!found.quiet) say(chat, `Steer received: ${item.text.split('\n').at(-1)}`)
 }
@@ -169,8 +165,8 @@ async function failed(response: ServerResponse, method: string) {
 async function handle(request: IncomingMessage, response: ServerResponse) {
   let raw = ''
   for await (const chunk of request) raw += chunk
-  const body = raw ? (JSON.parse(raw) as RequestBody) : {}
-  const route = new URL(request.url!, 'http://localhost').pathname
+  const body = raw ? parse(opencodeBody, raw) : {}
+  const route = new URL(present(request.url, 'a request URL'), 'http://localhost').pathname
   note(`← ${request.method} ${route} ${raw}`)
   const match = /^\/api(?:\/experimental)?\/session\/([^/]+)(?:\/(.*))?$/.exec(route)
   const get = request.method === 'GET'
@@ -188,7 +184,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   if (get && route === '/api/experimental/migration/v1') { reply(response, 200, { status: 'completed' }); return }
   if (get && route === '/api/agent') { reply(response, 200, { data: [{ id: 'build' }] }); return }
   if (route === '/api/experimental/generate') {
-    const answer = control ? await post<{ say?: string }>('/one-shot', { text: body.prompt }) : {}
+    const answer = control ? await askTest(oneShotReply, '/one-shot', { text: body.prompt }) : {}
     reply(response, 200, { data: { text: answer.say ?? '' } })
     return
   }
@@ -222,11 +218,12 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   }
   if (rest === 'agent' || rest === 'model') { reply(response, 200, {}); return }
   if (request.method === 'POST' && rest === 'prompt') {
-    const item = { id: body.id as string, text: body.text as string }
-    if (chat.running) return void steer(chat, item, response)
+    const item = { id: present(body.id, 'a prompt id'), text: present(body.text, 'a prompt text') }
+    if (chat.running) { void steer(chat, item, response); return }
     reply(response, 200, { data: { id: item.id } })
     chat.inbox.push(item)
-    return void execute(chat, item)
+    void execute(chat, item)
+    return
   }
   if (get && rest === 'inbox') {
     if (await failed(response, 'inbox.read')) return
@@ -257,7 +254,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   if (request.method === 'POST' && answered) {
     const waiting = chat.permissions.find((permission) => permission.id === answered[1])
     if (!waiting) { reply(response, 404, { error: 'no such permission' }); return }
-    waiting.answer(body.decision as string)
+    waiting.answer(present(body.decision, 'a decision'))
     reply(response, 200, {})
     return
   }
@@ -266,7 +263,5 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
 }
 
 const server = createServer((request, response) => void handle(request, response))
-server.listen(0, '127.0.0.1', () => {
-  const { port } = server.address() as AddressInfo
-  process.stdout.write(`${JSON.stringify({ type: 'ready', url: `http://127.0.0.1:${port}` })}\n`)
-})
+const url = await listen(server)
+process.stdout.write(`${JSON.stringify({ type: 'ready', url })}\n`)

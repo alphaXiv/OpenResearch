@@ -287,7 +287,7 @@ function MachineWorkspaces({
       return;
     }
 
-    local.workspace.queryClient.fetchQuery({ ...local.workspace.queries.listProjectActivityQuery(), staleTime: 0 }).then((activity) => {
+    local.workspace.queryClient.query({ ...local.workspace.queries.listProjectActivityQuery(), staleTime: 0 }).then((activity) => {
       const latest = activity.reduce<(typeof activity)[number] | undefined>((current, item) =>
         !current || item.lastActivityAt > current.lastActivityAt ? item : current, undefined);
       if (latest) {
@@ -361,7 +361,7 @@ function MachineWorkspaces({
           await update({});
           return;
         } catch (failure) {
-          const runtime = await workspace.queryClient.fetchQuery({ ...workspace.queries.getRuntimeQuery(), staleTime: 0 }).catch(() => null);
+          const runtime = await workspace.queryClient.query({ ...workspace.queries.getRuntimeQuery(), staleTime: 0 }).catch(() => null);
           refusal = runtime?.kind === "ssh" && runtime.session.status === "needsUpdate" ? runtime.session.error : null;
           if (!refusal) throw failure;
           setRestarting(false);
@@ -391,8 +391,7 @@ function MachineWorkspaces({
   }, [local]);
 
   useEffect(() => {
-    const closeRequest = (event: Event) => {
-      if (!(event instanceof CustomEvent)) return;
+    const closeRequest = (event: WindowEventMap["orx:close-request"]) => {
       askBeforeClosing(local.workspace.dialogs, event.detail, {
         machine: local.workspace,
         open: (href) => {
@@ -448,7 +447,7 @@ function MachineWorkspaces({
   }, [requested, restoring, sessionsQuery.data, sessionsQuery.isError, ownerRuntime.isError, ownerRuntime.isSuccess, oneMachine]);
 
   useEffect(() => {
-    if (restoring) return;
+    if (restoring) return undefined;
     const { router } = openMachine;
     const publish = (replace: boolean) => {
       const target = new URL(router.history.location.href, location.href);

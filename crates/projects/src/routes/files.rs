@@ -68,6 +68,7 @@ pub struct ProjectCodeTree;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct CodeTree {
+    #[schemars(extend("enum" = ["worktree", "clone", "branch"]))]
     root: &'static str,
     path: Option<String>,
     branch: Option<String>,
@@ -157,6 +158,7 @@ pub struct ProjectFileResponse {
     truncated: bool,
     binary: bool,
     not_found: bool,
+    #[schemars(extend("enum" = ["worktree", "clone", "branch", "abs"]))]
     root: &'static str,
     presentation: api::mime::FilePresentation,
     version: Option<String>,

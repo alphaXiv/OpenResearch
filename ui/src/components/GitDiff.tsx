@@ -101,6 +101,8 @@ function formatDiffFilePath(file: FileData): string {
     case "rename":
     case "copy":
       return `${file.oldPath} → ${file.newPath}`;
+    default:
+      return file.type satisfies never;
   }
 }
 
@@ -253,6 +255,8 @@ function fileStatus(file: FileData): string {
       return "C";
     case "modify":
       return "M";
+    default:
+      return file.type satisfies never;
   }
 }
 

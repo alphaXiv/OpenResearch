@@ -15,7 +15,7 @@ interface FigureNode {
 const captionParser = unified().use(remarkParse);
 
 function figureKey(text: string): string | undefined {
-  const match = text.trim().match(/^(?:original\s+)?(figure|fig\.?|table)\s+(\d+(?:\.\d+)*[a-z]?)(?=$|[\s:.,])/i);
+  const match = /^(?:original\s+)?(figure|fig\.?|table)\s+(\d+(?:\.\d+)*[a-z]?)(?=$|[\s:.,])/i.exec(text.trim());
   return match ? `${match[1].toLowerCase().startsWith("fig") ? "figure" : "table"} ${match[2].toLowerCase()}` : undefined;
 }
 
