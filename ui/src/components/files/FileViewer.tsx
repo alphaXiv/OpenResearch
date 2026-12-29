@@ -17,12 +17,12 @@ import {
   FolderOpen,
   GitBranch,
   Pencil,
-  X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { FILE_PREVIEW_BYTES, FileChangedError } from "@/api/api";
 import type { ArtifactEntry } from "@/api/api.gen";
+import { useFileLinks } from "@/hooks/useFileLinks";
 import { useFileVersion } from "@/hooks/useFileVersion";
 import { useResolvedFile, type LoadedFile } from "@/hooks/useResolvedFile";
 import {
@@ -36,23 +36,15 @@ import {
   type FileBufferSession,
 } from "@/utils/files/fileSync";
 import { useLatexCompile } from "@/hooks/useLatexCompile";
+import { useOsFileAction } from "@/hooks/useOsFileAction";
 import { useOverleafSync } from "@/hooks/useOverleafSync";
-import {
-  documentAssetTarget,
-  isExternalMarkdownTarget,
-  markdownTargetUrl,
-  nativeMarkdownPath,
-  resolveMarkdownTarget,
-  splitLineSuffix,
-  type ImageCandidate,
-} from "@/utils/files/markdownTarget";
 import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
 import { FileFind } from "./FileFind";
 import { appHotkeys } from "@/utils/hotkeys";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
+import { LatexNotices } from "./LatexNotices";
 import { MarkdownEditor } from "./MarkdownEditor";
-import { findArtifactEntry } from "./ArtifactsTab";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import { CsvTable } from "./CsvTable";
 import { FileTypeIcon, isCsvFile, isHtmlFile, isLatexFile, isMarkdownFile } from "./FileTypeIcon";
@@ -68,71 +60,6 @@ const NO_ARTIFACT_ENTRIES: ArtifactEntry[] = [];
 export interface FileScrollPosition {
   top: number;
   left: number;
-}
-
-function CopyableCommand({ command }: { command: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "select">("idle");
-  const codeRef = useRef<HTMLElement>(null);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setState("copied");
-      setTimeout(() => setState("idle"), 1500);
-    } catch {
-      const node = codeRef.current;
-      if (node) {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      }
-      setState("select");
-      setTimeout(() => setState("idle"), 4000);
-    }
-  };
-
-  return (
-    <div className="mt-2 flex items-center gap-2">
-      <code
-        ref={codeRef}
-        className="font-mono text-xs text-text bg-panel border border-border-variant rounded-xs py-1 px-2"
-      >
-        {command}
-      </code>
-      <IconButton
-        data-tip={
-          state === "copied"
-            ? m.common_copied()
-            : state === "select"
-              ? m.file_viewer_selected_copy_shortcut({ shortcut: formatForDisplay("Mod+C") })
-              : m.file_viewer_copy_command()
-        }
-        aria-label={m.file_viewer_copy_install_command()}
-        onClick={() => void copy()}
-      >
-        {state === "copied" ? <Check size={14} /> : <Copy size={14} />}
-      </IconButton>
-    </div>
-  );
-}
-
-function useOsFileAction(run: () => Promise<unknown>) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const trigger = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await run();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, trigger };
 }
 
 export function FileViewer({
@@ -187,12 +114,7 @@ export function FileViewer({
 }) {
   const workspace = useWorkspace();
   const {
-    absoluteFileUrl,
-    absoluteFileViewUrl,
-    artifactUrl,
-    artifactViewUrl,
     projectFileUrl,
-    projectFileViewUrl,
     openFileInEditor,
     revealFileInManager,
   } = useWorkspace().api;
@@ -233,90 +155,9 @@ export function FileViewer({
   const filePath = editState && isDirtyFileBuffer(editState)
     ? editState.path
     : loaded?.source === "checkout" || loaded?.source === "artifact" ? loaded.file.path : path;
-  const parentFolder = filePath.split("/").slice(0, -1).join("/");
   const artifactsMode = loaded?.source === "artifact";
-  const artifactEntriesRef = useRef(artifactEntries);
-  artifactEntriesRef.current = artifactEntries;
-  const resolveMarkdownFilePath = useCallback(
-    (target: string) =>
-      resolveMarkdownTarget(parentFolder, target, isAbsolute)?.path ?? null,
-    [isAbsolute, parentFolder],
-  );
-  const rawFileUrl = useCallback(
-    (target: string) =>
-      isAbsolute
-        ? absoluteFileUrl(target)
-        : artifactsMode
-          ? artifactUrl(projectId, target)
-          : projectFileUrl(projectId, target, { sessionId, ref: gitRef }),
-    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl],
-  );
-  const viewFileUrl = useCallback(
-    (target: string) =>
-      isAbsolute
-        ? absoluteFileViewUrl(target)
-        : artifactsMode
-          ? artifactViewUrl(projectId, target)
-          : projectFileViewUrl(projectId, target, { sessionId, ref: gitRef }),
-    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileViewUrl, artifactViewUrl, projectFileViewUrl],
-  );
-  const resolveMarkdownImage = useCallback(
-    (src: string): ImageCandidate | null => {
-      if (isExternalMarkdownTarget(src)) return { url: src, viewUrl: src, resolveLink: () => null };
-      const target = resolveMarkdownTarget(parentFolder, src, isAbsolute);
-      if (!target) return null;
-
-      let url = markdownTargetUrl(rawFileUrl(target.path), target);
-      if (artifactsMode) {
-        const query = new URLSearchParams(target.query);
-        query.delete("path");
-        const querySuffix = query.toString();
-        const entry = findArtifactEntry(artifactEntriesRef.current, target.path);
-        const version = entry ? `&v=${entry.modifiedAt}:${entry.size}` : "";
-        url = `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
-      }
-
-      const viewQuery = target.query ? `?${target.query}` : "";
-      return {
-        url,
-        viewUrl: `${viewFileUrl(target.path)}${viewQuery}${target.hash}`,
-        resolveLink: (href) => documentAssetTarget(target.path, href, isAbsolute)?.path ?? null,
-      };
-    },
-    [artifactsMode, artifactUrl, isAbsolute, parentFolder, projectId, rawFileUrl, viewFileUrl],
-  );
-  const onOpenFileRef = useRef(onOpenFile);
-  onOpenFileRef.current = onOpenFile;
-  const openResolvedFile = useCallback(
-    (target: string, intent: TabOpenIntent = "preview") =>
-      onOpenFileRef.current?.(artifactsMode ? `artifacts/${target}` : target, sessionId, gitRef, intent),
-    [artifactsMode, gitRef, sessionId],
-  );
-  const openHtmlLink = useCallback(
-    (href: string) => {
-      const target = resolveMarkdownFilePath(href);
-      if (target) openResolvedFile(target);
-    },
-    [openResolvedFile, resolveMarkdownFilePath],
-  );
-  const openMarkdownLink = useCallback(
-    (href: string, intent: TabOpenIntent) => {
-      if (href.startsWith("#")) return;
-      const { path } = splitLineSuffix(href);
-      const native = nativeMarkdownPath(path);
-      if (native) {
-        onOpenFileRef.current?.(native, sessionId, gitRef, intent);
-        return;
-      }
-      if (isExternalMarkdownTarget(path)) {
-        if (/^(?:https?|mailto):/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
-        return;
-      }
-      const target = resolveMarkdownFilePath(path);
-      if (target) openResolvedFile(target, intent);
-    },
-    [gitRef, openResolvedFile, resolveMarkdownFilePath, sessionId],
-  );
+  const { rawFileUrl, viewFileUrl, resolveMarkdownImage, openResolvedFile, openHtmlLink, openMarkdownLink } =
+    useFileLinks({ projectId, filePath, sessionId, gitRef, isAbsolute, artifactsMode, artifactEntries, onOpenFile });
   const mediaKind = mediaPreviewKind(data?.presentation);
   const viaArtifacts = loaded?.source === "artifact" && !isArtifacts;
   const viaCheckout = isArtifacts && loaded?.source === "checkout";
@@ -810,66 +651,16 @@ export function FileViewer({
           </Button>
         </div>
       )}
-      {(latex.error || latex.log) && (
-        <div className="file-view-note shrink-0 max-h-45 overflow-auto border-b border-b-border-variant py-2.5 px-4">
-          <div className="flex items-start gap-2">
-            <span
-              className={`flex-1 min-w-0 text-sm ${
-                latex.builtWithErrors ? "text-subtext" : "text-accent-red"
-                }`}
-            >
-              {latex.error ??
-                (latex.builtWithErrors
-                  ? m.file_viewer_compiled_with_errors()
-                  : m.file_viewer_compile_failed())}
-            </span>
-            <IconButton
-              data-tip={m.file_viewer_dismiss()}
-              data-tip-align="end"
-              aria-label={m.file_viewer_dismiss_compile_message()}
-              onClick={latex.dismiss}
-            >
-              <X size={14} />
-            </IconButton>
-          </div>
-          {latex.log && (
-            <pre className="mt-1.5 mb-0 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere">
-              {latex.log}
-            </pre>
-          )}
-        </div>
-      )}
-      {liveTex && overleaf.staleOnDisk && (
-        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2.5 px-4 flex items-center flex-wrap gap-2 text-sm text-accent-amber">
-          <span className="flex-1 min-w-0">
-            {m.file_viewer_overleaf_apos_s_copy_of_this_file_was()}
-          </span>
-          <Button
-            onClick={() => {
-              overleaf.reloaded();
-              setNonce((n) => n + 1);
-            }}
-          >
-            {m.file_viewer_discard_my_edits_and_reload()}
-          </Button>
-        </div>
-      )}
-      {isLatex && onDiskCheckout && latex.engine === null && latex.installHint && (
-        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2.5 px-4 text-sm text-subtext">
-          {latex.installHint}
-          {latex.installCommand && <CopyableCommand command={latex.installCommand} />}
-        </div>
-      )}
-      {latex.note && (
-        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2 px-4 text-sm text-accent-amber">
-          {latex.note}
-        </div>
-      )}
-      {showingPdf && latex.stale && (
-        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2 px-4 text-sm text-subtext">
-          {m.file_viewer_this_pdf_was_compiled_from_an_earlier_version()}
-        </div>
-      )}
+      <LatexNotices
+        latex={latex}
+        compilable={isLatex && onDiskCheckout}
+        showingPdf={showingPdf}
+        overleafStale={liveTex && overleaf.staleOnDisk}
+        onReloadFromOverleaf={() => {
+          overleaf.reloaded();
+          setNonce((n) => n + 1);
+        }}
+      />
       {!showingEditor && !error && !isArtifacts && loaded?.source === "checkout" && !loaded.file.notFound && !gitRef && sessionId && loaded.file.root === "clone" && (
         <div className="file-view-note shrink-0 border-b border-b-border-variant py-2.5 px-4 text-sm text-muted">
           {m.file_viewer_this_session_apos_s_worktree_isn_apos_t()}
