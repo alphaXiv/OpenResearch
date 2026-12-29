@@ -506,6 +506,42 @@ test("a chat's title is a field that renames it in place", async ({ page, projec
   })
 })
 
+test('a search result opens a newer side chat despite a stale project chat list', async ({ page, context, project, agent }) => {
+  agent.script('Plan the evaluation.', [{ say: 'Compare both models.' }])
+  agent.script('Choose the metric.', [{ say: 'Report the weighted average.' }])
+  await project.open(page)
+  await send(page, 'Plan the evaluation.')
+  await expect(page.getByText('Compare both models.')).toBeVisible()
+
+  const reader = await context.newPage()
+  await reader.route('**/api/events', (route) => route.abort())
+  await reader.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
+  const list = '**/api/chat/sessions?projectId=*'
+  const snapshot = reader.waitForResponse(list)
+  await reader.goto(page.url())
+  expect((await snapshot).ok()).toBe(true)
+  await expect(reader.getByText('Compare both models.')).toBeVisible()
+  await reader.route(list, (route) => route.abort('connectionfailed'))
+
+  await send(page, '/side Choose the metric.')
+  await expect(page.getByText('Report the weighted average.')).toBeVisible()
+  await reader.keyboard.press('ControlOrMeta+f')
+  await reader.getByRole('combobox', { name: 'Find in chats' }).fill('weighted average')
+  await reader.getByRole('button', { name: 'This project' }).click()
+  const hit = reader.getByRole('option', { name: /^Choose the metric/ })
+  await expect(hit).toBeVisible()
+  await hit.click()
+  const side = reader.getByRole('region', { name: /^Choose the metric/ })
+  await expect(side.getByText('Report the weighted average.')).toBeVisible()
+  await side.getByRole('textbox', { name: /^Ask a follow-up/ }).fill('Why?')
+  await expect(side.getByRole('textbox', { name: /^Ask a follow-up/ })).toHaveText('Why?')
+  await side.getByRole('button', { name: 'Delete side chat', exact: true }).click()
+  await reader.getByRole('dialog').getByRole('button', { name: 'Delete Forever' }).click()
+  await expect(side).toHaveCount(0)
+  await expect(reader.getByText('Compare both models.')).toBeVisible()
+  await expect(page.getByText('Report the weighted average.')).toBeHidden()
+})
+
 test('the chat header finds existing side chats once the first one is sent', async ({ page, project, agent }) => {
   agent.script('Plan a training run.', [{ say: 'Start with the baseline.' }])
   await project.open(page)

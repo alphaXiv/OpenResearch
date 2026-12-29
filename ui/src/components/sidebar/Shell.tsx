@@ -620,28 +620,33 @@ function Sidebar({
     const target = machine?.workspace ?? workspace;
     const title = session.title?.trim() || m.chat_untitled();
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === session.projectId)?.unnamed;
-    const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
-    const lastOfUnnamed = unnamed && !siblings?.length;
     showConfirmDialog({
       title: m.chat_delete_forever(),
-      description: lastOfUnnamed
+      description: unnamed
         ? m.chat_delete_scratch_session_confirm({ title: autoDir(title) })
-        : session.sideParentSessionId
-          ? m.side_chat_delete_confirm({ title: autoDir(title) })
-          : m.chat_delete_session_confirm({ title: autoDir(title) }),
+        : m.chat_delete_session_confirm({ title: autoDir(title) }),
       confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
-      onConfirm: () => {
+      onConfirm: async () => {
         const active = isOpen(machine, session.id);
         const machineId = machine?.id ?? "local";
-        if (active && !lastOfUnnamed) showOn(machineId, taskLocation(session.projectId, null), true);
-        mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
-          if (!lastOfUnnamed) return;
-          target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
-          target.invalidation.removeProject(session.projectId);
-          if (active) showOn(machineId, "/projects", true);
-        } });
+        await mutDeleteChatSession.runAsHeadlessPromise(target, session, {});
+        if (!unnamed) {
+          if (active) showOn(machineId, taskLocation(session.projectId, null), true);
+          return;
+        }
+        const options = target.queries.listProjectsQuery();
+        try {
+          await target.queryClient.cancelQueries({ queryKey: options.queryKey });
+          const projects = await target.queryClient.query({ ...options, staleTime: 0 });
+          if (!target.isCurrentScope(options.queryKey)) return;
+          const removed = !projects.some((project) => project.id === session.projectId);
+          if (removed) target.invalidation.removeProject(session.projectId);
+          if (active) showOn(machineId, removed ? "/projects" : taskLocation(session.projectId, null), true);
+        } catch (error) {
+          showAlert(errorText(error), "error");
+        }
       },
     });
   }

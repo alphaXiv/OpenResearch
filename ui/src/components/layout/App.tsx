@@ -1324,12 +1324,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     [forgetRightTab, rightTab, sideTabs],
   );
 
-  useEffect(() => {
-    const live = sessionsQuery.data;
-    if (!live) return;
-    for (const tab of sideTabs) if (tab.sessionId !== null && !live.some((session) => session.id === tab.sessionId)) forgetSideTab(tab);
-  }, [sessionsQuery.data, sideTabs, forgetSideTab]);
-
   const [focusedSwarmPost, setFocusedSwarmPost] = useState<{ postId: number; nonce: number } | null>(null);
   const swarmFocusNonceRef = useRef(0);
   const nextSwarmFocusNonce = () => {
@@ -1477,7 +1471,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
-      onConfirm: () => mutDeleteChatSession.run(workspace, session),
+      onConfirm: () => mutDeleteChatSession.runAsHeadlessPromise(workspace, session, {}),
     });
   }, [showConfirmDialog, workspace]);
 
@@ -1800,6 +1794,17 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         : null,
     [activeSwarmDetail, sideTab?.sessionId, jumpToSwarmBoardPost],
   );
+  useEffect(() => {
+    for (const tab of sideTabs) {
+      if (tab.sessionId && (deletedSessionIds.has(tab.sessionId) || (tab.sessionId === paneSessionId && paneQuery.data === null))) forgetSideTab(tab);
+    }
+    return workspace.events.listen({
+      "chat.session.deleted"({ sessionId }) {
+        const tab = sideTabs.find((item) => item.sessionId === sessionId);
+        if (tab) forgetSideTab(tab);
+      },
+    });
+  }, [workspace, sideTabs, deletedSessionIds, paneSessionId, paneQuery.data, forgetSideTab]);
   const sideSession = sideTab ? paneSession : undefined;
   const sideParentSession = mainChat.session;
   const sideDraftAgent = useMemo(() => sideParentSession?.harness ? {
@@ -2603,6 +2608,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       }
                       runtime={runtime}
                       activeSessionId={sideTab.sessionId}
+                      onDeleteSideChat={deleteSideChat}
                       sideParentSessionId={sideTab.sessionId === null ? activeSessionId ?? undefined : undefined}
                       onOpenSideChat={(parentSessionId, question) => void startSideChat(parentSessionId, question)}
                       onLaunchSwarm={launchSwarm}
@@ -2623,10 +2629,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           openSideTab(sessionId);
                           return;
                         }
-                        const deleted = !queryClient.getQueryData(listChatSessionsQuery(projectId).queryKey)
-                          ?.some((session) => session.id === sideTab.sessionId);
-                        if (sessionId === null && deleted) forgetSideTab(sideTab);
-                        else onActiveSessionChange(sessionId, options);
+                        if (sessionId === null && sideTab.sessionId && deletedSessionIds.has(sideTab.sessionId)) return;
+                        onActiveSessionChange(sessionId, options);
                       }}
                       preferredAgent={sideTab.sessionId === null ? sideDraftAgent : uiState.preferredAgent}
                       onPreferredAgentChange={persistPreferredAgent}

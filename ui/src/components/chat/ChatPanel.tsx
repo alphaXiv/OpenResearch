@@ -39,7 +39,6 @@ import {
   mutCancelQueuedMessage,
   mutCompactChatSession,
   mutCreateChatSession,
-  mutDeleteChatSession,
   mutForkChatTurn,
   mutImportNativeChat,
   mutInterruptChat,
@@ -63,7 +62,7 @@ import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/queries/chatState";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import {
   fileMentionContext,
   insertFileMention,
@@ -431,6 +430,7 @@ export function ChatPanel({
   swarmQuestions,
   sideParentSessionId,
   onOpenSideChat,
+  onDeleteSideChat,
   onLaunchSwarm,
   onSwarmStarted,
   pendingSwarmSourceSessionId,
@@ -506,6 +506,7 @@ export function ChatPanel({
   } | null;
   sideParentSessionId?: string;
   onOpenSideChat?: (parentSessionId: string, question: string) => void;
+  onDeleteSideChat?: (session: ChatSession) => void;
   onLaunchSwarm?: (request: SwarmLaunchRequest) => void;
   onSwarmStarted?: (detail: SwarmDetail) => void;
   pendingSwarmSourceSessionId?: string | null;
@@ -555,7 +556,6 @@ export function ChatPanel({
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
 
-  const navigate = useNavigate();
   const { data: sidebarProjects = [] } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
   const { data: projectActivity = [] } = useQuery({ ...listProjectActivityQuery(), enabled: !embedded });
   const pickerMachines = !embedded && !machineSelection.oneMachine && machineSelection.hosts.length > 0 ? machineSelection.machines : [];
@@ -2603,35 +2603,6 @@ export function ChatPanel({
     mutPatchChatSession.run(workspace, session, { title });
   }
 
-  function removeSession(session: ChatSession) {
-    const target = workspace;
-    const title = session.title?.trim() || m.chat_untitled();
-    const unnamed = sidebarProjects.find((project) => project.id === session.projectId)?.unnamed;
-    const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
-    const lastOfUnnamed = unnamed && !siblings?.length;
-    showConfirmDialog({
-      title: m.chat_delete_forever(),
-      description: lastOfUnnamed
-        ? m.chat_delete_scratch_session_confirm({ title: autoDir(title) })
-        : session.sideParentSessionId
-          ? m.side_chat_delete_confirm({ title: autoDir(title) })
-          : m.chat_delete_session_confirm({ title: autoDir(title) }),
-      confirmLabel: m.chat_delete_forever(),
-      destructive: true,
-      onCancel: "close",
-      onConfirm: () => {
-        const active = session.id === activeSessionId;
-        if (active && !lastOfUnnamed) onActiveSessionChangeRef.current(null, { replace: true });
-        mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
-          if (!lastOfUnnamed) return;
-          target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
-          target.invalidation.removeProject(session.projectId);
-          if (active) void navigate({ to: "/projects", replace: true });
-        } });
-      },
-    });
-  }
-
   const startNewProject = useCallback(() => {
     composerScopeRef.current = { ...composerScopeRef.current };
     setNewProject("");
@@ -2748,8 +2719,8 @@ export function ChatPanel({
               )}
             </>}
           </div>
-          {embedded && activeSession?.sideParentSessionId && !hideDelete && (
-            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
+          {onDeleteSideChat && activeSession?.sideParentSessionId && !hideDelete && (
+            <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => onDeleteSideChat(activeSession)}>
               <Trash2 size={16} />
             </IconButton>
           )}

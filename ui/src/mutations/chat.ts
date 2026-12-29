@@ -87,7 +87,10 @@ export const mutPatchChatSession = mutations.define({
 
 export const mutDeleteChatSession = mutations.define({
   id: "chat/session/delete",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">) => ws.api.deleteChatSession(session.id),
+  mutate: async (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">) => {
+    await ws.api.deleteChatSession(session.id);
+    if (!ws.deletedSessionIds.has(session.id)) ws.events.emit("chat.session.deleted", { sessionId: session.id });
+  },
   optimistic({ helpers, args: [ws, session], onRestore }) {
     const cache = helpers(ws.queryClient);
     cache.arrayRemove(ws.queries.listChatSessionsQuery(session.projectId), (row) => row.id === session.id);
