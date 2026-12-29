@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import type { Orx, Project } from '../src/orx.ts'
@@ -148,6 +149,54 @@ test('Stop asks before cancelling a running experiment', async ({ page, project,
   await expect(dialog).toBeHidden()
   await expect(page.getByText('The run was stopped.', { exact: true })).toBeVisible()
   expect(cancellations).toHaveLength(1)
+})
+
+test('dismissing an unconfirmed stop requires consent and keeps the process warning on the run', async ({ page, project, agent, runs, orx }) => {
+  const gate = `unconfirmed-${project.id}`
+  agent.script('Stopped by: the user.', [{ say: 'Stopped training.' }])
+  const banner = await launch(page, agent, project, 'Training', runs.script([{ hold: gate }]))
+  await runs.reached(gate)
+  const shown = async () => (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())
+    .find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
+  const { sessionId, run } = await shown()
+  const url = `${orx.url}/api/chat/sessions/${sessionId}/shown-runs/${run.id}/dismiss`
+  const headers = { origin: orx.url }
+  expect((await page.request.post(`${url}?confirmUnconfirmed=true`, { headers })).status()).toBe(409)
+  await banner.getByRole('button', { name: 'Stop the run', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop run', exact: true }).click()
+  await expect(page.getByText('Stopped training.', { exact: true })).toBeVisible()
+
+  const store = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  try {
+    const setContact = store.prepare("UPDATE runs SET contact = jsonb(?), cancel_unconfirmed = jsonb('[]') WHERE id = ? AND status = 'cancelled'")
+    setContact.run(JSON.stringify({ type: 'stopping', since: Date.now(), count: 1 }), run.id)
+    expect((await page.request.post(`${url}?confirmUnconfirmed=true`, { headers })).status()).toBe(409)
+    setContact.run(JSON.stringify({ type: 'live' }), run.id)
+  } finally {
+    store.close()
+  }
+  expect((await page.request.post(url, { headers })).status()).toBe(409)
+  await page.reload()
+  await expect(banner).toContainText("couldn't confirm")
+  await openRunPage(page, banner, /Training/)
+  await expect(latestRun(page)).toContainText("couldn't confirm")
+  const dismiss = banner.getByRole('button', { name: 'Dismiss', exact: true })
+  await dismiss.click()
+  const dialog = page.getByRole('dialog', { name: /Dismiss/ })
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+  await expect(cancel).toBeFocused()
+  await cancel.click()
+  await expect(dialog).toBeHidden()
+  await expect(dismiss).toBeVisible()
+  await dismiss.click()
+  const dismissed = page.waitForResponse(`${url}?confirmUnconfirmed=true`)
+  await dialog.getByRole('button', { name: 'Dismiss anyway' }).click()
+  expect((await dismissed).status()).toBe(200)
+  await expect(banner).toHaveCount(0)
+  expect(await shown()).toBeUndefined()
+  await page.reload()
+  await expect(latestRun(page)).toContainText("couldn't confirm")
+  await expect(banner).toHaveCount(0)
 })
 
 test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and curve to done', async ({ page, agent, runs, launchOrx }) => {
