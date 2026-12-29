@@ -122,10 +122,15 @@ impl remote::gateway::Laptop for Orx {
 
     fn gateway_router(&self, workspace: Router, session: Arc<RemoteSession>) -> Router {
         let clients = self.event_clients.clone();
+        let requests = workspace
+            .clone()
+            .layer(middleware::from_fn(crate::commands::up::track_active));
         workspace
             .route(
                 "/api/events/ws",
-                get(|ws| async move { event_socket::gateway_events(&clients, session, ws) }),
+                get(|ws| async move {
+                    event_socket::gateway_events(&clients, session, requests, ws)
+                }),
             )
             .layer(middleware::from_fn(crate::commands::up::track_active))
             .layer(middleware::from_fn(gateway_loopback_guard))

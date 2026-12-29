@@ -43,7 +43,7 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
         state.runs.event_client(),
         ws,
         std::future::pending(),
-        Some(workspaces),
+        workspaces,
         move |id, machine, frames| {
             let state = state.clone();
             tokio::spawn(async move {
@@ -69,6 +69,7 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
 pub(crate) fn gateway_events(
     clients: &EventClients,
     session: Arc<RemoteSession>,
+    workspace: Router,
     ws: WebSocketUpgrade,
 ) -> Response {
     let open = session.clone();
@@ -77,7 +78,7 @@ pub(crate) fn gateway_events(
         clients.admit(),
         ws,
         closed,
-        None,
+        workspace,
         move |id, machine, frames| {
             let session = session.clone();
             tokio::spawn(async move {
@@ -95,7 +96,7 @@ fn upgrade(
     client: Result<EventClient>,
     ws: WebSocketUpgrade,
     closed: impl Future<Output = ()> + Send + 'static,
-    workspaces: Option<Router>,
+    workspaces: Router,
     subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed> + Send + Sync + 'static,
 ) -> Response {
     let Ok(client) = client else {
@@ -115,7 +116,7 @@ fn upgrade(
 
 async fn serve(
     socket: WebSocket,
-    workspaces: Option<Router>,
+    workspaces: Router,
     subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed>,
 ) {
     let (mut sink, mut messages) = socket.split();
@@ -159,8 +160,8 @@ async fn serve(
             };
             match serde_json::from_str(&text) {
                 Ok(ClientFrame::Hello) => {
-                    let requests = workspaces.is_some();
-                    if frames.send(ServerFrame::Hello { requests }).await.is_err() {
+                    let hello = ServerFrame::Hello { requests: true };
+                    if frames.send(hello).await.is_err() {
                         return;
                     }
                 }
@@ -181,9 +182,6 @@ async fn serve(
                     keep,
                     upload,
                 }) => {
-                    let Some(workspaces) = &workspaces else {
-                        continue;
-                    };
                     let mut request = axum::http::Request::builder()
                         .method(method.as_str())
                         .uri(path)
