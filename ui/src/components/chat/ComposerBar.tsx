@@ -76,7 +76,7 @@ export function ComposerBar({
   }
 
   return (
-    <div className="composer-actions @container flex min-w-0 items-center gap-1 px-1.5 py-1">
+    <div className="@container flex max-md:flex-wrap min-w-0 items-center gap-1 px-1.5 py-1">
       {composerLeading && (
         <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
           {composerLeading}

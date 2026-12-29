@@ -23,8 +23,8 @@ import { Badge, Button, IconButton, Switch, Tooltip } from "@/components/ui";
 export function SidebarToggle({ open, onClick, className }: { open: boolean; onClick: () => void; className?: string }) {
   const label = open ? m.header_hide_sidebar() : m.chat_panel_show_sidebar();
   return (
-    <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["sidebar.toggle"].hotkey ?? [])})`} className={`sidebar-toggle rounded-md ${className ?? ""}`}>
-      <IconButton aria-label={label} aria-expanded={open} onClick={onClick}>
+    <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["sidebar.toggle"].hotkey ?? [])})`} className={`rounded-md ${className ?? ""}`}>
+      <IconButton className="max-md:not-mac-titlebar:size-11" aria-label={label} aria-expanded={open} onClick={onClick}>
         <PanelLeft size={18} />
       </IconButton>
     </Tooltip>
@@ -33,7 +33,7 @@ export function SidebarToggle({ open, onClick, className }: { open: boolean; onC
 
 export function RailHeader({ onCollapse }: { onCollapse?: () => void }) {
   return (
-    <div className="rail-brand mac-titlebar-spacer flex h-12 shrink-0 items-center gap-1.5 ps-2.5 pe-2 max-md:ps-1 mac-titlebar:h-titlebar mac-titlebar:-mb-1 mac-titlebar:ps-[calc(var(--spacing-titlebar-toggle)+2.375rem)]">
+    <div className="mac-titlebar-spacer flex h-12 shrink-0 items-center gap-1.5 max-md:gap-0 ps-2.5 pe-2 max-md:ps-1 mac-titlebar:h-titlebar mac-titlebar:-mb-1 mac-titlebar:ps-[calc(var(--spacing-titlebar-toggle)+2.375rem)]">
       {/* The macOS app keeps one toggle beside the traffic lights for both states. */}
       {onCollapse && <SidebarToggle open onClick={onCollapse} className="mac-titlebar:hidden" />}
       <Brand />

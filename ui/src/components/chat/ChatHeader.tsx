@@ -50,7 +50,7 @@ function ChatTitleField({ title, label, revealing, onRename, onDone }: {
           event.currentTarget.blur();
           onDone();
         }}
-        className={`col-start-1 row-start-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-ellipsis text-text outline-none [font:inherit] transition-colors duration-120 ease-standard placeholder:text-muted hover:border-border focus:border-focus-border focus:bg-background ${revealing ? "title-reveal" : ""}`}
+        className={`col-start-1 row-start-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-ellipsis text-text outline-none [font:inherit] transition-colors duration-120 ease-standard placeholder:text-muted hover:border-border focus:border-focus-border focus:bg-background ${revealing ? "motion-safe:animate-[title-reveal_700ms_cubic-bezier(0.4,0,0.2,1)_backwards]" : ""}`}
       />
     </span>
   );
@@ -83,10 +83,11 @@ export function ChatHeader({
   const parentTab = parentChat(sessions, parent) && parent;
   const backLabel = m.side_chat_back({ title: autoDir(parentTab?.title?.trim() || m.side_chat_open()) });
   const savedTitle = activeSession?.title?.replace(/\s*\n\s*/g, " ").trim() || "";
-  const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
+  const inHeadingRow = !shell.railDocked && !embedded;
+  const headerClass = `chat-header flex items-center gap-2 py-0 ps-4 pe-[var(--toolbar-space,1rem)] ${embedded ? "" : "max-md:ps-2 max-md:pe-[var(--toolbar-space,0.5rem)]"} ${inHeadingRow ? "wide-chat:mx-[calc((100%-var(--chat-header-width))/2)] wide-chat:w-(--chat-header-width) wide-chat:max-w-none" : ""} bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
 
   return (
-    <div className={shell.railDocked || embedded ? "contents" : "chat-heading-row grid shrink-0 grid-cols-[4.875rem_minmax(0,1fr)_4.875rem] mac-titlebar:grid-cols-titlebar-chat items-center"}>
+    <div className={inHeadingRow ? "grid shrink-0 grid-cols-[4.875rem_minmax(0,1fr)_4.875rem] max-md:grid-cols-[5.75rem_minmax(0,1fr)_0] md:mac-titlebar:grid-cols-titlebar-chat items-center wide-chat:@container" : "contents"}>
       {railClosedControls}
       <div className={headerClass}>
       <div className="flex min-w-0 flex-1 items-center gap-2">

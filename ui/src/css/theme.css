@@ -116,9 +116,22 @@
   --text-prose-emphasis: 1.05em;
   --text-menu: 0.8125rem;
   --text-menu--line-height: 1.25rem;
+  --text-mobile-nav: 0.6875rem;
+  --text-mobile-title: 1.75rem;
+  --text-mobile-title--line-height: 1.2;
+  --text-collapsed: 0;
+  --text-code: 0.875em;
+  --text-code-source: 0.9em;
+  --text-code-mark: 0.85em;
+  --text-heading-1: 1.375em;
+  --text-heading-2: 1.25em;
+  --text-heading-3: 1.125em;
+  --text-heading-4: 1.1em;
+  --text-heading-6: 0.95em;
   --text-2xs: 0.65625rem;
   --text-2xs--line-height: 1;
 
+  --spacing-mobile-nav: calc(4rem + env(safe-area-inset-bottom));
   --spacing-win-titlebar: calc(2.5rem / min(1, var(--desktop-page-zoom, 1)));
   --spacing-win-caption: calc(2rem / min(1, var(--desktop-page-zoom, 1)));
   --spacing-win-controls: calc(9rem / min(1, var(--desktop-page-zoom, 1)));
@@ -304,37 +317,12 @@
 /* `full` trades the cap for a fixed side offset, so a wide pane widens the text and not the margins. */
 :root[data-chat-width="wide"] {
   --readable-col: var(--readable-wide);
+  --chat-header-width: min(var(--readable-wide), 100cqi - var(--readable-offset));
 }
 
 :root[data-chat-width="full"] {
   --readable-col: calc(100% - var(--readable-offset));
-}
-
-/* The header lives in a grid cell that reserves a rail gutter on each side, so it is measured against the row instead. */
-:root[data-chat-width="wide"] .chat-heading-row,
-:root[data-chat-width="full"] .chat-heading-row {
-  container-type: inline-size;
-}
-
-:root[data-chat-width="wide"] .chat-heading-row > .chat-header {
-  --chat-header-width: min(var(--readable-wide), 100cqi - var(--readable-offset));
-  width: var(--chat-header-width);
-  max-width: none;
-  margin-inline: calc((100% - var(--chat-header-width)) / 2);
-}
-
-:root[data-chat-width="full"] .chat-heading-row > .chat-header {
   --chat-header-width: calc(100cqi - var(--readable-offset));
-  width: var(--chat-header-width);
-  max-width: none;
-  margin-inline: calc((100% - var(--chat-header-width)) / 2);
-}
-
-/* The header can reach into the rail toggle's gutter, so the toggle must paint above its z-4 background. */
-:root[data-chat-width="wide"] .chat-heading-row > .sidebar-toggle,
-:root[data-chat-width="full"] .chat-heading-row > .sidebar-toggle {
-  position: relative;
-  z-index: 5;
 }
 
 /* Outranks the bare `:root { color-scheme: light dark }` in PDF.js's stylesheet. */
