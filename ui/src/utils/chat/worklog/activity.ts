@@ -7,17 +7,8 @@ import { getLocale } from "@/paraglide/runtime.js";
 import type { Glyph } from "@/components/chat/glyphs";
 import { normalizedTargetIds, orxShellActivity, spawnedSessionIds, TOOL_TARGET_INSPECTION_LIMIT, TOOL_TARGET_LIMIT } from "./orx";
 import { extractHeredocs, meaningfulCommand, shellBody, withVariables } from "./shell";
-import {
-  baseName,
-  fileGlyph,
-  harnessOutputFile,
-  listNames,
-  patchFiles,
-  shellSteps,
-  summarizeSteps,
-  type ActivityFile,
-  type ToolActivityKind,
-} from "./steps";
+import { harnessOutputFile, listNames, patchFiles, shellSteps, summarizeSteps } from "./steps";
+import { baseName, fileGlyph, type ActivityFile, type ToolActivityKind } from "./stepVocabulary";
 
 export type { ActivityFile, ToolActivityKind };
 
