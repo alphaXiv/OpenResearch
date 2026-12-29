@@ -1,9 +1,9 @@
-import { m } from "../../paraglide/messages.js";
-import type { ChatPart } from "../../api";
-import { isParentUpdate, partsTailToolId } from "../../chatRendering";
-import { toolActivity } from "../../worklog/activity";
-import type { OpenTranscriptFile, OpenTranscriptTarget } from "../../worklog/ActivityLabel";
-import { Md } from "../Md";
+import { m } from "@/paraglide/messages.js";
+import type { ChatPart } from "@/api/api";
+import { isParentUpdate, partsTailToolId } from "@/utils/chat/chatRendering";
+import { toolActivity } from "@/utils/chat/worklog/activity";
+import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
+import { Md } from "@/components/files/Md";
 import { TOOL_OUTPUT_CLASS_NAME, cleanToolError, AgentUpdateRow, type OpenSubagent } from "./ToolRows";
 import { renderParts } from "./AssistantTurn";
 

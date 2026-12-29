@@ -66,8 +66,8 @@ const isApi = object({
 type Command = Checked<typeof isCommand>;
 type ShippedApi = Checked<typeof isShippedApi>;
 
-const schemaFile = new URL("../src/api.schema.json", import.meta.url);
-const outFile = new URL("../src/api.gen.ts", import.meta.url);
+const schemaFile = new URL("../src/api/api.schema.json", import.meta.url);
+const outFile = new URL("../src/api/api.gen.ts", import.meta.url);
 const check = process.argv.includes("--check");
 const baselineRef = process.argv.find((arg) => arg.startsWith("--baseline="))?.slice("--baseline=".length) ?? "origin/main";
 
@@ -93,7 +93,7 @@ function parseSchema<T>(check: Check<T>, text: string, file: string): T {
   return value;
 }
 
-const schema = parseSchema(isApi, readFileSync(schemaFile, "utf8"), "src/api.schema.json");
+const schema = parseSchema(isApi, readFileSync(schemaFile, "utf8"), "src/api/api.schema.json");
 const defs = schema.$defs ?? {};
 
 function git(...args: string[]) {
@@ -112,13 +112,13 @@ function baseline() {
     console.warn(message);
     return undefined;
   }
-  if (!git("ls-tree", "--name-only", baselineRef, "--", "src/api.schema.json").trim()) {
-    console.warn(`api-gen: ${baselineRef} has no ui/src/api.schema.json, so there are no shipped fields to check.`);
+  if (!git("ls-tree", "--name-only", baselineRef, "--", "src/api/api.schema.json").trim()) {
+    console.warn(`api-gen: ${baselineRef} has no ui/src/api/api.schema.json, so there are no shipped fields to check.`);
     return undefined;
   }
-  const shipped = parseSchema(isShippedApi, git("show", `${baselineRef}:ui/src/api.schema.json`), `${baselineRef}:ui/src/api.schema.json`);
+  const shipped = parseSchema(isShippedApi, git("show", `${baselineRef}:ui/src/api/api.schema.json`), `${baselineRef}:ui/src/api/api.schema.json`);
   if (!shipped.commands.length) {
-    throw new Error(`api-gen: ${baselineRef}:ui/src/api.schema.json must contain a nonempty commands array`);
+    throw new Error(`api-gen: ${baselineRef}:ui/src/api/api.schema.json must contain a nonempty commands array`);
   }
   return shipped;
 }
@@ -276,7 +276,7 @@ function removals(shipped: ShippedApi) {
 
 const shipped = baseline();
 const { protocol } = schema;
-if (protocol === undefined || !Number.isInteger(protocol)) throw new Error("api-gen: src/api.schema.json must record the dashboard protocol");
+if (protocol === undefined || !Number.isInteger(protocol)) throw new Error("api-gen: src/api/api.schema.json must record the dashboard protocol");
 const expired = Object.keys(deprecations).filter((deprecated) => Number(deprecated) !== protocol);
 if (expired.length > 0) {
   console.error(`api-gen: the dashboard protocol is ${protocol}, so delete the deprecations for ${expired.join(", ")} from ui/scripts/api-gen.ts.`);
@@ -448,7 +448,7 @@ if (check) {
     current = "";
   }
   if (current !== generated) {
-    console.error("ui/src/api.gen.ts is stale: run `pnpm --dir ui api:gen` and commit the result.");
+    console.error("ui/src/api/api.gen.ts is stale: run `pnpm --dir ui api:gen` and commit the result.");
     process.exit(1);
   }
 } else {

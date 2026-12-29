@@ -1,14 +1,14 @@
-import type { LiveEventHandlers } from "../events";
-import { upsertEngineHost } from "../engineHosts";
-import type { Api } from "../api";
-import type { WorkspaceClient } from "./client";
+import type { LiveEventHandlers } from "@/api/events";
+import { upsertEngineHost } from "./engineHosts";
+import type { Api } from "@/api/api";
+import type { WorkspaceClient } from "@/api/client";
 import { markLiveUpdate, readLiveSnapshot } from "./live";
 import { mutations } from "./mutations";
-import type { Workspace } from "../workspace";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import type * as api from "../api";
-import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "../api.gen";
+import type * as api from "@/api/api";
+import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "@/api/api.gen";
 
 export function createSettingsQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;

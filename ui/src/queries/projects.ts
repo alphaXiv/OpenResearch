@@ -1,14 +1,14 @@
-import type { Api } from "../api";
-import { applyMonitorEvent, monitorBehind } from "../runMonitor/revision";
-import type { LiveEventHandlers } from "../events";
-import type { WorkspaceClient } from "./client";
-import type { Workspace } from "../workspace";
+import type { Api } from "@/api/api";
+import { applyMonitorEvent, monitorBehind } from "./runMonitorRevision";
+import type { LiveEventHandlers } from "@/api/events";
+import type { WorkspaceClient } from "@/api/client";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
 import { mutations } from "./mutations";
-import { emptyProjectWorkspace } from "../workspaceState";
+import { emptyProjectWorkspace } from "@/utils/workspaceState";
 import { QueryObserver, queryOptions, skipToken } from "@tanstack/react-query";
-import type * as api from "../api";
-import type { CreateProjectReq, LocalExperiment } from "../api.gen";
+import type * as api from "@/api/api";
+import type { CreateProjectReq, LocalExperiment } from "@/api/api.gen";
 
 export function createProjectQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey } = client;

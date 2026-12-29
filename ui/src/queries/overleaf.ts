@@ -1,6 +1,6 @@
-import type { OverleafResolution } from "../api";
-import type { OverleafSettings, OverleafState } from "../api.gen";
-import type { Workspace } from "../workspace";
+import type { OverleafResolution } from "@/api/api";
+import type { OverleafSettings, OverleafState } from "@/api/api.gen";
+import type { Workspace } from "@/hooks/useWorkspace";
 import { mutations } from "./mutations";
 
 function showCredentials(ws: Workspace, credentials: Partial<OverleafSettings>) {

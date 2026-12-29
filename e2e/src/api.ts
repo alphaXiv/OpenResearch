@@ -1,4 +1,4 @@
-import { commands, type Commands } from '../../ui/src/api.gen.ts'
+import { commands, type Commands } from '../../ui/src/api/api.gen.ts'
 
 export type Command = keyof Commands
 type Reply = { ok: boolean | (() => boolean); status: number | (() => number); text: () => Promise<string>; json: () => Promise<unknown> }
