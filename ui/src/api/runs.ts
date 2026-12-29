@@ -1,7 +1,7 @@
 import { routePath } from "./apiPath";
 import { LogPageUnavailable } from "./logWindow";
 import type { ApiRun, ProjectRuns } from "./api.gen";
-import type { Instance, LogIdent, LogPage, Run, SessionExperiment } from "./api";
+import type { LogIdent, LogPage, Run, SessionExperiment } from "./api";
 import type { WorkspaceClient } from "./client";
 import type { Requests } from "./requests";
 import { isFlag, isRunMonitor, toRun } from "./wire";
@@ -42,9 +42,6 @@ export function createRunsApi(client: WorkspaceClient, { read, json, writeJson, 
 
   const listRuns = (projectId: string, signal?: AbortSignal) =>
     call("runs.byProject", { id: projectId }, {}, signal).then((r): Run[] => r.runs.map(toRun));
-
-  const listInstances = () =>
-    call("instances.list", null, null).then((r): Instance[] => r.instances.map(toRun));
 
   const cancelRun = (runId: string) =>
     call("runs.cancel", { id: runId }, null).then(() => undefined);
@@ -135,7 +132,6 @@ export function createRunsApi(client: WorkspaceClient, { read, json, writeJson, 
     deleteExperiment,
     setExperimentArchived,
     listRuns,
-    listInstances,
     cancelRun,
     cleanupRun,
     abandonRun,

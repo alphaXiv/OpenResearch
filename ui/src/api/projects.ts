@@ -107,9 +107,6 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
   const disableProjectGithub = (projectId: string) =>
     call("projects.github.disable", { id: projectId }, null).then((r) => ({ ...r, project: toProject(r.project) }));
 
-  const pushProjectGithub = (projectId: string) =>
-    call("projects.github.push", { id: projectId }, null).then((r) => ({ ...r, project: toProject(r.project) }));
-
   async function shareProject(projectId: string, options: ShareChoice) {
     const init = {
       method: "POST",
@@ -214,7 +211,6 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
     initializeProjectGit,
     enableProjectGithub,
     disableProjectGithub,
-    pushProjectGithub,
     shareProject,
     getProjectLink,
     publishProject,

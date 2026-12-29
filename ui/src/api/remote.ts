@@ -26,10 +26,6 @@ export function createRemoteApi({ request: fetch }: WorkspaceClient, { read, jso
     uiPreferences: { theme: string | null; locale: string | null },
   ) => call("remote.createSession", null, { host, uiPreferences });
 
-  const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null);
-
-  const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
-
   const changeRemote = <K extends "_orx.install" | "_orx.reconnect" | "_orx.update" | "_orx.disconnect" | "_orx.start-host">(route: K, body?: unknown) =>
     writeJson("POST", routePath(route, null), body, invalidateRemote).then((r) => json(r, route));
 
@@ -65,8 +61,6 @@ export function createRemoteApi({ request: fetch }: WorkspaceClient, { read, jso
     getRuntime,
     listRemoteSessions,
     createRemoteSession,
-    reconnectRemoteSession,
-    disconnectRemoteSession,
     installRemoteSession,
     reconnectCurrentRemote,
     updateCurrentRemote,

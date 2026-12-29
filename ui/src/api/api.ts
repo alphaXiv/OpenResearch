@@ -51,7 +51,6 @@ import type {
   HfTokenSource,
   HfValidationStatus,
   Instructions,
-  Integration,
   MachineUsage,
   ModalSettings,
   ModalTokenSource,
@@ -66,7 +65,6 @@ import type {
   PendingWork,
   PendingWrite,
   PlanUsage,
-  Preset,
   ProcessUsage,
   ProviderView,
   QueuedMessage,
@@ -94,7 +92,6 @@ import type {
   UsageRun,
   UsagePlace,
   Cost,
-  Instance as GeneratedInstance,
   NativeChatView,
   WireMessage,
   WirePart,
@@ -161,7 +158,6 @@ export type {
 };
 type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
-export type Instance = Omit<GeneratedInstance, keyof RunProjections> & RunProjections;
 export type LogPage = RunLogPage;
 export type Swarm = StoredSwarm;
 export type SwarmMember = SwarmMemberRow;
@@ -173,8 +169,6 @@ export type SwarmSpend = Omit<SwarmSpendView, "computeUnpriced" | "computeRunnin
 };
 export type LocalModelConnection = ConnectionView;
 export type OpenCodeProvider = ProviderView;
-export type OpenCodeIntegration = Integration;
-export type AcpPreset = Preset;
 export type ComputeTargetSummary = ComputeTarget;
 export type AlphaXivFolder = AlphaXivFolders[number];
 export type AlphaXivPaper = AlphaXivPage["papers"][number];
@@ -234,7 +228,6 @@ export const DEMO_SEEDED_LEAF_IDS: Record<string, string> = {
 export const DEMO_RUN_EXPERIMENT_PROMPT =
   "Run the proposed learning-rate probe experiment. Summarize its results using the recorded validation metric and comparison described by the experiment. If it produces an interactive HTML loss chart, show it inline using image syntax.";
 
-
 export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
 
@@ -242,13 +235,6 @@ export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
 
 export type RunContact = Exclude<Contact, { type: "live" }>;
-
-
-
-
-
-
-
 
 export type OnboardingSelection = StoredAgentSelection;
 
@@ -283,7 +269,6 @@ export interface CheckoutRef {
   sessionId?: string;
   ref?: string;
 }
-
 
 export type ProjectFile = Omit<ProjectFileResponse, "root"> & { root: CheckoutRoot };
 
@@ -364,23 +349,12 @@ export type SlurmDefaults = NonNullable<ProjectSettings["slurm"]>;
 
 export type ProjectSettingsEdit = { [Key in Exclude<keyof ProjectSettings, "slurm">]?: ProjectSettings[Key] | null } & { slurm?: SlurmDefaults };
 
-
-
-
-
-
-
-
-
 export interface FileTextBody {
   content: string;
   binary: boolean;
   truncated: boolean;
   version?: string;
 }
-
-
-
 
 export interface ArtifactFileMetadata {
   size: number;
@@ -715,10 +689,6 @@ export function fmtTokens(n: number): string {
   return `${number.format(n / 1_000_000)}M`;
 }
 
-export function shortId(id: string): string {
-  return id.length > 10 ? `${id.slice(0, 10)}…` : id;
-}
-
 export function backendKind(backend: Run["backend"]): string {
   if (!backend) return "";
   if (typeof backend.kind === "string") return backend.kind;
@@ -789,7 +759,7 @@ export function createApi(
     ...createAgentsApi(requests),
     ...createComputeApi(requests),
     ...createRemoteApi(client, requests, invalidation),
-    ...createSettingsApi(client, requests),
+    ...createSettingsApi(requests),
   };
 }
 

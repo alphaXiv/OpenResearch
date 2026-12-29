@@ -1,11 +1,10 @@
-import type { AgentIcon, Commands, DataDirValidation, LitSourcesSettings, ReleaseChannel, RestartReq, RunBannerLevel, SetEnvVarReq, SetGitSettingsReq, UploadSkillReq } from "./api.gen";
+import type { AgentIcon, Commands, DataDirValidation, LitSourcesSettings, ReleaseChannel, RestartReq, RunBannerLevel, SetEnvVarReq, UploadSkillReq } from "./api.gen";
 import type { AgentSelection, UiEvent } from "./api";
-import type { WorkspaceClient } from "./client";
 import { OpenResearchAccountError, AlphaXivNotConnectedError } from "./apiErrors";
 import type { Requests } from "./requests";
 import type { GlobalWorkspace } from "@/utils/workspaceState";
 
-export function createSettingsApi({ replaceWorkspace }: WorkspaceClient, { json, request, call }: Requests) {
+export function createSettingsApi({ json, request, call }: Requests) {
   const getUiState = (signal?: AbortSignal) => call("settings.uiState.get", null, null, signal);
 
   const getModelFeed = (signal?: AbortSignal) => call("modelFeed", null, null, signal);
@@ -65,9 +64,6 @@ export function createSettingsApi({ replaceWorkspace }: WorkspaceClient, { json,
 
   const validateDataDir = (path: string): Promise<DataDirValidation> => call("settings.dataDir.validate", null, { path });
 
-  const setDataDir = (path: string) =>
-    call("settings.dataDir.set", null, { path }).then((result) => { replaceWorkspace(); return result; });
-
   const moveDataDir = (path: string) =>
     call("settings.dataDir.move", null, { path });
   const getOpenResearchAccount = async (signal?: AbortSignal) => {
@@ -87,10 +83,6 @@ export function createSettingsApi({ replaceWorkspace }: WorkspaceClient, { json,
     alphaXiv("alphaxiv.papers", { folder: folder || null, cursor: cursor || null, search: search || null }, signal);
 
   const logoutOpenResearch = () => call("account.openresearch.logout", null, null);
-  const getGitSettings = () => call("settings.git.get", null, null);
-
-  const saveGitSettings = (body: SetGitSettingsReq) => call("settings.git.set", null, body);
-
   const getLitSources = (signal?: AbortSignal) => call("settings.litSources.get", null, null, signal);
 
   const setLitSources = (body: LitSourcesSettings) => call("settings.litSources.set", null, body);
@@ -172,15 +164,12 @@ export function createSettingsApi({ replaceWorkspace }: WorkspaceClient, { json,
     deleteEnvVar,
     getDataDir,
     validateDataDir,
-    setDataDir,
     moveDataDir,
     getOpenResearchAccount,
     getAlphaXivMe,
     getAlphaXivFolders,
     getAlphaXivPapers,
     logoutOpenResearch,
-    getGitSettings,
-    saveGitSettings,
     getLitSources,
     setLitSources,
     getProjectDefaults,
