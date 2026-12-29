@@ -13,7 +13,7 @@ import { useMutate } from "@clo/react-mutation";
 import { Terminal as Xterm } from "@xterm/xterm";
 
 import { m } from "@/paraglide/messages.js";
-import { mutCompleteOnboarding, mutInstallGit, mutUpdateUiState } from "@/queries/settings";
+import { mutCompleteOnboarding, mutInstallGit, mutUpdateUiState } from "@/mutations/settings";
 import { ltr } from "@/utils/i18n";
 import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw } from "lucide-react";
 import { Wordmark } from "@/components/layout/Wordmark";

@@ -3,7 +3,7 @@ import type { DialogContentProps } from "@/components/ui/dialogs";
 import { useQuery } from "@tanstack/react-query";
 
 import { m } from "@/paraglide/messages.js";
-import { mutDeleteLatexTemplate, mutDeleteUserSkill, mutUpdateUserSkill, mutUploadLatexTemplate, mutUploadUserSkill } from "@/queries/settings";
+import { mutDeleteLatexTemplate, mutDeleteUserSkill, mutUpdateUserSkill, mutUploadLatexTemplate, mutUploadUserSkill } from "@/mutations/settings";
 import { fmtBytes, ltr } from "@/utils/i18n";
 import { Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";

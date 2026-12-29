@@ -24,7 +24,7 @@ import { DialogContent, DialogTitle } from "@/components/ui";
 import { SkillsTab } from "./SkillsTab";
 import { confirmDeleteProject } from "@/components/projects/ProjectInfoCard";
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
-import { mutUpdateProject } from "@/queries/projects";
+import { mutUpdateProject } from "@/mutations/projects";
 import { ProjectIconButton, ProjectIconTile } from "@/components/projects/ProjectIcon";
 import { formatAcpCommand } from "@/utils/chat/acp";
 import { TARGET_LABELS } from "@/utils/computeTargets";
@@ -41,6 +41,7 @@ import { KeyDialog } from "./KeyDialog";
 
 import { skipToken, useMutation, useQuery, useQueries } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
+import type { DataDirMove } from "@/queries/settings";
 import {
   mutApplyUpdate,
   mutDeleteEnvVar,
@@ -71,9 +72,8 @@ import {
   mutSignOutOpenResearch,
   mutUpdateUiState,
   moveDataDir,
-  type DataDirMove,
-} from "@/queries/settings";
-import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/queries/overleaf";
+} from "@/mutations/settings";
+import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/mutations/overleaf";
 
 import { worstPerAlias } from "@/queries/engineHosts";
 import { navigateKeyboardRow } from "@/utils/keyboardNavigation";

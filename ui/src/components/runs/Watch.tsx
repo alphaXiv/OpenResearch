@@ -5,7 +5,7 @@ import { LookTooSoonError } from "@/api/apiErrors";
 import { autoDir, fmtNumber, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
-import { mutLookNow } from "@/queries/projects";
+import { mutLookNow } from "@/mutations/projects";
 import { flagLook, flagOutcome, flagRow, journalRows, listed, lookText, type JournalRow } from "@/utils/runs/monitor/journal";
 import { TONE_INK, type Tone } from "@/utils/runs/monitor/model";
 import type { Flag, RunMonitor } from "@/api/runMonitorTypes";
