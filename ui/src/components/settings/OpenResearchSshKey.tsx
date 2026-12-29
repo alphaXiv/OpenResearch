@@ -2,9 +2,10 @@ import { useMutate } from "@clo/react-mutation";
 import { KeyRound } from "lucide-react";
 import type { SignedIn } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
-import { mutAddOpenResearchSshKey } from "@/queries/settings";
+import { mutAddOpenResearchSshKey } from "@/mutations/settings";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { Button, Spinner, showAlert } from "@/components/ui";
+import { Button, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { errorText } from "@/utils/errorText";
 
 export function OpenResearchSshKey({ sshKey }: { sshKey: NonNullable<SignedIn["sshKeyToAdd"]> }) {

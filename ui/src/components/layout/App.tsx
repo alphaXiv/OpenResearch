@@ -17,9 +17,9 @@ import { navigateKeyboardList } from "@/utils/keyboardNavigation";
 import { chatSearchRanges } from "@/utils/chat/chatSearch";
 
 import { useQuery } from "@tanstack/react-query";
-import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/queries/projects";
-import { mutUpdateUiState } from "@/queries/settings";
-import { mutDeleteChatSession, mutPatchChatSession } from "@/queries/chat";
+import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/mutations/projects";
+import { mutUpdateUiState } from "@/mutations/settings";
+import { mutDeleteChatSession, mutPatchChatSession } from "@/mutations/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 
@@ -136,7 +136,8 @@ import { closeTab, openTab, type TabOpenIntent } from "@/utils/tabPreview";
 import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
 import { appHotkeys, tabJumpHotkeys } from "@/utils/hotkeys";
-import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { TabBody } from "./TabBody";
 import { WorkspaceConnection } from "./WorkspaceConnection";
 import { useMachines } from "@/hooks/useMachines";

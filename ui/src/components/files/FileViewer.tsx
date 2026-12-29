@@ -1,7 +1,7 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
 
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
-import { mutSaveArtifactFile, mutSaveProjectFile } from "@/queries/files";
+import { mutSaveArtifactFile, mutSaveProjectFile } from "@/mutations/files";
 
 import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";
@@ -60,7 +60,8 @@ import { HtmlPreview } from "./HtmlPreview";
 import { OverleafButton } from "./OverleafPanel";
 import { MediaPreview, mediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
-import { Button, IconButton, IconButtonLink, Spinner, showAlert } from "@/components/ui";
+import { Button, IconButton, IconButtonLink, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 const NO_ARTIFACT_ENTRIES: ArtifactEntry[] = [];
 

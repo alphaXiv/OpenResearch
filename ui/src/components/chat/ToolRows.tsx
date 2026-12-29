@@ -3,7 +3,7 @@ import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { harnessDisplayName } from "@/utils/chat/modelSelection";
 import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
 import { m } from "@/paraglide/messages.js";
-import { autoDir } from "@/utils/i18n";
+import { autoDir, pluralMessage } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
 import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
 import type { FailureCause } from "@/api/api.gen";
@@ -26,7 +26,7 @@ import {
 import { ToolActivityIcon } from "./glyphs";
 import { baseName } from "@/utils/chat/worklog/steps";
 import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
-import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
+import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
 import type { PaperMeta } from "@/utils/chat/researchActivity";
 import { Md } from "@/components/files/Md";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import type { WorkspaceEvents } from "@/hooks/useWorkspace";
+import { useWorkspace } from "./useWorkspace";
 
 const TITLE_REVEAL_CLEAR_MS = 1000;
 
-export function useTitleReveals(listen: WorkspaceEvents["listen"]): ReadonlyMap<string, number> {
+export function useTitleReveals(): ReadonlyMap<string, number> {
+  const { listen } = useWorkspace().events;
   const [reveals, setReveals] = useState<ReadonlyMap<string, number>>(new Map());
   useEffect(() => {
     const seen = new Map<string, string | null>();
