@@ -105,16 +105,17 @@ export function CopyCodeButton({ code, className = "md-code-copy absolute top-1.
   );
 }
 
-function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
+const CodeBlock = memo(({ code, lang }: { code: string; lang: string | null }) => {
+  const highlighted = useMemo(() => highlight(code, lang, HIGHLIGHT_MAX_BYTES), [code, lang]);
   return (
     <div className="md-code relative my-2.5 mx-0 [&_pre]:m-0 [&:hover_.md-code-copy]:opacity-100">
       <CopyCodeButton code={code} />
       <pre>
-        <code>{highlight(code, lang, HIGHLIGHT_MAX_BYTES)}</code>
+        <code>{highlighted}</code>
       </pre>
     </div>
   );
-}
+});
 
 const MERMAID_THEME = "[--pele-bg:var(--color-background)] [--pele-fg:var(--color-text)] [--pele-muted:var(--color-subtext)] [--pele-line:var(--color-subtext)] [--pele-surface:var(--color-surface)] [--pele-surface-alt:var(--color-panel)] [--pele-border:var(--color-border)] [--pele-accent:var(--color-accent-blue)] [--pele-font:var(--font-sans)] [--pele-font-mono:var(--font-mono)] [--pele-series-1:var(--color-accent-blue)] [--pele-series-2:var(--color-accent-green)] [--pele-series-3:var(--color-accent-amber)] [--pele-series-4:var(--color-accent-purple)] [--pele-series-5:var(--color-accent-teal)] [--pele-series-6:var(--color-accent-orange)] [--pele-series-7:var(--color-accent-pink)] [--pele-series-8:var(--color-accent-red)] [&_.pele-slice-labels[fill]]:fill-black";
 

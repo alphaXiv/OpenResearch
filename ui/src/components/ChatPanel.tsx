@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import { useTitleReveals } from "../titleReveals";
@@ -153,6 +154,7 @@ import {
   PendingSendCancelled,
   type ComposerSettings,
   type ComposerStash,
+  type ComposerState,
 } from "../composerStash";
 import type { OpenTranscriptTarget } from "../worklog/ActivityLabel";
 import { pluralMessage } from "./ResearchCards";
@@ -524,11 +526,9 @@ export function ChatPanel({
     getUiStateQuery,
     getSkillsQuery,
     getHarnessSetupCommandsQuery,
-    getCodeTreeQuery,
     getChatMessagesQuery,
     loadChatMessages,
     getProjectStarterPromptsQuery,
-    citedMessageQuery,
     getUsageQuery,
   } = useWorkspace().queries;
   const machineSelection = useMachines();
@@ -536,7 +536,6 @@ export function ChatPanel({
   const showOn = (machine: string, href: string) => {
     machineSelection.open(machine, href).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
   };
-  const { owner } = machineSelection;
   const { setScopedQueryData, queryClient, isCurrentScope, deletedSessionIds } = useWorkspace();
   const workspace = useWorkspace();
   const router = useRouter();
@@ -607,7 +606,8 @@ export function ChatPanel({
   const stashKey = embedded
     ? activeId ? `side:${activeId}` : `${projectId}:side:${sideParentSessionId ?? "new"}`
     : activeId ?? `${projectId}:new`;
-  const { draft, attachments, annotations, missing, goal: goalArmed, settings, newProject } = useSyncExternalStore(composers.subscribe, () => composers.stashOf(stashKey));
+  const settings = useSyncExternalStore(composers.subscribe, () => composers.stashOf(stashKey).settings);
+  const newProject = useSyncExternalStore(composers.subscribe, () => composers.stashOf(stashKey).newProject);
   const edit = useCallback((change: Partial<ComposerStash>) => composers.edit(stashKey, change), [composers, stashKey]);
   const allAttempts = useSyncExternalStore(composers.subscribe, composers.attempts);
   const attempts = allAttempts.filter((attempt) => attempt.key === stashKey || (activeId !== null && attempt.sessionId === activeId));
@@ -623,7 +623,6 @@ export function ChatPanel({
     || composerScopeRef.current.mainView !== mainView) {
     composerScopeRef.current = { projectId, activeId, mainView };
   }
-  const cited = citedAttachments(draft, attachments, composers.uploads.get);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
   const seededPrompt = !embedded && sessionsLoaded && sessions.length === 0 ? composers.composerSeed(projectId) : null;
@@ -649,7 +648,6 @@ export function ChatPanel({
   const [planModeOverride, setPlanModeOverride] = useState<boolean | null>(null);
   const planModeOverrideRef = useRef<boolean | null>(null);
   const queuedPlanOverrideSeen = useRef(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const shownRuns = useQuery(listChatShownRunsQuery()).data?.runs ?? EMPTY_RUNS;
   const shownRunIds = useRef(new Set<string>());
   useEffect(() => {
@@ -724,7 +722,6 @@ export function ChatPanel({
   }, [switchingAgent]);
   const connection = useRemoteConnection();
   const resumeCancelRef = useRef<(() => void) | null>(null);
-  const dataSources = usePopover();
   const [litDraft, setLitDraft] = useState<{ projectId: string; disabled: string[] | null }>({ projectId, disabled: null });
   const draftLitSources = litDraft.projectId === projectId ? litDraft.disabled : null;
   const litSources = useChatLitSources(projectId, activeId, sideParentSessionId ?? null, draftLitSources, (disabled) => setLitDraft({ projectId, disabled }));
@@ -738,7 +735,6 @@ export function ChatPanel({
   const transcriptSelection = useTranscriptSelection(threadInnerRef, addTranscriptSelection);
   const { dismiss: dismissTranscriptSelection } = transcriptSelection;
   const cancelResume = useCallback(() => resumeCancelRef.current?.(), []);
-  useAnnotationHighlights(annotations, embedded ? SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME : CHAT_ANNOTATION_HIGHLIGHT_NAME);
 
   useEffect(() => {
     cancelResume();
@@ -746,31 +742,8 @@ export function ChatPanel({
     return cancelResume;
   }, [activeId, projectId, dismissTranscriptSelection, cancelResume]);
 
-  const [skillIdx, setSkillIdx] = useState(0);
-  const [mentionIdx, setMentionIdx] = useState(0);
-  const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
-  const [composerCursor, setComposerCursor] = useState(0);
-
-  function pickSkill(skill: SkillInfo) {
-    if (!slashContext || skill.disabled) return;
-    if (
-      skill.source === "command" && isComposerCommand(skill.name)
-    ) {
-      activateComposerCommand(skill.name, draft, slashContext);
-      return;
-    }
-    const next = insertSlashCommand(draft, slashContext, skill.name.replace(/@u$/, "^").replace(/@p$/, "~"));
-    composerRef.current?.setText(next.text, next.cursor);
-  }
-
-  function pickMention(match: MentionMatch) {
-    if (!mentionContext) return;
-    const next = match.kind === "file"
-      ? insertFileMention(draft, mentionContext, match)
-      : insertMentionToken(draft, mentionContext, match.kind === "paper" ? paperToken(match.paper) : match.id);
-    composerRef.current?.setText(next.text, next.cursor);
-  }
+  const resetSkillMenuRef = useRef<() => void>(() => {});
 
   function addFiles(
     files: File[],
@@ -952,8 +925,8 @@ export function ChatPanel({
 
   const savedSelection = selection ?? defaultSelection(harnesses);
   const pickedFor = openSession ? `${openSession.harness}:${openSession.profile ?? ""}` : "new";
-  const picks = () => [composers.stashOf(stashKey), attempts.filter((attempt) => attempt.status === "sending").at(-1)?.stash]
-    .find((stash) => stash?.settings.pickedFor === pickedFor)?.settings;
+  const picks = () => [settings, attempts.filter((attempt) => attempt.status === "sending").at(-1)?.stash.settings]
+    .find((entry) => entry?.pickedFor === pickedFor);
   const { planMode: pickedPlanMode, pickedFor: _agent, ...sessionOverride }: ComposerSettings = picks() ?? {};
   const pendingAgent = openSession && sessionOverride.harness !== undefined
     && (sessionOverride.harness !== openSession.harness || (sessionOverride.profile ?? null) !== (openSession.profile ?? null))
@@ -999,68 +972,6 @@ export function ChatPanel({
     () => commandsForHarness(skills, planActivation, activeHarness?.supportsCompaction),
     [skills, planActivation, activeHarness?.supportsCompaction],
   );
-  const shellCommand = bashCommand(draft);
-  const bashMode = shellCommand !== null;
-  const slashContext = slashCommandContext(draft, composerCursor);
-  const slashToken = slashContext?.query ?? null;
-  const completions =
-    slashToken === null
-      ? []
-      : commands.filter((command) => commandMatchesQuery(command, slashToken));
-  const typingCommand =
-    !bashMode &&
-    slashToken !== null &&
-    slashContext?.end === composerCursor &&
-    completions.length > 0;
-  const skillMatches =
-    typingCommand && !skillMenuDismissed ? completions : [];
-  const skillMenuOpen = skillMatches.length > 0;
-  const selectableSkillIndices = skillMatches.flatMap((skill, index) => skill.disabled ? [] : [index]);
-  const activeSkillIdx = selectableSkillIndices.includes(skillIdx) ? skillIdx : selectableSkillIndices[0] ?? -1;
-  useEffect(() => setSkillIdx(0), [slashToken]);
-  const mentionContext = bashMode ? null : fileMentionContext(draft, composerCursor);
-  const mentionQuery = mentionContext?.end === composerCursor ? mentionContext.query : null;
-  const mentionTree = useQuery({
-    ...getCodeTreeQuery(projectId, activeId ? { sessionId: activeId } : {}),
-    enabled: mentionQuery !== null || /(^|\s)@\S/.test(draft),
-  });
-  const mentionEntries = mentionTree.data?.entries;
-  const mentionPool = useMemo(() => mentionCandidates(mentionEntries ?? []), [mentionEntries]);
-  const libraryUserId = owner.queries.useOpenResearchAccount().data?.user?.id;
-  const searchesBeyondFiles = mentionQuery !== null && !mentionQuery.includes("/");
-  const paperSearch = useDebouncedValue(mentionQuery ?? "", 200);
-  const mentionPapers = useQuery({
-    queryKey: owner.workspaceKey("mentionPapers", libraryUserId, paperSearch),
-    queryFn: ({ signal }) => owner.api.getAlphaXivPapers(null, null, paperSearch || undefined, signal),
-    enabled: Boolean(libraryUserId) && searchesBeyondFiles,
-    staleTime: 60_000,
-    retry: false,
-  }, owner.queryClient);
-  const mentionMatches = useMemo((): MentionMatch[] => {
-    if (mentionQuery === null || skillMenuDismissed) return [];
-    const files = matchFileMentions(mentionPool, mentionQuery).map((match) => ({ kind: "file" as const, ...match }));
-    if (!searchesBeyondFiles) return files;
-
-    const needle = mentionQuery.toLowerCase();
-    const papers = (mentionPapers.data?.papers ?? [])
-      .slice(0, 3)
-      .map((paper) => ({ kind: "paper" as const, paper }));
-    const chats = sessions
-      .filter((session) => session.id !== activeId && !session.archived)
-      .map((session) => ({
-        kind: "chat" as const,
-        id: session.id,
-        title: chatInfo?.(session.id)?.title ?? session.title ?? m.chat_untitled(),
-        harness: session.harness,
-      }))
-      .filter((chat) => chat.title.toLowerCase().includes(needle))
-      .slice(0, 3);
-    return [...files.slice(0, papers.length + chats.length > 0 ? 4 : undefined), ...papers, ...chats];
-  }, [mentionPool, mentionQuery, skillMenuDismissed, searchesBeyondFiles, mentionPapers.data, sessions, activeId, chatInfo]);
-  const mentionMenuOpen = mentionMatches.length > 0;
-  const mentionPaths = useMemo(() => new Set(mentionPool.map((candidate) => candidate.path)), [mentionPool]);
-  const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
-  useEffect(() => setMentionIdx(0), [mentionQuery]);
   const composerSelection = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
   const reasoning = reasoningFor(activeHarness, composerSelection?.model);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
@@ -1071,17 +982,12 @@ export function ChatPanel({
   const billedPerToken = activeHarness?.authMethod === "apiKey" || activeHarness?.authMethod === "thirdParty"
     || (!activeHarness?.authMethod && selectedModel?.free === false);
   const researching = openSession?.researching === true && uiState?.keepResearching !== false;
-  const composerEmpty = !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
   const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
   const noImageInputError = selectedModel?.imageInput === false
     ? m.chat_model_no_image_input({ model: ltr(harnessModelLabel(selectedModel)) })
     : null;
-  const imageInputBlocked =
-    !!noImageInputError && cited.attachments.some((a) => isPictureType(a.mediaType));
-  const imageRefused = !!selectedModel && imageRefusedFor === selectedModel.id;
-  const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
   useEffect(() => setImageRefusedFor(null), [selectedModel?.id, stashKey]);
 
   const pick = (change: ComposerSettings, from = openSession ? picks() : { ...composerSelection, planMode: pickedPlanMode }) =>
@@ -1404,14 +1310,6 @@ export function ChatPanel({
     }
   }
 
-  function activateComposerCommand(name: ComposerCommandName, text: string, context: SlashCommandContext) {
-    const next = removeSlashCommand(text, context);
-    edit({ draft: next.text });
-    setSkillMenuDismissed(true);
-    if (runComposerCommand(name)) return;
-    composerRef.current?.setText(next.text, next.cursor);
-  }
-
   const forgetSession = useCallback((sessionId: string) => {
     removeCachedSession(sessionId);
     composers.forget(sessionId);
@@ -1560,17 +1458,16 @@ export function ChatPanel({
       partId: activeSwarmProposalPart.id,
     }
     : null;
-  const hasSwarmSkill = /(^|\s)\/swarm(?=\s|$)/i.test(draft);
-  const hasLitReviewSkill = /(^|\s)\/lit-review(?=\s|$)/i.test(draft);
-  const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
   const activeSession = openSession;
   const savesProject = !embedded && Boolean(activeSession?.pendingProject || currentProject?.scratch);
   const parent = embedded ? parentChat(sessions, activeSession) : undefined;
   const parentTab = parentChat(sessions, parent) && parent;
   const backLabel = m.side_chat_back({ title: autoDir(parentTab?.title?.trim() || m.side_chat_open()) });
-  const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
-    || messages.some((message) => message.parts.some((part) =>
-      (part.type === "steer" || (message.role === "user" && part.type === "text")) && Boolean(part.text) && !part.orx)));
+  const hasPriorUserMessage = useMemo(
+    () => Boolean(activeSession?.delegate?.notifies) && messages.some((message) => message.parts.some((part) =>
+      (part.type === "steer" || (message.role === "user" && part.type === "text")) && Boolean(part.text) && !part.orx)),
+    [activeSession?.delegate?.notifies, messages],
+  );
   const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
   const savedTitle = activeSession?.title?.replace(/\s*\n\s*/g, " ").trim() || "";
 
@@ -1590,37 +1487,6 @@ export function ChatPanel({
     }
     return null;
   }, [messages]);
-
-  const knownCommand = useCallback((name: string) => {
-    if (bashMode) return false;
-    const resolved = resolveComposerCommand(name);
-    const command = commands.find((candidate) => candidate.name === canonicalSkillName(resolved ?? name));
-    if (command?.source !== "command") return !!command;
-    if (resolved && takesArgument(resolved)) {
-      return resolved === "plan" || draft.trim().toLowerCase().startsWith(`/${name}`);
-    }
-    return draft.trim().toLowerCase() === `/${name}`;
-  }, [bashMode, commands, draft]);
-
-  const draftRefs = useMemo(
-    () => [...new Set(Array.from(draft.matchAll(CITED_ID), ([cited]) => cited).filter((cited) => cited.startsWith("msg_")))],
-    [draft],
-  );
-  const combineCited = useCallback(
-    (results: { data?: CitedMessage }[]) => new Map(results.flatMap((result, i) => (result.data ? [[draftRefs[i], result.data] as const] : []))),
-    [draftRefs],
-  );
-  const citedInDraft = useQueries({ queries: draftRefs.map(citedMessageQuery), combine: combineCited });
-
-  const chipSource = useMemo<ChipSource>(() => ({
-    isCommand: knownCommand,
-    message: (ref) => citedInDraft.get(ref),
-    chat: (id) => chatInfo?.(id),
-    skill: (name) => commands.find((command) => command.name === canonicalSkillName(name) && command.source !== "command"),
-    isPath: (path) => !bashMode && mentionPaths.has(path),
-    attachment: (id) => attachments.find((attachment) => attachment.id === id) ?? composers.uploads.get(id),
-    uploads: composers.uploads,
-  }), [knownCommand, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo, composers.uploads]);
 
   const transcriptSkills = useMemo(
     () => commands.filter((command) => command.source !== "command"),
@@ -1741,18 +1607,9 @@ export function ChatPanel({
   const telemetrySurface: FirstActionSurface =
     projectId === DEMO_PROJECT_ID ? "demo" : "project";
   const applyStarterPrompt = (prompt: string) => {
-    setSkillMenuDismissed(false);
+    resetSkillMenuRef.current();
     composerRef.current?.setText(prompt, prompt.length, { resetHeight: true });
   };
-  useEffect(() => {
-    if (!composerPrefill) return undefined;
-    if (!composers.stashOf(stashKey).draft) composers.edit(stashKey, { draft: composerPrefill });
-    setSkillMenuDismissed(false);
-    setComposerCursor(composerPrefill.length);
-    return () => {
-      if (composers.stashOf(stashKey).draft === composerPrefill) composers.edit(stashKey, { draft: "" });
-    };
-  }, [composers, stashKey, composerPrefill]);
   useEffect(() => () => composers.leave(stashKey), [composers, stashKey]);
   const requestNewChatFocus = useComposerFocus(
     composerRef,
@@ -1774,8 +1631,6 @@ export function ChatPanel({
     return workspace.events.onNewChatRequest(take);
   }, [embedded, projectId, workspace.events, setNewProject, requestNewChatFocus]);
   const demoHintId = useId();
-  const demoHintVisible =
-    projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
   const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distance < bottomThreshold;
@@ -1833,18 +1688,18 @@ export function ChatPanel({
     if (switchingAgent) return;
     const fromKey = answeringKey ?? stashKey;
     const source = composers.stashOf(fromKey);
-    const originalText = (starter ?? draft).trim();
-    if (starter === undefined && /^\s*\/lit-review\s*$/i.test(originalText) && annotations.length === 0) return;
+    const originalText = (starter ?? source.draft).trim();
+    if (starter === undefined && /^\s*\/lit-review\s*$/i.test(originalText) && source.annotations.length === 0) return;
     const composerCommand = starter === undefined
       ? parseComposerCommand(originalText, planActivation)
       : null;
     const goalCommand = composerCommand?.name === "goal";
     if (goalCommand && !composerCommand.prompt) {
       edit({ draft: "", goal: true });
-      setSkillMenuDismissed(false);
+      resetSkillMenuRef.current();
       return;
     }
-    if (!answeringKey && (goalCommand || goalArmed)
+    if (!answeringKey && (goalCommand || source.goal)
       && /^(clear|none|off)$/i.test(goalCommand ? composerCommand.prompt : originalText)) {
       edit({ draft: "", goal: false });
       await setGoal("clear");
@@ -1852,10 +1707,12 @@ export function ChatPanel({
     }
     if (composerCommand && composerCommand.name !== "plan" && !goalCommand) {
       if (composerCommand.name !== "side" || !composerCommand.prompt) edit({ draft: takesArgument(composerCommand.name) ? "" : composerCommand.prompt });
-      setSkillMenuDismissed(false);
+      resetSkillMenuRef.current();
       runComposerCommand(composerCommand.name, composerCommand.prompt);
       return;
     }
+    const sourceCited = citedAttachments(source.draft, source.attachments, composers.uploads.get);
+    const imageInputBlocked = !!noImageInputError && sourceCited.attachments.some((a) => isPictureType(a.mediaType));
     if (!answeringKey && imageInputBlocked) return;
     if (starter === undefined) {
       captureUiEvent({
@@ -1881,7 +1738,7 @@ export function ChatPanel({
       return;
     }
     const planRequested = composerCommand?.name === "plan";
-    const goalRequested = !answeringKey && (goalCommand || goalArmed);
+    const goalRequested = !answeringKey && (goalCommand || source.goal);
     const independentPlanMode = effectiveCommandPlanMode(
       acpMode ? undefined : planActivation,
       planRequested || pickedPlanMode,
@@ -1890,9 +1747,9 @@ export function ChatPanel({
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code" ? "plan" : undefined;
     const { text, attachments: pending } = answeringKey
       ? { text: originalText, attachments: [] }
-      : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments, composers.uploads.get);
+      : citedAttachments(composerCommand ? composerCommand.prompt : originalText, source.attachments, composers.uploads.get);
     const uploadIds = pending.map((a) => a.id);
-    const pendingAnnotations = answeringKey ? [] : annotations;
+    const pendingAnnotations = answeringKey ? [] : source.annotations;
     const wireAnnotations = pendingAnnotations.map(({ text }) => ({ text }));
     let sid = activeId;
     const active = () => isCurrentScope(sessionsOptions.queryKey) && (!sid || !deletedSessionIds.has(sid))
@@ -1905,7 +1762,7 @@ export function ChatPanel({
 
     if (planRequested && !text && pending.length === 0 && pendingAnnotations.length === 0) {
       edit({ draft: "" });
-      setSkillMenuDismissed(false);
+      resetSkillMenuRef.current();
       try {
         if (activeHarness?.id === "claude-code") {
           setPermissionMode(planActive ? "auto" : "plan");
@@ -1916,7 +1773,7 @@ export function ChatPanel({
         }
       } catch {
         if (inSourceScope()) setSettingsError(m.chat_toggle_plan_failed());
-        if (active() && !composers.stashOf(stashKey).draft) edit({ draft });
+        if (active() && !composers.stashOf(stashKey).draft) edit({ draft: source.draft });
       }
       return;
     }
@@ -1949,6 +1806,7 @@ export function ChatPanel({
         ? "steer"
         : null;
     const steersIfRunning = !busy && !queue && !takeover && !planRequested && !goalRequested;
+    const autoCompactOffered = cacheCold && !busy && !asking && bashCommand(source.draft) === null && !!activeHarness?.supportsCompaction;
     const compactFirst = autoCompactOffered && !fullContext && !takeover;
     const turnOpts = effective ? {
       agent: takeover,
@@ -2176,14 +2034,10 @@ export function ChatPanel({
     return session;
   }
 
-  function exitBashMode() {
-    const next = withoutBashPrefix(draft);
-    composerRef.current?.setText(next, next.length);
-  }
-
   async function runShell() {
     if (switchingAgent) return;
-    const command = shellCommand;
+    const currentDraft = composers.stashOf(stashKey).draft;
+    const command = bashCommand(currentDraft);
     if (!command) return;
     setSettingsError(null);
     if (busy) {
@@ -2203,9 +2057,9 @@ export function ChatPanel({
         && current.mainView === sourceScope.mainView;
     };
     const attemptId = `sh_${crypto.randomUUID()}`;
-    const stash = { ...EMPTY_COMPOSER_STASH, draft, newProject };
+    const stash = { ...EMPTY_COMPOSER_STASH, draft: currentDraft, newProject };
     composers.begin({ id: attemptId, key: stashKey, sessionId: sid, stash: { ...stash, settings: sid ? {} : settings } }, { ...composers.stashOf(stashKey), draft: "", newProject: null, settings: sid ? settings : {} });
-    setSkillMenuDismissed(false);
+    resetSkillMenuRef.current();
     if (!sid) {
       try {
         const planMode = effectiveCommandPlanMode(
@@ -2336,23 +2190,31 @@ export function ChatPanel({
       void recoverFailedTurn(signInTurn.turnId, signInRecovery);
     }
   }) : undefined;
-  const failedAgent = (input: FailureInput) => input.harness
-    ? selectionHarness(harnesses, { harness: input.harness, profile: input.profile ?? null }) ?? (input.harness === activeHarness?.id ? activeHarness : undefined)
-    : activeHarness;
-  const failureActions: FailureActions | undefined = activeHarness && {
-    agent: failedAgent,
-    fix: (cause, input) => {
-      if (cause === "sign_in") {
-        const agent = failedAgent(input);
-        const action = parseRecoveryAction(input.recoveryAction);
-        if (agent && harnessKey(agent) === harnessKey(activeHarness) && composerSignIn) return undefined;
-        return signIn(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
-      }
-      if (cause === "model_unavailable" || cause === "usage_limit") return () => setModelPickerRequest((request) => request + 1);
-      if (cause === "context_full" && activeHarness.supportsCompaction) return () => void compactSession();
-      return undefined;
-    },
-  };
+  const hasComposerSignIn = Boolean(composerSignIn);
+  const signInRef = useRef(signIn);
+  signInRef.current = signIn;
+  const compactSessionRef = useRef(compactSession);
+  compactSessionRef.current = compactSession;
+  const failureActions = useMemo<FailureActions | undefined>(() => {
+    if (!activeHarness) return undefined;
+    const failedAgent = (input: FailureInput) => input.harness
+      ? selectionHarness(harnesses, { harness: input.harness, profile: input.profile ?? null }) ?? (input.harness === activeHarness.id ? activeHarness : undefined)
+      : activeHarness;
+    return {
+      agent: failedAgent,
+      fix: (cause, input) => {
+        if (cause === "sign_in") {
+          const agent = failedAgent(input);
+          const action = parseRecoveryAction(input.recoveryAction);
+          if (agent && harnessKey(agent) === harnessKey(activeHarness) && hasComposerSignIn) return undefined;
+          return signInRef.current(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
+        }
+        if (cause === "model_unavailable" || cause === "usage_limit") return () => setModelPickerRequest((request) => request + 1);
+        if (cause === "context_full" && activeHarness.supportsCompaction) return () => void compactSessionRef.current();
+        return undefined;
+      },
+    };
+  }, [activeHarness, harnesses, hasComposerSignIn, recoverFailedTurn]);
 
   const forkTurn = useCallback(
     (messageId: string, text: string) => {
@@ -2465,7 +2327,6 @@ export function ChatPanel({
   const activeSwarmDraftKey = swarmQuestions && activeSwarmQuestion
     ? `swarm-question:${swarmQuestions.swarmId}:${activeSwarmQuestion.id}`
     : null;
-  const activeSwarmDraft = useSyncExternalStore(composers.subscribe, () => composers.stashOf(activeSwarmDraftKey ?? ""));
   const activeSwarmPart = useMemo<ChatPart | null>(() => {
     if (!activeSwarmQuestion) return null;
     const sameTitleAndBody = activeSwarmQuestion.body.trim() === activeSwarmQuestion.title.trim();
@@ -2533,7 +2394,7 @@ export function ChatPanel({
   );
   const askDirectorFromSwarmQuestion = async () => {
     if (!activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
-    const text = activeSwarmDraft.draft.trim();
+    const text = composers.stashOf(activeSwarmDraftKey).draft.trim();
     if (!text) return;
     const qid = activeSwarmQuestion.id;
     const key = activeSwarmDraftKey;
@@ -2556,9 +2417,6 @@ export function ChatPanel({
   const askingNative = questions.part !== null;
   const askingSwarm = !askingNative && activeSwarmPart !== null;
   const asking = askingNative || askingSwarm;
-  const composerKey = questions.key ?? activeSwarmDraftKey ?? stashKey;
-  const composerText = askingNative ? questions.answer.draft : askingSwarm ? activeSwarmDraft.draft : draft;
-  const autoCompactOffered = cacheCold && !busy && !asking && !bashMode && !!activeHarness?.supportsCompaction;
   const showQuestion = questions.show;
   const searchedPartId = focusedMessage?.sessionId === activeId ? focusedMessage.partId : undefined;
   useEffect(() => {
@@ -2623,11 +2481,11 @@ export function ChatPanel({
     const unsaved = editing.text.trim();
     if (!unsaved || unsaved === editing.original.trim()) return;
     setSettingsError(m.chat_edit_queued_sent_first());
-    if (!draft.trim()) {
+    if (!composers.stashOf(stashKey).draft.trim()) {
       composerRef.current?.setText(unsaved, unsaved.length);
       composerRef.current?.focus("end");
     }
-  }, [editingQueued, activeId, queueItems, parked, draft]);
+  }, [editingQueued, activeId, queueItems, parked, composers, stashKey]);
 
   function sendQueuedNow(itemId: string) {
     if (!activeId) return;
@@ -2906,7 +2764,8 @@ export function ChatPanel({
                       surface: telemetrySurface,
                       action: "starter_click",
                     });
-                    const composerEmpty = !draft.trim() && annotations.length === 0;
+                    const stash = composers.stashOf(stashKey);
+                    const composerEmpty = !stash.draft.trim() && stash.annotations.length === 0;
                     if (edit || !activeHarness?.agentReady || !composerEmpty) applyStarterPrompt(item.prompt);
                     else void send({ starter: item.prompt });
                   };
@@ -3262,30 +3121,17 @@ export function ChatPanel({
               ))}
             </div>
           )}
-          {demoHintVisible && (
-            <div
-              id={demoHintId}
-              role="note"
-              className={`composer-demo-hint ${COMPOSER_HINT_CLASS}`}
-            >
-              <span className="flex-1" dir="auto">
-                <FlaskConical size={16} className="inline-block align-text-bottom me-2 text-subtext" />
-                {m.chat_panel_demo_hint_body()}
-              </span>
-              <Tooltip interactive content={m.chat_panel_dismiss_demo_hint()}>
-                <IconButton
-                  size="small"
-                  aria-label={m.chat_panel_dismiss_demo_hint()}
-                  onClick={() => {
-                    setDemoHintDismissed(true);
-                    composerRef.current?.focus();
-                  }}
-                >
-                  <X size={14} />
-                </IconButton>
-              </Tooltip>
-            </div>
-          )}
+          <ComposerDemoHint
+            composers={composers}
+            projectId={projectId}
+            stashKey={stashKey}
+            demoHintId={demoHintId}
+            dismissed={demoHintDismissed}
+            onDismiss={() => {
+              setDemoHintDismissed(true);
+              composerRef.current?.focus();
+            }}
+          />
           {!embedded && !activeId && !launching && onImportProject && (() => {
             const currentMachineId = runtime.kind === "ssh" ? runtime.session.id : "local";
             const pickerGroup = (host: string | null, session: RemoteSessionInfo | null): MachineProjectGroup => {
@@ -3319,7 +3165,7 @@ export function ChatPanel({
                 machineGroups={machineGroups}
                 currentMachineId={currentMachineId}
                 onNewProject={startNewProject}
-                onImport={() => onImportProject(draft)}
+                onImport={() => onImportProject(composers.stashOf(stashKey).draft)}
                 onOpenSettings={(project) => showOn(currentMachineId, projectSettingsLocation(project.id))}
                 onOpenMachineProjectSettings={(machineId, project) => showOn(machineId, projectSettingsLocation(project.id))}
                 onSelect={startChatIn}
@@ -3418,6 +3264,525 @@ export function ChatPanel({
           )}
           {pendingEnv && <EnvRequestDock key={pendingEnv.id} part={pendingEnv} projectId={projectId} onRespond={respond} />}
           {composerTop}
+          <ChatComposer
+            projectId={projectId}
+            activeId={activeId}
+            stashKey={stashKey}
+            embedded={embedded}
+            composerRef={composerRef}
+            resetSkillMenuRef={resetSkillMenuRef}
+            edit={edit}
+            newProject={newProject}
+            composerPrefill={composerPrefill}
+            demoHintId={demoHintId}
+            demoHintDismissed={demoHintDismissed}
+            connection={connection}
+            contentInert={contentInert}
+            contentLoading={contentLoading}
+            contentError={contentError}
+            historyLoading={historyLoading}
+            searchRegion={searchRegion}
+            draggingFiles={draggingFiles}
+            attachError={attachError}
+            imageRefusedFor={imageRefusedFor}
+            settingsError={settingsError}
+            onAddFiles={addFiles}
+            onAddDropped={addDropped}
+            onComposerPaste={onComposerPaste}
+            activeHarness={activeHarness}
+            nativeSession={nativeSession}
+            openSession={openSession}
+            activeSession={activeSession}
+            sessions={sessions}
+            chatInfo={chatInfo}
+            commands={commands}
+            composerSelection={composerSelection}
+            reasoning={reasoning}
+            acpOptions={acpOptions}
+            opts={opts}
+            opencodeReviewModel={uiState?.opencodeReviewModel}
+            agentName={agentName}
+            composerSignIn={composerSignIn}
+            noImageInputError={noImageInputError}
+            canRun={canRun}
+            busy={busy}
+            paused={paused}
+            resuming={resuming}
+            switchingAgent={switchingAgent}
+            recoveringTurnId={recoveringTurnId}
+            billedPerToken={billedPerToken}
+            researching={researching}
+            lockAgentSettings={lockAgentSettings}
+            hidePermissions={hidePermissions}
+            confirmStop={confirmStop}
+            modelPickerRequest={modelPickerRequest}
+            runtime={runtime}
+            planActive={planActive}
+            sessionGoal={sessionGoal}
+            cacheCold={cacheCold}
+            fullContext={fullContext}
+            onToggleFullContext={() => setFullContextSessionId(fullContext ? null : activeId)}
+            onSelectModel={selectModel}
+            onSelectPermission={setPermissionMode}
+            onSelectReasoning={setReasoningLevel}
+            onSelectMainView={onSelectMainView}
+            onCompactSession={() => void compactSession()}
+            onExitPlanMode={() => void exitPlanMode()}
+            onSetGoal={(argument) => void setGoal(argument)}
+            onRunComposerCommand={runComposerCommand}
+            onSend={(options) => void send(options)}
+            onRunShell={() => void runShell()}
+            onStop={stop}
+            onResume={() => void resume()}
+            onStopNotifyingParent={stopNotifyingParent}
+            onRunSetup={onRunSetup}
+            setupPath={setupPath}
+            hasPriorUserMessage={hasPriorUserMessage}
+            dockedSwarmProposal={Boolean(dockedSwarmProposal)}
+            questions={questions}
+            askingNative={askingNative}
+            askingSwarm={askingSwarm}
+            asking={asking}
+            activeSwarmPart={activeSwarmPart}
+            activeSwarmQuestion={activeSwarmQuestion}
+            activeSwarmQuestionIndex={activeSwarmQuestionIndex}
+            activeSwarmDraftKey={activeSwarmDraftKey}
+            openSwarmQuestionsCount={openSwarmQuestions.length}
+            swarmMemberById={swarmMemberById}
+            swarmQuestionBusy={swarmQuestionBusy}
+            swarmQuestionsPaused={swarmQuestionsPaused}
+            focusedPartId={focusedMessage?.partId}
+            onInspectSwarmMember={swarmQuestions?.onInspectMember}
+            onPickSwarmOption={pickSwarmOption}
+            onSubmitSwarmAnswer={(answers, note) => void submitSwarmAnswer(answers, note)}
+            onAskDirectorFromSwarmQuestion={() => void askDirectorFromSwarmQuestion()}
+            composerLeading={composerLeading}
+            litSources={litSources}
+            sourcesLabel={sourcesLabel}
+          />
+        </div>
+      </section>
+      <EscapeScope enabled={activeSwarmQuestion !== null && Boolean(swarmQuestions?.onHide)} onEscape={() => swarmQuestions?.onHide?.()} />
+    </>
+  );
+}
+
+function ComposerDemoHint({
+  composers,
+  projectId,
+  stashKey,
+  demoHintId,
+  dismissed,
+  onDismiss,
+}: {
+  composers: ComposerState;
+  projectId: string;
+  stashKey: string;
+  demoHintId: string;
+  dismissed: boolean;
+  onDismiss: () => void;
+}) {
+  const matchesDemoPrompt = useSyncExternalStore(
+    composers.subscribe,
+    () => projectId === DEMO_PROJECT_ID && composers.stashOf(stashKey).draft === DEMO_RUN_EXPERIMENT_PROMPT,
+  );
+  if (!matchesDemoPrompt || dismissed) return null;
+  return (
+    <div
+      id={demoHintId}
+      role="note"
+      className={`composer-demo-hint ${COMPOSER_HINT_CLASS}`}
+    >
+      <span className="flex-1" dir="auto">
+        <FlaskConical size={16} className="inline-block align-text-bottom me-2 text-subtext" />
+        {m.chat_panel_demo_hint_body()}
+      </span>
+      <Tooltip interactive content={m.chat_panel_dismiss_demo_hint()}>
+        <IconButton
+          size="small"
+          aria-label={m.chat_panel_dismiss_demo_hint()}
+          onClick={onDismiss}
+        >
+          <X size={14} />
+        </IconButton>
+      </Tooltip>
+    </div>
+  );
+}
+
+function ChatComposer({
+  projectId,
+  activeId,
+  stashKey,
+  embedded,
+  composerRef,
+  resetSkillMenuRef,
+  edit,
+  newProject,
+  composerPrefill,
+  demoHintId,
+  demoHintDismissed,
+  connection,
+  contentInert,
+  contentLoading,
+  contentError,
+  historyLoading,
+  searchRegion,
+  draggingFiles,
+  attachError,
+  imageRefusedFor,
+  settingsError,
+  onAddFiles,
+  onAddDropped,
+  onComposerPaste,
+  activeHarness,
+  nativeSession,
+  openSession,
+  activeSession,
+  sessions,
+  chatInfo,
+  commands,
+  composerSelection,
+  reasoning,
+  acpOptions,
+  opts,
+  opencodeReviewModel,
+  agentName,
+  composerSignIn,
+  noImageInputError,
+  canRun,
+  busy,
+  paused,
+  resuming,
+  switchingAgent,
+  recoveringTurnId,
+  billedPerToken,
+  researching,
+  lockAgentSettings,
+  hidePermissions,
+  confirmStop,
+  modelPickerRequest,
+  runtime,
+  planActive,
+  sessionGoal,
+  cacheCold,
+  fullContext,
+  onToggleFullContext,
+  onSelectModel,
+  onSelectPermission,
+  onSelectReasoning,
+  onSelectMainView,
+  onCompactSession,
+  onExitPlanMode,
+  onSetGoal,
+  onRunComposerCommand,
+  onSend,
+  onRunShell,
+  onStop,
+  onResume,
+  onStopNotifyingParent,
+  onRunSetup,
+  setupPath,
+  hasPriorUserMessage,
+  dockedSwarmProposal,
+  questions,
+  askingNative,
+  askingSwarm,
+  asking,
+  activeSwarmPart,
+  activeSwarmQuestion,
+  activeSwarmQuestionIndex,
+  activeSwarmDraftKey,
+  openSwarmQuestionsCount,
+  swarmMemberById,
+  swarmQuestionBusy,
+  swarmQuestionsPaused,
+  focusedPartId,
+  onInspectSwarmMember,
+  onPickSwarmOption,
+  onSubmitSwarmAnswer,
+  onAskDirectorFromSwarmQuestion,
+  composerLeading,
+  litSources,
+  sourcesLabel,
+}: {
+  projectId: string;
+  activeId: string | null;
+  stashKey: string;
+  embedded: boolean;
+  composerRef: RefObject<ComposerEditorHandle | null>;
+  resetSkillMenuRef: RefObject<() => void>;
+  edit: (change: Partial<ComposerStash>) => void;
+  newProject: string | null;
+  composerPrefill: string | null;
+  demoHintId: string;
+  demoHintDismissed: boolean;
+  connection: ReturnType<typeof useRemoteConnection>;
+  contentInert: boolean;
+  contentLoading: boolean;
+  contentError: string | null;
+  historyLoading: boolean;
+  searchRegion: ReturnType<typeof commandRegion>;
+  draggingFiles: boolean;
+  attachError: string | null;
+  imageRefusedFor: string | null;
+  settingsError: string | null;
+  onAddFiles: (files: File[]) => void;
+  onAddDropped: (transfer: DataTransfer) => void;
+  onComposerPaste: (e: ClipboardEvent) => void;
+  activeHarness: ReturnType<typeof sessionAcpHarness>;
+  nativeSession: ChatSession | null | undefined;
+  openSession: ChatSession | undefined;
+  activeSession: ChatSession | undefined;
+  sessions: ChatSession[];
+  chatInfo?: ChatLinks["chat"];
+  commands: SkillInfo[];
+  composerSelection: ModelSelection | null;
+  reasoning: ReturnType<typeof reasoningFor>;
+  acpOptions: ReturnType<typeof nativeOptions>;
+  opts: NonNullable<ReturnType<typeof sessionAcpHarness>>["options"] | undefined;
+  opencodeReviewModel?: string | null;
+  agentName: string | undefined;
+  composerSignIn: (() => void) | undefined;
+  noImageInputError: string | null;
+  canRun: boolean;
+  busy: boolean;
+  paused: boolean;
+  resuming: boolean;
+  switchingAgent: boolean;
+  recoveringTurnId: string | null;
+  billedPerToken: boolean;
+  researching: boolean;
+  lockAgentSettings: boolean;
+  hidePermissions: boolean;
+  confirmStop: boolean;
+  modelPickerRequest: number;
+  runtime: RuntimeInfo;
+  planActive: boolean;
+  sessionGoal: string;
+  cacheCold: boolean;
+  fullContext: boolean;
+  onToggleFullContext: () => void;
+  onSelectModel: (next: Partial<ModelSelection>) => void;
+  onSelectPermission: (id: string) => void;
+  onSelectReasoning: (id: string) => void;
+  onSelectMainView: (view: "chat" | SettingsTab) => void;
+  onCompactSession: () => void;
+  onExitPlanMode: () => void;
+  onSetGoal: (argument: string) => void;
+  onRunComposerCommand: (name: ComposerCommandName, argument?: string) => boolean;
+  onSend: (options?: { queue?: boolean }) => void;
+  onRunShell: () => void;
+  onStop: () => void;
+  onResume: () => void;
+  onStopNotifyingParent: (session: ChatSession) => void;
+  onRunSetup?: (command: string, path: string) => void;
+  setupPath: (command: string) => string | undefined;
+  hasPriorUserMessage: boolean;
+  dockedSwarmProposal: boolean;
+  questions: ReturnType<typeof useQuestions>;
+  askingNative: boolean;
+  askingSwarm: boolean;
+  asking: boolean;
+  activeSwarmPart: ChatPart | null;
+  activeSwarmQuestion: SwarmQuestion | null;
+  activeSwarmQuestionIndex: number;
+  activeSwarmDraftKey: string | null;
+  openSwarmQuestionsCount: number;
+  swarmMemberById: Map<string, SwarmMember>;
+  swarmQuestionBusy: boolean;
+  swarmQuestionsPaused: boolean;
+  focusedPartId?: string;
+  onInspectSwarmMember?: (member: SwarmMember) => void;
+  onPickSwarmOption: (label: string) => void;
+  onSubmitSwarmAnswer: (answers: string[], note: string) => void;
+  onAskDirectorFromSwarmQuestion: () => void;
+  composerLeading?: React.ReactNode;
+  litSources: ReturnType<typeof useChatLitSources>;
+  sourcesLabel: string;
+}) {
+  const workspace = useWorkspace();
+  const { composers } = workspace;
+  const { showConfirmDialog } = workspace.dialogs;
+  const { getCodeTreeQuery, citedMessageQuery } = workspace.queries;
+  const { owner } = useMachines();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dataSources = usePopover();
+
+  const { draft, attachments, annotations, missing, goal: goalArmed } = useSyncExternalStore(
+    composers.subscribe,
+    () => composers.stashOf(stashKey),
+  );
+  const activeSwarmDraft = useSyncExternalStore(
+    composers.subscribe,
+    () => composers.stashOf(activeSwarmDraftKey ?? ""),
+  );
+
+  useAnnotationHighlights(annotations, embedded ? SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME : CHAT_ANNOTATION_HIGHLIGHT_NAME);
+
+  const [skillIdx, setSkillIdx] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [skillMenuDismissed, setSkillMenuDismissed] = useState(false);
+  const [composerCursor, setComposerCursor] = useState(0);
+  resetSkillMenuRef.current = () => setSkillMenuDismissed(false);
+
+  useEffect(() => {
+    if (!composerPrefill) return undefined;
+    if (!composers.stashOf(stashKey).draft) composers.edit(stashKey, { draft: composerPrefill });
+    setSkillMenuDismissed(false);
+    setComposerCursor(composerPrefill.length);
+    return () => {
+      if (composers.stashOf(stashKey).draft === composerPrefill) composers.edit(stashKey, { draft: "" });
+    };
+  }, [composers, stashKey, composerPrefill]);
+
+  const cited = citedAttachments(draft, attachments, composers.uploads.get);
+  const shellCommand = bashCommand(draft);
+  const bashMode = shellCommand !== null;
+  const slashContext = slashCommandContext(draft, composerCursor);
+  const slashToken = slashContext?.query ?? null;
+  const completions =
+    slashToken === null
+      ? []
+      : commands.filter((command) => commandMatchesQuery(command, slashToken));
+  const typingCommand =
+    !bashMode &&
+    slashToken !== null &&
+    slashContext?.end === composerCursor &&
+    completions.length > 0;
+  const skillMatches =
+    typingCommand && !skillMenuDismissed ? completions : [];
+  const skillMenuOpen = skillMatches.length > 0;
+  const selectableSkillIndices = skillMatches.flatMap((skill, index) => skill.disabled ? [] : [index]);
+  const activeSkillIdx = selectableSkillIndices.includes(skillIdx) ? skillIdx : selectableSkillIndices[0] ?? -1;
+  useEffect(() => setSkillIdx(0), [slashToken]);
+
+  const mentionContext = bashMode ? null : fileMentionContext(draft, composerCursor);
+  const mentionQuery = mentionContext?.end === composerCursor ? mentionContext.query : null;
+  const mentionTree = useQuery({
+    ...getCodeTreeQuery(projectId, activeId ? { sessionId: activeId } : {}),
+    enabled: mentionQuery !== null || /(^|\s)@\S/.test(draft),
+  });
+  const mentionEntries = mentionTree.data?.entries;
+  const mentionPool = useMemo(() => mentionCandidates(mentionEntries ?? []), [mentionEntries]);
+  const libraryUserId = owner.queries.useOpenResearchAccount().data?.user?.id;
+  const searchesBeyondFiles = mentionQuery !== null && !mentionQuery.includes("/");
+  const paperSearch = useDebouncedValue(mentionQuery ?? "", 200);
+  const mentionPapers = useQuery({
+    queryKey: owner.workspaceKey("mentionPapers", libraryUserId, paperSearch),
+    queryFn: ({ signal }) => owner.api.getAlphaXivPapers(null, null, paperSearch || undefined, signal),
+    enabled: Boolean(libraryUserId) && searchesBeyondFiles,
+    staleTime: 60_000,
+    retry: false,
+  }, owner.queryClient);
+  const mentionMatches = useMemo((): MentionMatch[] => {
+    if (mentionQuery === null || skillMenuDismissed) return [];
+    const files = matchFileMentions(mentionPool, mentionQuery).map((match) => ({ kind: "file" as const, ...match }));
+    if (!searchesBeyondFiles) return files;
+
+    const needle = mentionQuery.toLowerCase();
+    const papers = (mentionPapers.data?.papers ?? [])
+      .slice(0, 3)
+      .map((paper) => ({ kind: "paper" as const, paper }));
+    const chats = sessions
+      .filter((session) => session.id !== activeId && !session.archived)
+      .map((session) => ({
+        kind: "chat" as const,
+        id: session.id,
+        title: chatInfo?.(session.id)?.title ?? session.title ?? m.chat_untitled(),
+        harness: session.harness,
+      }))
+      .filter((chat) => chat.title.toLowerCase().includes(needle))
+      .slice(0, 3);
+    return [...files.slice(0, papers.length + chats.length > 0 ? 4 : undefined), ...papers, ...chats];
+  }, [mentionPool, mentionQuery, skillMenuDismissed, searchesBeyondFiles, mentionPapers.data, sessions, activeId, chatInfo]);
+  const mentionMenuOpen = mentionMatches.length > 0;
+  const mentionPaths = useMemo(() => new Set(mentionPool.map((candidate) => candidate.path)), [mentionPool]);
+  const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
+  useEffect(() => setMentionIdx(0), [mentionQuery]);
+
+  const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
+  const composerEmpty = !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0;
+  const imageInputBlocked =
+    !!noImageInputError && cited.attachments.some((a) => isPictureType(a.mediaType));
+  const imageRefused = !!selectedModel && imageRefusedFor === selectedModel.id;
+  const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
+
+  const hasSwarmSkill = /(^|\s)\/swarm(?=\s|$)/i.test(draft);
+  const hasLitReviewSkill = /(^|\s)\/lit-review(?=\s|$)/i.test(draft);
+  const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
+  const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== "" || hasPriorUserMessage);
+  const demoHintVisible = projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
+  const composerKey = questions.key ?? activeSwarmDraftKey ?? stashKey;
+  const composerText = askingNative ? questions.answer.draft : askingSwarm ? activeSwarmDraft.draft : draft;
+  const autoCompactOffered = cacheCold && !busy && !asking && !bashMode && !!activeHarness?.supportsCompaction;
+
+  const knownCommand = useCallback((name: string) => {
+    if (bashMode) return false;
+    const resolved = resolveComposerCommand(name);
+    const command = commands.find((candidate) => candidate.name === canonicalSkillName(resolved ?? name));
+    if (command?.source !== "command") return !!command;
+    if (resolved && takesArgument(resolved)) {
+      return resolved === "plan" || draft.trim().toLowerCase().startsWith(`/${name}`);
+    }
+    return draft.trim().toLowerCase() === `/${name}`;
+  }, [bashMode, commands, draft]);
+
+  const draftRefs = useMemo(
+    () => [...new Set(Array.from(draft.matchAll(CITED_ID), ([cited]) => cited).filter((cited) => cited.startsWith("msg_")))],
+    [draft],
+  );
+  const combineCited = useCallback(
+    (results: { data?: CitedMessage }[]) => new Map(results.flatMap((result, i) => (result.data ? [[draftRefs[i], result.data] as const] : []))),
+    [draftRefs],
+  );
+  const citedInDraft = useQueries({ queries: draftRefs.map(citedMessageQuery), combine: combineCited });
+
+  const chipSource = useMemo<ChipSource>(() => ({
+    isCommand: knownCommand,
+    message: (ref) => citedInDraft.get(ref),
+    chat: (id) => chatInfo?.(id),
+    skill: (name) => commands.find((command) => command.name === canonicalSkillName(name) && command.source !== "command"),
+    isPath: (path) => !bashMode && mentionPaths.has(path),
+    attachment: (id) => attachments.find((attachment) => attachment.id === id) ?? composers.uploads.get(id),
+    uploads: composers.uploads,
+  }), [knownCommand, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo, composers.uploads]);
+
+  function activateComposerCommand(name: ComposerCommandName, text: string, context: SlashCommandContext) {
+    const next = removeSlashCommand(text, context);
+    edit({ draft: next.text });
+    setSkillMenuDismissed(true);
+    if (onRunComposerCommand(name)) return;
+    composerRef.current?.setText(next.text, next.cursor);
+  }
+
+  function pickSkill(skill: SkillInfo) {
+    if (!slashContext || skill.disabled) return;
+    if (
+      skill.source === "command" && isComposerCommand(skill.name)
+    ) {
+      activateComposerCommand(skill.name, draft, slashContext);
+      return;
+    }
+    const next = insertSlashCommand(draft, slashContext, skill.name.replace(/@u$/, "^").replace(/@p$/, "~"));
+    composerRef.current?.setText(next.text, next.cursor);
+  }
+
+  function pickMention(match: MentionMatch) {
+    if (!mentionContext) return;
+    const next = match.kind === "file"
+      ? insertFileMention(draft, mentionContext, match)
+      : insertMentionToken(draft, mentionContext, match.kind === "paper" ? paperToken(match.paper) : match.id);
+    composerRef.current?.setText(next.text, next.cursor);
+  }
+
+  function exitBashMode() {
+    const next = withoutBashPrefix(draft);
+    composerRef.current?.setText(next, next.length);
+  }
+
+  return (
+    <>
           <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
             <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>
               {draggingFiles && !asking && (
@@ -3524,7 +3889,7 @@ export function ChatPanel({
                   disabled={questions.busy}
                   hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
                     && (embedded ? searchRegion === "right" : searchRegion !== "right")}
-                  searchTarget={focusedMessage?.partId === questions.part.id}
+                  searchTarget={focusedPartId === questions.part.id}
                   onPick={questions.pick}
                 />
               ) : activeSwarmPart && activeSwarmQuestion && (() => {
@@ -3538,7 +3903,7 @@ export function ChatPanel({
                     {askerMember && (
                       <button
                         type="button"
-                        onClick={() => swarmQuestions?.onInspectMember?.(askerMember)}
+                        onClick={() => onInspectSwarmMember?.(askerMember)}
                         className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
                       >
                         <AgentShapeMark shape={asAgentShape(askerMember.shape)} size={11} className={memberToneClasses(askerMember.tone).toneClass} />
@@ -3574,7 +3939,7 @@ export function ChatPanel({
                     key={activeSwarmPart.id}
                     part={activeSwarmPart}
                     index={activeSwarmQuestionIndex}
-                    total={openSwarmQuestions.length}
+                    total={openSwarmQuestionsCount}
                     picked={activeSwarmDraft.picked}
                     disabled={swarmQuestionBusy || swarmQuestionsPaused}
                     hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
@@ -3583,7 +3948,7 @@ export function ChatPanel({
                     searchTarget={false}
                     header={swarmHeader}
                     footnote={footnoteLines.length > 0 ? footnoteLines.join("\n") : undefined}
-                    onPick={pickSwarmOption}
+                    onPick={onPickSwarmOption}
                   />
                 );
               })()}
@@ -3631,7 +3996,7 @@ export function ChatPanel({
                   projectId={projectId}
                   draftKey={composerKey}
                   resizeKey={embedded ? "orx:composer-height:side" : "orx:composer-height"}
-                  onFiles={asking ? () => {} : addDropped}
+                  onFiles={asking ? () => {} : onAddDropped}
                   onPaste={asking ? () => {} : onComposerPaste}
                   onChange={(v, cursor, typed) => {
                     if (asking) {
@@ -3710,9 +4075,9 @@ export function ChatPanel({
                   }}
                   onSubmit={(e) => {
                     if (askingNative) questions.next();
-                    else if (askingSwarm) void askDirectorFromSwarmQuestion();
-                    else if (bashMode) void runShell();
-                    else void send({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
+                    else if (askingSwarm) onAskDirectorFromSwarmQuestion();
+                    else if (bashMode) onRunShell();
+                    else onSend({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
                   }}
                 />
                 <div className="flex shrink-0 items-center gap-1 p-1.5">
@@ -3722,7 +4087,7 @@ export function ChatPanel({
                     multiple
                     hidden
                     onChange={(e) => {
-                      addFiles(Array.from(e.target.files ?? []));
+                      onAddFiles(Array.from(e.target.files ?? []));
                       e.target.value = ""; // let the same file be re-picked
                     }}
                   />
@@ -3734,7 +4099,7 @@ export function ChatPanel({
                         aria-checked={!fullContext}
                         variant={fullContext ? "default" : "warning"}
                         className="rounded-full"
-                        onClick={() => setFullContextSessionId(fullContext ? null : activeId)}
+                        onClick={onToggleFullContext}
                       >
                         <Minimize2 size={16} />
                         {fullContext ? m.chat_full_context() : m.chat_auto_compact()}
@@ -3779,7 +4144,7 @@ export function ChatPanel({
                         variant="default"
                         className="px-2.5"
                         disabled={swarmQuestionBusy || swarmQuestionsPaused || (activeSwarmDraft.picked.length === 0 && activeSwarmDraft.draft.trim() === "")}
-                        onClick={() => void submitSwarmAnswer(activeSwarmDraft.picked, activeSwarmDraft.draft)}
+                        onClick={() => onSubmitSwarmAnswer(activeSwarmDraft.picked, activeSwarmDraft.draft)}
                       >
                         {m.swarm_question_submit_to_swarm()}
                       </Button>
@@ -3788,7 +4153,7 @@ export function ChatPanel({
                         variant="primary"
                         className="px-2.5"
                         disabled={swarmQuestionBusy || activeSwarmDraft.draft.trim() === ""}
-                        onClick={() => void askDirectorFromSwarmQuestion()}
+                        onClick={onAskDirectorFromSwarmQuestion}
                       >
                         {m.swarm_question_ask_director()}
                       </Button>
@@ -3805,7 +4170,7 @@ export function ChatPanel({
                             return;
                           }
                           if (!confirmStop) {
-                            stop();
+                            onStop();
                             return;
                           }
                           const name = activeSession?.title?.trim() || "agent";
@@ -3815,7 +4180,7 @@ export function ChatPanel({
                             confirmLabel: m.swarm_member_stop_confirm_action(),
                             destructive: true,
                             onCancel: "close",
-                            onConfirm: () => stop(),
+                            onConfirm: () => onStop(),
                           });
                         }}
                       >
@@ -3828,7 +4193,7 @@ export function ChatPanel({
                         className="send-btn"
                         variant="primary"
                         aria-label={m.chat_panel_resume()}
-                        onClick={() => void resume()}
+                        onClick={onResume}
                         disabled={switchingAgent || !canRun || resuming}
                       >
                         <Play size={16} className="fill-current" />
@@ -3840,7 +4205,7 @@ export function ChatPanel({
                         className={`send-btn ${demoHintVisible && activeHarness?.agentReady ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`}
                         variant="primary"
                         aria-label={bashMode ? m.chat_panel_run() : m.chat_panel_send()}
-                        onClick={() => void (bashMode ? runShell() : send())}
+                        onClick={() => (bashMode ? onRunShell() : onSend())}
                         disabled={
                           bashMode
                             ? switchingAgent || !shellCommand || (!activeId && !activeHarness?.agentReady)
@@ -3899,8 +4264,8 @@ export function ChatPanel({
                       type="button"
                       size="small"
                       variant="ghost"
-                      active={hasSwarmSkill || Boolean(dockedSwarmProposal)}
-                      aria-pressed={hasSwarmSkill || Boolean(dockedSwarmProposal)}
+                      active={hasSwarmSkill || dockedSwarmProposal}
+                      aria-pressed={hasSwarmSkill || dockedSwarmProposal}
                       className={BAR_BUTTON}
                       onClick={() => {
                         if (hasSwarmSkill) {
@@ -3957,7 +4322,7 @@ export function ChatPanel({
                     aria-label={m.chat_notify_parent()}
                     aria-pressed
                     active
-                    onClick={() => stopNotifyingParent(activeSession)}
+                    onClick={() => onStopNotifyingParent(activeSession)}
                   >
                     <Bell size={16} />
                   </IconButton>
@@ -3977,7 +4342,7 @@ export function ChatPanel({
                     aria-label={goalArmed ? m.chat_panel_goal() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}
                     onClick={() => {
                       edit({ goal: false });
-                      if (sessionGoal) void setGoal("clear");
+                      if (sessionGoal) onSetGoal("clear");
                     }}
                   >
                     <span className="relative size-4" aria-hidden="true">
@@ -3997,7 +4362,7 @@ export function ChatPanel({
                     active
                     className="group"
                     aria-label={m.chat_panel_exit_plan_mode()}
-                    onClick={() => void exitPlanMode()}
+                    onClick={onExitPlanMode}
                   >
                     <span className="relative size-4" aria-hidden="true">
                       <Lightbulb className="absolute inset-0 transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0" size={16} strokeWidth={1.5} />
@@ -4031,14 +4396,14 @@ export function ChatPanel({
                 <ModelPicker
                   sessionHarness={nativeSession?.harness.startsWith("acp:") ? activeHarness : undefined}
                   value={composerSelection}
-                  onSelect={selectModel}
+                  onSelect={onSelectModel}
                   onOpenSettings={() => onSelectMainView("agents")}
-                  permissionChoices={hidePermissions ? [] : (activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, uiState?.opencodeReviewModel, composerSelection?.model) : [])}
+                  permissionChoices={hidePermissions ? [] : (activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, opencodeReviewModel, composerSelection?.model) : [])}
                   defaultPermissionId={opts?.defaultPermissionMode ?? null}
-                  onSelectPermission={setPermissionMode}
+                  onSelectPermission={onSelectPermission}
                   reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
                   defaultReasoningId={reasoning.defaultId}
-                  onSelectReasoning={setReasoningLevel}
+                  onSelectReasoning={onSelectReasoning}
                   disabled={switchingAgent || lockAgentSettings}
                   openRequest={modelPickerRequest}
                   canNudge={!embedded && !contentInert && !lockAgentSettings}
@@ -4055,15 +4420,12 @@ export function ChatPanel({
                   profile={composerSelection?.profile}
                   sessionId={openSession?.id ?? null}
                   remote={runtime.kind === "ssh"}
-                  onCompact={activeHarness?.supportsCompaction && openSession ? () => void compactSession() : undefined}
+                  onCompact={activeHarness?.supportsCompaction && openSession ? onCompactSession : undefined}
                 />
               </div>
             </div>
           </div>
-        </div>
-      </section>
       <EscapeScope enabled={dataSources.open} onEscape={() => dataSources.setOpen(false)} />
-      <EscapeScope enabled={activeSwarmQuestion !== null && Boolean(swarmQuestions?.onHide)} onEscape={() => swarmQuestions?.onHide?.()} />
       <EscapeScope enabled={!asking && (skillMenuOpen || mentionMenuOpen)} onEscape={() => setSkillMenuDismissed(true)} />
     </>
   );
