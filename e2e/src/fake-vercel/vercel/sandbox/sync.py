@@ -61,7 +61,6 @@ class Sandbox:
         process = types.SimpleNamespace(id=id, stdin=child.stdin and child.stdin.buffer, stdout=child.stdout, returncode=None, wait=lambda: self._box.wait(id))
 
         def communicate():
-            process.stdin.close()
             output = child.communicate()
             process.returncode = self._box.wait(id)
             return output
