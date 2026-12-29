@@ -270,6 +270,7 @@ export function usageQuery(machine: AgentMachine, enabled: boolean) {
     },
     enabled: enabled && !usageBlocked(machine),
     refetchInterval: POLL_MS,
+    staleTime: POLL_MS,
   });
 }
 

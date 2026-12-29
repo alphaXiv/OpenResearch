@@ -263,13 +263,13 @@ export function SwarmComputePill({
 
   const family = backendFamily(backend);
   const local = family === "local";
-  const polling = { refetchInterval: GPU_POLL_MS, staleTime: 3_000 };
-  const localQuery = useQuery({ ...usageQuery(agent, true), ...polling, enabled: open && local, select: localReport });
+  const localQuery = useQuery({ ...usageQuery(agent, open && local), select: localReport });
   const computeQuery = useQuery({
     queryKey: [...workspace.workspaceScope(), "computeUsage", family],
     queryFn: async ({ signal }) => reportOf(await workspace.api.getComputeUsage(signal, family)) ?? { machines: [], gaps: [m.metrics_update_to_see()], flavors: {} },
-    ...polling,
     enabled: open && !local,
+    refetchInterval: GPU_POLL_MS,
+    staleTime: 3_000,
   });
   const gpuQuery = local ? localQuery : computeQuery;
 

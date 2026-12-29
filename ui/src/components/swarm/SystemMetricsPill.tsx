@@ -10,7 +10,6 @@ import { Button } from "../ui";
 import { cn } from "../ui/cn";
 
 const HISTORY_LEN = 60;
-const POLL_MS = 2_500;
 
 function formatGiB(bytes: number): string {
   const gib = bytes / (1024 ** 3);
@@ -192,7 +191,7 @@ export function SystemMetricsPill() {
   const [diskReadHistory, setDiskReadHistory] = useState<number[]>([]);
   const [diskWriteHistory, setDiskWriteHistory] = useState<number[]>([]);
 
-  const { data } = useQuery({ ...usageQuery(agent, true), refetchInterval: POLL_MS, staleTime: 1_500 });
+  const { data } = useQuery(usageQuery(agent, true));
   const sampledAt = data?.sampledAt;
   const cpuPercent = data?.cpuPercent;
   const memPercent = data?.memPercent;
