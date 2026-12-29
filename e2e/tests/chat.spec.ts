@@ -92,6 +92,50 @@ test('resuming a project, switching chats and sending do not wait for the projec
   await expect(page.getByRole('textbox', { name: 'Session title' })).toHaveValue('Plan the sweep.')
 })
 
+test('selecting a chat while a project resumes takes precedence over its saved chat', async ({ page, project, agent, orx }) => {
+  agent.script('Compare schedules.', [{ say: 'Start with cosine decay.' }])
+  agent.script('Check the curves.', [{ say: 'The curves agree.' }])
+  await project.open(page)
+  await send(page, 'Compare schedules.')
+  await expect(page.getByText('Start with cosine decay.')).toBeVisible()
+  const chosen = page.url()
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await send(page, 'Check the curves.')
+  await expect(page.getByText('The curves agree.')).toBeVisible()
+  const saved = new URL(page.url()).pathname
+  await expect.poll(async () => (await orx.call('projects.uiState.get', { id: project.id }))?.lastLocation).toBe(saved)
+
+  await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
+  const lookup = `**/api/chat/sessions/${saved.split('/').at(-1)}`
+  const messages = `**/api/chat/sessions/${new URL(chosen).pathname.split('/').at(-1)}/messages`
+  const resume = Promise.withResolvers<undefined>()
+  const open = Promise.withResolvers<undefined>()
+  await page.route(lookup, async (route) => {
+    await resume.promise
+    await route.continue()
+  })
+  await page.route(messages, async (route) => {
+    await open.promise
+    await route.continue()
+  })
+  try {
+    const resuming = page.waitForRequest(lookup)
+    await project.open(page)
+    await resuming
+    const opening = page.waitForRequest(messages)
+    await page.getByRole('complementary').getByRole('button', { name: /^Compare schedules/ }).click()
+    await opening
+    const resumed = page.waitForResponse(lookup)
+    resume.resolve(undefined)
+    await resumed
+  } finally {
+    resume.resolve(undefined)
+    open.resolve(undefined)
+  }
+  await expect(page.getByText('Start with cosine decay.')).toBeVisible()
+  await expect(page).toHaveURL(chosen)
+})
+
 test('a failed chat lookup can be retried without opening another chat', async ({ page, project, agent }) => {
   agent.script('Check the split.', [{ say: 'The split is balanced.' }])
   await project.open(page)
