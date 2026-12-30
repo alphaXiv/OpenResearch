@@ -1,6 +1,7 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import { renderHealedKatex } from "./katexHealing";
-import { isSafeLinkHref, LINK_CLASS_NAME, livePreviewConfig, type LivePreviewSlots } from "./livePreviewState";
+import { createLinkElement } from "./livePreviewLink";
+import { livePreviewConfig, type LivePreviewSlots } from "./livePreviewState";
 import type { ImageCandidate } from "./markdownTarget";
 
 export class KatexWidget extends WidgetType {
@@ -232,11 +233,7 @@ export class NetworkImageLinkWidget extends WidgetType {
   }
 
   override toDOM(view: EditorView) {
-    const a = document.createElement("a");
-    a.className = LINK_CLASS_NAME;
-    if (isSafeLinkHref(this.href)) a.href = this.href;
-    a.dataset.lpHref = this.href;
-    a.title = this.href;
+    const a = createLinkElement(this.href, this.href);
     a.textContent = this.label || this.href;
     a.addEventListener("click", (event) => {
       event.preventDefault();

@@ -43,3 +43,17 @@ export function fileGlyph(name: string): Glyph {
   if (/\.(?:csv|tsv|xlsx?|parquet)$/i.test(name)) return "file-spreadsheet";
   return "file-code";
 }
+
+export function withoutVariables(value: string): string {
+  return value.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/g, "*");
+}
+
+export function looseTarget(value: string, at: number, context: StepContext): Target | null {
+  if (!value || value.startsWith("-") || /^\d+$/.test(value)) return null;
+  const plainPath = plainTarget(value);
+  if (plainPath) return fileTarget(plainPath, at, context);
+  const segments = withoutVariables(value).replace(/[\\/]+$/, "").split(/[\\/]/);
+  const last = segments.at(-1) ?? value;
+  const name = /[*?[\]{}$]/.test(last) || segments.length < 2 ? last : segments.slice(-2).join("/");
+  return { name };
+}

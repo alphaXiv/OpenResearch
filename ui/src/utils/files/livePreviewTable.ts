@@ -3,7 +3,8 @@ import type { EditorState, Line } from "@codemirror/state";
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { renderHealedKatex } from "./katexHealing";
-import { DELIMITED, INLINE_CODE_CLASS_NAME, isSafeLinkHref, LINK_CLASS_NAME, livePreviewConfig } from "./livePreviewState";
+import { createLinkElement } from "./livePreviewLink";
+import { DELIMITED, livePreviewConfig } from "./livePreviewState";
 import { findMathTokens, isEscaped } from "./mathTokens";
 
 interface TableCellData {
@@ -40,6 +41,13 @@ function appendTextWithMath(text: string, container: HTMLElement): void {
   if (cursor < text.length) container.append(document.createTextNode(text.slice(cursor)));
 }
 
+const DELIMITED_TAGS: Record<string, string> = {
+  StrongEmphasis: "strong",
+  Emphasis: "em",
+  Strikethrough: "del",
+  InlineCode: "code",
+};
+
 function renderInlineMarkdown(
   text: string,
   container: HTMLElement,
@@ -72,28 +80,18 @@ function renderInlineMarkdown(
         continue;
       }
       if (child.from > cursor) appendTextWithMath(text.slice(cursor, child.from), parent);
-      if (name === "StrongEmphasis" || name === "Emphasis" || name === "Strikethrough") {
-        const tag = name === "StrongEmphasis" ? "strong" : name === "Emphasis" ? "em" : "del";
-        const el = document.createElement(tag);
-        el.className = DELIMITED[name]?.className ?? "";
-        const markName = DELIMITED[name]?.mark ?? "";
-        const marks = child.getChildren(markName);
+      const delimited = DELIMITED[name];
+      if (delimited) {
+        const element = document.createElement(DELIMITED_TAGS[name]);
+        element.className = delimited.className;
+        const marks = child.getChildren(delimited.mark);
         const open = marks.at(0);
         const close = marks.at(-1);
         const innerFrom = open ? open.to : child.from;
         const innerTo = close && close !== open ? close.from : child.to;
-        renderChildren(child, innerFrom, innerTo, el);
-        parent.append(el);
-      } else if (name === "InlineCode") {
-        const marks = child.getChildren("CodeMark");
-        const open = marks.at(0);
-        const close = marks.at(-1);
-        const innerFrom = open ? open.to : child.from;
-        const innerTo = close && close !== open ? close.from : child.to;
-        const code = document.createElement("code");
-        code.className = INLINE_CODE_CLASS_NAME;
-        code.textContent = text.slice(innerFrom, innerTo);
-        parent.append(code);
+        if (name === "InlineCode") element.textContent = text.slice(innerFrom, innerTo);
+        else renderChildren(child, innerFrom, innerTo, element);
+        parent.append(element);
       } else if (name === "Escape") {
         parent.append(document.createTextNode(text.slice(child.from + 1, child.to)));
       } else if (name === "Link") {
@@ -103,12 +101,8 @@ function renderInlineMarkdown(
         const closeBracket = linkMarks.at(1);
         if (urlNode && openBracket && closeBracket) {
           const href = text.slice(urlNode.from, urlNode.to).replace(/^<|>$/g, "");
-          const anchor = document.createElement("a");
-          anchor.className = LINK_CLASS_NAME;
-          if (isSafeLinkHref(href)) anchor.href = href;
-          anchor.dataset.lpHref = href;
           const titleNode = child.getChild("LinkTitle");
-          anchor.title = titleNode ? text.slice(titleNode.from + 1, titleNode.to - 1) : href;
+          const anchor = createLinkElement(href, titleNode ? text.slice(titleNode.from + 1, titleNode.to - 1) : href);
           attachLinkClick(anchor, href);
           renderChildren(child, openBracket.to, closeBracket.from, anchor);
           parent.append(anchor);
@@ -118,11 +112,7 @@ function renderInlineMarkdown(
       } else if (name === "Autolink" || name === "URL") {
         const urlNode = name === "Autolink" ? child.getChild("URL") : child;
         const href = urlNode ? text.slice(urlNode.from, urlNode.to) : text.slice(child.from, child.to);
-        const anchor = document.createElement("a");
-        anchor.className = LINK_CLASS_NAME;
-        if (isSafeLinkHref(href)) anchor.href = href;
-        anchor.dataset.lpHref = href;
-        anchor.title = href;
+        const anchor = createLinkElement(href, href);
         anchor.textContent = href;
         attachLinkClick(anchor, href);
         parent.append(anchor);
