@@ -8,7 +8,7 @@ import { OptionPicker } from "@/components/chat/ModelPicker";
 import { ModelMark } from "./HarnessLogo";
 import { ModelSettings } from "./ModelSettings";
 import { Switch } from "@/components/ui";
-import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
+import { SettingsRow } from "./SettingsRow";
 import { AgentList } from "./AgentList";
 
 export function AgentsTab({ remote }: { remote: boolean }) {
@@ -28,11 +28,7 @@ function NestedDelegationRow() {
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
   if (!uiState) return null;
   return (
-    <SettingsRow className="mt-4">
-      <div>
-        <div className="text-base font-medium">{m.settings_nested_subagents()}</div>
-        <SettingsRowDescription>{m.settings_nested_subagents_description()}</SettingsRowDescription>
-      </div>
+    <SettingsRow className="mt-4" title={m.settings_nested_subagents()} description={m.settings_nested_subagents_description()}>
       <Switch
         type="button"
         checked={uiState.nestedDelegation}
@@ -49,11 +45,7 @@ function RunWatchingRow() {
   if (uiState?.runWatching === undefined) return null;
   return (
     <>
-      <SettingsRow className="mt-4">
-        <div>
-          <div className="text-base font-medium">{m.settings_watch_runs()}</div>
-          <SettingsRowDescription>{m.settings_watch_runs_sends()}</SettingsRowDescription>
-        </div>
+      <SettingsRow className="mt-4" title={m.settings_watch_runs()} description={m.settings_watch_runs_sends()}>
         <Switch
           type="button"
           checked={uiState.runWatching}
@@ -62,11 +54,7 @@ function RunWatchingRow() {
         />
       </SettingsRow>
       {"keepResearching" in uiState && (
-        <SettingsRow className="mt-4">
-          <div>
-            <div className="text-base font-medium">{m.settings_let_agents_keep_researching()}</div>
-            <SettingsRowDescription>{m.settings_let_agents_keep_researching_description()}</SettingsRowDescription>
-          </div>
+        <SettingsRow className="mt-4" title={m.settings_let_agents_keep_researching()} description={m.settings_let_agents_keep_researching_description()}>
           <Switch
             type="button"
             checked={uiState.keepResearching}
@@ -94,11 +82,7 @@ function AutoReviewerRow() {
     })),
   ];
   return (
-    <SettingsRow className="mt-4">
-      <div>
-        <div className="text-base font-medium">{m.settings_auto_reviewer()}</div>
-        <SettingsRowDescription>{m.settings_auto_reviewer_description()}</SettingsRowDescription>
-      </div>
+    <SettingsRow className="mt-4" title={m.settings_auto_reviewer()} description={m.settings_auto_reviewer_description()}>
       <div className="w-64 shrink-0">
         <OptionPicker
           choices={choices}

@@ -3,17 +3,7 @@ import { mutUpdateUiState } from "@/mutations/settings";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, CircleCheck, CreditCard, KeyRound, Search } from "lucide-react";
-import {
-  harnessModelLabel,
-  tidyModelName,
-  type AcpDefinition,
-  type AgentIcon,
-  type HarnessId,
-  type HarnessModel,
-  type OpenCodeAnswer,
-  type OpenCodeFormField,
-  type OpenCodeSignIn,
-} from "@/api/api";
+import { harnessModelLabel, tidyModelName, type AcpDefinition, type AgentIcon, type HarnessId, type HarnessModel, type OpenCodeAnswer, type OpenCodeFormField, type OpenCodeSignIn } from "@/api/api";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { fmtNumber } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";

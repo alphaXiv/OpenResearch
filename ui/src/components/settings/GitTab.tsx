@@ -3,12 +3,7 @@ import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
-import {
-  mutSetGithubForNewProjects,
-  mutInitializeProjectGit,
-  mutEnableProjectGithub,
-  mutDisableProjectGithub,
-} from "@/mutations/settings";
+import { mutSetGithubForNewProjects, mutInitializeProjectGit, mutEnableProjectGithub, mutDisableProjectGithub } from "@/mutations/settings";
 import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/mutations/overleaf";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import type { Project } from "@/api/api";
@@ -18,6 +13,7 @@ import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Badge, Button, ButtonLink, MenuItem, Switch } from "@/components/ui";
 import { SettingsCard } from "./SettingsCard";
+import { SettingsRow } from "./SettingsRow";
 import { KeyValueList, KeyValue } from "./KeyValueList";
 import { useCommandRun } from "@/hooks/useCommandRun";
 import { errorText } from "@/utils/errorText";
@@ -25,11 +21,7 @@ import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 
 export function GithubSettings({ remote }: { remote: boolean }) {
   const workspace = useWorkspace();
-  const {
-    getProjectDefaultsQuery,
-    githubAccountQuery,
-    githubOrganizationsQuery,
-  } = workspace.queries;
+  const { getProjectDefaultsQuery, githubAccountQuery, githubOrganizationsQuery } = workspace.queries;
   const { queryClient } = workspace;
 
   const settingsQuery = useQuery(getProjectDefaultsQuery());
@@ -74,13 +66,7 @@ export function GithubSettings({ remote }: { remote: boolean }) {
           {settings.githubAuthenticated ? m.settings_connected_via_github_cli() : m.settings_not_connected()}
         </Badge>
       </div>
-      <div className="flex items-center justify-between gap-6 [&_p]:mt-1 [&_p]:mb-0 [&_p]:text-sm [&_p]:leading-relaxed">
-        <div>
-          <div className="text-base font-medium">{m.settings_page_enable_git_hub_syncing_for_new_projects()}</div>
-          <p>
-            {m.settings_page_when_enabled_each_new_project_gets_a_private()}
-          </p>
-        </div>
+      <SettingsRow className="border-t-0 pt-0" title={m.settings_page_enable_git_hub_syncing_for_new_projects()} description={m.settings_page_when_enabled_each_new_project_gets_a_private()}>
         <Switch
           type="button"
           checked={settings.githubForNewProjects}
@@ -88,7 +74,7 @@ export function GithubSettings({ remote }: { remote: boolean }) {
           disabled={!settings.githubAuthenticated && !settings.githubForNewProjects}
           onClick={() => save.run(workspace, !settings.githubForNewProjects)}
         />
-      </div>
+      </SettingsRow>
       {!settings.githubAuthenticated && (
         <div className="mt-4">
           <GitHubCliHelp ghInstalled={settings.ghInstalled} remote={remote} onCheck={load} onRun={gh.start} />
@@ -100,12 +86,7 @@ export function GithubSettings({ remote }: { remote: boolean }) {
   );
 }
 
-function GitHubCliHelp({
-  ghInstalled,
-  remote,
-  onCheck,
-  onRun,
-}: {
+function GitHubCliHelp({ ghInstalled, remote, onCheck, onRun }: {
   ghInstalled: boolean;
   remote: boolean;
   onCheck: () => Promise<void>;
@@ -128,11 +109,7 @@ function GitHubCliHelp({
       </p>
       <div className="flex flex-wrap gap-2 mt-2.5">
         {!ghInstalled && (
-          <ButtonLink variant="primary"
-            href="https://cli.github.com/"
-            target="_blank"
-            rel="noreferrer"
-          >
+          <ButtonLink variant="primary" href="https://cli.github.com/" target="_blank" rel="noreferrer">
             {m.settings_page_install_git_hub_cli()} <ExternalLink size={12} />
           </ButtonLink>
         )}
@@ -225,12 +202,7 @@ export function GitTab({ project }: { project: Project }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
-  const {
-    getProjectGitStatusQuery,
-    repoAccessQuery,
-    githubAccountQuery,
-    githubOrganizationsQuery,
-  } = workspace.queries;
+  const { getProjectGitStatusQuery, repoAccessQuery, githubAccountQuery, githubOrganizationsQuery } = workspace.queries;
 
   const statusQuery = useQuery(getProjectGitStatusQuery(project.id));
   const status = statusQuery.data ?? null;

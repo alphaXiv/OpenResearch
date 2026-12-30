@@ -71,11 +71,7 @@ export function DefaultComputeSection({ settings, project }: { settings: Compute
       <h2 className="mt-0 mx-0 mb-2 text-lg">{m.settings_page_default_destination()}</h2>
       <SettingsCard>
         {project && <ProjectComputeDefault settings={settings} project={project} title={project.name} />}
-        <SettingsRow className="items-start">
-          <div className="min-w-0">
-            <div className="text-base font-medium">{m.settings_compute_all_projects()}</div>
-            <SettingsRowDescription>{m.settings_compute_all_projects_note()}</SettingsRowDescription>
-          </div>
+        <SettingsRow className="items-start" title={m.settings_compute_all_projects()} description={m.settings_compute_all_projects_note()}>
           <div className="flex min-w-0 shrink-0 justify-end">
             <DestinationPicker settings={settings} value={machineDefault(settings)} label={m.settings_compute_all_projects()} onSave={saveMachine} />
           </div>
@@ -87,13 +83,7 @@ export function DefaultComputeSection({ settings, project }: { settings: Compute
 
 const DEFAULT_TARGET_ID = "__default__";
 
-function DestinationPicker({
-  settings,
-  value,
-  fallback,
-  label,
-  onSave,
-}: {
+function DestinationPicker({ settings, value, fallback, label, onSave }: {
   settings: ComputeSettings;
   value: ComputeDefault | null;
   fallback?: ComputeDefault;

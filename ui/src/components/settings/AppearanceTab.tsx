@@ -8,7 +8,7 @@ import { isLocale, type Locale } from "@/paraglide/runtime.js";
 import { OptionPicker } from "@/components/chat/ModelPicker";
 import { SEGMENTED_CLASS_NAME, Switch } from "@/components/ui";
 import { SettingsCard } from "./SettingsCard";
-import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
+import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 const THEME_OPTIONS: {
@@ -85,8 +85,7 @@ export function AppearanceTab() {
     <>
       <SettingsSection title={m.settings_appearance_heading()}>
         <SettingsCard className="mt-3">
-          <SettingsRow className="flex-wrap gap-y-2">
-            <div className="text-base font-medium">{m.settings_theme_heading()}</div>
+          <SettingsRow className="flex-wrap gap-y-2" title={m.settings_theme_heading()}>
             <div
               className={`${SEGMENTED_CLASS_NAME} theme-segmented flex-none`}
               role="radiogroup"
@@ -109,11 +108,7 @@ export function AppearanceTab() {
               ))}
             </div>
           </SettingsRow>
-          <SettingsRow className="flex-wrap gap-y-2">
-            <div>
-              <div className="text-base font-medium">{m.settings_chat_width_heading()}</div>
-              <SettingsRowDescription>{m.settings_chat_width_description()}</SettingsRowDescription>
-            </div>
+          <SettingsRow className="flex-wrap gap-y-2" title={m.settings_chat_width_heading()} description={m.settings_chat_width_description()}>
             <div
               className={`${SEGMENTED_CLASS_NAME} flex-none`}
               role="group"
@@ -132,11 +127,7 @@ export function AppearanceTab() {
               ))}
             </div>
           </SettingsRow>
-          <SettingsRow>
-            <div>
-              <div className="text-base font-medium">{m.settings_colored_markdown_heading()}</div>
-              <SettingsRowDescription>{m.settings_colored_markdown_description()}</SettingsRowDescription>
-            </div>
+          <SettingsRow title={m.settings_colored_markdown_heading()} description={m.settings_colored_markdown_description()}>
             <Switch
               type="button"
               checked={coloredMarkdown}
@@ -144,8 +135,7 @@ export function AppearanceTab() {
               onClick={() => setColoredMarkdown(!coloredMarkdown)}
             />
           </SettingsRow>
-          <SettingsRow>
-            <div className="text-base font-medium">{m.settings_language_heading()}</div>
+          <SettingsRow title={m.settings_language_heading()}>
             <div className="w-52 flex-none">
               <OptionPicker
                 choices={LOCALE_CHOICES}
@@ -162,11 +152,7 @@ export function AppearanceTab() {
       </SettingsSection>
       <SettingsSection title={m.settings_sidebar_heading()}>
         <SettingsCard className="mt-3">
-          <SettingsRow className="flex-wrap gap-y-2">
-            <div>
-              <div className="text-base font-medium">{m.sidebar_group_by()}</div>
-              <SettingsRowDescription>{m.settings_sidebar_grouping_description()}</SettingsRowDescription>
-            </div>
+          <SettingsRow className="flex-wrap gap-y-2" title={m.sidebar_group_by()} description={m.settings_sidebar_grouping_description()}>
             <div
               className={`${SEGMENTED_CLASS_NAME} flex-none`}
               role="group"
@@ -186,11 +172,7 @@ export function AppearanceTab() {
             </div>
           </SettingsRow>
           {sidebarGrouping === "inbox" && (
-            <SettingsRow className="flex-wrap gap-y-2">
-              <div>
-                <div className="text-base font-medium">{m.sidebar_working_section()}</div>
-                <SettingsRowDescription>{m.settings_sidebar_working_description()}</SettingsRowDescription>
-              </div>
+            <SettingsRow className="flex-wrap gap-y-2" title={m.sidebar_working_section()} description={m.settings_sidebar_working_description()}>
               <div
                 className={`${SEGMENTED_CLASS_NAME} flex-none`}
                 role="group"

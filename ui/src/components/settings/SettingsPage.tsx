@@ -1,13 +1,5 @@
 import { useMachines } from "@/hooks/useMachines";
-import {
-  Fragment,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace, WorkspaceContext, type Workspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
@@ -16,14 +8,7 @@ import { SkillsTab } from "./SkillsTab";
 import { ProjectIconTile } from "@/components/projects/ProjectIcon";
 import { useQuery } from "@tanstack/react-query";
 import { navigateKeyboardRow } from "@/utils/keyboardNavigation";
-import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  Plug,
-  Plus,
-  Server,
-} from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Plug, Plus, Server } from "lucide-react";
 import type { Project } from "@/api/api";
 import { RuntimeContext, usable, useRuntime } from "@/components/layout/RemoteRuntime";
 import { MachineIcon } from "./RemoteIcon";
@@ -53,14 +38,7 @@ import { ProjectSettings } from "./ProjectSettings";
 export type SettingsTab = import("@/utils/workspaceState").SettingsSection;
 type Tab = SettingsTab;
 
-type SettingsTabItem = {
-  id: Tab;
-  label: () => string;
-  activeTabs: Tab[];
-  scope: "app" | "machine";
-};
-
-const SETTINGS_TABS: SettingsTabItem[] = [
+const SETTINGS_TABS: { id: Tab; label: () => string; activeTabs: Tab[]; scope: "app" | "machine" }[] = [
   { id: "general", label: m.settings_page_general, activeTabs: ["general", "settings", "storage"], scope: "app" },
   { id: "appearance", label: m.settings_appearance_heading, activeTabs: ["appearance"], scope: "app" },
   { id: "agents", label: m.settings_page_harnesses, activeTabs: ["agents"], scope: "machine" },
@@ -317,13 +295,7 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
   );
 }
 
-export function SettingsView({
-  tab,
-  project,
-  onSelectTab,
-  onProjectRemoved,
-  remote = false,
-}: {
+export function SettingsView({ tab, project, onSelectTab, onProjectRemoved, remote = false }: {
   tab: Tab;
   project: Project | null;
   onSelectTab: (tab: Tab) => void;

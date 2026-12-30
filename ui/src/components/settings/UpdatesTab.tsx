@@ -104,24 +104,14 @@ export function UpdatesTab() {
       </KeyValueList>
 
       {status.restartRequired && (
-        <SettingsRow>
-          <div>
-            <div className="text-base font-medium">
-              {m.settings_page_restart_to_finish_updating()}
-            </div>
-            <SettingsRowDescription>
-              {restart.error
-                ? m.update_banner_restart_failed({ error: restart.error })
-                : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current) })}
-            </SettingsRowDescription>
-          </div>
+        <SettingsRow
+          title={m.settings_page_restart_to_finish_updating()}
+          description={restart.error
+            ? m.update_banner_restart_failed({ error: restart.error })
+            : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current) })}
+        >
           {status.canRestart && (
-            <Button
-              size="small"
-              type="button"
-              disabled={locked}
-              onClick={restart.restart}
-            >
+            <Button size="small" type="button" disabled={locked} onClick={restart.restart}>
               {restart.restarting ? m.update_banner_restarting() : m.update_banner_restart()}
             </Button>
           )}
@@ -131,11 +121,7 @@ export function UpdatesTab() {
       {status.selfUpdates ? (
         <>
           {status.releaseChannelsAvailable && (
-            <SettingsRow>
-              <div>
-                <div className="text-base font-medium">{m.settings_update_channel()}</div>
-                <SettingsRowDescription>{status.releaseChannel === "stable" ? m.settings_update_stable_description() : m.settings_update_canary_description()}</SettingsRowDescription>
-              </div>
+            <SettingsRow title={m.settings_update_channel()} description={status.releaseChannel === "stable" ? m.settings_update_stable_description() : m.settings_update_canary_description()}>
               <div ref={channelGroupRef} className={SEGMENTED_CLASS_NAME} role="radiogroup" aria-label={m.settings_update_channel()}
                 aria-disabled={locked}
                 onKeyDown={(event) => {
@@ -155,17 +141,10 @@ export function UpdatesTab() {
               </div>
             </SettingsRow>
           )}
-          <SettingsRow>
-            <div>
-              <div className="text-base font-medium">
-                {m.settings_page_install_updates_automatically()}
-              </div>
-              <SettingsRowDescription>
-                {m.settings_page_new_releases_are_downloaded_and_installed_in_the()}
-                {status.envDisabled &&
-                  m.settings_updates_disabled_by_env()}
-              </SettingsRowDescription>
-            </div>
+          <SettingsRow
+            title={m.settings_page_install_updates_automatically()}
+            description={<>{m.settings_page_new_releases_are_downloaded_and_installed_in_the()}{status.envDisabled && m.settings_updates_disabled_by_env()}</>}
+          >
             <Switch
               type="button"
               checked={status.autoUpdate}
@@ -177,27 +156,16 @@ export function UpdatesTab() {
               }}
             />
           </SettingsRow>
-          <SettingsRow>
-            <div>
-              <div className="text-base font-medium">
-                {status.waitingForStable ? m.settings_waiting_for_stable() : status.waitingForCanary ? m.settings_waiting_for_canary() : status.updateAvailable ? m.settings_update_to_version({ version: ltr(status.latest ?? "—") }) : m.settings_check_for_updates()}
-              </div>
-              <SettingsRowDescription>
-                {status.waitingForStable
-                  ? m.settings_stable_catches_up()
-                  : status.waitingForCanary
-                  ? m.settings_canary_catches_up()
-                  : status.updateAvailable
-                  ? m.settings_install_release_now()
-                  : m.settings_checks_automatically()}
-                {status.updateAvailable && status.latestTag && (
-                  <> <a href={releaseNotesUrl(status.latestTag)} target="_blank" rel="noreferrer" className="underline">{m.settings_release_notes()}</a></>
-                )}
-              </SettingsRowDescription>
-            </div>
-            <Button size="small"
+          <SettingsRow
+            title={status.waitingForStable ? m.settings_waiting_for_stable() : status.waitingForCanary ? m.settings_waiting_for_canary() : status.updateAvailable ? m.settings_update_to_version({ version: ltr(status.latest ?? "—") }) : m.settings_check_for_updates()}
+            description={<>
+              {status.waitingForStable ? m.settings_stable_catches_up() : status.waitingForCanary ? m.settings_canary_catches_up() : status.updateAvailable ? m.settings_install_release_now() : m.settings_checks_automatically()}
+              {status.updateAvailable && status.latestTag && <> <a href={releaseNotesUrl(status.latestTag)} target="_blank" rel="noreferrer" className="underline">{m.settings_release_notes()}</a></>}
+            </>}
+          >
+            <Button
+              size="small"
               type="button"
-
               disabled={locked}
               onClick={() => void run("apply", () => mutApplyUpdate.runAsHeadlessPromise(workspace, {}))}
             >
@@ -210,17 +178,7 @@ export function UpdatesTab() {
           </SettingsRow>
         </>
       ) : (
-        <SettingsRow>
-          <div>
-            <div className="text-base font-medium">
-              {m.settings_page_orx_can_t_update_this_install()}
-            </div>
-            <SettingsRowDescription>
-              {MANUAL_UPDATE_HINT[status.channel]?.() ??
-                m.settings_reinstall_for_updates()}
-            </SettingsRowDescription>
-          </div>
-        </SettingsRow>
+        <SettingsRow title={m.settings_page_orx_can_t_update_this_install()} description={MANUAL_UPDATE_HINT[status.channel]?.() ?? m.settings_reinstall_for_updates()} />
       )}
 
       {status.channel === "app-bundle" && (
@@ -257,11 +215,7 @@ function BugReportsRow() {
   );
 }
 
-function InstallCliRow({
-  busy,
-  disabled,
-  run,
-}: {
+function InstallCliRow({ busy, disabled, run }: {
   busy: "apply" | "cli" | null;
   disabled: boolean;
   run: (which: "cli", action: () => Promise<unknown>) => Promise<void>;
@@ -286,30 +240,13 @@ function InstallCliRow({
     );
 
   return (
-    <SettingsRow>
-      <div>
-        <div className="text-base font-medium">
-          {m.settings_install_cli_title({ command: ltr("orx") })}
-        </div>
-        {result ? (
-          <SettingsRowDescription>
-            {result.alreadyCurrent
-              ? m.settings_cli_already_linked({ link: ltr(result.link) })
-              : m.settings_cli_linked({ link: ltr(result.link) })}
-            {!result.onPath && m.settings_add_to_path({ directory: ltr(result.dir) })}
-          </SettingsRowDescription>
-        ) : (
-          <SettingsRowDescription>
-            {m.settings_install_cli_description({ command: ltr("orx") })}
-          </SettingsRowDescription>
-        )}
-      </div>
-      <Button size="small"
-        type="button"
-
-        disabled={disabled}
-        onClick={() => install(needsForce)}
-      >
+    <SettingsRow
+      title={m.settings_install_cli_title({ command: ltr("orx") })}
+      description={result
+        ? <>{(result.alreadyCurrent ? m.settings_cli_already_linked : m.settings_cli_linked)({ link: ltr(result.link) })}{!result.onPath && m.settings_add_to_path({ directory: ltr(result.dir) })}</>
+        : m.settings_install_cli_description({ command: ltr("orx") })}
+    >
+      <Button size="small" type="button" disabled={disabled} onClick={() => install(needsForce)}>
         {busy === "cli" ? m.chat_working() : needsForce ? m.settings_replace_anyway() : result ? m.settings_relink() : m.settings_install()}
       </Button>
     </SettingsRow>

@@ -6,14 +6,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { accountErrorMessage, OpenResearchAccount } from "./OpenResearchAccount";
 import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import {
-  mutSignOutOpenResearch,
-  mutSaveVercelSetup,
-  mutSaveTinkerKey,
-  mutSaveModalToken,
-  mutSaveHfNamespace,
-  mutSaveHfToken,
-} from "@/mutations/settings";
+import { mutSignOutOpenResearch, mutSaveVercelSetup, mutSaveTinkerKey, mutSaveModalToken, mutSaveHfNamespace, mutSaveHfToken } from "@/mutations/settings";
 import { ExternalLink, Info, RefreshCw } from "lucide-react";
 import { type ComputeTargetSummary, type HfSettings, AlphaXivNotConnectedError } from "@/api/api";
 import type { TeamPlan } from "@/api/api.gen";

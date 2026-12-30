@@ -75,17 +75,7 @@ function EnvDescription({ name, description, projectId }: { name: string; descri
   );
 }
 
-function EnvRow({
-  name,
-  entry,
-  projectId,
-  remote,
-}: {
-  name: string;
-  entry: EnvVarView | undefined;
-  projectId?: string;
-  remote: boolean;
-}) {
+function EnvRow({ name, entry, projectId, remote }: { name: string; entry: EnvVarView | undefined; projectId?: string; remote: boolean }) {
   const workspace = useWorkspace();
   const { showCustomDialog } = workspace.dialogs;
   const agentProvider = envVarProvider(name);

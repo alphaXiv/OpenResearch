@@ -28,11 +28,7 @@ function K8sHealthBadge({ s }: { s: K8sSettings }) {
   return <Badge variant="success">{m.settings_page_connected()}</Badge>;
 }
 
-export function K8sSection({
-  onEditState,
-}: {
-  onEditState?: (state: { dirty: boolean; saving: boolean }) => void;
-}) {
+export function K8sSection({ onEditState }: { onEditState?: (state: { dirty: boolean; saving: boolean }) => void }) {
   const workspace = useWorkspace();
   const { getK8sSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;

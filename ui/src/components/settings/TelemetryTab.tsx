@@ -7,7 +7,7 @@ import { m } from "@/paraglide/messages.js";
 import { LoadingRow, Spinner, Switch, Tooltip } from "@/components/ui";
 import { errorText } from "@/utils/errorText";
 import { SettingsCard } from "./SettingsCard";
-import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
+import { SettingsRow } from "./SettingsRow";
 
 export function TelemetryTab() {
   const workspace = useWorkspace();
@@ -22,21 +22,13 @@ export function TelemetryTab() {
 
   return (
     <SettingsCard className="mt-3">
-      <SettingsRow>
-        <div>
-          <div className="inline-flex items-center gap-1.5 text-base font-medium">
-            {m.settings_page_anonymous_usage_analytics()}
-            {settings.locked && settings.reason && (
-              <Tooltip
-                content={`${m.settings_page_currently_off()} ${settings.reason}.`}
-                className="text-subtext"
-              >
-                <Info size={16} />
-              </Tooltip>
-            )}
-          </div>
-          <SettingsRowDescription>{m.settings_page_no_code_prompts_file_contents_or_account_identifiers()}</SettingsRowDescription>
-        </div>
+      <SettingsRow
+        title={<span className="inline-flex items-center gap-1.5">
+          {m.settings_page_anonymous_usage_analytics()}
+          {settings.locked && settings.reason && <Tooltip content={`${m.settings_page_currently_off()} ${settings.reason}.`} className="text-subtext"><Info size={16} /></Tooltip>}
+        </span>}
+        description={m.settings_page_no_code_prompts_file_contents_or_account_identifiers()}
+      >
         <Switch
           type="button"
           checked={settings.enabled}
