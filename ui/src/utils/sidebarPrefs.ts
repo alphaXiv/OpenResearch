@@ -4,7 +4,6 @@ export type SidebarGrouping = "projects" | "inbox";
 export type WorkingPlace = "above" | "below" | "bottom";
 
 const GROUPING_KEY = "sidebar-grouping";
-const INBOX_INTRO_KEY = "sidebar-inbox-intro";
 const WORKING_PLACE_KEY = "sidebar-working-place";
 
 function readGrouping(): SidebarGrouping | null {
@@ -37,37 +36,6 @@ function subscribe(listener: () => void): () => void {
 
 export function hasStoredSidebarGrouping(): boolean {
   return readGrouping() !== null;
-}
-
-export function sidebarGroupingEverStored(): boolean {
-  try {
-    return localStorage.getItem(GROUPING_KEY) !== null;
-  } catch {
-    return true;
-  }
-}
-
-export function skipInboxIntroForInboxUsers(): void {
-  try {
-    const stored = localStorage.getItem(GROUPING_KEY);
-    if (stored && stored !== "projects" && !localStorage.getItem(INBOX_INTRO_KEY)) localStorage.setItem(INBOX_INTRO_KEY, "seen");
-  } catch {}
-}
-
-export function markInboxIntroPendingUnlessSeen(): boolean {
-  try {
-    if (localStorage.getItem(INBOX_INTRO_KEY) === "seen") return false;
-    localStorage.setItem(INBOX_INTRO_KEY, "pending");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function markInboxIntroSeen(): void {
-  try {
-    localStorage.setItem(INBOX_INTRO_KEY, "seen");
-  } catch {}
 }
 
 function setSidebarGroupingPreference(next: SidebarGrouping): void {

@@ -154,21 +154,7 @@ function SettingsSubmenu({
   );
 }
 
-export function EffortMenu({
-  value,
-  onSelect,
-  selectedHarness,
-  selectedOffer,
-  siblings,
-  reasoningChoices,
-  defaultReasoningId,
-  onSelectReasoning,
-  nativeOptions,
-  onSelectNativeOption,
-  disabled,
-  open,
-  onOpenChange,
-}: {
+export function EffortMenu({ value, onSelect, selectedHarness, selectedOffer, siblings, reasoningChoices, defaultReasoningId, onSelectReasoning, nativeOptions, onSelectNativeOption, disabled, open, onOpenChange }: {
   value: AgentSelection | null;
   onSelect: (value: AgentSelection) => void;
   selectedHarness?: Harness;
@@ -219,11 +205,7 @@ export function EffortMenu({
 
   if (!(reasoningChoices.length > 0 || nativeOptions.length > 0 || fastChoice || hasVariants)) return null;
   return (
-    <Menu.Root
-      open={open}
-      modal={false}
-      onOpenChange={onOpenChange}
-    >
+    <Menu.Root open={open} modal={false} onOpenChange={onOpenChange}>
       <Tooltip interactive content={m.model_picker_effort_options()} className="rounded-md">
         <Menu.Trigger
           disabled={disabled}

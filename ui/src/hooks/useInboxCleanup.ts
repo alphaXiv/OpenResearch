@@ -4,7 +4,7 @@ import { m } from "@/paraglide/messages.js";
 import { ltr, pluralMessage } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 import type { InboxChat, SidebarMachine } from "@/utils/sidebarLayout";
-import { markInboxIntroPendingUnlessSeen, markInboxIntroSeen } from "@/utils/sidebarPrefs";
+import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
 export function useInboxCleanup({ inboxChats, setArchived }: {
@@ -25,16 +25,18 @@ export function useInboxCleanup({ inboxChats, setArchived }: {
     const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
     return (await inboxChats()).filter((chat) => chat.session.updatedAt < cutoff);
   };
-  const markIdleDone = async () => (await idleChats()).forEach((chat) => setArchived(chat.session, true, false, chat.machine));
-  const latestMarkIdleDone = useRef(markIdleDone);
-  latestMarkIdleDone.current = markIdleDone;
+  const markIdleDone = useStableCallback(async () => (await idleChats()).forEach((chat) => setArchived(chat.session, true, false, chat.machine)));
   const cleanupScanning = useRef(false);
   const offerInboxCleanup = async () => {
-    if (cleanupScanning.current || !markInboxIntroPendingUnlessSeen()) return;
+    if (cleanupScanning.current) return;
+    try {
+      if (localStorage.getItem("sidebar-inbox-intro") === "seen") return;
+      localStorage.setItem("sidebar-inbox-intro", "pending");
+    } catch { return; }
     cleanupScanning.current = true;
     const stale = await idleChats().catch(() => null).finally(() => { cleanupScanning.current = false; });
     if (!stale) return;
-    markInboxIntroSeen();
+    try { localStorage.setItem("sidebar-inbox-intro", "seen"); } catch {}
     if (!stale.length) return;
     const count = fmtNumber(stale.length);
     showConfirmDialog({
@@ -43,7 +45,7 @@ export function useInboxCleanup({ inboxChats, setArchived }: {
       confirmLabel: m.sidebar_inbox_intro_confirm({ count }),
       cancelLabel: m.sidebar_inbox_intro_keep(),
       onCancel: "close",
-      onConfirm: () => latestMarkIdleDone.current(),
+      onConfirm: () => markIdleDone(),
     });
   };
   return { markBelowDone, markIdleDone, offerInboxCleanup };

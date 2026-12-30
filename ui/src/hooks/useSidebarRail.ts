@@ -22,17 +22,7 @@ function railEase(t: number) {
   return at(y1, y2, (low + high) / 2);
 }
 
-export function useSidebarRail({
-  sidebarRows,
-  inboxEnd,
-  sidebarGrouping,
-  railFilter,
-  sidebarScrollable,
-  visible,
-  railBodyRef,
-  railHeight,
-  focusedSidebarRow,
-}: {
+export function useSidebarRail({ sidebarRows, inboxEnd, sidebarGrouping, railFilter, sidebarScrollable, visible, railBodyRef, railHeight, focusedSidebarRow }: {
   sidebarRows: SidebarRow[];
   inboxEnd: number;
   sidebarGrouping: SidebarGrouping;

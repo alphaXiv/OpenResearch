@@ -29,15 +29,7 @@ function PermissionIcon({ id }: { id: string | null | undefined }) {
   return <Icon size={14} aria-hidden="true" className={cn("shrink-0", permission?.tone ?? "text-subtext")} />;
 }
 
-export function PermissionMenu({
-  value,
-  permissionChoices,
-  defaultPermissionId,
-  onSelectPermission,
-  disabled,
-  open,
-  onOpenChange,
-}: {
+export function PermissionMenu({ value, permissionChoices, defaultPermissionId, onSelectPermission, disabled, open, onOpenChange }: {
   value: AgentSelection | null;
   permissionChoices: OptionChoice[];
   defaultPermissionId?: string | null;
@@ -54,11 +46,7 @@ export function PermissionMenu({
 
   if (permissionChoices.length === 0) return null;
   return (
-    <Menu.Root
-      open={open}
-      modal={false}
-      onOpenChange={onOpenChange}
-    >
+    <Menu.Root open={open} modal={false} onOpenChange={onOpenChange}>
       <Tooltip interactive content={permissionSummary} className="rounded-md">
         <Menu.Trigger disabled={disabled} render={<PickerTrigger />} aria-label={permissionSummary}>
           <PermissionIcon id={effectivePermissionId} />

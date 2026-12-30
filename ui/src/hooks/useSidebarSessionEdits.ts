@@ -15,7 +15,7 @@ export function useSidebarSessionEdits({ sidebarProjects, isOpen, showOn }: {
   const { showConfirmDialog } = workspace.dialogs;
   const { queryClient } = workspace;
 
-  function setArchived(session: ChatSession, archived: boolean, working: boolean, machine: SidebarMachine | null = null) {
+  function setArchived(session: ChatSession, archived: boolean, working: boolean, machine: SidebarMachine | null) {
     const target = machine?.workspace ?? workspace;
     if (!archived || !working) {
       mutPatchChatSession.run(target, session, { archived });
@@ -33,11 +33,7 @@ export function useSidebarSessionEdits({ sidebarProjects, isOpen, showOn }: {
     });
   }
 
-  function rename(session: ChatSession, title: string, machine: SidebarMachine | null = null) {
-    mutPatchChatSession.run(machine?.workspace ?? workspace, session, { title });
-  }
-
-  function removeSession(session: ChatSession, machine: SidebarMachine | null = null) {
+  function removeSession(session: ChatSession, machine: SidebarMachine | null) {
     const target = machine?.workspace ?? workspace;
     const title = session.title?.trim() || m.chat_untitled();
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === session.projectId)?.unnamed;
@@ -67,5 +63,5 @@ export function useSidebarSessionEdits({ sidebarProjects, isOpen, showOn }: {
     });
   }
 
-  return { setArchived, rename, removeSession };
+  return { setArchived, removeSession };
 }

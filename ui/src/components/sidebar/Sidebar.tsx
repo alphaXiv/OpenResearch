@@ -9,17 +9,18 @@ import { errorText } from "@/utils/errorText";
 import { useMachines } from "@/hooks/useMachines";
 import { useInboxCleanup } from "@/hooks/useInboxCleanup";
 import { useSidebarKeyboard } from "@/hooks/useSidebarKeyboard";
-import { useSidebarPinsAndFolds } from "@/hooks/useSidebarPinsAndFolds";
 import { useSidebarRail } from "@/hooks/useSidebarRail";
 import { useSidebarSessionEdits } from "@/hooks/useSidebarSessionEdits";
 import { useSidebarSwarms } from "@/hooks/useSidebarSwarms";
+import { useStoredStrings } from "@/hooks/useStoredStrings";
 import { m } from "@/paraglide/messages.js";
 import { sortsAfter, useSidebarLists } from "@/queries/chat";
+import { mutPatchChatSession } from "@/mutations/chat";
 import { mutCreateScratchProject } from "@/mutations/projects";
 import { usable } from "@/components/layout/RemoteRuntime";
 import type { ShownRun } from "@/api/runMonitorTypes";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, groupKey, machinePrefix, pinKey, sidebarRowHeight, sidebarRowKey, type InboxChat, type SidebarMachine, type SidebarRow } from "@/utils/sidebarLayout";
-import { hasStoredSidebarGrouping, sidebarGroupingEverStored, skipInboxIntroForInboxUsers, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "@/utils/sidebarPrefs";
+import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "@/utils/sidebarPrefs";
 import { useTitleReveals } from "@/hooks/useTitleReveals";
 import { useWorkspace, WorkspaceContext } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
@@ -33,15 +34,7 @@ import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { StatusStrip } from "./StatusStrip";
 import { canUpdate } from "@/components/layout/WorkspaceConnection";
 import { Button, IconButton, Spinner, Tooltip } from "@/components/ui";
-import {
-  MachineStatusRow,
-  SidebarProjectCard,
-  SidebarSessionRow,
-  SidebarViewMenu,
-  type CardHover,
-  type SessionFilter,
-  type SidebarActions,
-} from "./SidebarRows";
+import { MachineStatusRow, SidebarProjectCard, SidebarSessionRow, SidebarViewMenu, type CardHover, type SessionFilter, type SidebarActions } from "./SidebarRows";
 import { SidebarSectionRow } from "./SidebarSectionRow";
 
 const EMPTY_SESSIONS: ChatSession[] = [];
@@ -64,20 +57,12 @@ const retryList = (query: { isFetchNextPageError: boolean; fetchNextPage: () => 
   void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch());
 };
 
-const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
+const newestFirst = (activity: Map<string, number>) => (a: Project, b: Project) =>
+  Math.max(activity.get(b.id) ?? 0, b.updatedAt) - Math.max(activity.get(a.id) ?? 0, a.updatedAt);
 
 const FILTER_KEY = "sidebar-project-filter";
 
-export function Sidebar({
-  runtime,
-  visible,
-  mobile,
-  width,
-  onResize,
-  onCollapse,
-  onCloseMobile,
-  newChatRef,
-}: {
+export function Sidebar({ runtime, visible, mobile, width, onResize, onCollapse, onCloseMobile, newChatRef }: {
   runtime: RuntimeInfo;
   visible: boolean;
   mobile: boolean;
@@ -90,13 +75,7 @@ export function Sidebar({
   const { portalContainer } = useContext(WorkspaceDomContext);
   const workspace = useWorkspace();
   const { captureUiEvent } = workspace.api;
-  const {
-    listProjectsQuery,
-    listProjectActivityQuery,
-    listChatSessionsQuery,
-    listChatShownRunsQuery,
-    getUiStateQuery,
-  } = workspace.queries;
+  const { listProjectsQuery, listProjectActivityQuery, listChatSessionsQuery, listChatShownRunsQuery, getUiStateQuery } = workspace.queries;
   const { queryClient } = workspace;
   const machineSelection = useMachines();
   const { openRoute } = machineSelection;
@@ -112,8 +91,11 @@ export function Sidebar({
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
   const { data: projectActivity = [] } = useQuery(listProjectActivityQuery());
   const [groupingChosen, setGroupingChosen] = useState(() => {
-    skipInboxIntroForInboxUsers();
-    return sidebarGroupingEverStored();
+    try {
+      const stored = localStorage.getItem("sidebar-grouping");
+      if (stored && stored !== "projects" && !localStorage.getItem("sidebar-inbox-intro")) localStorage.setItem("sidebar-inbox-intro", "seen");
+      return stored !== null;
+    } catch { return true; }
   });
   const [storedSidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
   const sidebarGrouping: SidebarGrouping = groupingChosen || hasStoredSidebarGrouping() ? storedSidebarGrouping : "projects";
@@ -122,7 +104,9 @@ export function Sidebar({
     try { return localStorage.getItem(FILTER_KEY) || null; }
     catch { return null; }
   });
-  const { collapsedInbox, pinnedProjects, collapsedProjects, toggleCollapsed, togglePinned, setSectionCollapsed } = useSidebarPinsAndFolds();
+  const [collapsedInbox, toggleSection] = useStoredStrings("sidebar-inbox-collapsed", '["done"]');
+  const [pinnedProjects, togglePinned] = useStoredStrings("sidebar-pinned-projects");
+  const [collapsedProjects, toggleCollapsed] = useStoredStrings("sidebar-collapsed-projects");
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("active");
   const [sidebarExpandedAll, setSidebarExpandedAll] = useState(false);
   const railBodyRef = useRef<HTMLDivElement>(null);
@@ -141,7 +125,7 @@ export function Sidebar({
     return () => { observer.disconnect(); railBodyRef.current = null; };
   }, []);
   const recentActivity = new Map(projectActivity.map((activity) => [activity.projectId, activity.lastActivityAt]));
-  const byRecency = (a: Project, b: Project) => Math.max(recentActivity.get(b.id) ?? 0, b.updatedAt) - Math.max(recentActivity.get(a.id) ?? 0, a.updatedAt);
+  const byRecency = newestFirst(recentActivity);
   const currentProject = sidebarProjects.find((project) => project.id === openProjectId);
   const chatCounts = new Map(projectActivity.map((activity) => [activity.projectId, activity.totalAgents]));
   const unnamedProjects = sidebarProjects.filter((project) => project.unnamed && (project.id === openProjectId || chatCounts.get(project.id))).sort(byRecency);
@@ -150,16 +134,19 @@ export function Sidebar({
     .sort((a, b) => pinned(null, b) - pinned(null, a) || byRecency(a, b));
   const ownMachineVisible = machineSelection.oneMachine || machineSelection.isMachineVisible("local");
   const filteredProject = ownMachineVisible ? sortedProjects.find((project) => project.id === filteredProjectId) ?? null : null;
-  const selectProjectFilter = useCallback((next: string | null) => {
+  const showFromTop = () => {
+    setSidebarExpandedAll(false);
+    setChatLimits({});
+    if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
+  };
+  const selectProjectFilter = (next: string | null) => {
     setFilteredProjectId(next);
     try {
       if (next) localStorage.setItem(FILTER_KEY, next);
       else localStorage.removeItem(FILTER_KEY);
     } catch {}
-    setSidebarExpandedAll(false);
-    setChatLimits({});
-    if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
-  }, []);
+    showFromTop();
+  };
   const visibleHosts = machineSelection.oneMachine ? [] : [...new Set([...machineSelection.hosts, ...machineSelection.sessions.map((session) => session.host)])]
     .filter(machineSelection.isMachineVisible);
   const groupedHosts = !filteredProject && sidebarGrouping === "projects" ? visibleHosts : [];
@@ -221,8 +208,7 @@ export function Sidebar({
   useEffect(() => {
     if (groupingChosen || !projectsLoaded) return;
     const returning = sidebarProjects.some((project) => project.createdAt < Date.now() - 24 * 60 * 60 * 1000);
-    const grouping = returning ? "projects" : "inbox";
-    setSidebarGrouping(grouping);
+    setSidebarGrouping(returning ? "projects" : "inbox");
     setGroupingChosen(true);
   }, [groupingChosen, projectsLoaded, sidebarProjects, setSidebarGrouping]);
   const doneExpanded = sidebarGrouping === "inbox" && !collapsedInbox.includes("done");
@@ -267,10 +253,7 @@ export function Sidebar({
         const otherIndex = visibleOtherIndexes[index];
         if (!allOtherReachable[otherIndex]) return [];
         const activity = allOtherActivity[otherIndex].data ?? [];
-        const byOtherRecency = (a: Project, b: Project) => {
-          const map = new Map(activity.map((row) => [row.projectId, row.lastActivityAt]));
-          return Math.max(map.get(b.id) ?? 0, b.updatedAt) - Math.max(map.get(a.id) ?? 0, a.updatedAt);
-        };
+        const byOtherRecency = newestFirst(new Map(activity.map((row) => [row.projectId, row.lastActivityAt])));
         const counts = new Map(activity.map((row) => [row.projectId, row.totalAgents]));
         const openHere = openRoute.machine === machine.id ? openDestination?.projectId : undefined;
         const unnamed = machine.projects.filter((project) => project.unnamed && (project.id === openHere || counts.get(project.id))).sort(byOtherRecency);
@@ -344,7 +327,7 @@ export function Sidebar({
   };
   newChatRef.current = () => { void startNewTask(); };
 
-  const { setArchived, rename, removeSession } = useSidebarSessionEdits({ sidebarProjects, isOpen, showOn });
+  const { setArchived, removeSession } = useSidebarSessionEdits({ sidebarProjects, isOpen, showOn });
 
   const sessionWaiting = (session: ChatSession) => session.awaitingInput === true;
   const sidebarRows: SidebarRow[] = [];
@@ -543,23 +526,9 @@ export function Sidebar({
   const defaultRowsHeight = defaultRows.reduce((height, row) => height + sidebarRowHeight(row), 0);
   const railFilter = `${filteredProject?.id ?? ""}\0${allMachineKeys.filter(machineSelection.isMachineVisible).join("\0")}`;
   const { sidebarVirtualizer, sidebarVirtualItems, railTops, railGap, railGhosts, railPins, railStickyBottom, revealSection } = useSidebarRail({
-    sidebarRows,
-    inboxEnd,
-    sidebarGrouping,
-    railFilter,
-    sidebarScrollable,
-    visible,
-    railBodyRef,
-    railHeight,
-    focusedSidebarRow,
+    sidebarRows, inboxEnd, sidebarGrouping, railFilter, sidebarScrollable, visible, railBodyRef, railHeight, focusedSidebarRow,
   });
-  const moveSidebarFocus = useSidebarKeyboard({
-    rows: sidebarScrollable ? sidebarRows : defaultRows,
-    railTops,
-    sidebarScrollable,
-    railBodyRef,
-    setFocusedSidebarRow,
-  });
+  const moveSidebarFocus = useSidebarKeyboard({ rows: sidebarScrollable ? sidebarRows : defaultRows, railTops, sidebarScrollable, railBodyRef, setFocusedSidebarRow });
   const lastVisibleIndex = sidebarVirtualizer.range?.endIndex ?? -1;
   const listReachableRef = useRef(listReachable);
   listReachableRef.current = listReachable;
@@ -578,7 +547,7 @@ export function Sidebar({
     projectRemoved: (project, machine) => {
       if ((machine ?? "local") === openRoute.machine && project.id === openDestination?.projectId) showOn(machine ?? "local", "/projects");
     },
-    openProjectSettings: (project, machine) => showOn(machine ?? "local", projectSettingsLocation(project.id)),
+    openProjectSettings: (project, machine) => showOn(machine ?? "local", `/projects/${encodeURIComponent(project.id)}/settings/project`),
     newProjectChat: (project, machine) => {
       const target = sidebarMachine(machine);
       if (!project.unnamed) startChatIn(target, project.id);
@@ -595,23 +564,14 @@ export function Sidebar({
       markDemoSessionRead(s.id);
       const experiment = DEMO_EXPERIMENT_LABELS[s.id];
       if (experiment) {
-        captureUiEvent({
-          name: "demo_experiment_started",
-          kind: "curated",
-          experiment,
-        });
-        captureUiEvent({
-          name: "first_action",
-          surface: "demo",
-          action: "open_experiment",
-        });
+        captureUiEvent({ name: "demo_experiment_started", kind: "curated", experiment });
+        captureUiEvent({ name: "first_action", surface: "demo", action: "open_experiment" });
       }
     },
     openExperiment: (s, targetProjectId, experimentId, machine) => {
       showOn(machine ?? "local", taskLocation(targetProjectId, targetProjectId === s.projectId ? s.id : null, { kind: "experiment", experimentId, view: "overview" }));
     },
-    openChatProjectSettings: (project, machine) => showOn(machine ?? "local", projectSettingsLocation(project.id)),
-    rename: (s, title, machine) => rename(s, title, sidebarMachine(machine)),
+    rename: (s, title, machine) => mutPatchChatSession.run(sidebarMachine(machine)?.workspace ?? workspace, s, { title }),
     setArchived: (s, archived, working, machine) => setArchived(s, archived, working, sidebarMachine(machine)),
     markBelowDone: (session, machine) => void markBelowDone(session, sidebarMachine(machine)),
     markIdleDone,
@@ -655,12 +615,8 @@ export function Sidebar({
       const toggle = () => {
         const body = railBodyRef.current;
         const pinnedRow = body && top + sidebarRowHeight(row) > body.scrollTop + body.clientHeight - railStickyBottom(row.section) + 1;
-        if (row.collapsed || pinnedRow) {
-          setSectionCollapsed(row.section, false);
-          revealSection(row);
-          return;
-        }
-        setSectionCollapsed(row.section, true);
+        if (row.collapsed || !pinnedRow) toggleSection(row.section);
+        if (row.collapsed || pinnedRow) revealSection(row);
       };
       return (
         <SidebarSectionRow
@@ -799,12 +755,8 @@ export function Sidebar({
             setGroupingChosen(true);
             setSidebarGrouping(grouping);
             if (grouping === "inbox") void offerInboxCleanup();
-            setSidebarExpandedAll(false);
-            setChatLimits({});
-            if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
-          }} workingPlace={workingPlace} onWorkingPlaceChange={(place) => {
-            setWorkingPlace(place);
-          }} />
+            showFromTop();
+          }} workingPlace={workingPlace} onWorkingPlaceChange={setWorkingPlace} />
         </div>
       </div>
       <div className="relative flex-1 min-h-0"
