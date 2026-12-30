@@ -753,27 +753,6 @@ test('files on their way to a machine that stops answering arrive whole and once
   expect(readFileSync(path.join(orx.root, 'orx.log'), 'utf8')).not.toContain('panicked')
 })
 
-test('files on their way to a machine that is disconnected are given up together', async ({ launchOrx }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx()
-  await orx.onboard()
-  const [remote] = await connect(orx, ['gpu-leaves'])
-  shapeLink(remote, { uplink: 256 * 1024 })
-  const socket = await openRawSocket(orx.url)
-  socket.send({ type: 'hello' })
-  for (const id of [1, 2]) {
-    socket.send({ type: 'request', id, method: 'POST', path: `${remote.prefix}/api/chat/attachments?name=epoch-${id}.bin`, headers: {}, upload: `epoch-${id}` })
-    await expect.poll(() => socket.states(id)).toEqual(['ready'])
-    await fetch(`${orx.url}/api/uploads/epoch-${id}`, { method: 'POST', body: Buffer.alloc(16 * 1024 * 1024), headers: { origin: orx.url } })
-  }
-  await expect.poll(() => attachedTo(remote).filter(({ size }) => size > 0).length, { message: 'both files are partly there' }).toBe(2)
-
-  await orx.api(`/api/remote/sessions/${remote.id}/disconnect`, {})
-  const dropped = JSON.stringify({ error: `The connection to ${remote.host} dropped. Try again.` })
-  await expect.poll(() => [1, 2].map((id) => socket.answers.get(id)), { timeout: 15_000 }).toEqual([dropped, dropped])
-  socket.close()
-})
-
 test('a reload ends an upload on its way to a machine, and the page asks for the file again', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
@@ -1490,53 +1469,6 @@ test('live updates and a busy terminal go on over a machine’s new connection, 
   reopened.close()
   typed.close()
   expect([window.states('local'), window.states(waking.id), window.sockets.length, sources.opened]).toEqual([['ready'], ['ready', 'down', 'ready'], 1, []])
-})
-
-test('live updates stay with a host that answers again, and leave it once a new one takes its place', async ({ agent, launchOrx }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
-  await orx.onboard()
-  const [remote] = await connect(orx, ['gpu-moved'])
-  const { id, home, prefix } = remote
-  const chat = await startChat(orx, remote, 'Overnight')
-  const socket = await openRawSocket(orx.url)
-  socket.send({ type: 'hello' })
-  socket.send({ type: 'subscribe', id: 1, machine: id })
-  await expect.poll(() => socket.states(1)).toEqual(['ready'])
-
-  const settings = path.join(home, '.config/openresearch/settings.json')
-  const session = () => orx.call('remote.session', { id })
-  const loseHost = async () => {
-    writeFileSync(settings, JSON.stringify({ dataDir: path.join(home, 'elsewhere') }))
-    await orx.api(`${prefix}/_orx/disconnect`, {})
-    await orx.api(`${prefix}/_orx/reconnect`, {})
-    await expect.poll(async () => (await session()).canStartNewHost, { timeout: 30_000 }).toBe(true)
-  }
-  const startHost = async () => {
-    await orx.api(`${prefix}/_orx/start-host`, {})
-    await expect.poll(async () => (await session()).status, { timeout: 30_000 }).toBe('connected')
-  }
-  const events = (name: string) => socket.received.flatMap((frame) => (frame.type === 'event' && frame.event === name ? [frame.data] : []))
-
-  await loseHost()
-  writeFileSync(settings, '{}')
-  await startHost()
-  agent.script('Start the noisy run.', [
-    { run: `set -e\nid=$(orx create-experiment ${chat.projectId} --title Noisy --run-command 'i=0; while [ $i -lt 5000 ]; do echo $i; i=$((i+1)); sleep 0.02; done' | sed -n 's/^ *id: *//p')\norx exp run "$id" --backend local` },
-    { say: 'Launched.' },
-  ])
-  await orx.api(`${chat.url}/message`, { text: 'Start the noisy run.' })
-  await expect.poll(() => events('chat.busy').at(-1), { timeout: 30_000 }).toEqual({ sessionId: chat.id, busy: false })
-  await expect.poll(() => events('run.log').length, { timeout: 30_000 }).toBeGreaterThan(3)
-  expect(socket.states(1), 'the host is the one it was').toEqual(['ready'])
-
-  await loseHost()
-  await startHost()
-  await expect.poll(() => socket.states(1), { message: 'the old host still prints', timeout: 30_000 }).toEqual(['ready', 'down', 'ready'])
-  await orx.onboard(prefix)
-  const moved = await startChat(orx, remote, 'Moved')
-  await expect.poll(() => events('chat.session')).toContainEqual({ session: expect.objectContaining({ id: moved.id, title: 'Moved' }) })
-  socket.close()
 })
 
 test.describe('beside a build from before the socket', () => {

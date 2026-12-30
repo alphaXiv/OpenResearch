@@ -21,7 +21,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
     )
     .await?;
     let filtered: Vec<Run> = listing.runs.into_iter().map(|run| run.run).collect();
-    let stages: std::collections::HashMap<String, Vec<orx_signals::Phase>> =
+    let stages: std::collections::HashMap<String, Vec<supervisor_shared::signals::Phase>> =
         serde_json::from_value(serde_json::Value::Object(
             listing.stages.unwrap_or_default(),
         ))?;

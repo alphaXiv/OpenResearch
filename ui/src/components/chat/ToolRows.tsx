@@ -24,7 +24,7 @@ import {
   type OpenTranscriptTarget,
 } from "./ActivityLabel";
 import { ToolActivityIcon } from "./glyphs";
-import { baseName } from "@/utils/chat/worklog/steps";
+import { baseName } from "@/utils/chat/worklog/stepTargets";
 import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
 import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
 import type { PaperMeta } from "@/utils/chat/researchActivity";

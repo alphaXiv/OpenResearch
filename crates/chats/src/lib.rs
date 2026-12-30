@@ -3222,7 +3222,7 @@ pub(crate) fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
 
 impl Chats {
     pub(crate) async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return Ok(());
         }
         let turns = self.turns.adopt(turns::Adopt::Expired).await?;
