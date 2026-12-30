@@ -7,10 +7,9 @@ import type { DialogContentProps } from "@/components/ui/dialogs";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { mutMoveChatToProject } from "@/mutations/projects";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { defaultProjectPath } from "./NewProjectForm";
+import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 

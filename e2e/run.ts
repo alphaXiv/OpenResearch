@@ -75,7 +75,7 @@ if (unpinned) {
   releases.push({ version, sha256: { [PLATFORM]: unpinned } })
   process.env.ORX_E2E_UNPINNED_RELEASE = '1'
 }
-const builds: Promise<unknown>[] = [run('cargo', ['build', '--locked']), run('cargo', ['build', '--locked', '--release', '--config', 'profile.release.strip=true', '-p', 'orx-host']), ...releases.map(download)]
+const builds: Promise<unknown>[] = [run('cargo', ['build', '--locked']), run('cargo', ['build', '--locked', '--release', '--config', 'profile.release.strip=true', '-p', 'supervisor']), ...releases.map(download)]
 if (rebuildUi) builds.push(run('pnpm', ['exec', 'vite', 'build'], UI))
 
 const results = await Promise.allSettled(builds)

@@ -104,14 +104,15 @@ import { SettingsCommandTerminal } from "@/components/settings/SshConnectTermina
 import { isWindowsDrivePath } from "@/utils/files/markdownTarget";
 import { projectLabel } from "@/components/projects/NoProject";
 import { ChatPanel } from "@/components/chat/ChatPanel";
-import { findPartById } from "@/utils/chat/chatRendering";
+import { findPartById } from "@/components/chat/ToolRows";
 import { spawnRowTitle } from "@/components/chat/SubagentTranscript";
 import type { FocusedMessage } from "@/components/chat/Transcript";
 import { OptionPicker, usePopover } from "@/components/chat/ModelPicker";
 import { SubagentTab } from "@/components/chat/SubagentTab";
 import { CodeTab, type CodeView } from "@/components/files/CodeTab";
 import { WorktreeTab, type WorktreeView } from "@/components/files/WorktreeTab";
-import { ArtifactsTab, findArtifactEntry } from "@/components/files/ArtifactsTab";
+import { ArtifactsTab } from "@/components/files/ArtifactsTab";
+import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
 import { ClosableTab } from "./ClosableTab";
 import { TabStrip } from "./TabStrip";
 import type { LogSeek } from "@/api/logWindow";

@@ -21,28 +21,18 @@ export const releaseEnv = { ORX_TELEMETRY_ENV: 'e2e', ORX_NO_UPDATE_CHECK: '1' }
 
 const FAKE_SLURM = path.join(import.meta.dirname, 'fake-slurm.ts')
 
-type Leases = Awaited<ReturnType<typeof startOpenResearch>>['leases']
-export type Service = { leases?: Leases; env?: Record<string, string>; seed?: (root: string) => void; close?: () => Promise<unknown> }
+type Service = { env?: Record<string, string>; seed?: (root: string) => void; close?: () => Promise<unknown> }
 export type Place = {
   name: string
   where: string[]
   start?: () => Service | Promise<Service>
   runDir?: (orx: Orx, id: string) => string
-  filesOnHost?: (orx: Orx, id: string) => string[]
-  codeWhenCancelled?: number
-  serviceLines?: RegExp
 }
 
-const engine = (orx: Orx, host: string) => path.join(orx.root, 'remotes', host, '.orx', 'engine')
-const runDirOn = (host: string) => (orx: Orx, id: string) => path.join(engine(orx, host), 'runs', id)
-const onHost = (host: string) => ({
-  runDir: runDirOn(host),
-  filesOnHost: (orx: Orx, id: string) => [runDirOn(host)(orx, id), path.join(engine(orx, host), 'run-signals', `${id}.json`)],
-})
+const runDirOn = (host: string) => (orx: Orx, id: string) => path.join(orx.root, 'remotes', host, '.orx', 'engine', 'runs', id)
 const inLocalRuns = { runDir: (orx: Orx, id: string) => path.join(orx.data, 'local-runs', id) }
-const containerHome = (root: string) => path.join(root, 'remotes', 'trainer-home')
 
-export const sshHost: Place = { name: 'an SSH host', where: ['--backend', 'ssh', '--host', 'gpu-box'], ...onHost('gpu-box') }
+export const sshHost: Place = { name: 'an SSH host', where: ['--backend', 'ssh', '--host', 'gpu-box'], runDir: runDirOn('gpu-box') }
 
 export const thisComputer: Place = { name: 'this computer', where: ['--backend', 'local'], ...inLocalRuns }
 
@@ -61,7 +51,7 @@ export const slurmCluster: Place = {
       for (const program of ['sbatch', 'squeue', 'scancel', 'sacct']) installScript(path.join(root, 'remotes', 'bin', program), `exec '${process.execPath}' '${FAKE_SLURM}' ${program} "$@"`)
     },
   }),
-  ...onHost('cluster'),
+  runDir: runDirOn('cluster'),
 }
 
 export const sshContainer: Place = {
@@ -69,11 +59,9 @@ export const sshContainer: Place = {
   where: ['--backend', 'ssh', '--host', 'gpu-box', '--container', 'trainer'],
   async start() {
     const docker = await startDocker()
-    return { seed: (root) => docker.install(path.join(root, 'remotes', 'bin', 'docker'), containerHome(root)), close: () => docker.close() }
+    return { seed: (root) => docker.install(path.join(root, 'remotes', 'bin', 'docker'), path.join(root, 'remotes', 'trainer-home')), close: () => docker.close() }
   },
   runDir: runDirOn('gpu-box'),
-  filesOnHost: (orx, id) => [runDirOn('gpu-box')(orx, id), path.join(containerHome(orx.root), '.orx', 'runs', id)],
-  codeWhenCancelled: 15,
 }
 
 export const huggingFace: Place = {
@@ -101,7 +89,6 @@ export const kubernetes: Place = {
 export const ray: Place = {
   name: 'Ray',
   where: ['--backend', 'ray'],
-  serviceLines: /^.* -- Runtime env is setting up\.\nRunning entrypoint for job .*\n/,
   async start() {
     const cluster = await startRay()
     return { env: { RAY_DASHBOARD_URL: cluster.url }, close: () => cluster.close() }
@@ -120,7 +107,6 @@ export const modal: Place = {
     env: { ORX_MODAL_PYTHON: 'fake-modal-python', MODAL_TOKEN_ID: 'ak-e2e', MODAL_TOKEN_SECRET: 'as-e2e' },
     seed: (root) => pythonWith('fake-modal', root, 'fake-modal-python'),
   }),
-  codeWhenCancelled: 137,
 }
 
 export const modalGpu: Place = { ...modal, name: 'a Modal GPU', where: ['--backend', 'modal', '--flavor', 't4'] }
@@ -140,7 +126,6 @@ export const rentedBox: Place = {
   async start() {
     const api = await startOpenResearch('rented-box')
     return {
-      leases: api.leases,
       seed(root) {
         installScript(path.join(root, 'remotes', 'bin', 'uv'), 'exit 0')
         const config = path.join(root, 'home', '.config', 'openresearch')
@@ -174,7 +159,7 @@ async function createProject(orx: Orx) {
 
 export type Run = Awaited<ReturnType<Awaited<ReturnType<typeof prepareLaunches>>>>
 
-export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where, runDir, serviceLines = /^/ }: Pick<Place, 'where' | 'runDir' | 'serviceLines'>) {
+export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, place: Pick<Place, 'where' | 'runDir'>) {
   await orx.onboard()
   const project = await createProject(orx)
   const get = async <T>(check: Check<T>, route: string) => {
@@ -182,9 +167,8 @@ export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where,
     await expect(response).toBeOK()
     return checked(check, await response.json())
   }
-  return async (title: string, work: RunStep[] | string) => {
-    const command = typeof work === 'string' ? work : `echo "pid $BASHPID"; ${runs.script(work)}`
-    const created = await orx.cli(['create-experiment', project.id, '--title', title, '--run-command', command])
+  return async (title: string, steps: RunStep[], { where, runDir }: Pick<Place, 'where' | 'runDir'> = place) => {
+    const created = await orx.cli(['create-experiment', project.id, '--title', title, '--run-command', runs.script(steps)])
     const experiment = present(/id: *(\S+)/.exec(created), 'an experiment id')[1]
     const id = present(/Run (\S+) submitted/.exec(await orx.cli(['exp', 'run', experiment, ...where])), 'a run id')[1]
     const log = async () => Buffer.from((await get(object({ data: nullish(string) }), `${id}/log?start=0&end=65536`)).data ?? '', 'base64').toString()
@@ -193,30 +177,19 @@ export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, { where,
       get dir() {
         return present(runDir, 'a run directory')(orx, id)
       },
-      cancel: () => orx.cli(['exp', 'cancel', experiment]),
-      cleanUp: async (): Promise<unknown> => (await page.request.post(`${orx.url}/api/runs/${id}/cleanup`, { headers: { origin: orx.url } })).json(),
       shape: async () => shapeOf((await get(object({ run: object({ backend: object({ handle: anything }) }) }), id)).run.backend.handle, runDir?.(orx, id)),
-      async pid() {
-        await expect.poll(log, title).toMatch(/^pid \d+$/m)
-        return Number(present(/^pid (\d+)$/m.exec(await log()), 'a pid line')[1])
-      },
       ends: (status: string, exitCode?: number) => expect.poll(async () => {
         const { run } = await get(object({ run: object({ status: string, exitCode: nullish(number) }) }), id)
         return { status: run.status, exitCode: run.exitCode }
       }, title).toEqual({ status, exitCode }),
-      logs: (text: string) => expect.poll(async () => (await log()).replace(serviceLines, '').replace(/^pid \d+\n/, ''), title).toBe(text),
-      charts: (points: number[][]) => expect.poll(async () => (await get(object({ series: object({ loss: anything }) }), `${id}/monitor`)).series.loss, title).toEqual(points),
+      logs: (text: string) => expect.poll(log, title).toBe(text),
     }
   }
 }
 
-export const alive = (pid: number) => execFileSync('ps', ['-A', '-o', 'pid=,stat='], { encoding: 'utf8' }).split('\n').map((line) => line.trim().split(/\s+/)).some(([id, stat]) => Number(id) === pid && !stat.startsWith('Z'))
-
-export const readJson = <T>(check: Check<T>, run: Run, name: string) => parse(check, readFileSync(path.join(run.dir, name), 'utf8'))
-export const writeJson = (run: Run, name: string, value: object) => writeFileSync(path.join(run.dir, name), JSON.stringify(value))
 export const hasFile = (run: Run, name: string) => expect.poll(() => existsSync(path.join(run.dir, name)), name).toBe(true)
 
-export const killSupervisor = (run: Run) => process.kill(-readJson(object({ pid: number }), run, 'wrapper.json').pid, 'SIGKILL')
+export const killSupervisor = (run: Run) => process.kill(-parse(object({ pid: number }), readFileSync(path.join(run.dir, 'wrapper.json'), 'utf8')).pid, 'SIGKILL')
 
 export const slurm = (orx: Orx, ...args: string[]) =>
   execFileSync(process.execPath, [FAKE_SLURM, ...args], { env: { ...process.env, HOME: path.join(orx.root, 'remotes', 'cluster') }, encoding: 'utf8' })

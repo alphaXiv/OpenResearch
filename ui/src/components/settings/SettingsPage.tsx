@@ -135,7 +135,7 @@ import {
   reasoningFor,
 } from "@/api/api";
 import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight, DataDirValidation, HostView, K8sSettings, TeamPlan, RayPreflight, RaySettings, SlurmPreflight, SshPreflight } from "@/api/api.gen";
-import { selectionHarness, agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
+import { selectionHarness } from "@/utils/chat/modelSelection";
 
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "@/components/layout/UpdateBanner";
 import { bugReportsOffered } from "@/utils/bugReport";
@@ -160,12 +160,13 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { ModelPicker, OptionPicker } from "@/components/chat/ModelPicker";
 import { LIT_SOURCES, LitSourcesList, useProjectLitSources } from "@/components/chat/LitSourcesPicker";
 import { LIT_SOURCE_NAME } from "@/components/projects/LitSourceLogo";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useDebouncedValue } from "@/components/projects/NewProjectForm";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { endpointMark, foundProviderMark, FREE_MODELS_MARK, harnessMark, listedSignedOut, pickerAgents, providerMark } from "@/components/chat/pickerAgents";
 import { BrandMark, logoMark, ModelMark, modelLab } from "./HarnessLogo";
+import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
 import { ModelSettings } from "./ModelSettings";
 import { StatusBadge } from "@/components/runs/StatusBadge";
 import { SettingsCommandTerminal, SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";

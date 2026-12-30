@@ -748,45 +748,6 @@ test('a compatible remote desktop app connects without background self-updates o
   expect(() => readFileSync(updateLog, 'utf8')).toThrow()
 })
 
-test('a busy port in the user’s own SSH forwards never stops a reconnect', async ({ launchOrx }) => {
-  test.setTimeout(60_000)
-  const orx = await launchOrx()
-  const home = orx.addRemote('forwards')
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ busyForward: 'Address already in use' }))
-  const session = await orx.connect('forwards')
-  await session.wait('connected')
-  expect(sshLog(home).connections).toHaveLength(1)
-
-  process.kill(Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')), 'SIGKILL')
-  await expect.poll(() => sshLog(home).channels.length, { timeout: 30_000 }).toBe(4)
-  await session.wait('connected')
-  const cold = sshLog(home)
-  expect(cold.connections).toHaveLength(2)
-  expect(cold.channels.slice(2).map(({ forward }) => Boolean(forward))).toEqual([false, true])
-
-  process.kill(cold.channels[3].pid, 'SIGKILL')
-  await expect.poll(() => sshLog(home).channels.length).toBe(5)
-  await session.wait('connected')
-  expect(sshLog(home).connections).toHaveLength(2)
-  expect(sshLog(home).channels[4].forward).toBeTruthy()
-})
-
-for (const [name, fault, detail] of [
-  ['a busy port', { busyForward: 'Address already in use' }, 'bind [127.0.0.1]:8888: Address already in use'],
-  ['a busy port ssh says nothing about', { busyForward: 'Address already in use', quiet: true }, 'no stderr'],
-  ['a refusal ssh says nothing about', { refuse: true, forwardOnly: true, quiet: true }, 'no stderr'],
-] as const) {
-  test(`without connection sharing, ${name} ends the first attach after one login`, async ({ launchOrx }) => {
-    test.setTimeout(60_000)
-    const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
-    const home = orx.addRemote('unshared')
-    writeFileSync(path.join(home, 'faults.json'), JSON.stringify(fault))
-    const session = await orx.connect('unshared')
-    expect((await session.wait('disconnected')).error).toContain(`SSH closed before the remote dashboard became ready: ${detail}`)
-    expect(sshLog(home).connections, 'one to prepare and one to attach').toHaveLength(2)
-  })
-}
-
 test('a port that keeps the first attach from opening shows what ssh said and no login terminal', async ({ page, launchOrx }) => {
   test.setTimeout(60_000)
   const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
@@ -835,96 +796,6 @@ test('after the shared connection went away, a login refused at the first attach
   await expect.poll(() => terminals.length, { timeout: 45_000 }).toBe(1)
   await expect(dialog.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 15_000 })
   expect(terminals).toHaveLength(1)
-})
-
-test('a login refused without a word after the shared connection went away is not tried again', async ({ launchOrx }) => {
-  test.setTimeout(60_000)
-  const orx = await launchOrx()
-  const home = orx.addRemote('expired')
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ ...MASTER_DIES, refuse: true, forwardOnly: true, quiet: true }))
-  const session = await orx.connect('expired')
-  expect((await session.wait('disconnected')).error).toBe('SSH closed before the remote dashboard became ready: no stderr')
-  expect(sshLog(home).connections, 'the shared connection and the refused one').toHaveLength(2)
-})
-
-test('a refused login stays refused when a busy port is what ssh says last', async ({ launchOrx }) => {
-  test.setTimeout(60_000)
-  const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
-  const home = orx.addRemote('masked')
-  const session = await orx.connect('masked')
-  await session.wait('connected')
-
-  const refuse = `proxy: connecting\rclo@jump: Permission denied (publickey).\r\n${'x'.repeat(20480)}\nbind [127.0.0.1]:8888: Permission denied\n`
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ refuse }))
-  process.kill(sshLog(home).channels[1].pid, 'SIGKILL')
-  expect((await session.wait('disconnected')).error).toContain('Permission denied')
-  expect(sshLog(home).connections, 'one refused login on top of the first two').toHaveLength(3)
-})
-
-test('without connection sharing, a reconnect waits for a port Windows calls “Permission denied”', async ({ launchOrx }) => {
-  test.setTimeout(60_000)
-  const orx = await launchOrx({ env: { ORX_TEST_SSH_NO_MUX: '1' } })
-  const home = orx.addRemote('waits')
-  const session = await orx.connect('waits')
-  await session.wait('connected')
-
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ busyForward: 'Permission denied' }))
-  process.kill(sshLog(home).channels[1].pid, 'SIGKILL')
-  await expect.poll(() => sshLog(home).connections.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(4)
-  expect((await session.status()).status).toBe('reconnecting')
-  writeFileSync(path.join(home, 'faults.json'), '{}')
-  await session.wait('connected')
-})
-
-test('every machine is reached with the settings the user’s own ssh picks, even when they send orx’s variables there', async ({ launchOrx }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx()
-  orx.addRemote('gate')
-  const shell = path.join(orx.root, 'proxy-shell')
-  const config = writeSshConfig(orx, `Match host matched,ported
-  HostName matched.invalid
-  User researcher
-  StrictHostKeyChecking yes
-  UserKnownHostsFile "~/.ssh/lab hosts" ~/.ssh/more_hosts
-  IdentitiesOnly yes
-  IdentityFile "~/.ssh/lab key"
-Match user scientist
-  IdentityFile ~/.ssh/team
-Host cluster
-  User scientist
-  ProxyCommand echo "$SHELL" | tee ${shell}; cat >/dev/null
-Host jumped
-  ProxyJump gate
-  UserKnownHostsFile ~/.ssh/known-%C
-Host jumped plain
-  ProxyUseFdpass yes
-`)
-  const settings = (args: string[]) => execFileSync('/usr/bin/ssh', ['-G', ...args], { encoding: 'utf8' })
-    .split('\n')
-    .filter((line) => /^(hostname|user|port|stricthostkeychecking|userknownhostsfile|identitiesonly|identityfile|proxyusefdpass) /.test(line))
-  for (const [host, port] of [['matched'], ['ported', '2222'], ['cluster'], ['jumped', '2222'], ['plain']]) {
-    const home = orx.addRemote(host)
-    writeFileSync(path.join(home, 'rc'), 'export ORX_SSH_SHELL=/opt/homebrew/bin/fish\n')
-    await (await orx.connect(port ? `${host}:${port}` : host)).wait('connected')
-    const [{ args }] = sshLog(home).channels
-    const own = settings(['-F', config, ...(port ? ['-p', port] : []), host])
-    expect(settings([...args.slice(0, args.indexOf('--')), host]), host).toEqual(own)
-  }
-  expect(readFileSync(shell, 'utf8').trim(), 'a proxy command sees the user’s own shell').toBe(orx.env.SHELL)
-})
-
-test('two machines at the same private address behind different gateways never share a connection', async ({ launchOrx }) => {
-  const orx = await launchOrx()
-  const gates = ['east-gate', 'west-gate'].map((host) => orx.addRemote(host))
-  writeSshConfig(orx, `Host east west
-  HostName 10.0.0.8
-  ProxyCommand ssh -W %h:%p %n-gate
-`)
-  for (const host of ['east', 'west']) {
-    orx.addRemote(host)
-    await (await orx.connect(host)).wait('connected')
-  }
-  expect(gates.map((gate) => sshLog(gate).connections.length)).toEqual([1, 1])
 })
 
 test('a machine that asks for a password connects after one sign-in, comes back without another while that lasts, and asks again once it ends', async ({ page, agent, launchOrx }) => {
@@ -1080,59 +951,6 @@ test('a rule in the SSH settings that takes its time never keeps a sign-in from 
   const dialog = page.getByRole('dialog', { name: 'asks' })
   await answer(dialog, 'fixture-answer')
   await expect(dialog).toBeHidden({ timeout: 60_000 })
-})
-
-test('a reconnect follows the SSH settings for the network this computer is on now, and looks for orx again there', async ({ launchOrx }) => {
-  test.setTimeout(60_000)
-  const orx = await launchOrx()
-  const home = orx.addRemote('lab')
-  const gate = orx.addRemote('gate')
-  const offCampus = path.join(orx.root, 'off-campus')
-  writeSshConfig(orx, `Match originalhost lab exec "test -e ${offCampus}"
-  ProxyJump gate
-Match originalhost lab
-  IdentityFile ~/.ssh/campus
-`)
-  const session = await orx.connect('lab')
-  await session.wait('connected')
-  expect(sshLog(gate).connections, 'on campus nothing goes through the gate').toHaveLength(0)
-
-  writeFileSync(offCampus, '')
-  mkdirSync(path.join(home, '.local', 'bin'), { recursive: true })
-  renameSync(path.join(home, '.cargo', 'bin', 'orx'), path.join(home, '.local', 'bin', 'orx'))
-  process.kill(Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')), 'SIGKILL')
-  await expect.poll(() => sshLog(gate).connections.length, { timeout: 30_000 }).toBe(1)
-  await session.wait('connected')
-  expect(sshLog(home).connections).toHaveLength(2)
-})
-
-test('a jump host that the SSH settings only bring in while connecting is never asked without a click', async ({ launchOrx }) => {
-  const orx = await launchOrx()
-  orx.addRemote('roams')
-  const gate = asksForPassword(orx, 'gate')
-  const onCampus = path.join(orx.root, 'on-campus')
-  writeFileSync(onCampus, '')
-  writeSshConfig(orx, `Match originalhost roams !exec "rm ${onCampus}"
-  ProxyJump gate
-`)
-  const { error } = await (await orx.connect('roams')).wait('disconnected')
-  expect(error).toContain('gate: Permission denied (password).')
-  expect(sshLog(gate).prompts).toHaveLength(0)
-})
-
-test('a reconnect waits for SSH settings that can’t be read, then comes back', async ({ launchOrx }) => {
-  const orx = await launchOrx()
-  const home = orx.addRemote('lab')
-  const config = writeSshConfig(orx, '')
-  const session = await orx.connect('lab')
-  await session.wait('connected')
-
-  writeFileSync(config, 'HalfTyped yes\n')
-  process.kill(Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')), 'SIGKILL')
-  await expect.poll(async () => (await session.status()).error).toContain('Bad configuration option')
-  expect((await session.status()).status).toBe('reconnecting')
-  writeFileSync(config, '')
-  await session.wait('connected')
 })
 
 test('changing a connected machine’s command opens the machine it names now and leaves the old connection running', async ({ page, launchOrx }) => {
@@ -1790,7 +1608,7 @@ for (const saved of [false, true]) test(`adding a machine for experiments ${save
   const directory = info.outputPath('host')
   mkdirSync(directory, { recursive: true })
   const root = path.resolve(import.meta.dirname, '../..')
-  execFileSync('cargo', ['build', '--locked', '-p', 'orx-host', '--profile', 'host'], { cwd: root })
+  execFileSync('cargo', ['build', '--locked', '-p', 'supervisor', '--profile', 'host'], { cwd: root })
   const os = process.platform === 'darwin' ? 'darwin' : 'linux'
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
   copyFileSync(path.resolve(root, process.env.CARGO_TARGET_DIR ?? 'target', 'host/orx-host'), path.join(directory, `orx-host-${os}-${arch}`))

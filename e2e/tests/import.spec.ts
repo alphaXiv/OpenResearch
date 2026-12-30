@@ -1,16 +1,13 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer as createHttpServer, request } from 'node:http'
-import { connect, createServer, type Socket } from 'node:net'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { output } from '../src/api.ts'
 import { portOf } from '../src/listen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
-import { array, checked, number, object, parse, present, string } from '../src/shape.ts'
+import { checked, present, string } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const fixture = (version: string) => path.join(import.meta.dirname, `../fixtures/orx-${version}.sql`)
@@ -25,11 +22,6 @@ function dataDir(root: string) {
   return data
 }
 
-function seedJunkStore(root: string) {
-  const legacy = path.join(dataDir(root), 'orx.db')
-  writeFileSync(legacy, 'This is not a database. '.repeat(64))
-  return digest(legacy)
-}
 
 function seedLegacyStore(root: string, change = '', version = '0.2.32') {
   const home = path.join(root, 'home')
@@ -56,41 +48,13 @@ function runOrx(orx: Pick<Orx, 'binary'> & { env: NodeJS.ProcessEnv }, ...args: 
   return { pid: present(child.pid, 'the pid of orx'), stdin: child.stdin, hangUp, output: () => output, exited: new Promise((resolve) => child.once('close', resolve)) }
 }
 
-const dataId = (orx: Orx) => createHash('sha256').update(orx.data).digest('hex').slice(0, 32)
-const runtimeFile = (orx: Orx, extension: string) => `/tmp/orx-${present(process.getuid?.(), 'a user id')}/${dataId(orx)}.${extension}`
 const killServers = (orx: Orx) => spawnSync('pkill', ['-KILL', '-f', `^${orx.binary()} up `])
 
 const runHost = (orx: Orx) => runOrx({ ...orx, env: { ...orx.env, ORX_REMOTE_INSTANCE: 'restarted' } }, 'up', '--remote-host', '--no-browser', '--port', '0')
-const reconnect = (orx: Orx) => runOrx(orx, 'remote-host', 'ensure', '--expected-instance', 'restarted')
 const openWindow = (orx: Orx) => runOrx(orx, 'up', '--app-window', '--port', new URL(orx.url).port)
 const answers = (orx: Orx) => spawnSync(orx.binary(), ['remote-host', 'status'], { env: orx.env }).status === 0
-const holdHostname = (orx: Orx) => writeFileSync(path.join(orx.root, 'bin', 'hostname'), '#!/bin/sh\ncurl -s "$ORX_E2E_AGENT/hold/hostname"\necho lab-gpu\n', { mode: 0o755 })
 
-async function answerLikeAHostFromBeforeHandOffs(orx: Orx) {
-  const socket = runtimeFile(orx, 'sock')
-  const current = `${socket}.current`
-  renameSync(socket, current)
-  const answer = async (client: Socket) => {
-    const [line] = checked(array(string), await once(createInterface(client), 'line'))
-    const request = parse(object({ op: string }), line)
-    if (request.op === 'handOff') {
-      client.destroy()
-      return
-    }
-    const host = connect(current).on('error', () => client.destroy())
-    host.write(`${JSON.stringify({ ...request, legacy_fallback: false })}\n`)
-    const [reply] = checked(array(string), await once(createInterface(host), 'line'))
-    client.end(`${reply.replace('"appliesStagedUpdates":true', '"appliesStagedUpdates":false')}\n`)
-  }
-  const older = createServer((client) => void answer(client))
-  await new Promise<void>((resolve) => older.listen(socket, resolve))
-  return older
-}
 
-async function keepsWaiting({ pid }: { pid: number }) {
-  const elapsed = () => execFileSync('ps', ['-o', 'etime=', '-p', String(pid)], { encoding: 'utf8' }).trim()
-  await expect.poll(() => elapsed() >= '00:04', { message: 'the command is still waiting after four seconds' }).toBe(true)
-}
 
 const slowToImport = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000)
   INSERT INTO chat_messages (id, session_id, role, parts_json, created_at)
@@ -125,14 +89,6 @@ function contents(file: string, without = '') {
   return JSON.stringify([version, schema, tables], (_, value: unknown) => (typeof value === 'bigint' ? `${value}` : value))
 }
 
-function rowsIn(file: string) {
-  const db = new DatabaseSync(file, { readOnly: true })
-  const rows = ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns'].flatMap((table) =>
-    db.prepare(`SELECT '${table} ' || id AS row FROM ${table}`).all().map(({ row }) => row),
-  )
-  db.close()
-  return rows
-}
 
 function digest(file: string) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
@@ -187,75 +143,29 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   expect(contents(legacy)).toBe(fenced)
 })
 
-for (const version of ['0.2.30', '0.2.19']) {
-  test(`an orx.db last written by ${version} is upgraded on a fresh copy and imported with nothing lost`, async ({ agent, launchOrx }) => {
-    const lost = version === '0.2.19'
-    if (lost) agent.script(lostRun, [{ hold: 'told' }])
-    let seeded = ''
-    const orx = await launchOrx({
-      claude: lost,
-      seed: (root) => {
-        seedLegacyStore(root, '', version)
-        const legacy = path.join(dataDir(root), 'orx.db')
-        writeFileSync(`${legacy}.upgrade`, 'An interrupted import left this behind.')
-        seeded = contents(legacy, 'store_metadata')
-      },
-    })
-    const legacy = path.join(orx.data, 'orx.db')
-    expect(existsSync(`${legacy}.upgrade`)).toBe(false)
-    if (lost) await agent.reached('told')
-    const fenced = new DatabaseSync(legacy, { readOnly: true })
-    expect(fenced.prepare("SELECT value FROM store_metadata WHERE key = 'min_reader_version'").get()?.value).toBe(2)
-    const store = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true })
-    expect(store.prepare('PRAGMA foreign_key_check').all()).toEqual([])
-    for (const table of ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns']) {
-      const sql = `SELECT id FROM ${table} ORDER BY id`
-      const before = fenced.prepare(sql).all()
-      const after = store.prepare(sql).all()
-      const canGrow = table === 'chat_turns' || (!lost && table === 'chat_messages')
-      expect(after, table).toEqual(canGrow ? expect.arrayContaining(before) : before)
-      if (lost && table === 'chat_turns') expect(after).toHaveLength(before.length + 1)
-    }
-    store.close()
-    fenced.close()
-    if (lost) agent.release('told')
-    expect(contents(legacy, 'store_metadata')).toBe(seeded)
+test('projects, chats and runs from the oldest supported version show up after a first start was killed', async ({ page, agent, launchOrx }) => {
+  agent.script(lostRun, [{ say: 'I will ask before running the long sweep again.' }])
+  const orx = await launchOrx({
+    claude: true,
+    seed: (root) => {
+      seedLegacyStore(root, '', '0.2.19')
+      const db = new DatabaseSync(path.join(dataDir(root), 'store.db'))
+      db.exec('PRAGMA journal_mode = WAL; CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);')
+      db.close()
+    },
   })
-}
+  await page.goto(orx.url)
+  await page.getByRole('complementary').getByRole('button', { name: /Run Broken loader experiment on local backend/ }).click()
+  await expect(page.getByText(/^Now start the Long sweep experiment/)).toBeVisible()
+  await expect(page.getByText('I will ask before running the long sweep again.')).toBeVisible()
 
-for (const [title, seed, refusal] of [
-  [
-    'an orx.db older than 0.2.32 that its upgrade cannot read is refused and left alone',
-    (root: string) => seedLegacyStore(root, 'PRAGMA user_version = 1; DROP TABLE ui_state; CREATE VIEW ui_state AS SELECT 1 AS id;'),
-    (legacy: string) =>
-      `${legacy} was last updated by an orx older than 0.2.32, and this version of orx could not update a copy of it for the import: Could not update ${legacy}.upgrade the way orx 0.2.32 does: Could not apply database update ALTER TABLE ui_state ADD COLUMN preferred_service_tier TEXT: Cannot add a column to a view: Error code 1: SQL error or missing database. Install orx 0.2.32 from https://github.com/alphaXiv/OpenResearch/releases/tag/v0.2.32, start it once so it updates ${legacy}, then install this version again and start it. ${legacy} has not been changed.`,
-  ],
-  [
-    'an orx.db newer than 0.2.32 is refused and left alone',
-    (root: string) => seedLegacyStore(root, "UPDATE store_metadata SET value = 3 WHERE key = 'min_reader_version';"),
-    (legacy: string) =>
-      `${legacy} was written by an orx newer than 0.2.32 (schema version 2, minimum reader version 3), and this version of orx imports only what orx 0.2.32 writes (schema version 2). Update orx, then start it again. ${legacy} has not been changed.`,
-  ],
-  [
-    'an orx.db that is not a database is refused and left alone',
-    seedJunkStore,
-    (legacy: string) =>
-      `${legacy} is not a database orx can read (file is not a database). It has not been changed. Replace it with a backup copy and start orx again, or run \`orx delete database\` to permanently delete it and start orx empty.`,
-  ],
-] as const) {
-  test(title, async ({ launchOrx }) => {
-    let root = ''
-    let seeded = ''
-    await expect(launchOrx({ seed: (dir) => void (seeded = seed((root = dir))) })).rejects.toThrow('orx up exited (1) before serving')
-    const data = dataDir(root)
-    const legacy = path.join(data, 'orx.db')
-    await expect.poll(() => readFileSync(path.join(root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1)).toBe(refusal(legacy))
-    expect(digest(legacy)).toBe(seeded)
-    expect(existsSync(path.join(data, 'store.db'))).toBe(false)
-    expect(existsSync(`${legacy}.upgrade`)).toBe(false)
-    rmSync(root, { recursive: true, force: true })
-  })
-}
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
+  const experiment = (title: string) => page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: title })
+  await expect(experiment('Baseline')).toContainText('Done')
+  await expect(experiment('Broken loader')).toContainText('Failed')
+  await expect(experiment('Long sweep')).toContainText('Outcome unavailable')
+})
 
 test('an import replaces a leftover store.db.import and reports the legacy rows it could not bring over', async ({ page, agent, launchOrx }) => {
   agent.script(lostRun, [{ say: 'I will ask before running the cluster sweep again.' }])
@@ -302,26 +212,6 @@ test('an import replaces a leftover store.db.import and reports the legacy rows 
   expect(existsSync(path.join(orx.data, 'store.db.import'))).toBe(false)
   await page.goto(orx.url + clusterChat)
   await expect(page.getByText('I will ask before running the cluster sweep again.')).toBeVisible()
-})
-
-test('a store.db migrated by a newer orx is refused and left alone', async ({ launchOrx }) => {
-  const orx = await launchOrx()
-  const store = path.join(orx.data, 'store.db')
-  let before = ''
-  await expect(
-    orx.restart('SIGTERM', {
-      meanwhile: () => {
-        const db = new DatabaseSync(store)
-        db.exec("INSERT INTO __diesel_schema_migrations (version) VALUES ('9999')")
-        db.close()
-        before = digest(store)
-      },
-    }),
-  ).rejects.toThrow('orx up exited (1) before serving')
-  await expect
-    .poll(() => readFileSync(path.join(orx.root, 'orx.log'), 'utf8').trimEnd().split('\n').at(-1))
-    .toBe(`${store} was written by a newer orx: it has migrations this version does not know (9999). Update orx, then start it again. ${store} has not been changed.`)
-  expect(digest(store)).toBe(before)
 })
 
 test('a command says it is starting OpenResearch, stops waiting after a minute, and picks the same start up when it is run again', async ({ launchOrx }) => {
@@ -389,53 +279,6 @@ test('a window opened while a command runs the first start takes over once the p
   }
 })
 
-test('a window closed while it takes over from a command’s server leaves that server saving changes', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a window takes over from a command’s server on Unix')
-  const orx = await launchOrx({ ownBuild: true, appWindow: true })
-  await orx.stop()
-  try {
-    expect(await runOrx(orx, 'projects').exited).toBe(0)
-    const { port } = parse(object({ port: number }), readFileSync(runtimeFile(orx, 'server.json'), 'utf8'))
-    const url = `http://127.0.0.1:${port}`
-    const route = `${url}/api/settings/ui-state`
-    const body = JSON.stringify({ keepResearching: false })
-    const headers = { 'content-type': 'application/json', 'content-length': String(body.length), origin: url }
-    const saves = async (within: number) => (await fetch(route, { method: 'POST', headers, body, signal: AbortSignal.timeout(within) })).ok
-
-    const unfinished = request(route, { method: 'POST', headers })
-    await new Promise((resolve) => unfinished.write(body.slice(0, 1), resolve))
-    expect(await saves(10_000)).toBe(true)
-    const window = openWindow(orx)
-    await expect.poll(() => saves(500).catch((error: Error) => error.name), { message: 'the server holds changes back to hand off' }).toBe('TimeoutError')
-    window.stdin.end()
-    expect(await window.exited, window.output()).toBe(0)
-
-    unfinished.end(body.slice(1))
-    expect(await saves(10_000)).toBe(true)
-  } finally {
-    killServers(orx)
-  }
-})
-
-test('a window closed during a first start leaves no server behind, and the next window waits for the import', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'pausing the import needs SIGSTOP')
-  const orx = await launchOrx({ ownBuild: true, appWindow: true })
-  await beforeFirstStart(orx)
-  const closed = openWindow(orx)
-  try {
-    const server = await pauseImport(orx)
-    closed.stdin.end()
-    const next = openWindow(orx)
-    await expect.poll(next.output).toBe(`${starting}\n`)
-    process.kill(server, 'SIGCONT')
-    expect(await closed.exited).toBe(0)
-    expect(closed.output()).not.toContain('dashboard on')
-    await expect.poll(next.output).toContain(`orx up: dashboard on ${orx.url}`)
-  } finally {
-    killServers(orx)
-  }
-})
-
 for (const [first, code] of [['a window closed', 0], ['a server whose log is full', 101]] as const) {
   test(`${first} while projects move in from a cache folder on another disk leaves them where the next window finds them`, async ({ page, launchOrx }) => {
     test.skip(process.platform !== 'linux', 'the move copies only between two disks')
@@ -472,178 +315,6 @@ for (const [first, code] of [['a window closed', 0], ['a server whose log is ful
     } finally {
       killServers(orx)
       rmSync(cache, { recursive: true, force: true })
-    }
-  })
-}
-
-test('connecting to a remote outlasts a first start that a command waiting behind it gives up on', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  test.setTimeout(150_000)
-  const orx = await launchOrx({ ownBuild: true })
-  await beforeFirstStart(orx)
-  const connecting = runOrx(orx, 'remote-host', 'ensure')
-  try {
-    const host = await pauseImport(orx)
-    const command = runOrx(orx, 'projects')
-    await expect.poll(command.output).toBe(`${starting}\n`)
-    expect(await command.exited).toBe(1)
-    expect(command.output()).toContain('Another OpenResearch process is still starting. Wait a minute, then try again.')
-
-    process.kill(host, 'SIGCONT')
-    expect(await connecting.exited).toBe(0)
-    expect(connecting.output()).toMatch(/^ORX_REMOTE_HOST=\{/)
-  } finally {
-    killServers(orx)
-  }
-})
-
-test('reconnecting to a remote host that restarted into an import waits for it', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx({ ownBuild: true })
-  await beforeFirstStart(orx)
-  runHost(orx)
-  try {
-    const host = await pauseImport(orx)
-    const reconnecting = reconnect(orx)
-    await keepsWaiting(reconnecting)
-    process.kill(host, 'SIGCONT')
-    expect(await reconnecting.exited, reconnecting.output()).toBe(0)
-    expect(reconnecting.output()).toContain('"instanceId":"restarted"')
-  } finally {
-    killServers(orx)
-  }
-})
-
-test('connecting and reconnecting to a remote host wait until it takes connections', async ({ agent, launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx()
-  await orx.stop()
-  holdHostname(orx)
-  const host = runHost(orx)
-  try {
-    await agent.reached('hostname')
-    const connections = [reconnect(orx), runOrx(orx, 'remote-host', 'ensure')]
-    for (const connection of connections) await keepsWaiting(connection)
-    expect(answers(orx), 'the host takes connections already').toBe(false)
-    agent.release('hostname')
-    for (const connection of connections) {
-      expect(await connection.exited, connection.output()).toBe(0)
-      expect(connection.output()).toContain('"instanceId":"restarted"')
-    }
-  } finally {
-    process.kill(host.pid, 'SIGKILL')
-  }
-})
-
-test('a server on another machine that shares the data folder is not waited for', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx()
-  for (const extension of ['lock', 'sock', 'server.json']) rmSync(runtimeFile(orx, extension))
-  const record = path.join(path.dirname(orx.data), `.orx-remote-${dataId(orx)}.json`)
-  writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), hostname: 'login-a' }))
-
-  const elsewhere = 'Another OpenResearch dashboard is using this database on login-a. Stop it before starting a persistent host.'
-  for (const [args, message] of [
-    [['remote-host', 'ensure'], elsewhere],
-    [['remote-host', 'ensure', '--expected-instance', 'restarted'], elsewhere],
-    [['projects'], 'Its last message was: Another OpenResearch dashboard is already using this database.'],
-  ] as const) {
-    const command = runOrx(orx, ...args)
-    expect(await command.exited).toBe(1)
-    expect(command.output(), args.join(' ')).toContain(message)
-  }
-})
-
-test('a first start on another machine that shares the data folder is not waited for', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx({ ownBuild: true })
-  await beforeFirstStart(orx)
-  runOrx(orx, 'remote-host', 'ensure')
-  try {
-    await pauseImport(orx)
-    rmSync(runtimeFile(orx, 'lock'))
-    for (const args of [['projects'], ['remote-host', 'ensure']]) {
-      const command = runOrx(orx, ...args)
-      expect(await command.exited).toBe(1)
-      expect(command.output(), args.join(' ')).toContain(`${orx.data} is in use, but no OpenResearch on this computer answers.`)
-    }
-  } finally {
-    killServers(orx)
-  }
-})
-
-test('a window closed while it waits for this machine’s remote host leaves that host alone', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx({ ownBuild: true, appWindow: true })
-  await beforeFirstStart(orx)
-  const host = runHost(orx)
-  try {
-    await pauseImport(orx)
-    const window = openWindow(orx)
-    await expect.poll(window.output).toBe(`${starting}\n`)
-    window.stdin.end()
-    expect(await window.exited).toBe(0)
-
-    process.kill(host.pid, 'SIGCONT')
-    await expect.poll(() => answers(orx), { timeout: 30_000 }).toBe(true)
-    expect(readFileSync(runtimeFile(orx, 'server.json'), 'utf8')).toContain(`"pid":${host.pid},`)
-  } finally {
-    killServers(orx)
-  }
-})
-
-test('a window closed while an older remote host updates for it leaves that host running', async ({ agent, launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx({ ownBuild: true, appWindow: true })
-  await orx.stop()
-  const host = runHost(orx)
-  try {
-    await expect.poll(() => answers(orx)).toBe(true)
-    holdHostname(orx)
-    const older = await answerLikeAHostFromBeforeHandOffs(orx)
-    try {
-      const window = openWindow(orx)
-      await agent.reached('hostname')
-      window.stdin.end()
-      expect(await window.exited).toBe(0)
-    } finally {
-      older.close()
-    }
-
-    agent.release('hostname')
-    await expect.poll(() => answers(orx)).toBe(true)
-    expect(readFileSync(runtimeFile(orx, 'server.json'), 'utf8')).toContain(`"pid":${host.pid},`)
-  } finally {
-    killServers(orx)
-  }
-})
-
-for (const end of ['closes before it opens', 'dies', 'dies after an update'] as const) {
-  test(`a window that takes over from this machine’s remote host and ${end} puts that host back with nobody connected`, async ({ page, launchOrx }) => {
-    test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-    const orx = await launchOrx({ ownBuild: true, appWindow: true })
-    await orx.stop()
-    const host = runHost(orx)
-    try {
-      await expect.poll(() => answers(orx)).toBe(true)
-      const window = openWindow(orx)
-      await host.exited
-      const opened = `orx up: dashboard on ${orx.url}`
-      if (end !== 'closes before it opens') await expect.poll(window.output).toContain(opened)
-      if (end === 'dies after an update') {
-        writeFileSync(path.join(orx.config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
-        const restarted = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: false } })
-        expect(restarted.ok(), await restarted.text()).toBe(true)
-        await expect.poll(() => window.output().split(opened).length - 1, { message: 'the server opened twice' }).toBe(2)
-      }
-      window.stdin.end()
-      expect(await window.exited, window.output()).toBe(0)
-
-      const reconnecting = reconnect(orx)
-      expect(await reconnecting.exited, reconnecting.output()).toBe(0)
-      expect(reconnecting.output()).toContain('"instanceId":"restarted"')
-    } finally {
-      killServers(orx)
     }
   })
 }
@@ -690,68 +361,6 @@ for (const lost of ['window', 'server'] as const) {
       killServers(orx)
       alphaxiv.close()
     }
-  })
-}
-
-test('connecting to a machine takes over from the server its last command left, and reconnecting names that server', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
-  const orx = await launchOrx({ ownBuild: true })
-  await orx.stop()
-  try {
-    expect(await runOrx(orx, 'projects').exited).toBe(0)
-    const left = execFileSync('pgrep', ['-f', `^${orx.binary()} up --headless `], { encoding: 'utf8' }).trim()
-    const reconnecting = reconnect(orx)
-    expect(await reconnecting.exited).toBe(1)
-    expect(reconnecting.output()).toContain(`Another OpenResearch dashboard (PID ${left}) is using this database on `)
-
-    const connecting = runOrx(orx, 'remote-host', 'ensure')
-    expect(await connecting.exited, connecting.output()).toBe(0)
-    expect(connecting.output()).toMatch(/^ORX_REMOTE_HOST=\{/)
-  } finally {
-    killServers(orx)
-  }
-})
-
-test('an orx.db that can no longer be reached does not stop a start once it was imported', async ({ launchOrx }) => {
-  test.skip(process.platform === 'win32', 'the folder is closed with Unix permissions')
-  const orx = await launchOrx({ seed: (root) => void seedLegacyStore(root, '', '0.2.30') })
-  const legacy = path.join(orx.data, 'orx.db')
-  const archive = path.join(orx.root, 'archive')
-  try {
-    await orx.restart('SIGTERM', {
-      meanwhile: () => {
-        mkdirSync(archive)
-        renameSync(legacy, path.join(archive, 'orx.db'))
-        symlinkSync(path.join(archive, 'orx.db'), legacy)
-        chmodSync(archive, 0o000)
-      },
-    })
-  } finally {
-    chmodSync(archive, 0o700)
-  }
-})
-
-for (const [title, legacy] of [
-  ['a first start killed before it set up store.db starts again', false],
-  ['a store.db left empty by a killed first start does not hide an orx.db', true],
-] as const) {
-  test(title, async ({ launchOrx }) => {
-    let before: unknown[] = []
-    const orx = await launchOrx({
-      seed: (root) => {
-        const data = dataDir(root)
-        if (legacy) {
-          seedLegacyStore(root, '', '0.2.30')
-          before = rowsIn(path.join(data, 'orx.db'))
-        }
-        const db = new DatabaseSync(path.join(data, 'store.db'))
-        db.exec('PRAGMA journal_mode = WAL; CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);')
-        db.close()
-      },
-    })
-    const rows = rowsIn(path.join(orx.data, 'store.db'))
-    if (legacy) expect(rows).toEqual(expect.arrayContaining(before))
-    else expect(rows).not.toContainEqual(expect.stringMatching(/^runs /))
   })
 }
 

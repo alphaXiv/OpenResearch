@@ -19,16 +19,14 @@ import {
   isTurnStatusPart,
   questionReplies,
   streamTailTool,
-  findPartById,
 } from "@/utils/chat/chatRendering";
-import { startsTurn } from "@/utils/chat/turns";
 import { recoveryAction as parseRecoveryAction } from "@/utils/chat/chatRecovery";
 import { activityInProgress, inputString, permissionActivityLabel, toolActivity } from "@/utils/chat/worklog/activity";
 import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import { DisclosureState } from "./Disclosure";
-import type { OpenSubagent, FailureActions } from "./ToolRows";
-import { messageHasVisibleContent, Message } from "./Message";
+import { findPartById, type OpenSubagent, type FailureActions } from "./ToolRows";
+import { messageHasVisibleContent, Message, startsTurn } from "./Message";
 import { dayKey, dayLabel, useTodayMs } from "@/utils/chat/chatDates";
 
 interface AnnouncedToolState {
@@ -56,6 +54,23 @@ function latestToolStates(messages: ChatMessage[]): { messageId: string; states:
   };
   visit(message.parts, message.id);
   return { messageId: message.id, states };
+}
+
+const launchesByMessage = new WeakMap<ChatMessage, [string, ChatPart][]>();
+
+function delegateLaunches(message: ChatMessage) {
+  const cached = launchesByMessage.get(message);
+  if (cached) return cached;
+  const launches: [string, ChatPart][] = [];
+  for (const part of message.parts) {
+    const output = part.state?.output;
+    if (part.type !== "tool" || !output?.includes("chat_")) continue;
+    for (const id of toolActivity(part).spawnedSessionIds ?? []) {
+      if (output.includes(id)) launches.push([id, part]);
+    }
+  }
+  launchesByMessage.set(message, launches);
+  return launches;
 }
 
 function reviewRequestRow(rows: ChatMessage[][], from: number): number {
@@ -297,6 +312,15 @@ export const Transcript = memo(({
   const delegatesByRow = useMemo(() => {
     type RowDelegates = { atEnd: DelegateRow[]; inline: Map<string, DelegateRow[]>; reviewer?: DelegateRow };
     const rows = new Map<number, RowDelegates>();
+    if (!delegates.length) return rows;
+    const launches = new Map<string, { row: number; part: ChatPart }>();
+    visibleMessages.forEach((group, row) => {
+      for (const message of group) {
+        for (const [id, part] of delegateLaunches(message)) {
+          if (!launches.has(id)) launches.set(id, { row, part });
+        }
+      }
+    });
     const rowOf = (index: number) => {
       const row: RowDelegates = rows.get(index) ?? { atEnd: [], inline: new Map() };
       rows.set(index, row);
@@ -305,22 +329,19 @@ export const Transcript = memo(({
     for (const delegate of delegates) {
       const { session, status } = delegate;
       const settled = status === "finished" || status === "failed" || status === "stopped";
-      const launchedBy = (part: ChatPart) => part.type === "tool" && Boolean(part.state?.output?.includes(session.id))
-        && Boolean(toolActivity(part).spawnedSessionIds?.includes(session.id));
-      const launchRow = visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy)));
-      const launch = visibleMessages[launchRow]?.flatMap((message) => message.parts).find(launchedBy);
-      const reviewCall = launch ?? (settled ? undefined : visibleMessages.at(-1)?.flatMap((message) => message.parts).find((part) =>
+      const launch = launches.get(session.id);
+      const reviewCall = launch?.part ?? (settled ? undefined : visibleMessages.at(-1)?.flatMap((message) => message.parts).find((part) =>
         part.type === "tool" && part.state?.status === "running" && !part.state.output && toolActivity(part).review));
       const requestRow = reviewCall && toolActivity(reviewCall).review
-        ? reviewRequestRow(visibleMessages, launch ? launchRow : visibleMessages.length - 1)
+        ? reviewRequestRow(visibleMessages, launch?.row ?? visibleMessages.length - 1)
         : -1;
       if (requestRow >= 0 && !rows.get(requestRow)?.reviewer) {
         rowOf(requestRow).reviewer = delegate;
         if (status !== "asking" && status !== "approval") continue;
       }
       if (launch && settled) {
-        const { inline } = rowOf(launchRow);
-        inline.set(launch.id, [...(inline.get(launch.id) ?? []), delegate]);
+        const { inline } = rowOf(launch.row);
+        inline.set(launch.part.id, [...(inline.get(launch.part.id) ?? []), delegate]);
         continue;
       }
 
