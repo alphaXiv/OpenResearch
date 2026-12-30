@@ -454,6 +454,7 @@ export function AgentList({ remote, host, onboarding }: {
   const found: FoundProvider[] = !opencode?.installed ? []
     : opencode.foundProviders ?? [...new Set(signIns)].filter((id) => id && !recorded(id)).map((id) => ({ id, sources: ["catalog"], removable: false }));
   const terminalLogins = opencode?.terminalLogins ?? [];
+  const terminalOnly = terminalLogins.filter((id) => !found.some((provider) => provider.id === id));
   const kept = (h: Harness) => Boolean(h.profile || keptInstall(h) || definitions.data?.some((definition) => definition.id === h.id));
   const signedIn = (h: Harness) => !(h.profile || keptInstall(h)) || h.authState !== "needsLogin" || listedSignedOut(h);
   const rows = orderedHarnesses
@@ -789,6 +790,8 @@ export function AgentList({ remote, host, onboarding }: {
     />
   );
 
+  const signInButton = (provider: { id: string; name: string }) =>
+    !remote && <Button size="small" onClick={() => void signInToProvider(provider)} aria-haspopup="dialog">{m.harness_setup_login()}</Button>;
   const foundRow = (provider: FoundProvider) => {
     const key = `opencode:${provider.id}`;
     const look = foundProviderMark(provider);
@@ -800,6 +803,7 @@ export function AgentList({ remote, host, onboarding }: {
         : m.settings_found_opencode();
     const count = opencode?.catalogPending ? m.common_checking()
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
+    const needsSignIn = terminalLogins.includes(provider.id);
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
     const remove = provider.removable && !remote && !opencode?.catalogPending
       ? () => confirmRemove(look.name, () => api.removeFoundProvider(provider.id), m.settings_remove_found_description())
@@ -811,10 +815,10 @@ export function AgentList({ remote, host, onboarding }: {
         icon={look.icon}
         brand={look.brand}
         name={look.name}
-        detail={`${where} · ${count}`}
+        detail={needsSignIn ? m.settings_terminal_login() : `${where} · ${count}`}
         off={turnedOff.has(key)}
         warn={false}
-        action={agentSwitch(key, look.name)}
+        action={<>{needsSignIn && signInButton({ id: provider.id, name: look.name })}{agentSwitch(key, look.name)}</>}
         logo={provider.label?.logo}
         onRemove={remove}
         onSave={saveLabel(key, look.name, harnessesOptions.queryKey)}
@@ -852,7 +856,7 @@ export function AgentList({ remote, host, onboarding }: {
         name={look.name}
         detail={m.settings_terminal_login()}
         warn={false}
-        action={!remote && <Button size="small" onClick={() => void signInToProvider({ id, name: look.name })} aria-haspopup="dialog">{m.harness_setup_login()}</Button>}
+        action={signInButton({ id, name: look.name })}
         onSave={async () => {}}
       >{null}</RecordRow>
     );
@@ -877,7 +881,7 @@ export function AgentList({ remote, host, onboarding }: {
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}
-      {terminalLogins.filter(listed).map(terminalLoginRow)}
+      {terminalOnly.filter(listed).map(terminalLoginRow)}
       {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
       <h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{anyAdded ? m.onboarding_sign_in_more_accounts() : m.onboarding_sign_in_ai_provider()}</h3>
       <ChoiceGrid featured columns={3} choices={RECOMMENDED_TILES.map((tile) => ({ key: tile.id, name: tile.name, blurb: tile.blurb?.(), mark: <TileMark tile={tile} size={24} />, select: () => openAdd(tile.id) }))} />
@@ -896,7 +900,7 @@ export function AgentList({ remote, host, onboarding }: {
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}
-      {terminalLogins.filter(listed).map(terminalLoginRow)}
+      {terminalOnly.filter(listed).map(terminalLoginRow)}
       {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
     </div>
   );
