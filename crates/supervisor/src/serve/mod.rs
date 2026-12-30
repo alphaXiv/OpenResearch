@@ -54,7 +54,7 @@ impl Host {
             deliveries: Mutex::default(),
             signal_pages: Default::default(),
             recovery: Mutex::new(HashMap::new()),
-            usage: Mutex::new(usage::Sampler::new(|program| Command::new(program))),
+            usage: Mutex::new(usage::Sampler::new(|program| exec::command(program))),
         })
     }
 
@@ -93,7 +93,7 @@ impl Host {
         input: &[u8],
         timeout: Duration,
     ) -> io::Result<ExecResult> {
-        self.exec(Command::new(program).args(args), input, timeout)
+        self.exec(exec::command(program).args(args), input, timeout)
             .map_err(|error| match error.kind() {
                 io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -341,7 +341,7 @@ impl Host {
                 }
                 Ok(Response::Exec {
                     result: self.exec(
-                        Command::new("/bin/sh")
+                        exec::command("/bin/sh")
                             .args(["-c", &command])
                             .env("ORX_HOST_BINARY", &self.binary),
                         &stdin,
@@ -709,10 +709,9 @@ impl Host {
             .append(true)
             .mode(0o600)
             .open(dir.join("wrapper.log"))?;
-        let mut child = Command::new(&self.binary)
+        let mut child = exec::command(&self.binary)
             .arg("wrap")
             .arg(&dir)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(diagnostics)
             .spawn()?;
@@ -894,7 +893,7 @@ impl Host {
             .iter()
             .map(|filter| {
                 self.exec(
-                    Command::new("squeue").args([
+                    exec::command("squeue").args([
                         "--noheader",
                         "--states=all",
                         "--format=%i|%j|%T|%r",
@@ -1000,7 +999,7 @@ impl Host {
             .iter()
             .map(|filter| {
                 self.exec(
-                    Command::new("sacct")
+                    exec::command("sacct")
                         .args([
                             "--noheader",
                             "--parsable2",

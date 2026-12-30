@@ -178,7 +178,6 @@ pub(super) async fn npm_install(
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
         .current_dir(into)
-        .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let install = tokio::time::timeout(Duration::from_secs(600), command.output());
     tokio::pin!(install);

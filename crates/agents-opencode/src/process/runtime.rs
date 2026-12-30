@@ -76,7 +76,6 @@ impl ProbeEnvironment {
             .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
             .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
             .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
             .kill_on_drop(true);
     }
 }
