@@ -16,7 +16,7 @@ agents-contract = { path = "../agents-contract" }
 agents-shared = { path = "../agents-shared" }
 async-trait.workspace = true
 futures.workspace = true
-keep = { path = "../keep" }
+keeper-client = { path = "../keeper-client" }
 reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true

@@ -88,7 +88,6 @@ async fn claude_one_shot_output(
         request.system,
     ])
     .args(extra)
-    .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true)

@@ -1,4 +1,4 @@
-import { showAlert } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import type { createDialogs } from "@/components/ui/dialogs";
 import { m } from "@/paraglide/messages.js";
 import type { CompactionSettingsGuard, Workspace } from "@/hooks/useWorkspace";

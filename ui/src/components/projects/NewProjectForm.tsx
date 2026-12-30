@@ -2,7 +2,7 @@ import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "reac
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { mutCreateProject } from "@/queries/projects";
+import { mutCreateProject } from "@/mutations/projects";
 
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";

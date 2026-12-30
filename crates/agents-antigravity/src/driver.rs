@@ -148,7 +148,7 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult
     let result = run_turn(&mut ctx, &mut prompted).await;
     if result.is_err() {
         host().stop(&session_id).await;
-        if !prompted && !keep::handing_off() {
+        if !prompted && !keeper_client::handing_off() {
             ctx.sink.steer(SteerFate::ReleasedAll);
         }
     }

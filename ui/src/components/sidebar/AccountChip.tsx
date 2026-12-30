@@ -10,7 +10,7 @@ import { Terminal as Xterm } from "@xterm/xterm";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { m } from "@/paraglide/messages.js";
 import { confirmOpenResearchSignOut } from "@/utils/confirmOpenResearchSignOut";
-import { mutSignOutOpenResearch } from "@/queries/settings";
+import { mutSignOutOpenResearch } from "@/mutations/settings";
 import { accountErrorMessage, OpenResearchAccount } from "@/components/settings/OpenResearchAccount";
 import { useOwnName, YouAvatar } from "@/components/swarm/YouMark";
 

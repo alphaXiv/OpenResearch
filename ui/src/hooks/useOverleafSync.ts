@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import type { OverleafResolution } from "@/api/api";
 import type { OverleafLinkView, OverleafLiveStatus, OverleafSynced } from "@/api/api.gen";
-import { mutImportOverleafSession, mutLinkOverleaf, mutSaveOverleafSession, mutSaveOverleafToken, mutSyncOverleaf, mutUnlinkOverleaf } from "@/queries/overleaf";
+import { mutImportOverleafSession, mutLinkOverleaf, mutSaveOverleafSession, mutSaveOverleafToken, mutSyncOverleaf, mutUnlinkOverleaf } from "@/mutations/overleaf";
 
 const POLL_MS = 30_000;
 

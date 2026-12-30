@@ -15,7 +15,7 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
     if args.dashboard_protocol || args.identity {
         println!(
             "ORX_DASHBOARD_PROTOCOL={}",
-            remote::gateway::DASHBOARD_PROTOCOL
+            remote_app::gateway::DASHBOARD_PROTOCOL
         );
         return Ok(());
     }

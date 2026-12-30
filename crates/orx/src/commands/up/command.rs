@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::Server;
 pub(crate) use api::{error_response, Agent, Command, ErrorBody, ErrorDetail, SwarmToolAccess};
-use remote::events::frames::{ClientFrame, ServerFrame};
+use remote_app::events::frames::{ClientFrame, ServerFrame};
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
@@ -96,11 +96,19 @@ impl From<Cx> for runs::commands::Cx {
     }
 }
 
+impl From<Cx> for remote_app::commands::Cx {
+    fn from(cx: Cx) -> Self {
+        Self {
+            remote_sessions: cx.state.remote_sessions,
+        }
+    }
+}
+
 impl From<Cx> for compute::commands::Cx {
     fn from(cx: Cx) -> Self {
         Self {
             wiring: cx.state.compute.clone(),
-            remote_sessions: cx.state.remote_sessions.clone(),
+
             headers: cx.headers,
         }
     }
@@ -504,7 +512,7 @@ commands![
     agents::commands::opencode::AddOpenCodeProvider,
     super::env_vars::AddOpenCodeProviderFromEnv,
     super::openresearch_settings::AddOpenResearchSshKey,
-    compute::commands::workspaces::AddRemoteHost,
+    remote_app::commands::AddRemoteHost,
     agents::commands::AgentStatus,
     agents::commands::AllowClaudeRootFullAccess,
     account::commands::alphaxiv::AlphaXivFolders,
@@ -542,7 +550,7 @@ commands![
     chats::commands::CreateChatSession,
     runs::commands::CreateExperiment,
     projects::routes::CreateProject,
-    compute::commands::workspaces::CreateRemoteSession,
+    remote_app::commands::CreateRemoteSession,
     runs::commands::engine::CreateRun,
     projects::routes::CreateScratchProject,
     chats::commands::swarm::CreateSwarm,
@@ -558,7 +566,7 @@ commands![
     super::delete_project::DeleteProject,
     projects::routes::skills::DeleteUserSkill,
     projects::routes::git::DisableProjectGithub,
-    compute::commands::workspaces::DisconnectRemoteSession,
+    remote_app::commands::DisconnectRemoteSession,
     agents::commands::models::DiscoverLocalModels,
     account::commands::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
@@ -605,7 +613,7 @@ commands![
     super::network::GetPublicNetwork,
     super::publish::GetPublishedProject,
     compute::commands::GetRaySettings,
-    compute::commands::workspaces::GetRemoteSession,
+    remote_app::commands::GetRemoteSession,
     runs::commands::GetRun,
     chats::commands::swarm::GetSessionSwarm,
     projects::routes::skills::GetSkill,
@@ -653,8 +661,8 @@ commands![
     runs::commands::ListProjectRuns,
     chats::commands::swarm::ListProjectSwarms,
     projects::routes::ListProjects,
-    compute::commands::workspaces::ListRemoteHosts,
-    compute::commands::workspaces::ListRemoteSessions,
+    remote_app::commands::ListRemoteHosts,
+    remote_app::commands::ListRemoteSessions,
     runs::commands::engine::ListRuns,
     projects::routes::skills::ListSkills,
     projects::routes::skills::ListUserSkills,
@@ -681,7 +689,7 @@ commands![
     projects::routes::git::PushProjectGithub,
     compute::commands::RayPreflightCheck,
     runs::commands::engine::ReadLog,
-    compute::commands::workspaces::ReconnectRemoteSession,
+    remote_app::commands::ReconnectRemoteSession,
     agents::commands::usage::RecordAntigravityInvocation,
     super::telemetry_settings::RecordUiEvent,
     chats::commands::RecoverChatTurn,
@@ -690,7 +698,7 @@ commands![
     agents::commands::opencode::RemoveFoundProvider,
     agents::commands::models::RemoveLocalModel,
     agents::commands::opencode::RemoveOpenCodeProvider,
-    compute::commands::workspaces::RemoveRemoteHost,
+    remote_app::commands::RemoveRemoteHost,
     agents::commands::opencode::ReplaceOpenCodeKey,
     agents::commands::usage::ResetUsage,
     account::commands::papers::ResolvePaper,
@@ -774,7 +782,7 @@ commands![
     runs::commands::UpdateExperiment,
     projects::routes::UpdateProject,
     projects::routes::settings::UpdateProjectSettings,
-    compute::commands::workspaces::UpdateRemoteHost,
+    remote_app::commands::UpdateRemoteHost,
     projects::routes::skills::UpdateUserSkill,
     projects::routes::skills::UploadLatexTemplate,
     projects::routes::skills::UploadUserSkill,
@@ -824,7 +832,7 @@ fn describe_routes(
     generator: &mut SchemaGenerator,
 ) -> system::error::Result<Vec<serde_json::Value>> {
     let operation = generator.subschema_for::<super::publish::OperationAnswer>();
-    let session = generator.subschema_for::<remote::gateway::RemoteSessionInfo>();
+    let session = generator.subschema_for::<remote_app::gateway::RemoteSessionInfo>();
     let mut outputs = std::collections::BTreeMap::from([
         (
             "/api/chat/attachments",
@@ -836,7 +844,7 @@ fn describe_routes(
     let gateway = [
         (
             "/_orx/runtime",
-            generator.subschema_for::<remote::gateway::RuntimeInfo>(),
+            generator.subschema_for::<remote_app::gateway::RuntimeInfo>(),
         ),
         ("/_orx/install", session.clone()),
         ("/_orx/update", session.clone()),
@@ -845,7 +853,7 @@ fn describe_routes(
         ("/_orx/disconnect", session),
         (
             "/_orx/stop-host",
-            generator.subschema_for::<remote::gateway::StopHostPreview>(),
+            generator.subschema_for::<remote_app::gateway::StopHostPreview>(),
         ),
     ];
     let gateway = gateway
@@ -876,8 +884,8 @@ fn schema() -> system::error::Result<serde_json::Value> {
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
     Ok(serde_json::json!({
-        "protocol": remote::gateway::DASHBOARD_PROTOCOL,
-        "restartRefused": remote::host::RESTART_REFUSED,
+        "protocol": remote_app::gateway::DASHBOARD_PROTOCOL,
+        "restartRefused": remote_app::host::RESTART_REFUSED,
         "apiPrefix": super::frozen::API_PREFIX,
         "routes": routes,
         "commands": commands,

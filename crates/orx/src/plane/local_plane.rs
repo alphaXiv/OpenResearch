@@ -69,7 +69,7 @@ fn text(value: &serde_json::Value) -> String {
 
 pub(crate) async fn connect(
     mut body: crate::commands::up::api_v2::ComputeArgs,
-    prompt: remote::transport::Prompt,
+    prompt: ssh::transport::Prompt,
 ) -> Result<serde_json::Value> {
     use axum::response::IntoResponse as _;
     use sha2::{Digest as _, Sha256};
@@ -533,7 +533,7 @@ impl ApiClient {
                     .timeout(Duration::from_secs(35))
                     .query(&[
                         ("start", cursor),
-                        ("end", cursor + orx_host_proto::MAX_PAGE_LEN),
+                        ("end", cursor + supervisor_shared::messages::MAX_PAGE_LEN),
                     ]);
                 if let Some(ident) = &identity {
                     request = request.query(&[("ident", String::from(ident.clone()))]);
