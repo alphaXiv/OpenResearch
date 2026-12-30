@@ -23,8 +23,8 @@ use compute::adapters::{local::Local, ssh::Ssh};
 use compute::backend::{Ledger, Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use compute::StoredRun;
-use remote::ssh::SshTarget;
-use remote::transport::{Auth, Config, HostConn, Prompt, Status};
+use ssh::transport::{Auth, Config, HostConn, Prompt, Status};
+use ssh::SshTarget;
 use store::Store;
 use supervisor_shared::messages::LogInfo;
 use system::clock::Clock;
@@ -173,7 +173,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: remote::ssh::sharing::home(),
+                    sharing_home: ssh::sharing::home(),
                     askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
@@ -303,8 +303,8 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = remote::ssh::sharing::home() {
-            if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
+        if let Some(home) = ssh::sharing::home() {
+            if let Err(error) = ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
         }
@@ -458,11 +458,11 @@ impl Runtime {
             needed.extend(RunsDb(&store).get_run(&run_id)?.as_ref().and_then(box_of));
         }
         retired.extend(
-            remote::transport::host_roots(&store)?
+            ssh::transport::host_roots(&store)?
                 .into_iter()
                 .map(|(alias, ..)| alias),
         );
-        retired.retain(|alias| remote::transport::managed(alias) && !needed.contains(alias));
+        retired.retain(|alias| ssh::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
             return Ok(());
@@ -472,7 +472,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            remote::transport::forget_host(&store, alias)?;
+            ssh::transport::forget_host(&store, alias)?;
         }
         Ok(())
     }
@@ -1440,7 +1440,7 @@ impl super::Runs {
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
                     let target = self.runtime.target(&key)?;
-                    let container = remote::ssh::resolve_container(&target, &reference).await?;
+                    let container = ssh::resolve_container(&target, &reference).await?;
                     options.container = Some(container.for_run(&submission.run_id));
                     submission.launch.options = serde_json::to_value(options)?;
                 }
@@ -1586,7 +1586,7 @@ impl super::Runs {
                     }
                 }
             }
-            if let Err(error) = remote::ssh::service::reset_existing_backoff(&target).await {
+            if let Err(error) = ssh::service::reset_existing_backoff(&target).await {
                 eprintln!("Host {host}: could not reset SSH service backoff: {error:#}");
             }
             if let Some((_, error)) = worst {
@@ -1605,7 +1605,7 @@ impl super::Runs {
         .await
     }
 
-    pub fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
+    pub fn host_states(&self, alias: &str) -> Vec<(String, ssh::transport::HostState)> {
         let mut states: Vec<_> = lock(&self.runtime.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
@@ -1672,12 +1672,8 @@ impl super::Runs {
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
             .collect();
-        futures::future::join_all(
-            connections
-                .iter()
-                .map(remote::transport::HostConn::retry_key),
-        )
-        .await;
+        futures::future::join_all(connections.iter().map(ssh::transport::HostConn::retry_key))
+            .await;
     }
 
     pub fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {

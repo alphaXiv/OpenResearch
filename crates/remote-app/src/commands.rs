@@ -1,16 +1,21 @@
 use api::{
-    bad_request, blocking_api, not_found, Agent, ApiError, Command, Method, OkReply, StatusCode,
+    bad_request, blocking_api, command, not_found, Agent, ApiError, Command, Method, OkReply,
+    StatusCode,
 };
-use remote::gateway::RemoteSessionManager;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ssh::host_list::{
+    add_saved_host, list_remote_hosts, list_ssh_hosts, remove_saved_host, require_saved_remote,
+    AddSshHostReq, HostAdded, HostPath, SshHost,
+};
 use system::error::anyhow;
 
-use super::{
-    add_saved_host, list_remote_hosts, list_ssh_hosts, remove_saved_host, require_saved_remote,
-    AddSshHostReq, Cx, HostAdded, HostPath, SshHost,
-};
+use crate::gateway::RemoteSessionManager;
+
+pub struct Cx {
+    pub remote_sessions: RemoteSessionManager,
+}
 
 type Answer<T> = std::result::Result<T, ApiError>;
 
@@ -62,8 +67,8 @@ command!(
     HostAdded,
     |_, (), req| {
         blocking_api(move || {
-            let added = add_saved_host(remote::ssh::hosts::List::Remotes, &req.command)?;
-            remote::gateway::set_keeps_matched(&added.host, req.keep_matched)?;
+            let added = add_saved_host(ssh::hosts::List::Remotes, &req.command)?;
+            crate::gateway::set_keeps_matched(&added.host, req.keep_matched)?;
             Ok(added)
         })
         .await
@@ -102,7 +107,7 @@ command!(
 
 #[derive(Serialize, JsonSchema)]
 pub struct RemoteSessions {
-    sessions: Vec<remote::gateway::RemoteSessionInfo>,
+    sessions: Vec<crate::gateway::RemoteSessionInfo>,
 }
 
 command!(
@@ -126,13 +131,13 @@ command!(
 pub struct CreateRemoteSessionReq {
     host: String,
     #[serde(default)]
-    ui_preferences: remote::gateway::RemoteUiPreferences,
+    ui_preferences: crate::gateway::RemoteUiPreferences,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct OpenedSession {
     #[serde(flatten)]
-    session: remote::gateway::RemoteSessionInfo,
+    session: crate::gateway::RemoteSessionInfo,
     #[serde(skip)]
     created: bool,
 }
@@ -179,7 +184,7 @@ command!(
     Agent::NO,
     RemoteSessionPath,
     (),
-    remote::gateway::RemoteSessionInfo,
+    crate::gateway::RemoteSessionInfo,
     |cx, RemoteSessionPath { id }, ()| {
         cx.remote_sessions
             .get(&id)
@@ -196,7 +201,7 @@ command!(
     Agent::NO,
     RemoteSessionPath,
     (),
-    remote::gateway::RemoteSessionInfo,
+    crate::gateway::RemoteSessionInfo,
     |cx, RemoteSessionPath { id }, ()| Ok(cx.remote_sessions.reconnect(&id).await?)
 );
 
@@ -208,7 +213,7 @@ command!(
     Agent::NO,
     RemoteSessionPath,
     (),
-    remote::gateway::RemoteSessionInfo,
+    crate::gateway::RemoteSessionInfo,
     |cx, RemoteSessionPath { id }, ()| Ok(cx.remote_sessions.disconnect(&id).await?)
 );
 
@@ -221,16 +226,15 @@ async fn update_remote_host(
     let command = req.command;
     let (next_host, changed) =
         tokio::task::spawn_blocking(move || -> Result<(String, bool), ApiError> {
-            let block = remote::ssh::hosts::parse(&command).map_err(bad_request)?;
-            match remote::ssh::hosts::update(remote::ssh::hosts::List::Remotes, &existing, &block)?
-            {
-                remote::ssh::hosts::UpdateOutcome::Updated { changed } => {
+            let block = ssh::hosts::parse(&command).map_err(bad_request)?;
+            match ssh::hosts::update(ssh::hosts::List::Remotes, &existing, &block)? {
+                ssh::hosts::UpdateOutcome::Updated { changed } => {
                     if changed && block.host != existing {
                         let keep = system::settings::read()?
                             .matched_remotes
                             .contains(&existing);
-                        remote::gateway::set_keeps_matched(&existing, false)?;
-                        remote::gateway::set_keeps_matched(&block.host, keep)?;
+                        crate::gateway::set_keeps_matched(&existing, false)?;
+                        crate::gateway::set_keeps_matched(&block.host, keep)?;
                         let known =
                             list_ssh_hosts()
                                 .into_iter()
@@ -248,8 +252,8 @@ async fn update_remote_host(
                     }
                     Ok((block.host, changed))
                 }
-                remote::ssh::hosts::UpdateOutcome::NotFound => Err(not_found(&existing)),
-                remote::ssh::hosts::UpdateOutcome::Conflict(message) => {
+                ssh::hosts::UpdateOutcome::NotFound => Err(not_found(&existing)),
+                ssh::hosts::UpdateOutcome::Conflict(message) => {
                     Err(ApiError(StatusCode::CONFLICT, message))
                 }
             }
@@ -271,8 +275,8 @@ async fn remove_remote_host(
 ) -> Answer<OkReply> {
     let saved = host.clone();
     let removed = blocking_api(move || {
-        let removed = remove_saved_host(remote::ssh::hosts::List::Remotes, &saved)?;
-        remote::gateway::set_keeps_matched(&saved, false)?;
+        let removed = remove_saved_host(ssh::hosts::List::Remotes, &saved)?;
+        crate::gateway::set_keeps_matched(&saved, false)?;
         Ok(removed)
     })
     .await?;

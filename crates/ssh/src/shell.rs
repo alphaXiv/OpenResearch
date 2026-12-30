@@ -12,7 +12,7 @@ esac
 exec "$shell" "$@"
 "#;
 
-pub(crate) fn environment(proxy_log: &Path) -> std::io::Result<[(&'static str, OsString); 3]> {
+pub fn environment(proxy_log: &Path) -> std::io::Result<[(&'static str, OsString); 3]> {
     let shell = system::shell_env::var("SHELL")
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into());

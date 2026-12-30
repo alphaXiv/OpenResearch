@@ -12,8 +12,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::mpsc;
 
-use super::{remote_orx_cmd, NeedsUser, SshTarget, REMOTE_ORX_PATH};
-use crate::ssh::Forward;
+use super::host_control::{remote_orx_cmd, ssh_spawn_error, REMOTE_ORX_PATH};
+use super::NeedsUser;
+use ssh::Forward;
+use ssh::SshTarget;
 use system::process::sh_quote;
 
 fn fields(nonce: &str) -> String {
@@ -184,7 +186,7 @@ impl Refused {
         let needs_user = if message.contains(HOST_KEY_CHANGED) {
             Some(NeedsUser::HostKeyChanged)
         } else if message.contains(HOST_KEY_REFUSED)
-            || message.contains(LOGIN_REFUSED) && crate::ssh::mux_supported()
+            || message.contains(LOGIN_REFUSED) && ssh::mux_supported()
         {
             Some(NeedsUser::SignIn)
         } else {
@@ -352,7 +354,7 @@ impl Session {
     ) -> Result<Self> {
         let nonce = uuid::Uuid::new_v4().simple().to_string();
         let cmd = remote_orx_cmd(&format!("{}; {LOOP}", fields(&nonce)));
-        let args = crate::ssh::session_args(target, forward, &cmd)
+        let args = ssh::session_args(target, forward, &cmd)
             .await
             .map_err(|error| Error::new(LinkFailure(error.to_string())))?;
         let mut command = system::process::tokio_command("ssh");
@@ -366,10 +368,10 @@ impl Session {
         #[cfg(unix)]
         let proxy_log = ProxyLog(system::paths::ssh_control_dir().join(format!("{nonce}.log")));
         #[cfg(unix)]
-        command.envs(crate::ssh::shell::environment(&proxy_log.0)?);
+        command.envs(ssh::shell::environment(&proxy_log.0)?);
         let mut child = command
             .spawn()
-            .map_err(|error| super::ssh_spawn_error(error, "remote access"))?;
+            .map_err(|error| ssh_spawn_error(error, "remote access"))?;
         let attached = Arc::new(AtomicBool::new(false));
         let diagnostics = tokio::spawn(Diagnostics::drain(
             child.stderr.take().unwrap(),

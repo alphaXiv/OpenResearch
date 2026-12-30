@@ -1,5 +1,5 @@
 [package]
-name = "remote"
+name = "ssh"
 version.workspace = true
 edition = "2021"
 publish = false
@@ -15,33 +15,27 @@ test-hooks = ["system/test-hooks"]
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
+api = { path = "../api" }
 base64.workspace = true
 diesel.workspace = true
 fd-lock.workspace = true
-futures.workspace = true
-supervisor-binary = { path = "../supervisor-binary" }
-hyper.workspace = true
-hyper-util.workspace = true
-reqwest.workspace = true
-supervisor-shared = { path = "../supervisor-shared" }
+glob = "0.3"
 rusqlite.workspace = true
 schemars.workspace = true
-semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# Splits a pasted `ssh …` command (src/ssh/hosts.rs); already in the tree via portable-pty.
+# Splits a pasted `ssh …` command (src/hosts.rs); already in the tree via portable-pty.
 shell-words = "1"
 store = { path = "../store" }
+supervisor-binary = { path = "../supervisor-binary" }
+supervisor-shared = { path = "../supervisor-shared" }
 system = { path = "../system" }
 tokio.workspace = true
-tower.workspace = true
 uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-rustix = { version = "1", features = ["time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
