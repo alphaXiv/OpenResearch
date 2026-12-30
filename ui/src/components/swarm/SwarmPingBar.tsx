@@ -14,11 +14,7 @@ function pingCountLabel(kind: PingKind, count: number): string {
   return one ? m.swarm_ping_breakthroughs_one({ count }) : m.swarm_ping_breakthroughs_other({ count });
 }
 
-export function SwarmPingBar({
-  posts,
-  lastReadPostId,
-  onJumpToMessage,
-}: {
+export function SwarmPingBar({ posts, lastReadPostId, onJumpToMessage }: {
   posts: SwarmPost[];
   lastReadPostId: number;
   onJumpToMessage: (postId: number) => void;

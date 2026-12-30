@@ -5,13 +5,7 @@ import { mutMarkSwarmRead } from "@/mutations/swarms";
 import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
-export function useSwarmReadTracking({
-  swarm,
-  posts,
-  starting,
-  composerRef,
-  setBoardError,
-}: {
+export function useSwarmReadTracking({ swarm, posts, starting, composerRef, setBoardError }: {
   swarm: SwarmDetail["swarm"];
   posts: SwarmPost[];
   starting: boolean;

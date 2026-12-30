@@ -14,12 +14,7 @@ import type { FileTarget, LoadedFile } from "./useResolvedFile";
 import { useWorkspace } from "./useWorkspace";
 
 export function useFileBuffer({
-  target: { projectId, path, sessionId },
-  bufferSession,
-  loaded,
-  editableText,
-  cancelRereads,
-  onEdit,
+  target: { projectId, path, sessionId }, bufferSession, loaded, editableText, cancelRereads, onEdit,
 }: {
   target: FileTarget;
   bufferSession: FileBufferSession;
@@ -78,12 +73,9 @@ export function useFileBuffer({
     } catch (e) {
       if (e instanceof FileChangedError) {
         const current = bufferSession.getSnapshot();
-        if (!current) return false;
-        if (!isDirtyFileBuffer(current)) return false;
-        updateEditState({
-          ...current,
-          conflict: { currentVersion: e.currentVersion, exists: e.exists },
-        });
+        if (current && isDirtyFileBuffer(current)) {
+          updateEditState({ ...current, conflict: { currentVersion: e.currentVersion, exists: e.exists } });
+        }
         return false;
       }
       setSaveError(e instanceof Error ? e.message : String(e));

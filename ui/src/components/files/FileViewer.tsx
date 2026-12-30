@@ -23,7 +23,7 @@ import { FILE_PREVIEW_BYTES } from "@/api/api";
 import type { ArtifactEntry } from "@/api/api.gen";
 import { useFileBuffer } from "@/hooks/useFileBuffer";
 import { useFileDiskSync } from "@/hooks/useFileDiskSync";
-import { useFileLinks } from "@/hooks/useFileLinks";
+import { useFileLinks, type OpenViewerFile } from "@/hooks/useFileLinks";
 import { useResolvedFile, type LoadedFile } from "@/hooks/useResolvedFile";
 import { confirmingFileDiscard, type FileBufferSession } from "@/utils/files/fileSync";
 import { useLatexCompile } from "@/hooks/useLatexCompile";
@@ -36,7 +36,6 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
 import { LatexNotices } from "./LatexNotices";
 import { MarkdownEditor } from "./MarkdownEditor";
-import type { TabOpenIntent } from "@/utils/tabPreview";
 import { CsvTable } from "./CsvTable";
 import { FileTypeIcon, isCsvFile, isHtmlFile, isLatexFile, isMarkdownFile } from "./FileTypeIcon";
 import { HtmlPreview } from "./HtmlPreview";
@@ -83,12 +82,7 @@ export function FileViewer({
   gitRef?: string;
   line?: number;
   branchLabel?: string;
-  onOpenFile?: (
-    path: string,
-    sessionId: string | undefined,
-    ref: string | undefined,
-    intent: TabOpenIntent,
-  ) => void;
+  onOpenFile?: OpenViewerFile;
   scrollPosition?: FileScrollPosition;
   onScrollPositionChange?: (position: FileScrollPosition) => void;
   lineScrollRequest?: number;
@@ -104,11 +98,7 @@ export function FileViewer({
   onShowSourceChange?: (showSource: boolean) => void;
 }) {
   const workspace = useWorkspace();
-  const {
-    projectFileUrl,
-    openFileInEditor,
-    revealFileInManager,
-  } = useWorkspace().api;
+  const { projectFileUrl, openFileInEditor, revealFileInManager } = workspace.api;
 
   const target = { projectId, path, source, sessionId, gitRef };
   const { loaded, error: loadError, isFetching, cancelRereads, refresh } =
@@ -116,7 +106,6 @@ export function FileViewer({
   const error = loadError?.message ?? null;
   const [nonce, setNonce] = useState(0);
   const isArtifacts = source === "artifacts";
-  const isAbsolute = source === "abs";
   const isMarkdown = isMarkdownFile(path);
   const isLatex = isLatexFile(path);
   const isHtml = isHtmlFile(path);
@@ -157,7 +146,7 @@ export function FileViewer({
   const { editState, filePath, draft, baseline, dirty, hasDraft, editable, unsafeRemoteEdit, save, onDraftChange } =
     useFileBuffer({ target, bufferSession, loaded, editableText, cancelRereads, onEdit });
   const { rawFileUrl, viewFileUrl, resolveMarkdownImage, openResolvedFile, openHtmlLink, openMarkdownLink } =
-    useFileLinks({ projectId, filePath, sessionId, gitRef, isAbsolute, artifactsMode, artifactEntries, onOpenFile });
+    useFileLinks({ target, filePath, artifactsMode, artifactEntries, onOpenFile });
   const staleBuffer = editState !== null && !hasDraft
     && typeof data?.version === "string" && editState.version !== data.version;
   const settledLineScrollRequest = isFetching || staleBuffer ? undefined : lineScrollRequest;

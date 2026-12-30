@@ -5,18 +5,13 @@ import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
 export function useSwarmComposer({
-  swarmId,
-  starting,
-  composerRef,
-  stickToBottom,
-  scrollToBottom,
-  setBoardError,
+  swarmId, starting, composerRef, stickToBottom, scrollToBottom, setBoardError,
 }: {
   swarmId: string;
   starting: boolean;
   composerRef: RefObject<ComposerEditorHandle | null>;
   stickToBottom: () => void;
-  scrollToBottom: (behavior?: ScrollBehavior) => void;
+  scrollToBottom: () => void;
   setBoardError: (error: string | null) => void;
 }) {
   const workspace = useWorkspace();
@@ -41,7 +36,7 @@ export function useSwarmComposer({
       setDraft("");
       setReplyToId(null);
       window.requestAnimationFrame(() => {
-        scrollToBottom("smooth");
+        scrollToBottom();
         composerRef.current?.focus();
       });
     } catch (err) {

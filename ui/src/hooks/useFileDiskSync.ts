@@ -10,14 +10,7 @@ import type { FileTarget, LoadedFile } from "./useResolvedFile";
 
 export function useFileDiskSync({
   target: { projectId, path, source, sessionId, gitRef },
-  bufferSession,
-  loaded,
-  error,
-  refresh,
-  fileUrl,
-  artifactVersion,
-  nonce,
-  setNonce,
+  bufferSession, loaded, error, refresh, fileUrl, artifactVersion, nonce, setNonce,
 }: {
   target: FileTarget;
   bufferSession: FileBufferSession;
@@ -29,7 +22,6 @@ export function useFileDiskSync({
   nonce: number;
   setNonce: Dispatch<SetStateAction<number>>;
 }) {
-  const isAbsolute = source === "abs";
   const editState = bufferSession.getSnapshot();
   const updateEditState = bufferSession.set;
   const { saving, saveRevision, setSaveError } = bufferSession;
@@ -42,7 +34,7 @@ export function useFileDiskSync({
     reload();
   };
 
-  const { version: diskVersion, known: diskVersionKnown } = useFileVersion(isAbsolute ? null : projectId, fileUrl, !gitRef && !saving);
+  const { version: diskVersion, known: diskVersionKnown } = useFileVersion(source === "abs" ? null : projectId, fileUrl, !gitRef && !saving);
   const previewReady = diskVersionKnown || !!gitRef || saving;
 
   useEffect(() => {
@@ -57,17 +49,16 @@ export function useFileDiskSync({
 
   useEffect(() => {
     if (!loaded || bufferSession.saving) return;
-    const next = loaded;
+    const { file } = loaded;
+    const writableSource = loaded.source === "artifact"
+      || (loaded.source === "checkout" && (!sessionId || loaded.file.root === "worktree"));
     const current = bufferSession.getSnapshot();
     if (current && isDirtyFileBuffer(current)) {
-      const diskFile = next.source === "checkout" || next.source === "artifact" ? next.file : null;
-      const sameTarget = diskFile !== null &&
-        diskFile.path === current.path &&
-        (next.source === "artifact" || (next.source === "checkout" && (!sessionId || next.file.root === "worktree")));
+      const sameTarget = writableSource && file.path === current.path;
       const conflict = conflictAfterRefresh(
         current,
-        sameTarget && typeof diskFile.version === "string" ? diskFile.version : null,
-        sameTarget && !diskFile.notFound,
+        sameTarget && typeof file.version === "string" ? file.version : null,
+        sameTarget && !file.notFound,
       );
       if (
         conflict &&
@@ -79,12 +70,10 @@ export function useFileDiskSync({
       else if (!conflict && current.conflict) updateEditState({ ...current, conflict: null });
     }
     const behind = !current || (!isDirtyFileBuffer(current)
-      && (current.version !== next.file.version || current.path !== next.file.path));
-    const writableSource = (next.source === "checkout" && (!sessionId || next.file.root === "worktree"))
-      || next.source === "artifact";
+      && (current.version !== file.version || current.path !== file.path));
     if (behind && !gitRef && writableSource &&
-      !next.file.notFound && !next.file.binary && !next.file.truncated && typeof next.file.version === "string") {
-      updateEditState(createFileBuffer(next.file.path, next.file.content, next.file.version));
+      !file.notFound && !file.binary && !file.truncated && typeof file.version === "string") {
+      updateEditState(createFileBuffer(file.path, file.content, file.version));
       setSaveError(null);
     }
   }, [loaded, bufferSession, sessionId, gitRef, saving, saveRevision, editState, updateEditState, setSaveError]);

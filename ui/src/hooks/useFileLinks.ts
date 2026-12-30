@@ -11,67 +11,52 @@ import {
   type ImageCandidate,
 } from "@/utils/files/markdownTarget";
 import type { TabOpenIntent } from "@/utils/tabPreview";
+import type { FileTarget } from "./useResolvedFile";
 import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
+export type OpenViewerFile = (
+  path: string,
+  sessionId: string | undefined,
+  ref: string | undefined,
+  intent: TabOpenIntent,
+) => void;
+
 export function useFileLinks({
-  projectId,
-  filePath,
-  sessionId,
-  gitRef,
-  isAbsolute,
-  artifactsMode,
-  artifactEntries,
-  onOpenFile,
+  target: { projectId, source, sessionId, gitRef }, filePath, artifactsMode, artifactEntries, onOpenFile,
 }: {
-  projectId: string;
+  target: FileTarget;
   filePath: string;
-  sessionId?: string;
-  gitRef?: string;
-  isAbsolute: boolean;
   artifactsMode: boolean;
   artifactEntries: ArtifactEntry[];
-  onOpenFile?: (
-    path: string,
-    sessionId: string | undefined,
-    ref: string | undefined,
-    intent: TabOpenIntent,
-  ) => void;
+  onOpenFile?: OpenViewerFile;
 }) {
-  const {
-    absoluteFileUrl,
-    absoluteFileViewUrl,
-    artifactUrl,
-    artifactViewUrl,
-    projectFileUrl,
-    projectFileViewUrl,
-  } = useWorkspace().api;
-
+  const { api } = useWorkspace();
+  const isAbsolute = source === "abs";
   const parentFolder = filePath.split("/").slice(0, -1).join("/");
   const artifactEntriesRef = useRef(artifactEntries);
   artifactEntriesRef.current = artifactEntries;
   const resolveMarkdownFilePath = useCallback(
-    (target: string) =>
-      resolveMarkdownTarget(parentFolder, target, isAbsolute)?.path ?? null,
+    (target: string) => resolveMarkdownTarget(parentFolder, target, isAbsolute)?.path ?? null,
     [isAbsolute, parentFolder],
   );
   const rawFileUrl = useCallback(
     (target: string) =>
       isAbsolute
-        ? absoluteFileUrl(target)
+        ? api.absoluteFileUrl(target)
         : artifactsMode
-          ? artifactUrl(projectId, target)
-          : projectFileUrl(projectId, target, { sessionId, ref: gitRef }),
-    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl],
+          ? api.artifactUrl(projectId, target)
+          : api.projectFileUrl(projectId, target, { sessionId, ref: gitRef }),
+    [api, artifactsMode, gitRef, isAbsolute, projectId, sessionId],
   );
   const viewFileUrl = useCallback(
     (target: string) =>
       isAbsolute
-        ? absoluteFileViewUrl(target)
+        ? api.absoluteFileViewUrl(target)
         : artifactsMode
-          ? artifactViewUrl(projectId, target)
-          : projectFileViewUrl(projectId, target, { sessionId, ref: gitRef }),
-    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileViewUrl, artifactViewUrl, projectFileViewUrl],
+          ? api.artifactViewUrl(projectId, target)
+          : api.projectFileViewUrl(projectId, target, { sessionId, ref: gitRef }),
+    [api, artifactsMode, gitRef, isAbsolute, projectId, sessionId],
   );
   const resolveMarkdownImage = useCallback(
     (src: string): ImageCandidate | null => {
@@ -86,7 +71,7 @@ export function useFileLinks({
         const querySuffix = query.toString();
         const entry = findArtifactEntry(artifactEntriesRef.current, target.path);
         const version = entry ? `&v=${entry.modifiedAt}:${entry.size}` : "";
-        url = `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
+        url = `${api.artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
       }
 
       const viewQuery = target.query ? `?${target.query}` : "";
@@ -96,7 +81,7 @@ export function useFileLinks({
         resolveLink: (href) => documentAssetTarget(target.path, href, isAbsolute)?.path ?? null,
       };
     },
-    [artifactsMode, artifactUrl, isAbsolute, parentFolder, projectId, rawFileUrl, viewFileUrl],
+    [api, artifactsMode, isAbsolute, parentFolder, projectId, rawFileUrl, viewFileUrl],
   );
   const openFile = useStableCallback((path: string, intent: TabOpenIntent) => onOpenFile?.(path, sessionId, gitRef, intent));
   const openResolvedFile = useCallback(

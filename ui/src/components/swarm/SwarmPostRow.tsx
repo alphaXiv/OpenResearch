@@ -1,12 +1,6 @@
 import { Compass, Reply } from "lucide-react";
 import { memo, type RefObject } from "react";
-import {
-  modelLabel,
-  tidyModelName,
-  type SwarmMember,
-  type SwarmPost,
-  type SwarmQuestion,
-} from "@/api/api";
+import type { SwarmMember, SwarmPost, SwarmQuestion } from "@/api/api";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import type { TabOpenIntent } from "@/utils/tabPreview";
@@ -25,69 +19,6 @@ import { useYouName, YouAvatar } from "./YouMark";
 type InspectMember = (memberId: string, jump?: SwarmPostJumpTarget) => void;
 type OpenDirector = (jump?: SwarmPostJumpTarget) => void;
 type OpenRun = (runId: string, intent: TabOpenIntent) => void;
-
-interface SwarmPostRowProps {
-  post: SwarmPost;
-  member?: SwarmMember;
-  modelName?: string;
-  replyTo?: SwarmPost;
-  replyToMember?: SwarmMember;
-  runOwner?: SwarmMember;
-  runReviewer?: SwarmMember;
-  question?: SwarmQuestion;
-  swarmPaused: boolean;
-  isFirstUnread: boolean;
-  isHighlighted: boolean;
-  unreadDividerRef: RefObject<HTMLDivElement | null>;
-  onInspectMemberById: InspectMember;
-  onOpenExperiment: (experimentId: string, runId?: string) => void;
-  onOpenFile?: OpenFile;
-  onOpenRun?: OpenRun;
-  onOpenDirector?: OpenDirector;
-  onOpenQuestion?: (questionId: string) => void;
-  onJumpToMessage: (postId: number) => void;
-  onReply: (postId: number) => void;
-  onMarkRead: () => Promise<void>;
-}
-
-function samePost(prev?: SwarmPost, next?: SwarmPost): boolean {
-  return prev?.id === next?.id
-    && prev?.body === next?.body
-    && prev?.createdAt === next?.createdAt
-    && prev?.authorKind === next?.authorKind
-    && prev?.meta?.kind === next?.meta?.kind
-    && prev?.meta?.status === next?.meta?.status
-    && prev?.meta?.summary === next?.meta?.summary
-    && prev?.meta?.slug === next?.meta?.slug
-    && prev?.meta?.signal === next?.meta?.signal
-    && prev?.meta?.frontier === next?.meta?.frontier;
-}
-
-function sameMember(prev?: SwarmMember, next?: SwarmMember): boolean {
-  return prev?.id === next?.id && prev?.name === next?.name;
-}
-
-function sameQuestion(prev?: SwarmQuestion, next?: SwarmQuestion): boolean {
-  return prev?.status === next?.status && prev?.updatedAt === next?.updatedAt;
-}
-
-function arePostRowPropsEqual(prev: SwarmPostRowProps, next: SwarmPostRowProps): boolean {
-  return samePost(prev.post, next.post)
-    && samePost(prev.replyTo, next.replyTo)
-    && sameMember(prev.member, next.member)
-    && sameMember(prev.replyToMember, next.replyToMember)
-    && sameMember(prev.runOwner, next.runOwner)
-    && sameMember(prev.runReviewer, next.runReviewer)
-    && sameQuestion(prev.question, next.question)
-    && prev.modelName === next.modelName
-    && prev.swarmPaused === next.swarmPaused
-    && prev.isFirstUnread === next.isFirstUnread
-    && prev.isHighlighted === next.isHighlighted
-    && prev.onOpenFile === next.onOpenFile
-    && prev.onOpenRun === next.onOpenRun
-    && prev.onOpenDirector === next.onOpenDirector
-    && prev.onOpenQuestion === next.onOpenQuestion;
-}
 
 function isDirectorPost(post: SwarmPost): boolean {
   return post.authorKind === "director" || post.meta?.kind === "steer";
@@ -115,7 +46,29 @@ export const SwarmPostRow = memo(({
   onJumpToMessage,
   onReply,
   onMarkRead,
-}: SwarmPostRowProps) => {
+}: {
+  post: SwarmPost;
+  member?: SwarmMember;
+  modelName?: string;
+  replyTo?: SwarmPost;
+  replyToMember?: SwarmMember;
+  runOwner?: SwarmMember;
+  runReviewer?: SwarmMember;
+  question?: SwarmQuestion;
+  swarmPaused: boolean;
+  isFirstUnread: boolean;
+  isHighlighted: boolean;
+  unreadDividerRef: RefObject<HTMLDivElement | null>;
+  onInspectMemberById: InspectMember;
+  onOpenExperiment: (experimentId: string, runId?: string) => void;
+  onOpenFile?: OpenFile;
+  onOpenRun?: OpenRun;
+  onOpenDirector?: OpenDirector;
+  onOpenQuestion?: (questionId: string) => void;
+  onJumpToMessage: (postId: number) => void;
+  onReply: (postId: number) => void;
+  onMarkRead: () => Promise<void>;
+}) => {
   const { meta } = post;
   const isSystem = post.authorKind === "system";
   const jumpTarget: SwarmPostJumpTarget = { postId: post.id, body: post.body, createdAt: post.createdAt, role: "defined" };
@@ -203,7 +156,7 @@ export const SwarmPostRow = memo(({
       </div>
     </article>
   );
-}, arePostRowPropsEqual);
+});
 
 function NewPostsDivider({ dividerRef, onMarkRead }: { dividerRef: RefObject<HTMLDivElement | null>; onMarkRead: () => Promise<void> }) {
   return (
@@ -396,14 +349,8 @@ function MemberPost({ post, member, modelName, jumpTarget, onInspectMemberById, 
           >
             <span className={memberToneClasses(member.tone).toneClass}>{autoDir(member.name)}</span>
             <span className="inline-flex items-center gap-1 truncate font-normal text-xs text-subtext">
-              <ModelMark
-                model={{ id: member.model }}
-                harness={member.harness}
-                size={11}
-              />
-              <span className="truncate">
-                {autoDir(modelName ?? tidyModelName(modelLabel(member.model)))}
-              </span>
+              <ModelMark model={{ id: member.model }} harness={member.harness} size={11} />
+              {modelName && <span className="truncate">{autoDir(modelName)}</span>}
             </span>
           </button>
         ) : (

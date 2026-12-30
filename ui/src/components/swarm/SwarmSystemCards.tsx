@@ -16,14 +16,7 @@ export function PostTime({ at, className }: { at: number; className?: string }) 
   );
 }
 
-export function SwarmRunCard({
-  post,
-  meta,
-  owner,
-  reviewer,
-  onInspectMemberById,
-  onOpenExperiment,
-}: {
+export function SwarmRunCard({ post, meta, owner, reviewer, onInspectMemberById, onOpenExperiment }: {
   post: SwarmPost;
   meta: NonNullable<SwarmPost["meta"]>;
   owner?: SwarmMember;
@@ -105,14 +98,7 @@ export function SwarmRunCard({
   );
 }
 
-export function SwarmQuestionCard({
-  post,
-  question,
-  paused,
-  owner,
-  onInspectMemberById,
-  onOpenQuestion,
-}: {
+export function SwarmQuestionCard({ post, question, paused, owner, onInspectMemberById, onOpenQuestion }: {
   post: SwarmPost;
   question?: SwarmQuestion;
   paused?: boolean;

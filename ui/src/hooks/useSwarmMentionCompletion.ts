@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
-import { modelLabel, tidyModelName, type SwarmMember } from "@/api/api";
+import type { SwarmMember } from "@/api/api";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 
 export interface MentionOption {
   handle: string;
   member?: SwarmMember;
-  prettyModel?: string;
+  modelName?: string;
 }
 
 function findActiveMention(text: string, cursor: number): { start: number; end: number; query: string } | null {
@@ -19,11 +19,7 @@ function findActiveMention(text: string, cursor: number): { start: number; end: 
 }
 
 export function useSwarmMentionCompletion({
-  draft,
-  setDraft,
-  members,
-  prettyModelByMember,
-  composerRef,
+  draft, setDraft, members, prettyModelByMember, composerRef,
 }: {
   draft: string;
   setDraft: (draft: string) => void;
@@ -46,22 +42,15 @@ export function useSwarmMentionCompletion({
     const q = activeMention.query.toLowerCase();
     const all: MentionOption[] = [
       { handle: "all" },
-      ...members.map((member) => ({
-        handle: member.name,
-        member,
-        prettyModel: prettyModelByMember.get(member.id) ?? tidyModelName(modelLabel(member.model)),
-      })),
+      ...members.map((member) => ({ handle: member.name, member, modelName: prettyModelByMember.get(member.id) })),
     ];
-    if (!q) return all;
-    const prefixMatches: MentionOption[] = [];
-    const otherMatches: MentionOption[] = [];
-    for (const option of all) {
-      const h = option.handle.toLowerCase();
-      const modelLower = (option.prettyModel ?? "").toLowerCase();
-      if (h.startsWith(q)) prefixMatches.push(option);
-      else if (h.includes(q) || modelLower.includes(q)) otherMatches.push(option);
-    }
-    return [...prefixMatches, ...otherMatches];
+    const startsWithQuery = (option: MentionOption) => option.handle.toLowerCase().startsWith(q);
+    const containsQuery = ({ handle, modelName }: MentionOption) =>
+      handle.toLowerCase().includes(q) || modelName?.toLowerCase().includes(q);
+    return [
+      ...all.filter(startsWithQuery),
+      ...all.filter((option) => !startsWithQuery(option) && containsQuery(option)),
+    ];
   }, [activeMention, members, prettyModelByMember]);
 
   useEffect(() => {
@@ -82,14 +71,10 @@ export function useSwarmMentionCompletion({
 
   function handleComposerKeyDown(event: KeyboardEvent) {
     if (!activeMention || mentionOptions.length === 0) return;
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setMentionIndex((idx) => (idx + 1) % mentionOptions.length);
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setMentionIndex((idx) => (idx - 1 + mentionOptions.length) % mentionOptions.length);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setMentionIndex((idx) => (idx + step + mentionOptions.length) % mentionOptions.length);
       return;
     }
     if (event.key === "Enter" || event.key === "Tab") {

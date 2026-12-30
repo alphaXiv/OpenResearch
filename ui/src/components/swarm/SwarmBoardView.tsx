@@ -198,7 +198,7 @@ export function SwarmBoardView({
               type="button"
               size="compact"
               variant="default"
-              onClick={() => scrollToBottom("smooth")}
+              onClick={scrollToBottom}
               className="pointer-events-auto rounded-full bg-background/95 shadow-menu backdrop-blur-sm"
             >
               <ArrowDown size={13} aria-hidden="true" />

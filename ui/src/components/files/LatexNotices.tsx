@@ -53,13 +53,7 @@ function CopyableCommand({ command }: { command: string }) {
   );
 }
 
-export function LatexNotices({
-  latex,
-  compilable,
-  showingPdf,
-  overleafStale,
-  onReloadFromOverleaf,
-}: {
+export function LatexNotices({ latex, compilable, showingPdf, overleafStale, onReloadFromOverleaf }: {
   latex: LatexCompile;
   compilable: boolean;
   showingPdf: boolean;
@@ -102,11 +96,7 @@ export function LatexNotices({
           <span className="flex-1 min-w-0">
             {m.file_viewer_overleaf_apos_s_copy_of_this_file_was()}
           </span>
-          <Button
-            onClick={onReloadFromOverleaf}
-          >
-            {m.file_viewer_discard_my_edits_and_reload()}
-          </Button>
+          <Button onClick={onReloadFromOverleaf}>{m.file_viewer_discard_my_edits_and_reload()}</Button>
         </div>
       )}
       {compilable && latex.engine === null && latex.installHint && (

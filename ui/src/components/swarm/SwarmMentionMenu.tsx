@@ -19,18 +19,18 @@ export function SwarmMentionMenu({ options, activeIndex, onActivate, onChoose }:
       aria-label={m.swarm_mention_action()}
       className="absolute inset-x-0 bottom-full z-40 mb-1.5 max-h-60 overflow-y-auto rounded-xl border border-border bg-background p-1.5 shadow-menu"
     >
-      {options.map((option, idx) => {
+      {options.map(({ handle, member, modelName }, idx) => {
         const active = idx === activeIndex;
-        const tones = option.member ? memberToneClasses(option.member.tone) : null;
+        const toneClass = member ? memberToneClasses(member.tone).toneClass : "text-ink-amber";
         return (
           <button
-            key={option.handle}
+            key={handle}
             type="button"
             role="option"
             aria-selected={active}
             onMouseDown={(event) => {
               event.preventDefault();
-              onChoose(option);
+              onChoose({ handle, member, modelName });
             }}
             onMouseEnter={() => onActivate(idx)}
             className={cn(
@@ -38,41 +38,23 @@ export function SwarmMentionMenu({ options, activeIndex, onActivate, onChoose }:
               active ? "bg-surface text-text" : "text-subtext hover:bg-surface/60",
             )}
           >
-            {option.member ? (
-              <AgentShapeMark
-                shape={asAgentShape(option.member.shape)}
-                size={12}
-                className={tones?.toneClass}
-              />
+            {member
+              ? <AgentShapeMark shape={asAgentShape(member.shape)} size={12} className={toneClass} />
+              : <SwarmIcon size={12} className="shrink-0 text-ink-amber" />}
+            <span className={cn("font-medium", toneClass)}>{autoDir(handle)}</span>
+            {member ? (
+              <>
+                <span className="inline-flex min-w-0 items-center gap-1 truncate text-subtext">
+                  <ModelMark model={{ id: member.model }} harness={member.harness} size={11} />
+                  <span className="truncate">{autoDir(modelName ?? member.model)}</span>
+                </span>
+                <span
+                  className={cn("ms-auto size-1.5 shrink-0 rounded-full", member.busy ? "bg-accent-green" : "bg-border-strong")}
+                  aria-hidden="true"
+                />
+              </>
             ) : (
-              <SwarmIcon size={12} className="shrink-0 text-ink-amber" />
-            )}
-            <span
-              className={cn(
-                "font-medium",
-                option.member ? tones?.toneClass : "text-ink-amber",
-              )}
-            >
-              {autoDir(option.handle)}
-            </span>
-            {option.member ? (
-              <span className="inline-flex min-w-0 items-center gap-1 truncate text-subtext">
-                <ModelMark model={{ id: option.member.model }} harness={option.member.harness} size={11} />
-                <span className="truncate">{autoDir(option.prettyModel ?? option.member.model)}</span>
-              </span>
-            ) : (
-              <span className="truncate text-2xs text-muted">
-                {m.swarm_mention_all_description()}
-              </span>
-            )}
-            {option.member && (
-              <span
-                className={cn(
-                  "ms-auto size-1.5 shrink-0 rounded-full",
-                  option.member.busy ? "bg-accent-green" : "bg-border-strong",
-                )}
-                aria-hidden="true"
-              />
+              <span className="truncate text-2xs text-muted">{m.swarm_mention_all_description()}</span>
             )}
           </button>
         );
