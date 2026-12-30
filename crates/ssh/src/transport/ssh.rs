@@ -224,7 +224,7 @@ pub async fn withdraw(config: &Config, route: &str) {
         return;
     };
     let result =
-        async { crate::ssh::sharing::withdraw_engine(home, &socket(config, route)?).await }.await;
+        async { crate::sharing::withdraw_engine(home, &socket(config, route)?).await }.await;
     if let Err(error) = result {
         eprintln!(
             "Host {}: could not withdraw SSH sharing: {error:#}",
@@ -374,7 +374,7 @@ fn held_key(config: &Config, route: &str) -> String {
 
 #[cfg(windows)]
 async fn held(operation: serde_json::Value, key: String) -> Result<Session> {
-    let (stream, _) = crate::ssh::service::hold(operation).await?;
+    let (stream, _) = crate::service::hold(operation).await?;
     let mut session = Session {
         child: None,
         held: Some(key),
@@ -432,7 +432,7 @@ pub async fn attach(config: &Config, route: &str) -> Result<Session> {
 #[cfg(windows)]
 pub async fn release(config: &Config, route: &str) {
     let operation = serde_json::json!({"op": "hold_stop", "key": held_key(config, route)});
-    if let Err(error) = crate::ssh::service::hold(operation).await {
+    if let Err(error) = crate::service::hold(operation).await {
         eprintln!(
             "Host {}: could not end the held SSH login: {error:#}",
             config.alias
@@ -517,7 +517,7 @@ impl Session {
         #[cfg(windows)]
         if let Some(key) = self.held.clone() {
             let operation = serde_json::json!({"op": "hold_attach", "key": key});
-            self.connect(crate::ssh::service::hold(operation).await?.0);
+            self.connect(crate::service::hold(operation).await?.0);
         }
         let (_, _, sha) = self.hello().await?;
         if sha != binary.sha {
@@ -594,7 +594,7 @@ impl Session {
         #[cfg(windows)]
         if let Some(key) = &self.held {
             let operation = serde_json::json!({"op": "hold_stop", "key": key});
-            if let Ok((_, ended)) = crate::ssh::service::hold(operation).await {
+            if let Ok((_, ended)) = crate::service::hold(operation).await {
                 code = ended["code"].as_i64().map(|code| code as i32);
                 self.authenticated
                     .store(ended["authenticated"] == true, Ordering::Relaxed);

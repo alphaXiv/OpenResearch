@@ -654,7 +654,7 @@ fn plan(runs: &Runs) -> Result<(Vec<Plan>, Vec<LiveRun>)> {
     entry(&mut plans, "local", String::new());
     let slurm = compute::jobs::slurm::load_settings()?.and_then(|slurm| slurm.host);
     for host in runs.live_hosts() {
-        if !remote::transport::managed(&host) && slurm.as_ref() != Some(&host) {
+        if !ssh::transport::managed(&host) && slurm.as_ref() != Some(&host) {
             entry(&mut plans, "ssh", host);
         }
     }

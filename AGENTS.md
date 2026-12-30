@@ -33,6 +33,8 @@ A run is handled by two programs: `orx` on the user's machine, and `orx-host`, a
 - **`supervisor-shared`** is what both need: the messages between them, a run's folder and processes, its log, signals and usage. It ends up in `orx-host`, which must stay under 8 MiB, so keep its dependencies few.
 - **`supervisor-binary`** finds the `orx-host` build that fits a machine.
 
+SSH has two uses, so it has its own crate: **`ssh`** is everything about reaching a host, from the user's saved hosts to the shared connection and its logins. `compute` and `runs` use it for runs on SSH hosts, and **`remote-app`** uses it for `orx up --remote`, which opens the orx on another machine in this one's window.
+
 Agents and terminals outlive orx the same way: **`keeper`** is the background process that holds one, and **`keeper-client`** is orx's code for starting and reconnecting to it.
 
 ## Running and checking

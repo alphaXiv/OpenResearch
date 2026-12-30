@@ -1,4 +1,8 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod container;
+mod db;
+pub mod host_list;
 pub mod hosts;
 #[cfg(unix)]
 mod prepared;
@@ -7,6 +11,8 @@ pub mod service;
 pub mod sharing;
 #[cfg(unix)]
 pub mod shell;
+pub mod transport;
+
 pub use container::{resolve as resolve_container, ContainerRun};
 
 #[cfg(unix)]
@@ -17,6 +23,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use system::error::{anyhow, Result};
+
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 pub fn host_tests(store: &store::Store) -> Result<Vec<store::SshHostTest>> {
     crate::db::HostsDb(store).host_tests()
@@ -236,7 +244,7 @@ fn ssh_options(
     opts
 }
 
-pub(crate) fn mux_supported() -> bool {
+pub fn mux_supported() -> bool {
     static NO_MUX: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
         cfg!(debug_assertions) && std::env::var_os("ORX_TEST_SSH_NO_MUX").is_some_and(|v| v == "1")
     });
@@ -287,7 +295,7 @@ const SIGN_IN_SECONDS: u16 = 300;
 
 const REUSE_LOGIN: [&str; 2] = ["-oControlMaster=no", "-oProxyCommand=false"];
 
-pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
+pub fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
     #[cfg(unix)]
     return prepared::cached(target).map(|route| route.path);
     #[cfg(not(unix))]
@@ -297,19 +305,19 @@ pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
     }
 }
 
-pub(crate) fn forget_route(target: &SshTarget) {
+pub fn forget_route(target: &SshTarget) {
     #[cfg(unix)]
     prepared::forget(target);
     #[cfg(not(unix))]
     let _ = target;
 }
 
-pub(crate) struct Forward<'a> {
+pub struct Forward<'a> {
     pub spec: &'a str,
     pub reuse_login: bool,
 }
 
-pub(crate) async fn session_args(
+pub async fn session_args(
     target: &SshTarget,
     forward: Option<Forward<'_>>,
     remote_cmd: &str,
@@ -357,7 +365,7 @@ impl InteractiveConnection {
         #[cfg(unix)]
         if let Some(master) = &self.opens_master {
             if let Some(pid) = master_pid(target, master).await? {
-                std::fs::create_dir_all(crate::gateway::saved_sessions_dir())?;
+                std::fs::create_dir_all(system::paths::remote_sessions_dir())?;
                 std::fs::write(sign_in_marker(master), pid)?;
             }
         }
@@ -457,7 +465,7 @@ async fn control_master(
 fn sign_in_marker(master: &std::path::Path) -> PathBuf {
     let mut name = master.file_name().unwrap_or_default().to_owned();
     name.push(".signed-in");
-    crate::gateway::saved_sessions_dir().join(name)
+    system::paths::remote_sessions_dir().join(name)
 }
 
 #[cfg(unix)]
@@ -471,7 +479,7 @@ async fn master_pid(target: &SshTarget, path: &std::path::Path) -> Result<Option
     Ok(pid.filter(|_| answer.status.success()))
 }
 
-pub(crate) async fn signed_in(target: &SshTarget) -> Result<bool> {
+pub async fn signed_in(target: &SshTarget) -> Result<bool> {
     #[cfg(unix)]
     {
         let path = control_path(target);
@@ -529,7 +537,7 @@ async fn keep_responsive_master(target: &SshTarget, path: &std::path::Path) -> R
     Ok(false)
 }
 
-pub(crate) async fn abandon_login(target: &SshTarget) -> Result<()> {
+pub async fn abandon_login(target: &SshTarget) -> Result<()> {
     stop_master(target).await?;
     #[cfg(unix)]
     prepared::set_own_jumps(target, true);
@@ -552,7 +560,7 @@ async fn stop_master(target: &SshTarget) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn master_running(target: &SshTarget) -> Result<Option<bool>> {
+pub async fn master_running(target: &SshTarget) -> Result<Option<bool>> {
     #[cfg(unix)]
     if mux_supported() {
         let path = control_path(target);
@@ -564,7 +572,7 @@ pub(crate) async fn master_running(target: &SshTarget) -> Result<Option<bool>> {
     Ok(None)
 }
 
-pub(crate) async fn forward_responds(target: &SshTarget) -> Result<bool> {
+pub async fn forward_responds(target: &SshTarget) -> Result<bool> {
     let running = master_running(target).await?;
     if running == Some(false) {
         return Err(anyhow!("The SSH master is no longer running."));
@@ -578,7 +586,7 @@ pub(crate) async fn forward_responds(target: &SshTarget) -> Result<bool> {
     Ok(true)
 }
 
-pub(crate) async fn close_forward(target: &SshTarget, forward: &str, stalled: bool) -> Result<()> {
+pub async fn close_forward(target: &SshTarget, forward: &str, stalled: bool) -> Result<()> {
     if !mux_supported() {
         return Ok(());
     }
