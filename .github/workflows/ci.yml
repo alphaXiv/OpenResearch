@@ -263,6 +263,7 @@ jobs:
           } > "$RUNNER_TEMP/cargo.log" 2>&1 &
           {
             trap 'echo $? > "$RUNNER_TEMP/host.status"' EXIT
+            # Remove this fallback after the first release that has crates/supervisor.
             package=supervisor
             [ -d crates/supervisor ] || package=orx-host
             cargo build --locked --release --config profile.release.strip=true -p "$package"
