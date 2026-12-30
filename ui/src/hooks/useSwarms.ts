@@ -40,7 +40,7 @@ export function useSwarms(
   taskSwarm: ReturnType<typeof useTaskSwarm>,
   { openSwarmTab, closeSwarmTab, setSwarmTabs, setPanelMax }: RightPaneTabs,
   { onActiveSessionChange, onFocusMessage, onFocusComposer }: {
-    onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean }) => void;
+    onActiveSessionChange: (sessionId: string | null, options?: { replace?: boolean; projectId?: string }) => void;
     onFocusMessage: (message: FocusedMessage) => void;
     onFocusComposer: () => void;
   },
@@ -116,7 +116,7 @@ export function useSwarms(
     void queryClient.invalidateQueries({ queryKey: listChatSessionsQuery(created.projectId).queryKey });
     openSwarmTab(created.id);
     if (!isCurrentScope(scope) || created.companionSessionId === activeSessionId) return;
-    onActiveSessionChange(created.companionSessionId ?? created.sessionId);
+    onActiveSessionChange(created.companionSessionId ?? created.sessionId, { projectId: created.projectId });
   });
   const launch = useStableCallback(({ projectId, sourceSessionId, title, goal, config, optimistic, onCreated }: SwarmLaunchRequest) => {
     const scope = workspaceScope();

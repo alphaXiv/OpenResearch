@@ -22,23 +22,23 @@ import { m } from "@/paraglide/messages.js";
 import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
 import { fileScrollKey, rightTabKey } from "@/utils/workspaceTabs";
 
-export function RightPaneContent({ project, route, tabs, swarm, chat, ready, experimentsView, onRevealMainChat }: {
+export function RightPaneContent({ project, route, tabs, swarm, chat, ready, artifacts, experimentsView, onRevealMainChat }: {
   project: Project;
   route: TaskRoute;
   tabs: RightPaneTabs;
   swarm: Swarms;
   chat: Omit<ComponentProps<typeof ChatPanel>, "activeSessionId">;
   ready: boolean;
+  artifacts: ComponentProps<typeof ArtifactsTab>["artifacts"];
   experimentsView: ExperimentsViewState;
   onRevealMainChat: () => void;
 }) {
   const { projectId, activeSessionId, pane, sessionsQuery } = route;
   const { rightTab, activeSwarmTab, files, selectedRunId, openFile, openRunLogs, openExperiment, openExperimentNotes } = tabs;
   const { runExperimentName, experimentName, focusedMessage } = chat;
-  const { listExperimentsQuery, listRunsQuery, getArtifactsQuery } = useWorkspace().queries;
+  const { listExperimentsQuery, listRunsQuery } = useWorkspace().queries;
   const { data: experiments = [], isPending: experimentsPending } = useQuery(listExperimentsQuery(projectId));
   const { data: runs = [], isPending: runsPending } = useQuery(listRunsQuery(projectId));
-  const { data: artifacts = null } = useQuery(getArtifactsQuery(projectId));
   const remote = chat.runtime.kind === "ssh";
   const keepOpenAnd = tabs.keepingOpen(rightTab);
   const unavailable = <div className="p-6 text-subtext">{m.model_picker_unavailable()}</div>;

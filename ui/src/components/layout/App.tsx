@@ -67,7 +67,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     dialogs: { showCustomDialog },
     persistence: { globalWorkspaceWriter },
     projects: { useProjectWorkspace, inheritNewTaskWorkspace, getCachedProjectWorkspace },
-    queries: { listChatSessionsQuery, listProjectsQuery, getUiStateQuery, getProjectSettingsQuery },
+    queries: { listChatSessionsQuery, listProjectsQuery, getUiStateQuery, getProjectSettingsQuery, getArtifactsQuery },
     queryClient,
     requests: { hostConnect, settingsView },
   } = workspace;
@@ -101,6 +101,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     : null;
   const projectSettingsQuery = useQuery(getProjectSettingsQuery(projectId));
   const projectSettings = projectSettingsQuery.data;
+  const artifacts = useQuery(getArtifactsQuery(projectId)).data ?? null;
   const experimentsView = useExperimentsView();
 
   const { windowWidth, railDocked, railWidth, panelWidth } = shell;
@@ -285,7 +286,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     void citedMessage(cited).then(({ projectId: owner, sessionId, messageId }) => {
       const here = !owner || owner === projectId;
       if (here && !sessionsQuery.data?.some((session) => session.id === sessionId)) { missing(); return; }
-      openChat(sessionId, owner ?? undefined);
+      openChat(sessionId, owner ?? projectId);
       setRequestedFocus({ sessionId, messageId, nonce: Date.now() });
     }, missing);
   });
@@ -562,6 +563,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     swarm={swarm}
                     chat={chat}
                     ready={workspaceReady}
+                    artifacts={artifacts}
                     experimentsView={experimentsView}
                     onRevealMainChat={revealMainChat}
                   />
