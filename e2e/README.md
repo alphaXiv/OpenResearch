@@ -64,6 +64,8 @@ read one store. Its journeys about browser connections also run in WebKit, with
 `no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline
 payload strings), no `mkfifo`, no `route.fulfill`, no ad-hoc `.shots` / `ORX_E2E_SHOTS` captures,
 no `toPass` retries, no `networkidle`, no `force: true`, no serial mode, no unconditional skip.
+It also rejects a test that never checks something shown on screen: a test of only the server, the
+command line or a function does not belong here.
 `run.ts` checks e2e for these before it runs the tests.
 Wait for state; when the product itself waits on a timer, give that one assertion a timeout and
 say which timer.

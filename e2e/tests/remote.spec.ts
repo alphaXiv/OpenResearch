@@ -894,6 +894,8 @@ test('a rule in the SSH settings that takes its time never keeps a sign-in from 
   const dialog = page.getByRole('dialog', { name: 'asks' })
   await answer(dialog, 'fixture-answer')
   await expect(dialog).toBeHidden({ timeout: 60_000 })
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Machines' }).getByText('Connected', { exact: true })).toBeVisible({ timeout: 30_000 })
 })
 
 test('changing a connected machine’s command opens the machine it names now and leaves the old connection running', async ({ page, launchOrx }) => {
@@ -1396,6 +1398,8 @@ test('a sign-in uses the machine’s current SSH settings, even when they change
   await answer(dialog, 'fixture-answer', 'Jump password:')
   await answer(dialog, 'fixture-answer')
   await expect(dialog).toBeHidden({ timeout: 60_000 })
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Machines' }).getByText('Connected', { exact: true })).toBeVisible({ timeout: 30_000 })
   for (const machine of [gate, home]) expect(sshLog(machine).prompts).toHaveLength(1)
 })
 
@@ -1424,6 +1428,8 @@ test('Sign in starts one even while another part of the page still shows the mac
   await page.getByRole('complementary').getByRole('button', { name: /^Sign in \W?asks\W?$/ }).click()
   await answer(dialog, 'fixture-answer')
   await expect(dialog).toBeHidden({ timeout: 60_000 })
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Machines' }).getByText('Connected', { exact: true })).toBeVisible({ timeout: 30_000 })
   expect(sshLog(home).signIns).toHaveLength(3)
 })
 
