@@ -32,7 +32,7 @@ use account::StoredAgentSelection;
 use account::UiStateChanges;
 use agents::commands::HarnessQuery;
 use chats::Chats;
-use remote::host::HostDescriptor;
+use remote_app::host::HostDescriptor;
 use runs::is_terminal_status;
 use store::{SshHostTest, Store};
 use system::error::{anyhow, Context as _, Result};
@@ -407,7 +407,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let runs = ::runs::Runs::new(
         clock.clone(),
         system::paths::data_dir(),
-        Some(remote::ssh::hosts::ssh_config()),
+        Some(ssh::hosts::ssh_config()),
         compute.clone(),
         leases.clone(),
         crate::OWNERS,
@@ -459,10 +459,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         persistent_host.then(|| host_instance_id.clone().expect("persistent instance id"));
     let event_clients = api_v2::EventClients::default();
     let remote_sessions =
-        remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
+        remote_app::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
             event_clients: event_clients.clone(),
         }));
-    terminals.adopt(keep::entries()?).await;
+    terminals.adopt(keeper_client::entries()?).await;
     if let Err(error) = remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
@@ -704,8 +704,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     port: control_port,
                     version: env!("CARGO_PKG_VERSION").into(),
                     build_id: Some(account::updates::current_build_id().into()),
-                    dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
-                    control_protocol: remote::host::CONTROL_PROTOCOL,
+                    dashboard_protocol: remote_app::gateway::DASHBOARD_PROTOCOL,
+                    control_protocol: remote_app::host::CONTROL_PROTOCOL,
                     applies_staged_updates: true,
                 },
                 remote_auth.clone().expect("remote auth"),

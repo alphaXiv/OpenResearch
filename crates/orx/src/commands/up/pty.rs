@@ -79,7 +79,7 @@ async fn send_ssh_connect_error(
     error: String,
 ) {
     if matches!(backend, SshConnectBackend::Ssh) {
-        remote::ssh::record_host_test(&ssh_connect_failure(host, error.clone())).await;
+        ssh::record_host_test(&ssh_connect_failure(host, error.clone())).await;
     }
     let _ = socket
         .send(Message::Text(
@@ -118,7 +118,7 @@ pub(super) async fn ssh_connect(
 pub(crate) async fn ssh_run_to_target(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
-    session: Arc<remote::gateway::RemoteSession>,
+    session: Arc<remote_app::gateway::RemoteSession>,
     command: Option<String>,
 ) -> Response {
     if !same_origin(&headers) {
@@ -311,7 +311,7 @@ async fn ssh_connect_socket(
 ) {
     type Question = (String, tokio::sync::oneshot::Sender<String>);
     let (questions_tx, mut questions) = mpsc::channel::<Question>(1);
-    let prompt: remote::transport::Prompt = Arc::new(move |question| {
+    let prompt: ssh::transport::Prompt = Arc::new(move |question| {
         let questions = questions_tx.clone();
         Box::pin(async move {
             let (reply, answer) = tokio::sync::oneshot::channel();
@@ -413,11 +413,11 @@ pub(crate) async fn send_ws_error(socket: &mut WebSocket, error: String) {
 async fn ssh_run_socket(
     socket: &mut WebSocket,
     host: &str,
-    target: &remote::ssh::SshTarget,
+    target: &ssh::SshTarget,
     command: Option<String>,
 ) -> Result<()> {
     let mut size = DEFAULT_PTY_SIZE;
-    let preparing = remote::ssh::prepare_interactive_connection(target, command);
+    let preparing = ssh::prepare_interactive_connection(target, command);
     tokio::pin!(preparing);
     let connection = loop {
         tokio::select! {
@@ -451,7 +451,7 @@ async fn ssh_run_socket(
     if let Err(error) = connection.remember_sign_in(target).await {
         eprintln!("orx up: could not record the sign-in to {host}: {error:#}");
     }
-    if let Some(warning) = remote::ssh::setup_connection_sharing(target).await {
+    if let Some(warning) = ssh::setup_connection_sharing(target).await {
         let _ = socket
             .send(Message::Binary(
                 format!("\r\norx: warning: {warning}\r\n")

@@ -64,8 +64,9 @@ pub(in crate::commands::up) async fn require_remote_auth(
                 .get(name)
                 .map(|value| value.to_str().unwrap_or_default())
         };
-        let protocol = header(remote::gateway::PROTOCOL_HEADER);
-        if let Some(refusal) = laptop_mismatch(protocol, header(remote::gateway::BUILD_HEADER)) {
+        let protocol = header(remote_app::gateway::PROTOCOL_HEADER);
+        if let Some(refusal) = laptop_mismatch(protocol, header(remote_app::gateway::BUILD_HEADER))
+        {
             return ApiError(StatusCode::CONFLICT, refusal).into_response();
         }
     }
@@ -93,8 +94,8 @@ pub(in crate::commands::up) fn laptop_mismatch(
 ) -> Option<String> {
     let ours = account::updates::current_build_id();
     match (protocol.map(str::parse::<u32>), build) {
-        (Some(Ok(protocol)), _) if protocol == remote::gateway::DASHBOARD_PROTOCOL => None,
-        (Some(Ok(protocol)), _) if protocol < remote::gateway::DASHBOARD_PROTOCOL => Some(format!(
+        (Some(Ok(protocol)), _) if protocol == remote_app::gateway::DASHBOARD_PROTOCOL => None,
+        (Some(Ok(protocol)), _) if protocol < remote_app::gateway::DASHBOARD_PROTOCOL => Some(format!(
             "This machine runs OpenResearch {ours}, too new for the computer opening it. Update OpenResearch on that computer, then reconnect."
         )),
         (Some(_), _) => Some(format!(

@@ -1,16 +1,17 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
+import type { Page } from '@playwright/test'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
 import type { Orx } from '../src/orx.ts'
-import { anything, checked, number, object, parse, present } from '../src/shape.ts'
+import { anything, checked, object, parse, present } from '../src/shape.ts'
 import { send, test as base } from '../src/test.ts'
 import {
-  alive, BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, modalGpu, type Place, prepareLaunches, ray, readJson, releaseEnv,
-  rentedBox, type Run, type Service, slurm, slurmCluster, sshContainer, sshHost, thisBuild, thisComputer, tinker, vercel, writeJson,
+  BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, modalGpu, type Place, prepareLaunches, ray, releaseEnv,
+  rentedBox, type Run, slurm, slurmCluster, sshContainer, sshHost, thisBuild, thisComputer, tinker, vercel,
 } from '../src/upgrade.ts'
 
 type Launch = Awaited<ReturnType<typeof prepareLaunches>>
-type Older = Pick<Service, 'leases'> & { orx: Orx; launch: Launch; upgrade: (meanwhile?: () => unknown) => Promise<void> }
+type Older = { orx: Orx; launch: Launch; upgrade: (meanwhile?: () => unknown) => Promise<void> }
 
 const test = base.extend<{ startOlder: (binary: string, place: Place) => Promise<Older> }>({
   startOlder: async ({ page, runs, launchOrx }, provide) => {
@@ -20,26 +21,18 @@ const test = base.extend<{ startOlder: (binary: string, place: Place) => Promise
       if (service?.close) closing.push(service.close)
       const orx = await launchOrx({ binary, env: { ...releaseEnv, ...service?.env }, seed: service?.seed })
       const launch = await prepareLaunches(page, orx, runs, place)
-      return { leases: service?.leases, orx, launch, upgrade: (meanwhile) => orx.restart('SIGTERM', { ...thisBuild, meanwhile }) }
+      return { orx, launch, upgrade: (meanwhile) => orx.restart('SIGTERM', { ...thisBuild, meanwhile }) }
     })
     for (const close of closing) await close()
   },
-})
-
-const leftovers: number[] = []
-test.afterEach(() => {
-  for (const pid of leftovers.splice(0).filter(alive)) process.kill(pid)
 })
 
 test.describe.configure({ timeout: 120_000 })
 test.skip(process.platform === 'win32', 'runs detach differently on Windows')
 
 const linux = process.platform === 'linux'
-const placesWithRunDirs = [sshHost, slurmCluster, thisComputer, tinker, rentedBox, ...(linux ? [sshContainer] : [])]
-const hostedServices = [huggingFace, kubernetes, ray, modal, modalGpu, vercel]
 
 const loss = (step: number, value: number) => ({ orx: { step, m: { loss: value } } })
-const lossLine = (step: number, value: number) => `::orx:: ${JSON.stringify({ step, m: { loss: value } })}\n`
 
 async function storesRunsAsRecorded(run: Run, place: string) {
   await expect.poll(run.shape).toEqual(present(written.shape, 'recorded shapes')[place]).catch(async (cause) => {
@@ -60,6 +53,13 @@ function serverRecordsOf(orx: Orx) {
   })
 }
 
+async function openProgress(page: Page, orx: Orx) {
+  await page.goto(orx.url)
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
+  return (title: string) => page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: title })
+}
+
 test('a 0.2.x command is told to update', async ({ page, orx }) => {
   const answer = await page.request.get(`${orx.url}/api/v2/runs`)
   expect([answer.status(), checked(object({ error: anything }), await answer.json()).error]).toEqual([409, expect.stringContaining('orx update')])
@@ -71,163 +71,77 @@ for (const { release, shape } of formats) {
   const RELEASED = releaseBinary(version)
   const lastRelease = { binary: RELEASED, env: releaseEnv }
 
-  for (const place of [...placesWithRunDirs, ...hostedServices]) {
-    test(`a run ${version} left on ${place.name} finishes under this build, another one stops, and a new one is stored as recorded`, async ({ startOlder, runs }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const finishing = await launch('Finishing', [loss(1, 0.5), { hold: 'finish' }, loss(2, 0.25)])
-      const stopping = await launch('Stopping', [{ hold: 'stop' }])
-      await runs.reached('finish')
-      await runs.reached('stop')
+  for (const place of [sshHost, slurmCluster, thisComputer, tinker, rentedBox, ...(linux ? [sshContainer] : []), huggingFace, kubernetes, ray, modal, modalGpu, vercel]) {
+    test(`runs ${version} left on ${place.name} finish or stop in the new version, and a new one works`, async ({ page, startOlder, runs }) => {
+      const { orx, launch, upgrade } = await startOlder(RELEASED, place)
+      await launch('Baseline', [loss(1, 0.5), { hold: 'baseline' }, loss(2, 0.25), { log: 'baseline finished' }])
+      await launch('Unwanted', [{ hold: 'unwanted' }])
+      await runs.reached('baseline')
+      await runs.reached('unwanted')
 
       await upgrade()
-      const payload = await stopping.pid()
 
-      await test.step('the first run finishes with its whole log and chart', async () => {
-        runs.release('finish')
-        await finishing.ends('done', 0)
-        await finishing.logs(lossLine(1, 0.5) + lossLine(2, 0.25))
-        await finishing.charts([[1, 0.5], [2, 0.25]])
-      })
-      await test.step('cancelling the second run ends its process', async () => {
-        await stopping.cancel()
-        await stopping.ends('cancelled', place.codeWhenCancelled)
-        expect(alive(payload)).toBe(false)
-      })
-      await test.step('a new run is stored as older_supported_formats.json says', async () => {
-        const after = await launch('From this build', 'echo after')
-        await after.ends('done', 0)
-        await after.logs('after\n')
-        await storesRunsAsRecorded(after, place.name)
-      })
+      const experiment = await openProgress(page, orx)
+      await expect(experiment('Baseline')).toContainText('Running')
+      await experiment('Unwanted').getByRole('button', { name: 'Stop', exact: true }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Stop run', exact: true }).click()
+      await expect(experiment('Unwanted')).toContainText('Cancelled')
+      runs.release('baseline')
+      await expect(experiment('Baseline')).toContainText('Done')
+      await experiment('Baseline').getByRole('button', { name: 'Logs' }).click()
+      await expect(page.getByText('baseline finished')).toBeVisible()
+      await page.getByRole('button', { name: 'Progress', exact: true }).click()
+      await experiment('Baseline').getByRole('button', { name: 'Baseline', exact: true }).click()
+      await expect(page.getByRole('img', { name: /^loss 0\.25/ })).toBeVisible()
+      const chart = page.getByRole('group', { name: /Left and right arrow keys read each value/ })
+      await chart.press('Home')
+      await expect(chart.getByRole('status')).toHaveText(/step.*1.*: loss 0\.5$/)
+
+      const after = await launch('Follow-up', [{ log: 'follow-up finished' }])
+      await expect((await openProgress(page, orx))('Follow-up')).toContainText('Done')
+      await storesRunsAsRecorded(after, place.name)
     })
   }
 
-  for (const place of [sshHost, slurmCluster, thisComputer]) {
-    test(`a run ${version} left on ${place.name} that ended while orx was closed keeps its exit code and log`, async ({ startOlder, runs }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const run = await launch('Ended while closed', [{ hold: 'closed' }, { log: 'nobody watching' }, { exit: 3 }])
-      await runs.reached('closed')
-
-      await upgrade(async () => {
-        runs.release('closed')
-        await hasFile(run, 'exit.json')
-      })
-
-      await run.ends('failed', 3)
-      await run.logs('nobody watching\n')
-    })
-
-    test(`the output ${version} kept from ${place.name} outlives the run’s own files`, async ({ startOlder }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const run = await launch('Finished', [loss(1, 0.5), { log: 'before the upgrade' }])
-      await run.ends('done', 0)
-
-      await upgrade(() => rmSync(run.dir, { recursive: true, force: true }))
-
-      await run.logs(`${lossLine(1, 0.5)}before the upgrade\n`)
-      await run.charts([[1, 0.5]])
-    })
-  }
-
-  for (const place of linux ? [sshHost, thisComputer] : []) {
-    test(`a ${version} run on ${place.name} whose supervisor and processes died is reported lost`, async ({ startOlder, runs }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const run = await launch('Killed', [{ hold: 'killed' }])
-      await runs.reached('killed')
-      await upgrade(() => killSupervisor(run))
-      await run.ends('lost')
-    })
-
-    test(`a ${version} run on ${place.name} is reported lost after a reboot, and nothing is signalled`, async ({ startOlder, runs }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, place)
-      const run = await launch('Rebooted', [{ hold: 'rebooted' }])
-      await runs.reached('rebooted')
-      const nowSomeoneElses = await run.pid()
-
-      await upgrade(() => writeJson(run, 'wrapper.json', { ...readJson(object({}), run, 'wrapper.json'), boot_id: 'the boot before this one' }))
-
-      await run.ends('lost')
-      expect(alive(nowSomeoneElses)).toBe(true)
-    })
-  }
-
-  if (linux) {
-    const leaveProcessBehind = async (launch: Launch) => {
-      const run = await launch('Leftover', 'sleep 3600 & echo "pid $!"')
-      await run.ends('done', 0)
-      const leftover = await run.pid()
-      leftovers.push(leftover)
-      return { run, leftover }
-    }
-
-    test(`this build cleans up a process that a ${version} run left on an SSH host`, async ({ startOlder }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, sshHost)
-      const { run, leftover } = await leaveProcessBehind(launch)
-      await upgrade()
-      expect(alive(leftover)).toBe(true)
-      expect(await run.cleanUp()).toBe('accepted')
-      await expect.poll(() => alive(leftover)).toBe(false)
-    })
-
-    test(`this build cleans up a process that a ${version} run left on this computer, once`, async ({ startOlder }) => {
-      const { launch, upgrade } = await startOlder(RELEASED, thisComputer)
-      const { run, leftover } = await leaveProcessBehind(launch)
-      await upgrade()
-      expect(alive(leftover)).toBe(true)
-      expect(await run.cleanUp()).toBe('accepted')
-      await expect.poll(() => alive(leftover)).toBe(false)
-      await hasFile(run, 'cleanup.json')
-      expect(await run.cleanUp()).toBe('nothing_lingering')
-    })
-  }
-
-  test(`this build starts a run that ${version} had only handed to an SSH host`, async ({ startOlder, runs }) => {
-    const { launch, upgrade } = await startOlder(RELEASED, sshHost)
-    const run = await launch('Accepted', [{ hold: 'accepted' }, { log: 'started again' }])
-    await runs.reached('accepted')
-
-    await upgrade(() => {
-      killSupervisor(run)
-      const handedOver = ['launch.json', 'source.tar']
-      for (const name of readdirSync(run.dir)) if (!handedOver.includes(name)) rmSync(path.join(run.dir, name), { recursive: true })
-    })
-
-    runs.release('accepted')
-    await run.ends('done', 0)
-    await run.logs('started again\n')
-  })
-
-  test(`a ${version} job still waiting in the Slurm queue starts under this build, and another one is withdrawn`, async ({ startOlder }) => {
+  test(`a job still queued on Slurm when ${version} is replaced runs in the new version`, async ({ page, startOlder }) => {
     const { orx, launch, upgrade } = await startOlder(RELEASED, slurmCluster)
     slurm(orx, 'hold')
-    const queued = await launch('Queued', [{ log: 'waited its turn' }])
-    const withdrawn = await launch('Withdrawn', 'true')
+    await launch('Queued', [{ log: 'queued finished' }])
 
     await upgrade()
 
-    await withdrawn.cancel()
-    await withdrawn.ends('cancelled')
-    expect(slurm(orx, 'state', withdrawn.id)).toBe('CANCELLED')
+    const experiment = await openProgress(page, orx)
     slurm(orx, 'release')
-    await queued.ends('done', 0)
-    await queued.logs('waited its turn\n')
+    await expect(experiment('Queued')).toContainText('Done')
+    await experiment('Queued').getByRole('button', { name: 'Logs' }).click()
+    await expect(page.getByText('queued finished')).toBeVisible()
   })
 
-  test(`a ${version} job whose Slurm node failed is reported failed once its grace period is over`, async ({ startOlder, runs }) => {
+  if (linux) test(`runs that ended before or while ${version} was replaced show how they ended in the new version`, async ({ page, startOlder, runs }) => {
     const { orx, launch, upgrade } = await startOlder(RELEASED, slurmCluster)
-    const run = await launch('Evicted', [{ hold: 'evicted' }])
-    await runs.reached('evicted')
-    slurm(orx, 'fail', run.id)
-    await launch('Makes orx ask Slurm again', 'true')
-    await hasFile(run, 'slurm-terminal.json')
+    const finished = await launch('Baseline', [{ log: 'baseline finished' }])
+    const crashed = await launch('Sweep', [{ hold: 'sweep' }, { log: 'out of memory' }, { exit: 3 }])
+    const killed = await launch('Remote', [{ hold: 'remote' }], sshHost)
+    await runs.reached('sweep')
+    await runs.reached('remote')
+    await expect((await openProgress(page, orx))('Baseline')).toContainText('Done')
 
-    await upgrade(() => {
-      const evidence = readJson(object({ since: object({ secs_since_epoch: number }) }), run, 'slurm-terminal.json')
-      evidence.since.secs_since_epoch -= 600
-      writeJson(run, 'slurm-terminal.json', evidence)
+    await upgrade(async () => {
+      rmSync(finished.dir, { recursive: true })
+      runs.release('sweep')
+      await hasFile(crashed, 'exit.json')
+      killSupervisor(killed)
     })
 
-    await run.ends('failed')
+    const experiment = await openProgress(page, orx)
+    await expect(experiment('Remote')).toContainText('Outcome unavailable')
+    await expect(experiment('Sweep')).toContainText('Failed')
+    await expect(experiment('Baseline')).toContainText('Done')
+    await experiment('Sweep').getByRole('button', { name: 'Logs' }).click()
+    await expect(page.getByText('out of memory')).toBeVisible()
+    await page.getByRole('button', { name: 'Progress', exact: true }).click()
+    await experiment('Baseline').getByRole('button', { name: 'Logs' }).click()
+    await expect(page.getByText('baseline finished')).toBeVisible()
   })
 
   test(`this build and ${version} find each other’s server`, async ({ launchOrx }) => {

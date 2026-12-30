@@ -1,0 +1,1343 @@
+mod legacy;
+mod signals;
+mod slurm;
+
+use crate::delivery::Delivery;
+use crate::{exec, kernel};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use supervisor_shared::files::{lock, nonce, publish, publish_bytes, read_json};
+use supervisor_shared::folder::{self, run_mutex};
+use supervisor_shared::messages::*;
+use supervisor_shared::processes;
+use supervisor_shared::signals::{configure, Config, Patterns};
+use supervisor_shared::{log, usage};
+
+use slurm::{EndedJob, JobState};
+
+fn run_dir(root: &Path, run: &str) -> io::Result<PathBuf> {
+    validate_run(run)?;
+    Ok(root.join("runs").join(run))
+}
+
+pub struct Host {
+    root: PathBuf,
+    binary: PathBuf,
+    binary_sha: String,
+    stop: Arc<AtomicBool>,
+    deliveries: Mutex<HashMap<RunId, Delivery>>,
+    signal_pages: signals::Pages,
+    recovery: Mutex<HashMap<RunId, (Instant, Duration, u32)>>,
+    usage: Mutex<usage::Sampler>,
+}
+
+impl Host {
+    pub fn new(root: PathBuf, binary: PathBuf) -> io::Result<Self> {
+        for path in [&root, &root.join("runs")] {
+            fs::create_dir_all(path)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        let binary_sha = file_sha(&binary)?;
+        Ok(Self {
+            root,
+            binary,
+            binary_sha,
+            stop: Arc::default(),
+            deliveries: Mutex::default(),
+            signal_pages: Default::default(),
+            recovery: Mutex::new(HashMap::new()),
+            usage: Mutex::new(usage::Sampler::new(|program| exec::command(program))),
+        })
+    }
+
+    pub fn handle(&self, request: Request) -> Response {
+        self.request(request)
+            .unwrap_or_else(|error| Response::Error {
+                code: match error.kind() {
+                    io::ErrorKind::InvalidInput
+                    | io::ErrorKind::StorageFull
+                    | io::ErrorKind::QuotaExceeded => ErrorCode::InvalidRequest,
+                    io::ErrorKind::AlreadyExists => ErrorCode::Conflict,
+                    io::ErrorKind::NotFound => ErrorCode::NotFound,
+                    io::ErrorKind::Unsupported => ErrorCode::Unsupported,
+                    io::ErrorKind::WouldBlock => ErrorCode::Busy,
+                    _ => ErrorCode::Io,
+                },
+                message: error.to_string(),
+            })
+    }
+
+    fn exec(
+        &self,
+        command: &mut Command,
+        input: &[u8],
+        timeout: Duration,
+    ) -> io::Result<ExecResult> {
+        exec::run(command, input, timeout, &|| {
+            self.stop.load(Ordering::Relaxed)
+        })
+    }
+
+    fn scheduler(
+        &self,
+        program: &str,
+        args: &[String],
+        input: &[u8],
+        timeout: Duration,
+    ) -> io::Result<ExecResult> {
+        self.exec(exec::command(program).args(args), input, timeout)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied => io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{program} can't run in the non-interactive SSH session orx uses on \
+                         this host ({error}). Add the directory holding the Slurm commands to \
+                         PATH in a file such sessions read, such as ~/.bashrc."
+                    ),
+                ),
+                _ => error,
+            })
+    }
+
+    fn request(&self, request: Request) -> io::Result<Response> {
+        match request {
+            Request::Hello { proto } => {
+                if proto != PROTOCOL_VERSION {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "unsupported protocol version",
+                    ));
+                }
+                let kernel = kernel::kernel()?;
+                if cfg!(target_os = "linux") && !kernel::supported_kernel(&kernel) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        format!(
+                            "orx-host needs Linux kernel 3.2 or newer, and this host runs \
+                             {kernel}. Choose another host."
+                        ),
+                    ));
+                }
+                Ok(Response::Hello {
+                    proto: PROTOCOL_VERSION,
+                    binary_sha: self.binary_sha.clone(),
+                    boot_id: processes::boot_id()?,
+                    os: std::env::consts::OS.into(),
+                    arch: std::env::consts::ARCH.into(),
+                    kernel,
+                })
+            }
+            Request::Launch(intent) => {
+                self.launch(&intent, None)?;
+                Ok(Response::Launch {
+                    summary: self.summary(&intent.run, true, true)?,
+                })
+            }
+            Request::Inspect { run } => {
+                let answered_at = Some(wall_ms());
+                let summary = self.summary(&run, false, false)?;
+                if !matches!(summary.state, RunState::Missing | RunState::Staging) {
+                    return Ok(Response::Inspect {
+                        summary,
+                        answered_at,
+                    });
+                }
+                let dir = run_dir(&self.root, &run)?;
+                if !dir.try_exists()? {
+                    return Ok(Response::Inspect {
+                        summary,
+                        answered_at,
+                    });
+                }
+                let published = unless_preparing(&dir, || {
+                    Ok(dir.join("launch.json").try_exists()?
+                        || dir.join("job.sbatch").try_exists()?)
+                })?
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "A launch of this run is still being prepared on the host.",
+                    )
+                })?;
+                Ok(Response::Inspect {
+                    summary: if summary.state == RunState::Missing && published {
+                        self.summary(&run, false, false)?
+                    } else {
+                        summary
+                    },
+                    answered_at,
+                })
+            }
+            Request::Changes {
+                watch,
+                follow_logs,
+                wait_ms,
+            } => {
+                if wait_ms > MAX_WAIT_MS {
+                    return invalid("wait exceeds 30 seconds");
+                }
+                let deadline = Instant::now() + Duration::from_millis(wait_ms.into());
+                let names: BTreeSet<_> = watch.iter().map(|(run, _)| run.clone()).collect();
+                for name in &names {
+                    run_dir(&self.root, name)?;
+                }
+                for name in &follow_logs {
+                    run_dir(&self.root, name)?;
+                }
+                loop {
+                    let answered_at = wall_ms();
+                    let mut changes = Vec::new();
+                    for name in &names {
+                        let summary = self
+                            .summary(name, follow_logs.contains(name), true)
+                            .unwrap_or_else(|error| {
+                                let mut summary = watch
+                                    .iter()
+                                    .find(|(run, _)| run == name)
+                                    .map(|(_, summary)| summary.clone())
+                                    .unwrap_or(Summary {
+                                        signals: None,
+                                        started_at: None,
+                                        state: RunState::Missing,
+                                        log_len: None,
+                                        notify_len: 0,
+                                        cleanup: None,
+                                    });
+                                summary.state = folder::read_error(error);
+                                summary
+                            });
+                        if !watch.iter().any(|(run, old)| {
+                            if run != name {
+                                return false;
+                            }
+                            if old.signals.is_none() {
+                                return old
+                                    == &Summary {
+                                        signals: None,
+                                        ..summary.clone()
+                                    };
+                            }
+                            old == &summary
+                        }) {
+                            changes.push((name.clone(), summary));
+                        }
+                    }
+                    if !changes.is_empty()
+                        || Instant::now() >= deadline
+                        || self.stop.load(Ordering::Relaxed)
+                    {
+                        return Ok(Response::Changes {
+                            runs: changes,
+                            answered_at: Some(answered_at),
+                        });
+                    }
+                    std::thread::sleep(
+                        Duration::from_secs(1)
+                            .min(deadline.saturating_duration_since(Instant::now())),
+                    );
+                }
+            }
+            Request::ConfigureSignals { run, config } => {
+                validate_run(&run)?;
+                let config: Config = match serde_json::from_str(&config) {
+                    Ok(config) => config,
+                    Err(error) => return invalid(&format!("invalid signals config: {error}")),
+                };
+                if let Err(error) = Patterns::compile(&config) {
+                    return invalid(&format!("pattern {}: {}", error.index + 1, error.reason));
+                }
+                let path = self.root.join("run-signals").join(format!("{run}.json"));
+                configure(&path, &config)?;
+                Ok(Response::ConfigureSignals)
+            }
+            Request::ReadSignals {
+                terminal,
+                run,
+                generation,
+                revision,
+                offset,
+                length,
+            } => {
+                let answered_at = wall_ms();
+                if terminal {
+                    signals::inspect(&self.root, &run, true, answered_at)?;
+                }
+                Ok(Response::ReadSignals {
+                    page: self.signal_pages.read(
+                        &self.root,
+                        &run,
+                        (&generation, revision),
+                        offset,
+                        length,
+                        answered_at,
+                    )?,
+                })
+            }
+            Request::ReadLog {
+                target,
+                file,
+                ident,
+                range,
+                anchor,
+            } => {
+                let dir = match target {
+                    LogTarget::Run(run) => run_dir(&self.root, &run)?,
+                    LogTarget::Dir(dir) => legacy::directory(&dir)?,
+                };
+                let page = log::read(
+                    &dir.join(log_name(file)),
+                    ident.as_ref(),
+                    &range,
+                    anchor.as_ref(),
+                )?;
+                Ok(Response::ReadLog { page })
+            }
+            Request::Cancel { run } => {
+                let dir = run_dir(&self.root, &run)?;
+                // scancel would kill a started wrapper before its receipt; it reads cancel.req.
+                // Before it starts, the queued job goes first, so a cancelled receipt never
+                // stands for a job that still holds its place in the queue. The marker goes
+                // first: published under start.lock, it keeps an unstarted wrapper from starting.
+                let slurm = dir.join("job.sbatch").try_exists()?;
+                if slurm {
+                    folder::request(&dir, "cancel.req")?;
+                }
+                if slurm && !dir.join("started").try_exists()? && folder::receipt(&dir)?.is_none() {
+                    let result = self.scheduler(
+                        "scancel",
+                        &[format!("--name={run}")],
+                        &[],
+                        Duration::from_secs(10),
+                    )?;
+                    if result.code != Some(0) || result.timed_out {
+                        return Err(io::Error::other(format!(
+                            "scancel --name={run} did not acknowledge the cancel: {}",
+                            String::from_utf8_lossy(&result.stderr).trim()
+                        )));
+                    }
+                }
+                Ok(Response::Cancel {
+                    outcome: folder::cancel(&dir)?,
+                })
+            }
+            Request::Cleanup { run } => Ok(Response::Cleanup {
+                outcome: folder::cleanup(&run_dir(&self.root, &run)?)?,
+            }),
+            Request::Exec {
+                command,
+                stdin,
+                timeout_ms,
+            } => {
+                if timeout_ms == 0 || timeout_ms > 300_000 || stdin.len() > MAX_PAGE_LEN as usize {
+                    return invalid("invalid command timeout or input length");
+                }
+                Ok(Response::Exec {
+                    result: self.exec(
+                        exec::command("/bin/sh")
+                            .args(["-c", &command])
+                            .env("ORX_HOST_BINARY", &self.binary),
+                        &stdin,
+                        Duration::from_millis(timeout_ms.into()),
+                    )?,
+                })
+            }
+            Request::PutSource {
+                run,
+                offset,
+                bytes,
+                end,
+            } => {
+                let dir = run_dir(&self.root, &run)?;
+                Ok(Response::PutSource {
+                    delivered: self.put_source(&run, &dir, offset, &bytes, end).map_err(
+                        |error| match error.kind() {
+                            io::ErrorKind::Other => io::Error::other(format!(
+                                "unpacking the source into {}: {error}",
+                                dir.display()
+                            )),
+                            _ => staging(error, "unpacking the source into", &dir),
+                        },
+                    )?,
+                })
+            }
+            Request::SlurmSubmit { intent, directives } => {
+                let run = intent.run.clone();
+                let dir = run_dir(&self.root, &run)?;
+                let submit = self.launch(&intent, Some(&directives))?;
+                match fs::read_to_string(dir.join("slurm.job")) {
+                    Ok(job) => return Ok(Response::SlurmSubmit { job }),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                if !submit {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "Slurm submission outcome unknown; recover by job name",
+                    ));
+                }
+                let sbatch = fs::read(dir.join("job.sbatch"))?;
+                let retract = || -> io::Result<()> {
+                    fs::remove_file(dir.join("launch.json"))?;
+                    fs::remove_file(dir.join("job.sbatch"))?;
+                    File::open(&dir)?.sync_all()
+                };
+                let result = match self.scheduler(
+                    "sbatch",
+                    &[
+                        "--parsable".into(),
+                        "--no-requeue".into(),
+                        format!("--job-name={run}"),
+                        format!("--output={}", dir.join("slurm.out").display()),
+                    ],
+                    &sbatch,
+                    Duration::from_secs(30),
+                ) {
+                    Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                        retract()?;
+                        return Err(error);
+                    }
+                    result => result?,
+                };
+                let job = if result.code == Some(0) && !result.timed_out {
+                    String::from_utf8_lossy(&result.stdout)
+                        .trim()
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    let queued = self.scheduler(
+                        "squeue",
+                        &[
+                            "--noheader".into(),
+                            "--format=%i|%j|%T".into(),
+                            format!("--name={run}"),
+                        ],
+                        &[],
+                        Duration::from_secs(10),
+                    )?;
+                    if queued.code != Some(0) || queued.timed_out || queued.stdout_truncated {
+                        return Err(io::Error::other(
+                            "sbatch outcome unknown; scheduler query unavailable",
+                        ));
+                    }
+                    let found = String::from_utf8_lossy(&queued.stdout)
+                        .lines()
+                        .find_map(|line| {
+                            let fields: Vec<_> = line.trim().split('|').collect();
+                            if fields.len() == 3
+                                && fields[1] == run
+                                && !fields[0].is_empty()
+                                && fields[0].bytes().all(|byte| byte.is_ascii_digit())
+                            {
+                                Some(fields[0].to_owned())
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(job) = found {
+                        job
+                    } else {
+                        let stderr = String::from_utf8_lossy(&result.stderr);
+                        let lower = stderr.to_ascii_lowercase();
+                        let connectivity =
+                            ["socket", "controller", "connection", "timed out", "timeout"]
+                                .iter()
+                                .any(|cause| lower.contains(cause));
+                        if result.timed_out || result.code.is_none() || connectivity {
+                            return Err(io::Error::other(format!(
+                                "sbatch outcome unknown: {}",
+                                stderr.trim()
+                            )));
+                        }
+                        retract()?;
+                        return invalid(&format!("sbatch failed: {}", stderr.trim()));
+                    }
+                };
+                if job.is_empty() || !job.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(io::Error::other("invalid sbatch job id"));
+                }
+                publish_bytes(&dir.join("slurm.job"), job.as_bytes())?;
+                Ok(Response::SlurmSubmit { job })
+            }
+            Request::SlurmQueue { names } => self.slurm_queue(&names),
+            Request::Sample {} => Ok(Response::Sample {
+                usage: self
+                    .usage
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sample(),
+            }),
+        }
+    }
+
+    fn summary(&self, run: &str, follow: bool, repair: bool) -> io::Result<Summary> {
+        let mut summary = self.lifecycle_summary(run, follow, repair)?;
+        summary.signals = Some(match signals::inspect(&self.root, run, false, wall_ms()) {
+            Ok(signals) => signals,
+            Err(error) => {
+                eprintln!("run {run}: signals: {error}");
+                signals::unavailable(error.to_string())
+            }
+        });
+        Ok(summary)
+    }
+
+    fn lifecycle_summary(&self, run: &str, follow: bool, repair: bool) -> io::Result<Summary> {
+        let dir = run_dir(&self.root, run)?;
+        if dir.join("job.sbatch").try_exists()? {
+            let fallback = if !slurm_execution(&dir)?
+                && (!dir.join("launch.json").try_exists()? || !dir.join("run.sh").try_exists()?)
+            {
+                RunState::Staging
+            } else {
+                RunState::Starting { reason: None }
+            };
+            let mut summary = slurm_summary(&dir, fallback);
+            if follow {
+                summary.log_len = Some(length(&dir.join("log"))?);
+            }
+            return Ok(summary);
+        }
+        let mut state = folder::state(&dir)?;
+        if matches!(state, RunState::Starting { .. }) {
+            let intent: LaunchIntent = read_json(&dir.join("launch.json"))?;
+            if !repair {
+                return Ok(Summary {
+                    signals: None,
+                    started_at: None,
+                    state: RunState::Staging,
+                    log_len: if follow {
+                        Some(length(&dir.join("log"))?)
+                    } else {
+                        None
+                    },
+                    notify_len: length(&dir.join("notify"))?,
+                    cleanup: folder::cleanup_result(&dir)?,
+                });
+            }
+            let launched = if dir.join("cancel.req").try_exists()? {
+                folder::cancel(&dir).map(drop)
+            } else {
+                self.launch(&intent, None).map(drop)
+            };
+            match launched {
+                Ok(()) => state = folder::state(&dir)?,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if !matches!(state, RunState::Starting { .. }) {
+            self.recovery
+                .lock()
+                .map_err(|_| io::Error::other("recovery lock poisoned"))?
+                .remove(run);
+        }
+        Ok(Summary {
+            signals: None,
+            started_at: folder::started_at(&dir),
+            state,
+            log_len: if follow {
+                Some(length(&dir.join("log"))?)
+            } else {
+                None
+            },
+            notify_len: length(&dir.join("notify"))?,
+            cleanup: folder::cleanup_result(&dir)?,
+        })
+    }
+
+    fn launch(&self, intent: &LaunchIntent, directives: Option<&str>) -> io::Result<bool> {
+        let dir = run_dir(&self.root, &intent.run)?;
+        check_sha(&intent.digest)?;
+        fs::create_dir_all(&dir)?;
+        let mutex = run_mutex(&dir)?;
+        let _local = mutex
+            .lock()
+            .map_err(|_| io::Error::other("run lock poisoned"))?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        let Some(_ownership) = lock(&dir.join("launch.lock"))? else {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "launch is being staged",
+            ));
+        };
+        let batch = dir.join("job.sbatch");
+        let mut existing_batch = match fs::read_to_string(&batch) {
+            Ok(script) => Some(script),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let launch = dir.join("launch.json");
+        let existing = match read_json::<LaunchIntent>(&launch) {
+            Ok(existing) if existing.run != intent.run || existing.digest != intent.digest => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "run already has a different launch intent",
+                ));
+            }
+            Ok(existing) => Some(existing),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        match (directives, &existing_batch, &existing) {
+            (None, Some(_), _) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "run belongs to Slurm",
+                ))
+            }
+            (Some(_), None, Some(_)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "run already has a direct launch",
+                ))
+            }
+            (Some(_), Some(_), None) => {
+                if slurm_execution(&dir)? {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Slurm execution has no launch identity",
+                    ));
+                }
+                fs::remove_file(&batch)?;
+                existing_batch = None;
+            }
+            _ => {}
+        }
+        let intent = existing.as_ref().unwrap_or(intent);
+        if intent
+            .cancel_sh
+            .as_ref()
+            .is_some_and(|script| script.len() > MAX_PAGE_LEN as usize)
+            || intent.run_sh.len() > MAX_PAGE_LEN as usize
+            || intent.env.iter().any(|(key, value)| {
+                key.is_empty() || key.contains(['=', '\0']) || value.contains('\0')
+            })
+        {
+            return invalid("invalid payload or environment");
+        }
+        if existing_batch.is_some() && dir.join("run.sh").try_exists()? {
+            return Ok(false);
+        }
+        if existing.is_none() {
+            if let Some(directives) = directives {
+                if directives.lines().any(|line| !line.starts_with("#SBATCH ")) {
+                    return invalid("invalid Slurm directives");
+                }
+                let sbatch = format!(
+                    "#!/bin/bash\n{directives}exec {} wrap {}\n",
+                    quote(&self.binary),
+                    quote(&dir),
+                );
+                publish_bytes(&batch, sbatch.as_bytes())?;
+            }
+            let temporary = dir.join(format!("launch-{}.tmp", nonce()?));
+            publish(&temporary, intent)?;
+            let result = fs::hard_link(&temporary, &launch);
+            fs::remove_file(temporary)?;
+            result?;
+            File::open(&dir)?.sync_all()?;
+        }
+        let Some(wrapper_lock) = lock(&dir.join("wrapper.lock"))? else {
+            return Ok(false);
+        };
+        if dir.join("started").try_exists()? || dir.join("exit.json").try_exists()? {
+            return Ok(false);
+        }
+
+        if directives.is_none() {
+            let mut recovery = self
+                .recovery
+                .lock()
+                .map_err(|_| io::Error::other("recovery lock poisoned"))?;
+            let now = Instant::now();
+            let previous = recovery.get(&intent.run).copied();
+            if previous.is_some_and(|(next, _, _)| next > now) {
+                return Ok(false);
+            }
+            let spawns = previous.map_or(0, |(_, _, spawns)| spawns);
+            if spawns >= MAX_SPAWNS {
+                publish(
+                    &dir.join("exit.json"),
+                    &ExitReceipt {
+                        finished_at: SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .ok()
+                            .map(|elapsed| elapsed.as_millis() as i64),
+                        code: None,
+                        signal: None,
+                        reason: ExitReason::SpawnFailed,
+                        processes: Vec::new(),
+                        outcome: CancelOutcome::Verified,
+                        detail: Some(format!(
+                            "its wrapper exited {spawns} times without starting it; \
+                             wrapper.log in {} may say why",
+                            dir.display()
+                        )),
+                    },
+                )?;
+                return Ok(false);
+            }
+            let delay = previous.map_or(Duration::from_secs(1), |(_, delay, _)| {
+                (delay * 2).min(Duration::from_secs(30))
+            });
+            recovery.insert(intent.run.clone(), (now + delay, delay, spawns + 1));
+        }
+        drop(wrapper_lock);
+        if !dir.join("run.sh").try_exists()? {
+            publish_bytes(&dir.join("run.sh"), intent.run_sh.as_bytes())?;
+        }
+        if let Some(script) = &intent.cancel_sh {
+            if !dir.join("cancel.sh").try_exists()? {
+                publish_bytes(&dir.join("cancel.sh"), script.as_bytes())?;
+            }
+        }
+        if directives.is_some() {
+            return Ok(true);
+        }
+        let diagnostics = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(dir.join("wrapper.log"))?;
+        let mut child = exec::command(&self.binary)
+            .arg("wrap")
+            .arg(&dir)
+            .stdout(Stdio::null())
+            .stderr(diagnostics)
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(true)
+    }
+
+    fn put_source(
+        &self,
+        run: &str,
+        dir: &Path,
+        offset: u64,
+        bytes: &[u8],
+        end: Option<SourceEnd>,
+    ) -> io::Result<bool> {
+        if bytes.len() > 256 * 1024 {
+            return invalid("invalid source chunk");
+        }
+        let deliveries = || {
+            self.deliveries
+                .lock()
+                .map_err(|_| io::Error::other("source deliveries poisoned"))
+        };
+        let active = deliveries()?.remove(run);
+        if dir.join("repo").try_exists()? || dir.join("launch.json").try_exists()? {
+            return Ok(true);
+        }
+        let mut delivery = match active {
+            _ if end == Some(SourceEnd::Abandon) => return Ok(false),
+            active if offset == 0 => {
+                drop(active);
+                Delivery::begin(dir)?
+            }
+            Some(active) if active.len() == offset => active,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the source delivery was interrupted",
+                ))
+            }
+        };
+        delivery.write(bytes)?;
+        let Some(SourceEnd::Complete { sha }) = end else {
+            deliveries()?.entry(run.into()).or_insert(delivery);
+            return Ok(false);
+        };
+        delivery.finish(&sha)?;
+        let mutex = run_mutex(dir)?;
+        let _local = mutex
+            .lock()
+            .map_err(|_| io::Error::other("run lock poisoned"))?;
+        let Some(_ownership) = lock(&dir.join("launch.lock"))? else {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "launch is being staged",
+            ));
+        };
+        if !dir.join("repo").try_exists()? {
+            fs::rename(delivery.part(), dir.join("repo"))?;
+            File::open(dir)?.sync_all()?;
+        }
+        Ok(true)
+    }
+
+    fn slurm_queue(&self, names: &[RunId]) -> io::Result<Response> {
+        let mut jobs = BTreeMap::new();
+        let mut pending = Vec::new();
+        for name in names {
+            let dir = run_dir(&self.root, name)?;
+            let summary = slurm_summary(&dir, RunState::Missing);
+            let survivors = matches!(&summary.state, RunState::Exited { receipt }
+                if receipt.reason == ExitReason::Cancelled
+                    && !summary.cleanup.as_ref().map_or(&receipt.processes, |proof| &proof.processes).is_empty());
+            if summary.state != RunState::Missing && !survivors {
+                jobs.insert(
+                    name.clone(),
+                    SlurmJob {
+                        run: name.clone(),
+                        job: fs::read_to_string(dir.join("slurm.job")).unwrap_or_default(),
+                        state: "RECEIPT".into(),
+                        summary,
+                    },
+                );
+            } else {
+                pending.push(name.clone());
+            }
+        }
+        let mut known_jobs = BTreeMap::new();
+        for run in std::mem::take(&mut pending) {
+            let job = match fs::read_to_string(run_dir(&self.root, &run)?.join("slurm.job")) {
+                Ok(job) => job.trim().to_owned(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    pending.push(run);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if job.is_empty() || !job.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            known_jobs.insert(run.clone(), job);
+            pending.push(run);
+        }
+        if pending.is_empty() {
+            return Ok(Response::SlurmQueue {
+                jobs: jobs.into_values().collect(),
+            });
+        }
+        let job_ids = known_jobs.values().cloned().collect::<Vec<_>>().join(",");
+        let names = pending
+            .iter()
+            .filter(|run| !known_jobs.contains_key(*run))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",");
+        let filters: Vec<_> = [("name", names), ("jobs", job_ids)]
+            .into_iter()
+            .filter(|(_, values)| !values.is_empty())
+            .map(|(argument, values)| format!("--{argument}={values}"))
+            .collect();
+        let find_run = |job: &str, name: &str| -> Option<String> {
+            pending
+                .iter()
+                .find(|run| match known_jobs.get(*run) {
+                    Some(id) => id == job,
+                    None => **run == name,
+                })
+                .cloned()
+        };
+        let run_state_remembering_end =
+            |run: &str, job: &str, state: JobState| -> io::Result<RunState> {
+                let dir = run_dir(&self.root, run)?;
+                fs::create_dir_all(&dir)?;
+                let mutex = run_mutex(&dir)?;
+                let _local = mutex
+                    .lock()
+                    .map_err(|_| io::Error::other("run lock poisoned"))?;
+                let path = dir.join("slurm-terminal.json");
+                if !state.has_ended() {
+                    match fs::remove_file(&path) {
+                        Ok(()) => File::open(&dir)?.sync_all()?,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                    return Ok(state.run_state_without_receipt(Duration::ZERO));
+                }
+                let since_end = match read_json::<EndedJob>(&path) {
+                    Ok(ended) if ended.job == job && ended.state == state => {
+                        ended.since.elapsed().unwrap_or_default()
+                    }
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {
+                        let ended = EndedJob {
+                            job: job.into(),
+                            state,
+                            since: SystemTime::now(),
+                        };
+                        publish(&path, &ended)?;
+                        Duration::ZERO
+                    }
+                };
+                Ok(state.run_state_without_receipt(since_end))
+            };
+        let reported = |run: &str, job: &str, state: &str| match JobState::parse(state) {
+            Some(state) => run_state_remembering_end(run, job, state),
+            None => Ok(RunState::Unreconciled {
+                detail: format!("unknown scheduler state: {state}"),
+            }),
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let budget = || {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(10))
+        };
+        let queued: Vec<_> = filters
+            .iter()
+            .map(|filter| {
+                self.exec(
+                    exec::command("squeue").args([
+                        "--noheader",
+                        "--states=all",
+                        "--format=%i|%j|%T|%r",
+                        filter,
+                    ]),
+                    &[],
+                    budget(),
+                )
+            })
+            .collect();
+        let mut unanswered = None;
+        for result in queued {
+            let result = match result {
+                Ok(result)
+                    if result.code == Some(0) && !result.timed_out && !result.stdout_truncated =>
+                {
+                    result
+                }
+                Ok(result)
+                    if String::from_utf8_lossy(&result.stderr)
+                        .contains("Invalid job id specified") =>
+                {
+                    continue
+                }
+                other => {
+                    unanswered = Some(match other {
+                        Ok(result) => String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+                        Err(error) => error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            for line in String::from_utf8_lossy(&result.stdout).lines() {
+                let fields: Vec<_> = line.trim().splitn(4, '|').collect();
+                if fields.len() < 3 {
+                    unanswered = Some(line.to_owned());
+                    continue;
+                }
+                let Some(run) = find_run(fields[0], fields[1]) else {
+                    continue;
+                };
+                let state = match reported(&run, fields[0], fields[2])? {
+                    RunState::Starting { .. } => RunState::Starting {
+                        reason: fields
+                            .get(3)
+                            .map(|reason| reason.trim())
+                            .filter(|reason| !reason.is_empty() && *reason != "None")
+                            .map(str::to_owned),
+                    },
+                    state => state,
+                };
+                jobs.insert(
+                    run.clone(),
+                    SlurmJob {
+                        run: run.clone(),
+                        job: fields[0].into(),
+                        state: fields[2].into(),
+                        summary: slurm_summary(&run_dir(&self.root, &run)?, state),
+                    },
+                );
+            }
+        }
+        let mut start = None;
+        for run in &pending {
+            let dir = run_dir(&self.root, run)?;
+            for name in ["launch.json", "job.sbatch"] {
+                let modified = match fs::metadata(dir.join(name)) {
+                    Ok(metadata) => metadata.modified()?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                };
+                start = Some(start.map_or(modified, |earliest: SystemTime| earliest.min(modified)));
+                break;
+            }
+        }
+        let start = start
+            .map(|time| -> io::Result<String> {
+                let seconds = time
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(io::Error::other)?
+                    .as_secs()
+                    .try_into()
+                    .map_err(io::Error::other)?;
+                // SAFETY: `tm` is a plain C struct; all-zero bytes are valid, `tm_zone` included.
+                let mut local = unsafe { std::mem::zeroed::<libc::tm>() };
+                // SAFETY: both pointers come from live locals that outlive the call, and the
+                // reentrant `localtime_r` writes only into `local`.
+                if unsafe { libc::localtime_r(&seconds, &mut local) }.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(format!(
+                    "--starttime={:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+                    local.tm_year + 1900,
+                    local.tm_mon + 1,
+                    local.tm_mday,
+                    local.tm_hour,
+                    local.tm_min,
+                    local.tm_sec
+                ))
+            })
+            .transpose()?;
+        let accounting: Vec<_> = filters
+            .iter()
+            .map(|filter| {
+                self.exec(
+                    exec::command("sacct")
+                        .args([
+                            "--noheader",
+                            "--parsable2",
+                            "--format=JobIDRaw,JobName,State",
+                            filter,
+                        ])
+                        .args(start.as_ref()),
+                    &[],
+                    budget(),
+                )
+            })
+            .collect();
+        let mut accounting_answered = accounting.iter().all(|result| {
+            matches!(result, Ok(result) if result.code == Some(0) && !result.timed_out && !result.stdout_truncated)
+        });
+        for result in accounting.into_iter().flatten() {
+            if result.code == Some(0) && !result.timed_out && !result.stdout_truncated {
+                for line in String::from_utf8_lossy(&result.stdout).lines() {
+                    let fields: Vec<_> = line.trim().split('|').collect();
+                    if fields.len() < 3 {
+                        accounting_answered = false;
+                        continue;
+                    }
+                    if fields[0].contains('.') {
+                        continue;
+                    }
+                    let Some(run) = find_run(fields[0], fields[1]) else {
+                        continue;
+                    };
+                    if jobs.contains_key(&run) {
+                        continue;
+                    }
+                    let state = reported(&run, fields[0], fields[2])?;
+                    jobs.insert(
+                        run.clone(),
+                        SlurmJob {
+                            run: run.clone(),
+                            job: fields[0].into(),
+                            state: fields[2].into(),
+                            summary: slurm_summary(&run_dir(&self.root, &run)?, state),
+                        },
+                    );
+                }
+            }
+        }
+        let mut absent = BTreeSet::new();
+        for run in pending {
+            if !jobs.contains_key(&run) {
+                let path = run_dir(&self.root, &run)?.join("slurm-terminal.json");
+                let terminal = match read_json::<EndedJob>(&path) {
+                    Ok(fact) => Some(fact),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(error),
+                };
+                if terminal.is_none() && unanswered.is_none() && accounting_answered {
+                    absent.insert(run.clone());
+                }
+                let forgotten = known_jobs.get(&run).filter(|_| unanswered.is_none());
+                let fallback = match (&terminal, forgotten) {
+                    (Some(fact), _) if fact.state != JobState::Forgotten => fact
+                        .state
+                        .run_state_without_receipt(fact.since.elapsed().unwrap_or_default()),
+                    (_, Some(job)) => run_state_remembering_end(&run, job, JobState::Forgotten)?,
+                    _ => RunState::Unreconciled {
+                        detail: match &unanswered {
+                            Some(error) => format!("scheduler unanswered: {error}"),
+                            None => "scheduler has no record and no receipt".into(),
+                        },
+                    },
+                };
+                let summary = slurm_summary(&run_dir(&self.root, &run)?, fallback);
+                jobs.insert(
+                    run.clone(),
+                    SlurmJob {
+                        run,
+                        job: terminal
+                            .as_ref()
+                            .map(|fact| fact.job.clone())
+                            .unwrap_or_default(),
+                        state: terminal
+                            .map(|fact| fact.state.to_string())
+                            .unwrap_or_else(|| "UNKNOWN".into()),
+                        summary,
+                    },
+                );
+            }
+        }
+        for job in jobs.values_mut() {
+            let stopped = JobState::parse(&job.state).is_some_and(JobState::has_ended)
+                || absent.contains(&job.run);
+            if stopped
+                && matches!(&job.summary.state, RunState::Exited { receipt } if receipt.reason == ExitReason::Cancelled)
+            {
+                let proof = ProcessOutcome {
+                    processes: Vec::new(),
+                    outcome: CancelOutcome::Verified,
+                };
+                publish(&run_dir(&self.root, &job.run)?.join("cleanup.json"), &proof)?;
+                job.summary.cleanup = Some(proof);
+            }
+        }
+        Ok(Response::SlurmQueue {
+            jobs: jobs.into_values().collect(),
+        })
+    }
+}
+
+fn staging(error: io::Error, step: &str, dir: &Path) -> io::Error {
+    if error.raw_os_error().is_none() {
+        return error;
+    }
+    let fix = match error.kind() {
+        io::ErrorKind::QuotaExceeded => {
+            " Free space within your disk quota (`quota -s` shows it), then run the experiment again.".into()
+        }
+        io::ErrorKind::StorageFull => format!(
+            " Free space on its disk (`df -h {}`), then run the experiment again.",
+            quote(dir)
+        ),
+        io::ErrorKind::PermissionDenied => format!(
+            " Make it writable by you (`ls -ld {}`), then run the experiment again.",
+            quote(dir)
+        ),
+        _ => String::new(),
+    };
+    io::Error::new(
+        error.kind(),
+        format!("{error} {step} {}.{fix}", dir.display()),
+    )
+}
+
+const MAX_SPAWNS: u32 = 5;
+
+fn unless_preparing<T>(dir: &Path, then: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
+    let mutex = run_mutex(dir)?;
+    let _local = match mutex.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+        Err(std::sync::TryLockError::Poisoned(_)) => {
+            return Err(io::Error::other("run lock poisoned"))
+        }
+    };
+    let Some(_ownership) = lock(&dir.join("launch.lock"))? else {
+        return Ok(None);
+    };
+    then().map(Some)
+}
+
+fn invalid<T>(message: &str) -> io::Result<T> {
+    Err(io::Error::new(io::ErrorKind::InvalidInput, message))
+}
+
+fn slurm_execution(dir: &Path) -> io::Result<bool> {
+    for name in ["slurm.job", "wrapper.json", "started", "exit.json"] {
+        if dir.join(name).try_exists()? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn log_name(file: LogFile) -> &'static str {
+    match file {
+        LogFile::Log => "log",
+        LogFile::Notify => "notify",
+    }
+}
+fn length(path: &Path) -> io::Result<u64> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.len()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
+}
+fn quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+fn check_sha(hash: &str) -> io::Result<()> {
+    if hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(())
+    } else {
+        invalid("invalid SHA-256 digest")
+    }
+}
+fn file_sha(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut bytes = [0; 64 * 1024];
+    loop {
+        let len = file.read(&mut bytes)?;
+        if len == 0 {
+            break;
+        }
+        hash.update(&bytes[..len]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+fn slurm_summary(dir: &Path, fallback: RunState) -> Summary {
+    let result = (|| -> io::Result<Summary> {
+        match fs::metadata(dir.join("exit.json")) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let state = match folder::receipt(dir) {
+            Ok(Some(receipt)) => RunState::Exited { receipt },
+            Ok(None) => fallback,
+            Err(error) => folder::read_error(error),
+        };
+        Ok(Summary {
+            signals: None,
+            started_at: folder::started_at(dir),
+            state,
+            log_len: None,
+            notify_len: length(&dir.join("notify"))?,
+            cleanup: folder::cleanup_result(dir)?,
+        })
+    })();
+    result.unwrap_or_else(|error| Summary {
+        signals: None,
+        started_at: None,
+        state: folder::read_error(error),
+        log_len: None,
+        notify_len: 0,
+        cleanup: None,
+    })
+}
+
+fn write_response(writer: &mut impl Write, response: &Message<Response>) -> io::Result<()> {
+    let mut frame = Vec::new();
+    if let Err(error) = write_frame(&mut frame, response) {
+        frame.clear();
+        write_frame(
+            &mut frame,
+            &Message {
+                id: response.id,
+                body: Response::Error {
+                    code: ErrorCode::Io,
+                    message: error.to_string(),
+                },
+            },
+        )?;
+    }
+    writer.write_all(&frame)?;
+    writer.flush()
+}
+
+pub fn serve(root: &str) -> io::Result<()> {
+    #[derive(Default)]
+    struct InFlight {
+        ids: BTreeSet<u64>,
+        running: usize,
+    }
+
+    let host = Arc::new(Host::new(
+        legacy::directory(root)?,
+        std::env::current_exe()?,
+    )?);
+    let output = Arc::new(Mutex::new(io::stdout()));
+    let inflight = Arc::new(Mutex::new(InFlight::default()));
+    let finished = Arc::new(Condvar::new());
+    let mut input = io::stdin().lock();
+    let result = (|| -> io::Result<()> {
+        while let Some(message) = read_frame::<Message<Request>>(&mut input)? {
+            let mut active = inflight
+                .lock()
+                .map_err(|_| io::Error::other("request set poisoned"))?;
+            if active.ids.len() >= 32 || !active.ids.insert(message.id) {
+                write_frame(
+                    &mut *output
+                        .lock()
+                        .map_err(|_| io::Error::other("output poisoned"))?,
+                    &Message {
+                        id: message.id,
+                        body: Response::Error {
+                            code: ErrorCode::Busy,
+                            message: "too many requests or duplicate request id".into(),
+                        },
+                    },
+                )?;
+                continue;
+            }
+            active.running += 1;
+            drop(active);
+            let (host, output, inflight, finished) = (
+                host.clone(),
+                output.clone(),
+                inflight.clone(),
+                finished.clone(),
+            );
+            std::thread::spawn(move || {
+                let body = host.handle(message.body);
+                let response = Message {
+                    id: message.id,
+                    body,
+                };
+                if let Ok(mut active) = inflight.lock() {
+                    active.running -= 1;
+                    finished.notify_all();
+                }
+                if !host.stop.load(Ordering::Relaxed) {
+                    if let Ok(mut output) = output.lock() {
+                        if let Err(error) = write_response(&mut *output, &response) {
+                            let _ = writeln!(
+                                io::stderr(),
+                                "orx-host: response {}: {error}",
+                                response.id
+                            );
+                        }
+                    }
+                }
+                if let Ok(mut active) = inflight.lock() {
+                    active.ids.remove(&message.id);
+                }
+            });
+        }
+        Ok(())
+    })();
+    host.stop.store(true, Ordering::Relaxed);
+    let mut active = inflight
+        .lock()
+        .map_err(|_| io::Error::other("request set poisoned"))?;
+    while active.running > 0 {
+        active = finished
+            .wait(active)
+            .map_err(|_| io::Error::other("request set poisoned"))?;
+    }
+    result
+}
+
+fn wall_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
