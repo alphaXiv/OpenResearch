@@ -9,7 +9,7 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - **Agents are the user's own tools.** Never edit their agent configuration unless the user asks; pass what orx adds on the command line or in orx's own files.
 - **Don't write compatibility code by default.** Change internal code, types and UI freely. Compatibility matters where two builds meet:
   - **openresearch.sh and update manifests:** installed apps depend on these, so only add to them.
-  - **Unfinished runs and kept agents:** a new build must be able to pick up what the previous one started.
+  - **Unfinished runs and kept agents:** a new build must be able to pick up what the previous one started. The reverse has no test: in a run's stored files, make new fields optional and never rename a file whose presence decides whether a run may start.
   - **Settings and the store:** migrate saved data so no user loses any.
 - **Don't swallow a failure someone could act on.** `ApiError` text is shown to the user as is.
 - **Unknown is not absent.** Failing to read or reach something is an error, never "missing", "stopped" or "signed out".
