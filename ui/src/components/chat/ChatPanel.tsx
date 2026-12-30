@@ -3031,7 +3031,7 @@ export function ChatPanel({
               onOpenRunPage={onOpenRunPage}
             />
           )}
-          {!busy && activeId && <BackgroundTaskBanner sessionId={activeId} background={sessions.find((session) => session.id === activeId)?.background} />}
+          {!busy && activeId && <BackgroundTaskBanner sessionId={activeId} background={activeSession?.background} />}
           {/* Inside the composer so the composer's popovers (mode/model pickers,
             z 50 within this stacking context) layer above the strip — as a
             sibling, the composer's own z-index: 4 capped them below it. */}

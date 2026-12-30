@@ -1838,7 +1838,8 @@ export function createApi(
   const getChatSession = async (sessionId: string, signal?: AbortSignal) => {
     const response = await request("chats.get", { id: sessionId }, null, { signal });
     if (response.status === 404) return null;
-    return (await json(response, "chats.get")).session;
+    const { session, background } = await json(response, "chats.get");
+    return { ...session, background };
   };
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>

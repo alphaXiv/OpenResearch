@@ -118,7 +118,7 @@ export type ChatProjectReq = { name: string; path: string; project?: string | nu
 
 export type ChatSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; researching?: boolean | null };
 
-export type ChatSessionDetail = { session: ChatSession; reportedModel?: string | null };
+export type ChatSessionDetail = { session: ChatSession; background?: ChatBackground | null; reportedModel?: string | null };
 
 export type ChatSessionList = { sessions: SidebarSession[]; next: SidebarCursor | null; total: number; totals: SidebarTotals } | { sessions: SidebarSession[] };
 

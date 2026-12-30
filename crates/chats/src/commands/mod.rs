@@ -799,6 +799,9 @@ pub fn new_chat_settings(
 #[serde(rename_all = "camelCase")]
 pub struct ChatSessionDetail {
     session: crate::ChatSessionView,
+    #[serde(default)]
+    #[schemars(schema_with = "system::schema::nullable::<crate::Background>")]
+    background: Value,
     pub reported_model: Option<String>,
 }
 
@@ -832,8 +835,10 @@ impl Command for GetChatSession {
             )
         };
         let busy = cx.chat.turns.state().occupied(&id).await.is_some();
+        let background = cx.chat.waiting_on().await?.remove(&id).unwrap_or_default();
         Ok(ChatSessionDetail {
             session: cx.chat.session_json(&session, busy).await,
+            background,
             reported_model,
         })
     }

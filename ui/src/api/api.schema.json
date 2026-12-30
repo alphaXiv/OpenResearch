@@ -7996,6 +7996,17 @@
         "session": {
           "$ref": "#/$defs/ChatSession"
         },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatBackground"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "reportedModel": {
           "type": [
             "string",

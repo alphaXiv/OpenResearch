@@ -46,7 +46,8 @@ export function createChatQueries(
       },
       initialDataUpdatedAt: () => client.queryClient.getQueryState(list.queryKey)?.dataUpdatedAt,
       queryFn: ({ signal, client, queryKey }) => readLiveSnapshot<ChatSession | null>(client, queryKey,
-        () => api.getChatSession(sessionId, signal)),
+        () => api.getChatSession(sessionId, signal),
+        (incoming, current) => current && incoming ? { ...current, background: incoming.background } : current ?? incoming),
       staleTime: 30_000,
     });
   };
@@ -457,7 +458,7 @@ export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
     const key = ws.queries.getChatSessionQuery(session.projectId, session.id).queryKey;
     markLiveUpdate(queryClient, key);
     queryClient.setQueriesData({ queryKey: key }, (old: ChatSession | null | undefined) =>
-      old && old.updatedAt > session.updatedAt ? old : { ...session, contextUsage: session.contextUsage ?? old?.contextUsage });
+      old && old.updatedAt > session.updatedAt ? old : { ...keepBackground(session, old), contextUsage: session.contextUsage ?? old?.contextUsage });
     for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: sessionLists })) {
       if (key[3] !== session.projectId && rows?.some((row) => row.id === session.id)) {
         queryClient.setQueryData(key, rows.filter((row) => row.id !== session.id));
@@ -467,7 +468,7 @@ export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
       if (!rows) return undefined;
       const old = rows.find((row) => row.id === session.id);
       if (!old) return [session, ...rows];
-      return upsertNewer(rows, { ...session, contextUsage: session.contextUsage ?? old.contextUsage, awaitingInput: session.awaitingInput ?? old.awaitingInput });
+      return upsertNewer(rows, { ...keepBackground(session, old), contextUsage: session.contextUsage ?? old.contextUsage, awaitingInput: session.awaitingInput ?? old.awaitingInput });
     });
   }
 
@@ -514,7 +515,10 @@ export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
       refreshSwarmsSoon();
     },
     "chat.sidebar": (event) => applySidebarCards(queryClient, scope, event),
-    "chat.background": refreshChatLists,
+    "chat.background"() {
+      refreshChatLists();
+      invalidateFamilies(["getChatSession"], scope);
+    },
     "chat.session"({ session }) {
       refreshChatListsSoon();
       markLiveUpdate(queryClient, listChatSessionsQuery(session.projectId).queryKey, session.id);
@@ -553,12 +557,15 @@ export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {
   };
 }
 
+const keepBackground = (session: ChatSession, old: ChatSession | null | undefined): ChatSession =>
+  ({ ...session, background: session.background === undefined ? old?.background : session.background });
+
 export function saveChatSession(ws: Workspace, session: ChatSession) {
   if (ws.deletedSessionIds.has(session.id)) return;
   const detail = ws.queries.getChatSessionQuery(session.projectId, session.id).queryKey;
   const list = ws.queries.listChatSessionsQuery(session.projectId).queryKey;
   markLiveUpdate(ws.queryClient, detail);
   markLiveUpdate(ws.queryClient, list, session.id);
-  ws.setScopedQueryData(detail, (previous) => previous && previous.updatedAt > session.updatedAt ? previous : session);
-  ws.setScopedQueryData(list, (rows) => upsertNewer(rows, session));
+  ws.setScopedQueryData(detail, (previous) => previous && previous.updatedAt > session.updatedAt ? previous : keepBackground(session, previous));
+  ws.setScopedQueryData(list, (rows) => upsertNewer(rows, keepBackground(session, rows?.find((row) => row.id === session.id))));
 }
