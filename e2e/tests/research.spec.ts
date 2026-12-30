@@ -148,6 +148,10 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
     await expect(card).toHaveCount(1)
     agent.release('counting')
     await expect(page.getByText('There are three.')).toBeVisible()
+    const finished = page.getByRole('button', { name: 'Run count Finished Three runs.' })
+    await expect(finished).toBeHidden()
+    await page.getByRole('article').filter({ hasText: 'Counting.' }).getByRole('button', { name: /^Worked for/ }).click()
+    await expect(finished).toBeVisible()
   })
 
   await page.getByRole('button', { name: 'Reviewed its progress' }).click()
