@@ -863,7 +863,7 @@ export function createApi(
     url,
     request: fetch,
   } = client;
-  const { invalidateWrite, invalidateProject, invalidateProjects, invalidateRemote, removeSession, removeProject } = invalidation;
+  const { invalidateWrite, invalidateProject, invalidateProjects, invalidateRemote, removeProject } = invalidation;
 
   async function refuse(res: Response): Promise<never> {
     const text = await res.text().catch(() => "");
@@ -1835,13 +1835,17 @@ export function createApi(
   ) =>
     call("chats.create", null, { projectId, harness, ...opts }).then((r) => r.session);
 
-  const getChatSession = (sessionId: string) =>
-    call("chats.get", { id: sessionId }, null).then((r) => r.session);
+  const getChatSession = async (sessionId: string, signal?: AbortSignal) => {
+    const response = await request("chats.get", { id: sessionId }, null, { signal });
+    if (response.status === 404) return null;
+    const { session, background } = await json(response, "chats.get");
+    return { ...session, background };
+  };
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>
     call("projects.terminals.close", { id: projectId, terminal_id: terminalId }, null);
   const deleteChatSession = (sessionId: string) =>
-    call("chats.delete", { id: sessionId }, null).then((result) => { removeSession(sessionId); return result; });
+    call("chats.delete", { id: sessionId }, null);
 
   const patchChatSession = (sessionId: string, changes: ChatSessionPatch) =>
     call("chats.update", { id: sessionId }, changes).then((r) => r.session);

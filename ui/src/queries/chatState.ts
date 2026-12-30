@@ -2,7 +2,6 @@ import type { ChatMessage, ChatPart, QueuedMessage } from "@/api/api";
 
 export interface ChatState {
   messagesBySession: Record<string, ChatMessage[]>;
-  busySessions: Set<string>;
   queuedBySession: Record<string, QueuedMessage[]>;
   activeLeafBySession: Record<string, string | null>;
 }

@@ -511,11 +511,7 @@ function Sidebar({
   const isOpen = (machine: SidebarMachine | null, sessionId: string) =>
     (machine?.id ?? "local") === openRoute.machine && sessionId === railActiveId;
   const openWorkspace = machineSelection.machines.find((machine) => machine.id === openRoute.machine)?.workspace ?? workspace;
-  const openSessions = useQuery({
-    ...openWorkspace.queries.listChatSessionsQuery(openDestination?.projectId ?? ""),
-    enabled: Boolean(openDestination?.projectId && railActiveId),
-  }).data;
-  const openSession = openSessions?.find((session) => session.id === railActiveId);
+  const openSession = useQuery(openWorkspace.queries.getChatSessionQuery(openDestination?.projectId ?? "", railActiveId ?? "")).data;
   const otherProjectGroups = sidebarGrouping === "projects"
     ? sidebarMachines.flatMap((machine, index) => {
         const otherIndex = visibleOtherIndexes[index];
@@ -624,28 +620,33 @@ function Sidebar({
     const target = machine?.workspace ?? workspace;
     const title = session.title?.trim() || m.chat_untitled();
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === session.projectId)?.unnamed;
-    const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
-    const lastOfUnnamed = unnamed && !siblings?.length;
     showConfirmDialog({
       title: m.chat_delete_forever(),
-      description: lastOfUnnamed
+      description: unnamed
         ? m.chat_delete_scratch_session_confirm({ title: autoDir(title) })
-        : session.sideParentSessionId
-          ? m.side_chat_delete_confirm({ title: autoDir(title) })
-          : m.chat_delete_session_confirm({ title: autoDir(title) }),
+        : m.chat_delete_session_confirm({ title: autoDir(title) }),
       confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
-      onConfirm: () => {
+      onConfirm: async () => {
         const active = isOpen(machine, session.id);
         const machineId = machine?.id ?? "local";
-        if (active && !lastOfUnnamed) showOn(machineId, taskLocation(session.projectId, null), true);
-        mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
-          if (!lastOfUnnamed) return;
-          target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
-          target.invalidation.removeProject(session.projectId);
-          if (active) showOn(machineId, "/projects", true);
-        } });
+        await mutDeleteChatSession.runAsHeadlessPromise(target, session, {});
+        if (!unnamed) {
+          if (active) showOn(machineId, taskLocation(session.projectId, null), true);
+          return;
+        }
+        const options = target.queries.listProjectsQuery();
+        try {
+          await target.queryClient.cancelQueries({ queryKey: options.queryKey });
+          const projects = await target.queryClient.query({ ...options, staleTime: 0 });
+          if (!target.isCurrentScope(options.queryKey)) return;
+          const removed = !projects.some((project) => project.id === session.projectId);
+          if (removed) target.invalidation.removeProject(session.projectId);
+          if (active) showOn(machineId, removed ? "/projects" : taskLocation(session.projectId, null), true);
+        } catch (error) {
+          showAlert(errorText(error), "error");
+        }
       },
     });
   }
@@ -725,7 +726,7 @@ function Sidebar({
   const listedChats = (listed: readonly ChatSession[], archived: boolean | null, machine: SidebarMachine | null = null): InboxChat[] => {
     const byId = new Map(listed.map((session) => [session.id, session]));
     const selected = (machine?.id ?? "local") === openRoute.machine ? openSession : undefined;
-    if (selected && sidebarListed(selected) && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
+    if (selected && selected.projectId === openDestination?.projectId && sidebarListed(selected) && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
     const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
     const projects = machine?.projects ?? sidebarProjects;
     const shown = (session: ChatSession) => !deleted.has(session.id) && (!filteredProject || session.projectId === filteredProject.id);

@@ -56,6 +56,7 @@ test('a side chat and its sub-agent open in tabs beside the main chat', async ({
   })
 
   await test.step("the sub-agent's own address opens the same view", async () => {
+    await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
     await page.goto(`/projects/${project.id}/tasks/${sessionId}`)
     await expect(subAgent.getByText('Warmup is stable.')).toBeVisible()
     await expectMainChat()
@@ -95,4 +96,29 @@ test("the Current task filter lists the experiments a chat's sub-agents started"
   await page.getByRole('button', { name: 'Current task' }).click()
   await expect(experiments).toHaveCount(2)
   await expect(experiments.filter({ hasText: 'Another idea' })).toHaveCount(0)
+
+  await test.step('after a reload it waits for the chat list, and offers Retry if the list fails', async () => {
+    const list = '**/api/chat/sessions?projectId=*'
+    const held = Promise.withResolvers<undefined>()
+    await page.route(list, async (route) => {
+      await held.promise
+      await route.abort('connectionfailed')
+    })
+    const panel = page.getByRole('complementary').filter({ has: page.getByRole('button', { name: 'Filter experiments' }) })
+    try {
+      await page.reload()
+      await expect(page.getByText('Both are ready.')).toBeVisible()
+      await expect(panel.getByText('Loading…')).toBeVisible()
+      await expect(experiments).toHaveCount(0)
+    } finally {
+      held.resolve(undefined)
+    }
+    const retry = panel.getByRole('alert').getByRole('button', { name: 'Retry' })
+    await expect(retry).toBeVisible()
+    await expect(page.getByText('Both are ready.')).toBeVisible()
+    await page.unroute(list)
+    await retry.click()
+    await expect(experiments).toHaveCount(2)
+    await expect(experiments.filter({ hasText: 'Warmup' })).toHaveCount(1)
+  })
 })

@@ -157,7 +157,10 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
     expect(premature.status).toBe(400)
   })
 
-  await page.getByRole('textbox', { name: /^Ask a follow-up/ }).fill('Keep this chat draft intact')
+  const followUp = page.getByRole('textbox', { name: /^Ask a follow-up/ })
+  await followUp.click()
+  await followUp.fill('Keep this chat draft intact')
+  await expect(followUp).toContainText('Keep this chat draft intact')
 
   const swarmRead = `**/api/chat/sessions/${detail.swarm.sessionId}/swarm`
 
@@ -216,7 +219,7 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
     await chip.click()
     await expect(chip).toHaveAttribute('aria-pressed', 'false')
     await expect(firstQuestion).toBeHidden()
-    await expect(page.getByRole('textbox', { name: /^Ask a follow-up/ })).toContainText('Keep this chat draft intact')
+    await expect(followUp).toContainText('Keep this chat draft intact')
 
     await chip.click()
     await expect(chip).toHaveAttribute('aria-pressed', 'true')

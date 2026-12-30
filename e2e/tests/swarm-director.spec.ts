@@ -219,6 +219,7 @@ test('a Director check-in answer shows when another chat\'s message is the only 
   await expect.poll(() => agent.steers().some((steer) => steer.includes('Lane two finished its sweep.'))).toBe(true)
   agent.release('checkin')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
   await page.reload()
   await expect(page.getByText('Lane two finished its sweep.', { exact: true })).toBeVisible()
   await expect(page.getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()

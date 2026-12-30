@@ -1,5 +1,5 @@
 import { readFileSync, rmSync, statSync } from 'node:fs'
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Page, type WebSocketRoute } from '@playwright/test'
 import type { ChatMessages } from '../../ui/src/api/api.gen.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
 import { output } from './api.ts'
@@ -17,6 +17,17 @@ export async function send(page: Page, text: string) {
   await composer(page).click()
   await composer(page).fill(text)
   await composer(page).press('Enter')
+}
+
+export async function listenThrough(page: Page) {
+  const events = { deaf: false, sockets: [] as WebSocketRoute[] }
+  await page.routeWebSocket('**/api/events/ws', (socket) => {
+    socket.connectToServer().onMessage((message) => {
+      if (!events.deaf) socket.send(message)
+    })
+    events.sockets.push(socket)
+  })
+  return events
 }
 
 export type ChatState = ChatMessages

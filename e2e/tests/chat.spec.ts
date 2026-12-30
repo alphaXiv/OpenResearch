@@ -1,5 +1,5 @@
 import { present } from '../src/shape.ts'
-import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
+import { chatState, composer, expect, listenThrough, openChatRow, send, test, told } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -30,6 +30,131 @@ test('a reply streams in as the agent writes it and is still there after a reloa
     await expect(page.getByText('Start with AdamW at 3e-4. Sweep the learning rate once the baseline runs.')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Which optimizer should the baseline use?' })).toContainText('Which optimizer should the baseline use?')
   })
+})
+
+test('an open chat stays usable while its project chat list is pending or unavailable', async ({ page, project, agent }) => {
+  agent.script('Inspect the baseline.', [{ say: 'Inspecting the baseline.' }, { hold: 'inspect' }, { say: ' Results ready.' }])
+  await project.open(page)
+  await send(page, 'Inspect the baseline.')
+  await agent.reached('inspect')
+  const list = '**/api/chat/sessions?projectId=*'
+  const held = Promise.withResolvers<undefined>()
+  await page.route(list, async (route) => {
+    await held.promise
+    await route.abort('connectionfailed')
+  })
+  const requested = page.waitForRequest(list)
+  await page.reload()
+  await requested
+  try {
+    await expect(page.getByText('Inspecting the baseline.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+    await composer(page).fill('Keep this draft.')
+  } finally {
+    held.resolve(undefined)
+    agent.release('inspect')
+  }
+  await expect(page.getByText('Inspecting the baseline. Results ready.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(composer(page)).toHaveText('Keep this draft.')
+})
+
+test('resuming a project, switching chats and sending do not wait for the project chat list', async ({ page, project, agent, orx }) => {
+  agent.script('Plan the sweep.', [{ say: 'Sweep planned.' }])
+  agent.script('Run the baseline.', [{ say: 'Baseline started.' }])
+  agent.script('Add a trial.', [{ say: 'Trial added.' }])
+  await project.open(page)
+  await send(page, 'Plan the sweep.')
+  await expect(page.getByText('Sweep planned.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await send(page, 'Run the baseline.')
+  await expect(page.getByText('Baseline started.', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await orx.call('projects.uiState.get', { id: project.id }))?.lastLocation).toBe(new URL(page.url()).pathname)
+
+  const list = '**/api/chat/sessions?projectId=*'
+  const held = Promise.withResolvers<undefined>()
+  await page.route(list, async (route) => {
+    await held.promise
+    await route.continue()
+  })
+  const requested = page.waitForRequest(list)
+  await project.open(page)
+  await requested
+  try {
+    await expect(page.getByText('Baseline started.', { exact: true })).toBeVisible()
+    await page.getByRole('complementary').getByRole('button', { name: /^Plan the sweep/ }).click()
+    await expect(page.getByText('Sweep planned.', { exact: true })).toBeVisible()
+    await send(page, 'Add a trial.')
+    await expect(page.getByText('Trial added.', { exact: true })).toBeVisible()
+  } finally {
+    held.resolve(undefined)
+  }
+  await expect(page.getByRole('textbox', { name: 'Session title' })).toHaveValue('Plan the sweep.')
+})
+
+test('selecting a chat while a project resumes takes precedence over its saved chat', async ({ page, project, agent, orx }) => {
+  agent.script('Compare schedules.', [{ say: 'Start with cosine decay.' }])
+  agent.script('Check the curves.', [{ say: 'The curves agree.' }])
+  await project.open(page)
+  await send(page, 'Compare schedules.')
+  await expect(page.getByText('Start with cosine decay.')).toBeVisible()
+  const chosen = page.url()
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await send(page, 'Check the curves.')
+  await expect(page.getByText('The curves agree.')).toBeVisible()
+  const saved = new URL(page.url()).pathname
+  await expect.poll(async () => (await orx.call('projects.uiState.get', { id: project.id }))?.lastLocation).toBe(saved)
+
+  await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
+  const lookup = `**/api/chat/sessions/${saved.split('/').at(-1)}`
+  const messages = `**/api/chat/sessions/${new URL(chosen).pathname.split('/').at(-1)}/messages`
+  const resume = Promise.withResolvers<undefined>()
+  const open = Promise.withResolvers<undefined>()
+  await page.route(lookup, async (route) => {
+    await resume.promise
+    await route.continue()
+  })
+  await page.route(messages, async (route) => {
+    await open.promise
+    await route.continue()
+  })
+  try {
+    const resuming = page.waitForRequest(lookup)
+    await project.open(page)
+    await resuming
+    const opening = page.waitForRequest(messages)
+    await page.getByRole('complementary').getByRole('button', { name: /^Compare schedules/ }).click()
+    await opening
+    const resumed = page.waitForResponse(lookup)
+    resume.resolve(undefined)
+    await resumed
+  } finally {
+    resume.resolve(undefined)
+    open.resolve(undefined)
+  }
+  await expect(page.getByText('Start with cosine decay.')).toBeVisible()
+  await expect(page).toHaveURL(chosen)
+})
+
+test('a failed chat lookup can be retried without opening another chat', async ({ page, project, agent }) => {
+  agent.script('Check the split.', [{ say: 'The split is balanced.' }])
+  await project.open(page)
+  await send(page, 'Check the split.')
+  await expect(page.getByText('The split is balanced.', { exact: true })).toBeVisible()
+  const chat = page.url()
+  const sessionId = present(new URL(chat).pathname.split('/').at(-1), 'chat id')
+  const session = `**/api/chat/sessions/${sessionId}`
+  await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
+  await page.route(session, (route) => route.abort('connectionfailed'))
+  await page.route('**/api/events', (route) => route.abort())
+  await page.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
+  await page.reload()
+  const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  await page.unroute(session)
+  await retry.click()
+  await expect(page.getByText('The split is balanced.', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(chat)
 })
 
 test('a send confirmed while another chat is open leaves an identical follow-up free to run', async ({ page, project, agent }) => {
@@ -425,6 +550,73 @@ test("a chat's title is a field that renames it in place", async ({ page, projec
     await page.reload()
     await expect(title).toHaveValue('Saved on blur')
   })
+})
+
+test('a search result opens a newer side chat despite a stale project chat list', async ({ page, context, project, agent }) => {
+  agent.script('Plan the evaluation.', [{ say: 'Compare both models.' }])
+  agent.script('Choose the metric.', [{ say: 'Report the weighted average.' }])
+  await project.open(page)
+  await send(page, 'Plan the evaluation.')
+  await expect(page.getByText('Compare both models.')).toBeVisible()
+
+  const reader = await context.newPage()
+  await reader.route('**/api/events', (route) => route.abort())
+  await reader.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
+  const list = '**/api/chat/sessions?projectId=*'
+  const snapshot = reader.waitForResponse(list)
+  await reader.goto(page.url())
+  expect((await snapshot).ok()).toBe(true)
+  await expect(reader.getByText('Compare both models.')).toBeVisible()
+  await reader.route(list, (route) => route.abort('connectionfailed'))
+
+  await send(page, '/side Choose the metric.')
+  await expect(page.getByText('Report the weighted average.')).toBeVisible()
+  await reader.keyboard.press('ControlOrMeta+f')
+  await reader.getByRole('combobox', { name: 'Find in chats' }).fill('weighted average')
+  await reader.getByRole('button', { name: 'This project' }).click()
+  const hit = reader.getByRole('option', { name: /^Choose the metric/ })
+  await expect(hit).toBeVisible()
+  await hit.click()
+  const side = reader.getByRole('region', { name: /^Choose the metric/ })
+  await expect(side.getByText('Report the weighted average.')).toBeVisible()
+  await side.getByRole('textbox', { name: /^Ask a follow-up/ }).fill('Why?')
+  await expect(side.getByRole('textbox', { name: /^Ask a follow-up/ })).toHaveText('Why?')
+  await side.getByRole('button', { name: 'Delete side chat', exact: true }).click()
+  await reader.getByRole('dialog').getByRole('button', { name: 'Delete Forever' }).click()
+  await expect(side).toHaveCount(0)
+  await expect(reader.getByText('Compare both models.')).toBeVisible()
+  await expect(page.getByText('Report the weighted average.')).toBeHidden()
+})
+
+test('a failed check on one deleted side chat is shown and still lets another deleted one close', async ({ page, project, agent, orx }) => {
+  const events = await listenThrough(page)
+  agent.script('Plan the study.', [{ say: 'Three runs cover it.' }])
+  await project.open(page)
+  await send(page, 'Plan the study.')
+  await expect(page.getByText('Three runs cover it.')).toBeVisible()
+  for (const [question, answer] of [['Which seeds?', 'Use seeds one to three.'], ['Which metric?', 'Report the median.']]) {
+    agent.script(question, [{ say: answer }])
+    await send(page, `/side ${question}`)
+    await expect(page.getByText(answer)).toBeVisible()
+    await page.getByRole('button', { name: 'Close panel' }).click()
+  }
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
+  const tabs = page.getByTitle(/^Close tab/)
+  await expect(tabs).toHaveCount(3)
+
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  const sideChats = sessions.filter((session) => session.sideParentSessionId).map(({ id }) => id)
+  expect(sideChats).toHaveLength(2)
+  events.deaf = true
+  for (const id of sideChats) await orx.call('chats.delete', { id })
+  await page.route(new RegExp(`/api/chat/sessions/(${sideChats.join('|')})$`), (route) => route.abort('connectionfailed'), { times: 1 })
+  events.deaf = false
+  await present(events.sockets.at(-1), 'the live connection').close()
+
+  await expect(page.getByText("Lost the connection to OpenResearch. Check that it's still running, then try again.")).toBeVisible()
+  await expect(tabs).toHaveCount(2)
+  await expect(page.getByText('Three runs cover it.')).toBeVisible()
 })
 
 test('the chat header finds existing side chats once the first one is sent', async ({ page, project, agent }) => {

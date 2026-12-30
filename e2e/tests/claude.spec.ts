@@ -864,6 +864,34 @@ test('a Claude sign-out after a mid-turn restart waits for a fresh sign-in', asy
   await expect(page.getByText('The sweep is ready.')).toBeVisible()
 })
 
+test('background work shows as it starts and after a reload without the project chat list', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-background-without-list')
+  agent.script('Read the config.', [{ say: 'The config is read.' }])
+  await send(page, 'Read the config.')
+  await expect(page.getByText('The config is read.')).toBeVisible()
+  await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
+  await page.reload()
+  await expect(page.getByText('The config is read.')).toBeVisible()
+
+  agent.script('Run the sweep.', [{ background: 'sweep' }, { say: 'The sweep is running.' }])
+  await send(page, 'Run the sweep.')
+  await agent.reached('sweep')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+  const running = page.getByRole('status').filter({ hasText: 'Background task running' })
+  await expect(running).toBeVisible()
+
+  await page.reload()
+  await expect(running).toBeVisible()
+  const stopping = page.waitForResponse('**/api/chat/sessions/*/background/*/stop')
+  await page.getByRole('button', { name: /^Stop .*sweep/ }).click()
+  expect((await stopping).ok()).toBe(true)
+
+  agent.release('sweep')
+  await expect(page.getByText('Finished: sweep.')).toBeVisible()
+  await expect(running).toBeHidden()
+})
+
 test('a Claude sign-out can interrupt the same background worker twice', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-sign-out-twice')

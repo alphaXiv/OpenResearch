@@ -16,10 +16,11 @@ import { EscapeScope } from "@/components/ui/EscapeScope";
 import { navigateKeyboardList } from "@/utils/keyboardNavigation";
 import { chatSearchRanges } from "@/utils/chat/chatSearch";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/mutations/projects";
 import { mutUpdateUiState } from "@/mutations/settings";
 import { mutDeleteChatSession, mutPatchChatSession } from "@/mutations/chat";
+import { saveChatSession } from "@/queries/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 
@@ -137,14 +138,15 @@ import { closeTab, openTab, type TabOpenIntent } from "@/utils/tabPreview";
 import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
 import { appHotkeys, tabJumpHotkeys } from "@/utils/hotkeys";
-import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, LoadingRow, MenuItem, Spinner, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { showAlert } from "@/utils/showAlert";
 import { TabBody } from "./TabBody";
 import { WorkspaceConnection } from "./WorkspaceConnection";
+import { useDeletedChatIds } from "@/hooks/useDeletedChatIds";
 import { useMachines } from "@/hooks/useMachines";
 import { useShell } from "@/components/sidebar/Shell";
-import { delegateModelLabel, mainChatId } from "@/utils/chat/delegates";
+import { delegateModelLabel, mainChatId, parentChatId } from "@/utils/chat/delegates";
 import { useModelName } from "@/components/chat/pickerAgents";
 import type { ChatSession, SwarmMember } from "@/api/api";
 import { AgentShapeMark } from "@/components/swarm/AgentShapeMark";
@@ -243,6 +245,28 @@ function useStableStringMap(next: Map<string, string>): Map<string, string> {
 
 const errorText = (error: unknown) => ltr(error instanceof Error ? error.message : String(error));
 
+function useMainChat(projectId: string, sessionId: string | null) {
+  const { queries, deletedSessionIds } = useWorkspace();
+  const [path, setPath] = useState<string[]>([]);
+  const ids = path[0] === sessionId ? path : sessionId ? [sessionId] : [];
+  const sessions = useQueries({ queries: ids.map((id) => queries.getChatSessionQuery(projectId, id)) });
+  for (const [index, result] of sessions.entries()) {
+    if (deletedSessionIds.has(ids[index]) || result.data === null || (result.data && result.data.projectId !== projectId)) {
+      return { missing: true, error: m.model_picker_unavailable(), retry: result.refetch };
+    }
+    if (!result.data) return { error: result.error && errorText(result.error), retry: result.refetch };
+    const parentId = parentChatId(result.data);
+    if (!parentId) return { session: result.data };
+    if (parentId !== ids[index + 1]) {
+      const prefix = ids.slice(0, index + 1);
+      if (prefix.includes(parentId)) return { error: m.model_picker_unavailable(), retry: result.refetch };
+      setPath([...prefix, parentId]);
+      break;
+    }
+  }
+  return {};
+}
+
 export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo; projectId: string; pane?: Pane }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
   const { hostConnect, settingsView } = useWorkspace().requests;
@@ -263,19 +287,21 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     listChatSessionsQuery,
     listProjectsQuery,
     getUiStateQuery,
+    getProjectUiStateQuery,
     listExperimentsQuery,
     getProjectSettingsQuery,
     listRunsQuery,
     getArtifactsQuery,
     getChatMessagesQuery,
     loadChatMessages,
+    getChatSessionQuery,
     getSessionSwarmQuery,
+    getSwarmQuery,
     listProjectSwarmsQuery,
     refreshChatMessages,
     readHarnesses,
   } = useWorkspace().queries;
   const {
-    setScopedQueryData,
     queryClient,
     workspaceScope,
     isCurrentScope,
@@ -293,26 +319,33 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   });
   const destination = parseDestination(location.pathname);
   const mainView = destination?.kind === "skills" ? "agents" : destination?.kind === "settings" ? destination.section ?? "settings" : "chat";
-  const rememberedSessionRef = useRef<string | null>(null);
-  const rememberedProjectRef = useRef(projectId);
-  if (rememberedProjectRef.current !== projectId) {
-    rememberedProjectRef.current = projectId;
-    rememberedSessionRef.current = null;
-  }
-  const routeSessionId = destination?.kind === "task" ? destination.sessionId ?? null : rememberedSessionRef.current;
+  const lastTask = useQuery({
+    ...getProjectUiStateQuery(projectId),
+    enabled: destination?.kind !== "task",
+    select: (state) => state.lastTaskId,
+  });
+  const routeSessionId = destination?.kind === "task" ? destination.sessionId ?? null : lastTask.data ?? null;
   const sessionsQuery = useQuery(listChatSessionsQuery(projectId));
-  const activeSessionId = routeSessionId && (mainChatId(sessionsQuery.data ?? [], routeSessionId) ?? routeSessionId);
-  if (destination?.kind === "task") rememberedSessionRef.current = activeSessionId;
-  const projectSwarmsQuery = useQuery(listProjectSwarmsQuery(projectId));
-  const routeSwarmId = sessionsQuery.data?.find((session) => session.id === activeSessionId)?.swarmId;
-  const routeSwarm = activeSessionId
-    ? (projectSwarmsQuery.data?.find((swarm) => swarm.sessionId === activeSessionId || swarm.companionSessionId === activeSessionId || swarm.id === routeSwarmId) ?? null)
-    : null;
-  const chatSessionId = routeSwarm?.companionSessionId ?? activeSessionId;
-  const routeSwarmQuery = useQuery({ ...getSessionSwarmQuery(routeSwarm?.sessionId ?? ""), enabled: Boolean(routeSwarm) });
-  const activeSwarmDetail = routeSwarm ? (routeSwarmQuery.data ?? null) : null;
-  const directorSessionId = activeSwarmDetail?.swarm.companionSessionId ?? null;
-  const swarmRouteLoading = Boolean(activeSessionId) && (projectSwarmsQuery.isPending || sessionsQuery.isPending || Boolean(routeSwarm && !routeSwarm.companionSessionId));
+  const mainChat = useMainChat(projectId, routeSessionId);
+  const activeSessionId = mainChat.session?.id ?? (mainChat.missing && destination?.kind !== "task" ? null : routeSessionId);
+  const swarmId = mainChat.session?.swarmId;
+  const memberSwarm = useQuery({
+    ...getSwarmQuery(swarmId ?? ""),
+    enabled: (query) => Boolean(swarmId) && !query.state.data,
+  });
+  const planningId = swarmId ? memberSwarm.data?.swarm.sessionId : mainChat.session?.id;
+  const planningSwarm = useQuery({
+    ...getSessionSwarmQuery(planningId ?? ""),
+    enabled: Boolean(planningId),
+    initialData: memberSwarm.data,
+    initialDataUpdatedAt: memberSwarm.dataUpdatedAt,
+  });
+  const routeSwarmQuery = planningId ? planningSwarm : memberSwarm;
+  const activeSwarmDetail = mainChat.session ? routeSwarmQuery.data ?? null : null;
+  const routeSwarm = activeSwarmDetail?.swarm;
+  const directorSessionId = routeSwarm?.companionSessionId ?? null;
+  const chatSessionId = directorSessionId ?? activeSessionId;
+  const swarmRouteLoading = Boolean(activeSessionId && (routeSwarmQuery.isPending || (routeSwarm && !directorSessionId)));
   const [pendingSwarm, setPendingSwarm] = useState<{ detail: SwarmDetail; sourceSessionId: string | null } | null>(null);
   const shownSwarm = pendingSwarm
     ? { detail: pendingSwarm.detail, starting: true }
@@ -343,7 +376,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       ? { ...tab, lineScrollRequest: lineVisitValue } : tab;
   }, [pane, consumedLine, lineVisitValue]);
   const activeTabKey = activeSwarmTab?.key ?? rightTabKey(rightTab);
-  const sessions = useMemo(() => sessionsQuery.data?.map((session) => session.id) ?? null, [sessionsQuery.data]);
   const restoredFilesRef = useRef(new Set<string>());
   const intentionalFilesRef = useRef(new Set<string>());
   const sourceModesRef = useRef<Record<string, boolean>>({});
@@ -705,7 +737,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     }
   }, [setContentTabOrder, setPreviewTab]);
   const { ready: workspaceReady, loaded: workspaceLoaded, error: workspaceError, retry: retryWorkspace, capture: captureWorkspace, workspace: workspaceRef } = useProjectWorkspace({
-    projectId: uiState && sessions !== null && (destination?.kind !== "task" || !activeSessionId || sessions.includes(activeSessionId)) ? projectId : null, taskKey: activeSessionId ?? "new", location: location.href, pane,
+    projectId: uiState && (destination?.kind !== "task" || !activeSessionId || mainChat.session) ? projectId : null, taskKey: activeSessionId ?? "new", location: location.href, pane,
     isTask: destination?.kind === "task", firstDemoOpen: uiState?.tourCompleted === false, state: rightPaneState,
     apply: applyWorkspace, getScroll: getFileScroll,
     sourceModes: sourceModesRef.current, revision: metadataRevision,
@@ -716,7 +748,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const selectMainView = useCallback((view: "chat" | SettingsTab) => {
     if (!projectId) return;
     if (view === "chat") {
-      const id = rememberedSessionRef.current;
+      const id = navigationRef.current.activeSessionId;
       void router.navigate({ href: taskLocation(projectId, id, getTaskWorkspace(workspaceRef.current, id ?? "new")?.active) });
     } else if (ownMachine && !oneMachine && view !== "project" && !inSettings) openMachineSettings(ownMachine, view);
     else void router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${view}` });
@@ -740,12 +772,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       state: options?.launching ? { launching: true } : undefined,
     });
   }, [router, projectId, activeSessionId, captureWorkspace, inheritNewTaskWorkspace, getCachedProjectWorkspace]);
-  useEffect(() => {
-    if (workspaceReady && destination?.kind !== "task" && !rememberedSessionRef.current && workspaceRef.current.lastTaskId && sessions?.includes(workspaceRef.current.lastTaskId)) {
-      rememberedSessionRef.current = workspaceRef.current.lastTaskId;
-      setMetadataRevision((value) => value + 1);
-    }
-  }, [workspaceReady, destination?.kind, workspaceRef, sessions]);
   useBlocker({
     shouldBlockFn: async ({ next }) => parseDestination(next.pathname)?.projectId !== projectId
       && [...fileBuffersRef.current.values()].some((buffer) => buffer.needsProtection) && !await confirmFileDiscard(m.file_viewer_discard_unsaved_changes(), showConfirmDialog),
@@ -807,7 +833,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [projectId, projects, onboarded, uiState?.tourCompleted, showCustomDialog, closeDemoWelcome]);
 
   const activeProject = projects?.find((p) => p.id === projectId) ?? null;
-  const chatTitle = destination?.kind === "task" ? sessionsQuery.data?.find((session) => session.id === activeSessionId)?.title?.trim() || null : null;
+  const chatTitle = destination?.kind === "task" ? mainChat.session?.title?.trim() || null : null;
 
   useEffect(() => {
     document.title = chatTitle ?? "OpenResearch";
@@ -847,9 +873,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     void uiStateQuery.refetch();
     void sessionsQuery.refetch();
   };
-  useEffect(() => {
-    if (sessions && rememberedSessionRef.current && !sessions.includes(rememberedSessionRef.current)) rememberedSessionRef.current = null;
-  }, [sessions]);
 
   const persistPreferredAgent = useCallback((selection: AgentSelection) => new Promise<void>((resolve) => {
     mutUpdateUiState.run(workspace, { preferredAgent: selection });
@@ -1288,12 +1311,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const openMessage = useCallback((cited: string) => {
     const missing = () => showAlert(m.chat_cited_message_missing(), "error");
     void citedMessage(cited).then(({ projectId: owner, sessionId, messageId }) => {
-      const here = !owner || owner === projectId;
-      if (here && !sessionsQuery.data?.some((session) => session.id === sessionId)) { missing(); return; }
       openChat(sessionId, owner ?? undefined);
       setRequestedFocus({ sessionId, messageId, nonce: Date.now() });
     }, missing);
-  }, [projectId, sessionsQuery.data, openChat, citedMessage]);
+  }, [openChat, citedMessage]);
 
   const forgetSideTab = useCallback(
     (tab: SideChatViewDef) => {
@@ -1303,12 +1324,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     },
     [forgetRightTab, rightTab, sideTabs],
   );
-
-  useEffect(() => {
-    const live = sessionsQuery.data;
-    if (!live) return;
-    for (const tab of sideTabs) if (tab.sessionId !== null && !live.some((session) => session.id === tab.sessionId)) forgetSideTab(tab);
-  }, [sessionsQuery.data, sideTabs, forgetSideTab]);
 
   const [focusedSwarmPost, setFocusedSwarmPost] = useState<{ postId: number; nonce: number } | null>(null);
   const swarmFocusNonceRef = useRef(0);
@@ -1383,12 +1398,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [routeSwarm, controlSwarmCheckin, isCurrentScope, listProjectSwarmsQuery, queryClient, workspaceScope]);
 
   useEffect(() => {
-    if (destination?.kind !== "task" || !routeSwarm?.companionSessionId || activeSessionId === routeSwarm.companionSessionId) return;
-    const member = activeSwarmDetail?.members.find((item) => item.sessionId === activeSessionId);
+    if (destination?.kind !== "task" || !activeSwarmDetail || !routeSwarm?.companionSessionId || activeSessionId === routeSwarm.companionSessionId) return;
+    const member = activeSwarmDetail.members.find((item) => item.sessionId === activeSessionId);
     if (activeSessionId !== routeSwarm.sessionId && !member) return;
+    queryClient.setQueryData(getSwarmQuery(routeSwarm.id).queryKey, activeSwarmDetail);
     onActiveSessionChange(routeSwarm.companionSessionId, { replace: true });
     if (member) openSwarmMember(member);
-  }, [destination?.kind, routeSwarm, activeSessionId, activeSwarmDetail, onActiveSessionChange, openSwarmMember]);
+  }, [destination?.kind, routeSwarm, activeSessionId, activeSwarmDetail, queryClient, getSwarmQuery, onActiveSessionChange, openSwarmMember]);
 
   const mainSwarmCtx = useMemo<SwarmBoardContextValue | null>(() => activeSwarmDetail && chatSessionId
     ? {
@@ -1414,12 +1430,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const scope = workspaceScope();
     const { swarm } = detail;
     queryClient.setQueryData(getSessionSwarmQuery(swarm.sessionId).queryKey, detail);
+    queryClient.setQueryData(getSwarmQuery(swarm.id).queryKey, detail);
     queryClient.setQueryData(listProjectSwarmsQuery(swarm.projectId).queryKey, (prev) => [swarm, ...(prev ?? []).filter((item) => item.id !== swarm.id)]);
     void queryClient.invalidateQueries({ queryKey: listChatSessionsQuery(swarm.projectId).queryKey });
     openSwarmTab(swarm.id);
     if (!isCurrentScope(scope) || swarm.companionSessionId === activeSessionId) return;
     onActiveSessionChange(swarm.companionSessionId ?? swarm.sessionId);
-  }, [activeSessionId, getSessionSwarmQuery, isCurrentScope, listChatSessionsQuery, listProjectSwarmsQuery, onActiveSessionChange, openSwarmTab, queryClient, workspaceScope]);
+  }, [activeSessionId, getSessionSwarmQuery, getSwarmQuery, isCurrentScope, listChatSessionsQuery, listProjectSwarmsQuery, onActiveSessionChange, openSwarmTab, queryClient, workspaceScope]);
 
   const launchSwarm = useCallback((request: SwarmLaunchRequest) => {
     const scope = workspaceScope();
@@ -1455,7 +1472,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
-      onConfirm: () => mutDeleteChatSession.run(workspace, session),
+      onConfirm: () => mutDeleteChatSession.runAsHeadlessPromise(workspace, session, {}),
     });
   }, [showConfirmDialog, workspace]);
 
@@ -1489,8 +1506,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       sessionId,
       stash: { ...EMPTY_COMPOSER_STASH, draft: question },
     });
-    setScopedQueryData(listChatSessionsQuery(projectId).queryKey, (current) =>
-      current && [session, ...current.filter((row) => row.id !== sessionId)]);
+    saveChatSession(workspace, session);
     if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(sessionId);
 
     const messageId = `${LOCAL_PREFIX}${clientTurnId}`;
@@ -1524,7 +1540,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         workspace.chat.dispatchChat(projectId, { type: "localError", sessionId, text: m.chat_message_not_sent({ error: errorText(error) }) });
       }
     }
-  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, loadChatMessages, sendChatMessage, workspace, refreshChatMessages]);
+  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, loadChatMessages, sendChatMessage, workspace, refreshChatMessages]);
 
   const closeSideTab = forgetSideTab;
 
@@ -1747,7 +1763,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       : null;
   const planSessionId = planTab?.sessionId;
   const planPromptId = planTab?.promptId;
-  const planEnabled = Boolean(planSessionId && planPromptId && sessions?.includes(planSessionId));
+  const paneSessionId = pane && "sessionId" in pane ? pane.sessionId : null;
+  const paneQuery = useQuery(getChatSessionQuery(projectId, paneSessionId ?? ""));
+  const deletedChatIds = useDeletedChatIds();
+  const paneSession = paneQuery.data?.projectId === projectId ? paneQuery.data : undefined;
+  const planEnabled = Boolean(planSessionId && planPromptId && paneSession);
   const planQuery = useQuery({ ...getChatMessagesQuery(planSessionId ?? ""), enabled: planEnabled, subscribed: planEnabled });
   const planContent = useMemo(() => {
     if (!planSessionId || !planPromptId || !planQuery.data) return null;
@@ -1776,8 +1796,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         : null,
     [activeSwarmDetail, sideTab?.sessionId, jumpToSwarmBoardPost],
   );
-  const sideSession = sideTab ? sessionsQuery.data?.find((session) => session.id === sideTab.sessionId) : undefined;
-  const sideParentSession = sessionsQuery.data?.find((session) => session.id === activeSessionId);
+  useEffect(() => {
+    for (const tab of sideTabs) {
+      if (tab.sessionId && (deletedChatIds.has(tab.sessionId) || (tab.sessionId === paneSessionId && paneQuery.data === null))) forgetSideTab(tab);
+    }
+  }, [sideTabs, deletedChatIds, deletedChatIds.size, paneSessionId, paneQuery.data, forgetSideTab]);
+  const sideSession = sideTab ? paneSession : undefined;
+  const sideParentSession = mainChat.session;
   const sideDraftAgent = useMemo(() => sideParentSession?.harness ? {
     harness: sideParentSession.harness,
     profile: sideParentSession.profile ?? null,
@@ -1927,7 +1952,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       );
     }
     if ("kind" in tab && tab.kind === "side") {
-      const session = sessionsQuery.data?.find((item) => item.id === tab.sessionId);
+      const session = tab.sessionId === paneSessionId ? paneSession : sessionsQuery.data?.find((item) => item.id === tab.sessionId);
       return (
         <ClosableTab
           shortcut={tabShortcut(tab)}
@@ -2007,11 +2032,15 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }
 
   const conversationError = (!workspaceLoaded && workspaceError)
-    || (!sessionsQuery.data && sessionsQuery.error ? errorText(sessionsQuery.error) : null)
-    || (destination.kind === "task" && activeSessionId && sessions && !sessions.includes(activeSessionId) ? m.model_picker_unavailable() : null);
-  const conversationLoading = !conversationError && (!workspaceLoaded || sessions === null);
+    || (mainView === "chat" && mainChat.error)
+    || (mainView === "chat" && activeSessionId && routeSwarmQuery.data === undefined && routeSwarmQuery.error ? errorText(routeSwarmQuery.error) : null);
+  const conversationLoading = !conversationError && !workspaceLoaded;
   const showWorkspaceTools = mainView === "chat" && workspaceReady && !conversationError;
-  const retryConversation = () => { retryWorkspace(); void sessionsQuery.refetch(); };
+  const retryConversation = () => {
+    if (workspaceError) retryWorkspace();
+    else if (mainChat.error) void mainChat.retry();
+    else void routeSwarmQuery.refetch();
+  };
 
   return (
     <div className="app-pane relative flex flex-col h-full">
@@ -2027,7 +2056,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             )}
             projectId={projectId}
             projectName={projectLabel(activeProject)}
-            contentLoading={conversationLoading || swarmRouteLoading}
+            contentLoading={conversationLoading || (mainView === "chat" && swarmRouteLoading)}
             contentError={conversationError || null}
             onRetryContent={retryConversation}
             contentInert={mobile && panelOpen && mainView === "chat"}
@@ -2261,12 +2290,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   </SwarmBoardContext>
                 </div>
               </TabBody>
-            ) : rightTab === "terminal" && terminalTabOpen ? null : !pane || !workspaceReady || ((pane.kind === "experiment" || pane.kind === "code") && !experimentDataReady) || (pane.kind === "experiment" && pane.runId && !runDataReady) ? (
+            ) : rightTab === "terminal" && terminalTabOpen ? null : !pane || !workspaceReady || (paneSessionId && paneQuery.isLoading) || ((pane.kind === "experiment" || pane.kind === "code") && !experimentDataReady) || (pane.kind === "experiment" && pane.runId && !runDataReady) ? (
               <TabBody><Spinner /></TabBody>
             ) : (expTab && (!tabExperiment || (selectedRunId && !runs.some((run) => run.id === selectedRunId && run.experimentId === expTab.id))))
               || (requestedCodeTab && !codeExperiment)
-              || ("sessionId" in pane && pane.sessionId && !sessions?.includes(pane.sessionId)) ? (
-              <TabBody><div className="p-6 text-subtext">{m.model_picker_unavailable()}</div></TabBody>
+              || (paneSessionId && !paneSession) ? (
+              <TabBody><div className="p-6 text-subtext">{paneSessionId && paneQuery.error ? <><span role="alert">{errorText(paneQuery.error)}</span><Button onClick={() => void paneQuery.refetch()}>{m.app_retry()}</Button></> : m.model_picker_unavailable()}</div></TabBody>
             ) : rightTab === "artifacts" ? (
               <TabBody>
                 <ArtifactsTab
@@ -2385,6 +2414,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                         openExperimentTab(experiment.id, "terminal", intent, runId);
                       }}
                     />
+                  ) : effectiveScope === "agent" && experiments.length > 0 && !sessionsQuery.data ? (
+                    sessionsQuery.isPending ? <LoadingRow className="p-6"><Spinner />{m.common_loading()}</LoadingRow> : (
+                      <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-subtext" role="alert">
+                        <p>{errorText(sessionsQuery.error)}</p><Button onClick={() => void sessionsQuery.refetch()}>{m.app_retry()}</Button>
+                      </div>
+                    )
                   ) : (
                     <ExperimentsTable
                       showLineage={showTableLineage && tableOrder === "lineage"}
@@ -2575,6 +2610,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       }
                       runtime={runtime}
                       activeSessionId={sideTab.sessionId}
+                      onDeleteSideChat={deleteSideChat}
                       sideParentSessionId={sideTab.sessionId === null ? activeSessionId ?? undefined : undefined}
                       onOpenSideChat={(parentSessionId, question) => void startSideChat(parentSessionId, question)}
                       onLaunchSwarm={launchSwarm}
@@ -2583,8 +2619,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       onOpenDelegate={openChat}
                       onActiveSessionChange={(sessionId, options) => {
                         if (sideTab.sessionId === null && sessionId !== null) {
-                          const session = queryClient.getQueryData(listChatSessionsQuery(projectId).queryKey)
-                            ?.find((row) => row.id === sessionId);
+                          const session = queryClient.getQueryData(getChatSessionQuery(projectId, sessionId).queryKey);
                           if (session?.sideParentSessionId !== activeSessionId) {
                             onActiveSessionChange(sessionId, options);
                             return;
@@ -2596,10 +2631,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           openSideTab(sessionId);
                           return;
                         }
-                        const deleted = !queryClient.getQueryData(listChatSessionsQuery(projectId).queryKey)
-                          ?.some((session) => session.id === sideTab.sessionId);
-                        if (sessionId === null && deleted) forgetSideTab(sideTab);
-                        else onActiveSessionChange(sessionId, options);
+                        if (sessionId === null && sideTab.sessionId && deletedSessionIds.has(sideTab.sessionId)) return;
+                        onActiveSessionChange(sessionId, options);
                       }}
                       preferredAgent={sideTab.sessionId === null ? sideDraftAgent : uiState.preferredAgent}
                       onPreferredAgentChange={persistPreferredAgent}
