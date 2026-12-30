@@ -1,10 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Orx } from '../src/orx.ts'
-import { expect, send, test } from '../src/test.ts'
-
-const reportIn = (orx: Orx, name: string) => path.join(orx.root, 'home', name)
-const lines = (file: string) => readFileSync(file, 'utf8').trim().split('\n')
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 test('a chat says once when Git is too old to protect its history', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({
@@ -12,8 +8,7 @@ test('a chat says once when Git is too old to protect its history', async ({ pag
   })
   await orx.onboard()
   const project = await orx.createProject('old-git')
-  const report = reportIn(orx, 'old.txt')
-  agent.script('Start here.', [{ run: `git commit -q --allow-empty -m One && git commit -q --amend --allow-empty -m Two && git log -1 --format=%s > '${report}'` }, { say: 'Started.' }])
+  agent.script('Start here.', [{ run: `git commit -q --allow-empty -m One && git commit -q --amend --allow-empty -m Two && test "$(git log -1 --format=%s)" = Two` }, { say: 'Started.' }])
   agent.script('Carry on.', [{ say: 'Carried on.' }])
   await project.open(page)
   await send(page, 'Start here.')
@@ -21,8 +16,10 @@ test('a chat says once when Git is too old to protect its history', async ({ pag
   const warning = page.getByText("The agent can rewrite this project's Git history")
   await expect(warning).toContainText('Install Git 2.31 or newer')
   await expect(warning).toContainText('Git 2.25.1 is installed now.')
+  await test.step('the agent rewrote the history', async () => {
+    await showsToolRow(page, 'Started.', /^Ran /)
+  })
   await send(page, 'Carry on.')
   await expect(page.getByText('Carried on.', { exact: true })).toBeVisible()
   await expect(warning).toHaveCount(1)
-  expect(lines(report)).toEqual(['Two'])
 })

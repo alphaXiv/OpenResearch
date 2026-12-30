@@ -11,6 +11,7 @@ import { boolean, type Checked, either, literal, number, object, optional, parse
 const faultsCheck = object({
   prompt: optional(string),
   pauseAt: optional(literal('prompt', 'reuse')),
+  pauseShared: optional(boolean),
   refuse: optional(either(literal(true), string)),
   forwardOnly: optional(boolean),
   quiet: optional(boolean),
@@ -67,7 +68,7 @@ if (!existsSync(shell)) {
   renameSync(temp, shell)
 }
 
-const inherited = ['LANG', 'ORX_E2E_AGENT', 'ORX_E2E_AGENT_LOG', 'OPENRESEARCH_API_URL', 'NO_PROXY', 'no_proxy', 'ORX_SKIP_DEMO_PREWARM', 'ORX_TEST_SPEEDUP', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
+const inherited = ['LANG', 'ORX_E2E_AGENT', 'ORX_E2E_AGENT_LOG', 'OPENRESEARCH_API_URL', 'NO_PROXY', 'no_proxy', 'ORX_SKIP_DEMO_PREWARM', 'ORX_TEST_SPEEDUP', 'ORX_TELEMETRY_ENV', 'ORX_NO_UPDATE_CHECK', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
 const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => inherited.includes(name))),
   HOME: home,
@@ -113,14 +114,6 @@ const shapeTraffic = (direction: 'requests' | 'responses', client: Socket) => as
   for await (const chunk of source) {
     if (direction === 'requests') {
       readShape()
-      const count = (marks: string) => {
-        appendFileSync(file(marks), '+')
-        const leave = () => appendFileSync(file(marks), '-')
-        if (client.destroyed) leave()
-        else client.once('close', leave)
-      }
-      if (chunk.includes('GET /api/events HTTP')) count('event-streams')
-      if (chunk.includes('GET /api/health HTTP')) appendFileSync(file('health-checks'), '+')
       if (shape.dropRequest && chunk.includes(shape.dropRequest)) {
         client.destroy()
         return
@@ -129,7 +122,12 @@ const shapeTraffic = (direction: 'requests' | 'responses', client: Socket) => as
         await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(shape.holdRequest)}`, { signal })
       }
       const stalled = () => shape.stallRequest && chunk.includes(shape.stallRequest)
-      if (stalled()) count('stalled-requests')
+      if (stalled()) {
+        appendFileSync(file('stalled-requests'), '+')
+        const leave = () => appendFileSync(file('stalled-requests'), '-')
+        if (client.destroyed) leave()
+        else client.once('close', leave)
+      }
       while (stalled()) await once(changes, 'shape', { signal })
     }
     while (frozen()) await once(changes, 'shape', { signal })
@@ -202,7 +200,7 @@ async function signIn() {
   const resolved = spawnSync('/usr/bin/ssh', ['-vv', '-G', ...args.slice(0, separator), destination, ...(command ? ['true'] : [])], { argv0: 'ssh', encoding: 'utf8' })
   const setting = (name: string) => new RegExp(`^${name} (.*)$`, 'im').exec(resolved.stdout)?.[1] ?? 'none'
   const patience = Number(process.env.ORX_E2E_SSH_PATIENCE) || Infinity
-  if (isJump) log('jump', { seconds: Number(setting('connecttimeout')), controlPath: setting('controlpath') })
+  if (isJump && faults.pauseShared && setting('controlpath') !== 'none') await fetch(`${process.env.ORX_E2E_AGENT}/hold/jump`)
   const implicit = /^debug1: Setting implicit ProxyCommand from ProxyJump: (.*)$/m.exec(resolved.stderr)?.[1]
   const proxy = implicit?.replace(' -vv -W ', ' -W ') ?? setting('proxycommand')
   if (proxy !== 'none') {
@@ -243,11 +241,7 @@ async function signIn() {
     const typed: unknown[] = await once(createInterface({ input: process.stdin }), 'line')
     answer = String(typed[0])
   }
-  if (answer !== 'fixture-answer') {
-    log('wrong-answer')
-    process.exit(255)
-  }
-  log('sign-in')
+  if (answer !== 'fixture-answer') process.exit(255)
 }
 
 function openConfiguredForward() {
@@ -365,7 +359,6 @@ if (isJump) {
   if (args.includes('-S') && !args.includes('-M')) {
     spawnSync('/usr/bin/ssh', ['-G', ...args.slice(0, separator), destination], { argv0: 'ssh' })
     const operation = args.includes('-O') ? args[args.indexOf('-O') + 1] : 'session'
-    log('control', { operation })
     const reply = await request(forward ? `${operation} ${forward}` : operation)
     if (!reply) process.exit(255)
     if (operation === 'check') process.stderr.write(`Master running (pid=${reply.split(' ')[1]})\n`)
@@ -470,7 +463,6 @@ if (isJump) {
               pending = `${line}\n${pending}`
               break
             }
-            if (line) log('record', { line })
             if (faults.before && matches(faults.before.match, line)) {
               const result = spawnSync('/bin/sh', ['-c', faults.before.run], { cwd: home, env })
               if (result.status) throw new Error(result.stderr.toString())

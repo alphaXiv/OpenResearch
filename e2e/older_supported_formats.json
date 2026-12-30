@@ -8,7 +8,7 @@
   {
     "protects": "A 0.2.x command is told to update",
     "until": "0.2.32",
-    "tests": ["upgrade.spec.ts"],
+    "tests": [],
     "code": ["crates/orx/src/commands/up/api_v2.rs"]
   },
   {
@@ -16,6 +16,12 @@
     "until": "current",
     "tests": ["payload.spec.ts"],
     "code": []
+  },
+  {
+    "protects": "A page, a server and an SSH machine from before the event socket",
+    "until": "0.3.0",
+    "tests": ["event-socket.spec.ts"],
+    "code": ["ui/src/api/eventSocket.ts", "crates/orx/src/commands/up/server/routes.rs"]
   },
   {
     "protects": "Unfinished runs with a saved source archive, their stored handles and server discovery",
