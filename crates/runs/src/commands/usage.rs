@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -1480,7 +1479,6 @@ async fn kubectl(context: Option<&str>, args: &[&str]) -> std::result::Result<St
     }
     cmd.arg("--request-timeout=10s")
         .args(args)
-        .stdin(Stdio::null())
         .kill_on_drop(true);
     let out = tokio::time::timeout(KUBECTL_TIMEOUT, cmd.output())
         .await

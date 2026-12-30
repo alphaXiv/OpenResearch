@@ -107,7 +107,6 @@ async fn unresolved(key: &str) -> system::error::Error {
 async fn ssh_version(program: &str) -> Option<String> {
     let version = system::process::tokio_command(program)
         .arg("-V")
-        .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
     tokio::time::timeout(std::time::Duration::from_secs(10), version)
@@ -161,7 +160,6 @@ async fn query(args: Vec<String>) -> Result<Query> {
         .args(probe_args())
         .args(&args)
         .env("ORX_SSH_PROBE", "1")
-        .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
         .await

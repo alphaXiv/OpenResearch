@@ -69,7 +69,6 @@ async fn codex_exec_one_shot(
         cmd.args(NO_TOOLS.iter().flat_map(|switch| ["-c", switch]));
     }
     cmd.arg(&message)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)

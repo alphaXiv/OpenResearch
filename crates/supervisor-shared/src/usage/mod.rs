@@ -311,7 +311,6 @@ impl Run {
         let mut command = (self.command)(program);
         command
             .args(args)
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(windows)]

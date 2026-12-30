@@ -1077,6 +1077,7 @@ pub(crate) fn relaunch(instance: &str, port: u16) -> std::io::Error {
             &port.to_string(),
         ])
         .env("ORX_REMOTE_INSTANCE", instance)
+        .stdin(std::process::Stdio::inherit())
         .exec()
 }
 
@@ -1335,7 +1336,6 @@ fn spawn_detached_host(
     }
     command
         .args(mode.args())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));
     if matches!(mode, ServerMode::Headless) {
@@ -1442,7 +1442,6 @@ fn spawn_detached_host(
     }
     let child = fallback
         .args(mode.args())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()

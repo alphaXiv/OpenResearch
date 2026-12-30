@@ -46,7 +46,6 @@ async fn account_details(bin: &Path) -> Option<Value> {
 async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorStatusError> {
     let mut cmd = cursor_command(bin);
     cmd.args(args)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -97,7 +96,6 @@ pub(super) async fn cursor_spec_probes(
 async fn cursor_model_list(bin: PathBuf) -> Option<(Vec<ModelInfo>, Option<String>)> {
     let mut cmd = cursor_command(&bin);
     cmd.args(["models"])
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);

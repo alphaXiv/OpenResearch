@@ -34,6 +34,7 @@ pub fn stand_in() -> Option<std::io::Error> {
         .args(["-c", STAND_IN])
         .arg(super::control_dir())
         .args(args)
+        .stdin(std::process::Stdio::inherit())
         .exec();
     Some(error)
 }
