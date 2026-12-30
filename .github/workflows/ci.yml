@@ -263,7 +263,9 @@ jobs:
           } > "$RUNNER_TEMP/cargo.log" 2>&1 &
           {
             trap 'echo $? > "$RUNNER_TEMP/host.status"' EXIT
-            cargo build --locked --release --config profile.release.strip=true -p supervisor
+            package=supervisor
+            [ -d crates/supervisor ] || package=orx-host
+            cargo build --locked --release --config profile.release.strip=true -p "$package"
           } > "$RUNNER_TEMP/host.log" 2>&1 &
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node
