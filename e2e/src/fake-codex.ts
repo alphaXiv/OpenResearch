@@ -104,6 +104,7 @@ async function approval(turn: Turn, line: string) {
   notify('serverRequest/resolved', { threadId: turn.threadId, requestId })
   const accepted = answer.result?.decision === 'accept'
   openedThread(turn.threadId).decision = String(answer.result?.decision)
+  if (turn.abort.signal.aborted) return
   if (answer.result?.decision === 'cancel') {
     completed(turn, { id: itemId, type: 'commandExecution', command: line, status: 'declined', exitCode: 1, aggregatedOutput: '' })
     turn.abort.abort()
