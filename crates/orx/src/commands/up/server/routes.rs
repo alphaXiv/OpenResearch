@@ -99,7 +99,7 @@ impl command::Command for Health {
         Ok(HealthOutput {
             ok: true,
             version: env!("CARGO_PKG_VERSION"),
-            dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
+            dashboard_protocol: remote_app::gateway::DASHBOARD_PROTOCOL,
             instance_id: cx.state.mode.remote_instance_id,
         })
     }
@@ -176,8 +176,8 @@ async fn remote_workspace(
     state.remote_sessions.serve_workspace(&id, request).await
 }
 
-pub(in crate::commands::up) async fn local_runtime() -> Json<remote::gateway::RuntimeInfo> {
-    Json(remote::gateway::RuntimeInfo::Local {
+pub(in crate::commands::up) async fn local_runtime() -> Json<remote_app::gateway::RuntimeInfo> {
+    Json(remote_app::gateway::RuntimeInfo::Local {
         version: env!("CARGO_PKG_VERSION"),
         build_channel: account::telemetry::build_channel(),
     })

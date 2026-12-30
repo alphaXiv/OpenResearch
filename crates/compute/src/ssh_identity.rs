@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 
 use account::credentials::Credentials;
@@ -112,7 +111,6 @@ pub async fn local_keys() -> Vec<LocalKey> {
         system::clock::paced(Duration::from_secs(5)),
         system::process::tokio_command("ssh-add")
             .arg("-L")
-            .stdin(Stdio::null())
             .kill_on_drop(true)
             .output(),
     )
@@ -275,7 +273,6 @@ pub async fn offered_identities() -> (Vec<PathBuf>, bool) {
                 "none".as_ref()
             })
             .arg("orx-box-preflight")
-            .stdin(Stdio::null())
             .kill_on_drop(true)
             .output(),
     )
@@ -351,7 +348,6 @@ async fn probe_private_key(private: &std::path::Path) -> Option<std::process::Ou
         system::process::tokio_command("ssh-keygen")
             .args(["-y", "-P", "", "-f"])
             .arg(private)
-            .stdin(Stdio::null())
             .kill_on_drop(true)
             .output(),
     )

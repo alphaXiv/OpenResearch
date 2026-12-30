@@ -22,9 +22,9 @@ use crate::RemoteHostArgs;
 #[cfg(unix)]
 use crate::RemoteHostCommand;
 use chats::Chats;
-use remote::host::HostDescriptor;
+use remote_app::host::HostDescriptor;
 #[cfg(unix)]
-use remote::host::{
+use remote_app::host::{
     ControlRequest, ControlResponse, RestartReq, StopPreview, StopRequest, ATTACHED_MARKER,
     HOST_MARKER, HOST_NOT_RESPONDING,
 };
@@ -206,9 +206,9 @@ impl ControlServer {
         task.abort();
         let _ = task.await;
         let _ = std::fs::remove_file(socket_path);
-        if read_descriptor(&descriptor_path)
-            .is_some_and(|descriptor| descriptor.instance_id == instance_id && !keep::handing_off())
-        {
+        if read_descriptor(&descriptor_path).is_some_and(|descriptor| {
+            descriptor.instance_id == instance_id && !keeper_client::handing_off()
+        }) {
             let _ = std::fs::remove_file(descriptor_path);
         }
     }
@@ -1077,6 +1077,7 @@ pub(crate) fn relaunch(instance: &str, port: u16) -> std::io::Error {
             &port.to_string(),
         ])
         .env("ORX_REMOTE_INSTANCE", instance)
+        .stdin(std::process::Stdio::inherit())
         .exec()
 }
 
@@ -1335,7 +1336,6 @@ fn spawn_detached_host(
     }
     command
         .args(mode.args())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));
     if matches!(mode, ServerMode::Headless) {
@@ -1442,7 +1442,6 @@ fn spawn_detached_host(
     }
     let child = fallback
         .args(mode.args())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()
@@ -2502,7 +2501,7 @@ fn hello_mac(token: &str, instance: &str, nonce: &str) -> hmac::Hmac<Sha256> {
     mac
 }
 
-pub(crate) async fn ask_active_runs() -> Result<remote::ssh::service::ActiveRuns> {
+pub(crate) async fn ask_active_runs() -> Result<ssh::service::ActiveRuns> {
     let data_dir = canonical_data_dir()?;
     let server = ServerDescriptor::live(&data_dir).await?.ok_or_else(|| {
         anyhow!("OpenResearch is not running, so the SSH service can't tell which runs are active.")

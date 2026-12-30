@@ -1,0 +1,35 @@
+[package]
+name = "remote-app"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+api = { path = "../api" }
+axum.workspace = true
+base64.workspace = true
+futures.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+reqwest.workspace = true
+schemars.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ssh = { path = "../ssh" }
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true
+tower.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["time"] }
