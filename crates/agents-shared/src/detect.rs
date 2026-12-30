@@ -418,7 +418,7 @@ pub async fn probe_bin(bin: &Path, copy: Option<&ManagedCopy>) -> BinProbe {
         }
     }
     let mut cmd = system::process::tokio_command(bin);
-    cmd.arg("--version").stdin(std::process::Stdio::null());
+    cmd.arg("--version");
     crate::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let Some(result) = detect_spawn_output_timed(cmd, VERSION_TIMEOUT).await else {

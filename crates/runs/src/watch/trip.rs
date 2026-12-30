@@ -360,7 +360,7 @@ pub(super) async fn check(
         let patterns =
             super::super::view::stored_patterns(&run.run.experiment_id, Some(&run.settings))
                 .and_then(|config| {
-                    orx_signals::Patterns::compile(&config)
+                    supervisor_shared::signals::Patterns::compile(&config)
                         .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))
                 });
         match patterns {

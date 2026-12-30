@@ -880,15 +880,17 @@ async fn launcher_capture(
     Ok(out.stdout)
 }
 
-pub async fn usage(sandbox_name: &str) -> Result<orx_usage::MachineUsage> {
+pub async fn usage(sandbox_name: &str) -> Result<supervisor_shared::usage::MachineUsage> {
     let out = launcher_capture(
         &["probe", sandbox_name],
-        Some(orx_usage::PROBE),
+        Some(supervisor_shared::usage::PROBE),
         Some(Duration::from_secs(15)),
         None,
     )
     .await?;
-    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
+    Ok(supervisor_shared::usage::parse_probe(
+        &String::from_utf8_lossy(&out),
+    ))
 }
 
 pub fn resolve_flavor(name: Option<&str>) -> Result<Option<u32>> {
@@ -1046,7 +1048,6 @@ pub async fn stream_logs(
         .args(["logs", sandbox_name])
         .env(super::PYTHONUNBUFFERED, "1")
         .envs(auth_env())
-        .stdin(Stdio::null())
         .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1112,7 +1113,6 @@ pub async fn preflight(
     }
     let probe = system::process::tokio_command(VERCEL_ENV.interpreter())
         .args(["-c", VERCEL_ENV.ready_check])
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()

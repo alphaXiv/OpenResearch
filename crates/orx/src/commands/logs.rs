@@ -118,7 +118,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     }
 
     let log_path = store::log_path(&system::paths::data_dir(), &run.id);
-    let (mut file, path, total) = match remote::ssh::service::logs::open_current(log_path) {
+    let (mut file, path, total) = match ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
             if error

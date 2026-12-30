@@ -88,7 +88,7 @@ function OpenResearchLogo({ size = 16 }: { size?: number }) {
 function TinkerLogo({ size = 16 }: { size?: number }) {
   return (
     <img
-      className="tinker-logo block flex-none object-contain"
+      className="block flex-none object-contain [clip-path:inset(34%_9%)] in-data-[theme=dark]:invert"
       src={thinkingMachinesLogo}
       width={size}
       height={size}

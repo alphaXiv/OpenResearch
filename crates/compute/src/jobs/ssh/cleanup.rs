@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::{remote_run_dir, remote_source_dir, shell_path, HOST_PROCESS_HELPERS};
 use crate::handle::Handle;
 use crate::jobs::BackendDescriptor;
-use remote::ssh::{ssh_run, SshTarget};
+use ssh::{ssh_run, SshTarget};
 use store::SOURCE_IDLE_MINUTES;
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
@@ -138,7 +138,7 @@ fn host_script(runs: &[RemoteRun], roots: &BTreeSet<SourceCache>) -> String {
                     remove = sh_quote(&if run.deleted {
                         format!("rm -rf -- {}", sh_quote(dir))
                     } else {
-                        remote::ssh::drop_source_script(dir)
+                        ssh::drop_source_script(dir)
                     })
                 )
             },

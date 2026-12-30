@@ -227,7 +227,6 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
             let mut command = system::process::tokio_command(bin);
             command
                 .args(args)
-                .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);

@@ -89,10 +89,7 @@ pub async fn reported_version(key: &str, bin: &Path) -> Result<String> {
     ] {
         command.env(name, home.path().join(name));
     }
-    command
-        .arg("--version")
-        .env("NO_COLOR", "1")
-        .stdin(std::process::Stdio::null());
+    command.arg("--version").env("NO_COLOR", "1");
     let output = crate::detect::detect_spawn_output_timed(command, Duration::from_secs(60))
         .await
         .ok_or_else(|| anyhow!("The downloaded {key} did not answer `--version`."))?
