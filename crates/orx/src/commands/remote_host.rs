@@ -22,9 +22,9 @@ use crate::RemoteHostArgs;
 #[cfg(unix)]
 use crate::RemoteHostCommand;
 use chats::Chats;
-use remote::host::HostDescriptor;
+use remote_app::host::HostDescriptor;
 #[cfg(unix)]
-use remote::host::{
+use remote_app::host::{
     ControlRequest, ControlResponse, RestartReq, StopPreview, StopRequest, ATTACHED_MARKER,
     HOST_MARKER, HOST_NOT_RESPONDING,
 };
@@ -2501,7 +2501,7 @@ fn hello_mac(token: &str, instance: &str, nonce: &str) -> hmac::Hmac<Sha256> {
     mac
 }
 
-pub(crate) async fn ask_active_runs() -> Result<remote::ssh::service::ActiveRuns> {
+pub(crate) async fn ask_active_runs() -> Result<ssh::service::ActiveRuns> {
     let data_dir = canonical_data_dir()?;
     let server = ServerDescriptor::live(&data_dir).await?.ok_or_else(|| {
         anyhow!("OpenResearch is not running, so the SSH service can't tell which runs are active.")

@@ -1,4 +1,4 @@
-use remote::host::{RestartReq, RESTART_REFUSED};
+use remote_app::host::{RestartReq, RESTART_REFUSED};
 
 use super::super::*;
 

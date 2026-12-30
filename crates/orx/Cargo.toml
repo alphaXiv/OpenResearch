@@ -70,7 +70,8 @@ store-sql = { path = "../store-sql" }
 api = { path = "../api" }
 account = { path = "../account" }
 keeper-client = { path = "../keeper-client" }
-remote = { path = "../remote" }
+remote-app = { path = "../remote-app" }
+ssh = { path = "../ssh" }
 compute = { path = "../compute" }
 projects = { path = "../projects" }
 runs = { path = "../runs" }
@@ -140,4 +141,4 @@ embed-resource = "3"
 # A paused clock, so tests reach long timeouts without waiting on them.
 tokio = { workspace = true, features = ["test-util"] }
 system = { path = "../system", features = ["test-hooks"] }
-remote = { path = "../remote", features = ["test-hooks"] }
+ssh = { path = "../ssh", features = ["test-hooks"] }

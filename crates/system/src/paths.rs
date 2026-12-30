@@ -241,6 +241,10 @@ pub fn relative_base() -> crate::error::Result<PathBuf> {
     })
 }
 
+pub fn remote_sessions_dir() -> PathBuf {
+    data_dir().join("remote-sessions")
+}
+
 /// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
 #[cfg(unix)]
 pub fn ssh_control_dir() -> PathBuf {
