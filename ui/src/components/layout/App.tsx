@@ -143,6 +143,7 @@ import { cn } from "@/components/ui/cn";
 import { showAlert } from "@/utils/showAlert";
 import { TabBody } from "./TabBody";
 import { WorkspaceConnection } from "./WorkspaceConnection";
+import { useDeletedChatIds } from "@/hooks/useDeletedChatIds";
 import { useMachines } from "@/hooks/useMachines";
 import { useShell } from "@/components/sidebar/Shell";
 import { delegateModelLabel, mainChatId, parentChatId } from "@/utils/chat/delegates";
@@ -1764,6 +1765,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const planPromptId = planTab?.promptId;
   const paneSessionId = pane && "sessionId" in pane ? pane.sessionId : null;
   const paneQuery = useQuery(getChatSessionQuery(projectId, paneSessionId ?? ""));
+  const deletedChatIds = useDeletedChatIds();
   const paneSession = paneQuery.data?.projectId === projectId ? paneQuery.data : undefined;
   const planEnabled = Boolean(planSessionId && planPromptId && paneSession);
   const planQuery = useQuery({ ...getChatMessagesQuery(planSessionId ?? ""), enabled: planEnabled, subscribed: planEnabled });
@@ -1796,15 +1798,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   );
   useEffect(() => {
     for (const tab of sideTabs) {
-      if (tab.sessionId && (deletedSessionIds.has(tab.sessionId) || (tab.sessionId === paneSessionId && paneQuery.data === null))) forgetSideTab(tab);
+      if (tab.sessionId && (deletedChatIds.has(tab.sessionId) || (tab.sessionId === paneSessionId && paneQuery.data === null))) forgetSideTab(tab);
     }
-    return workspace.events.listen({
-      "chat.session.deleted"({ sessionId }) {
-        const tab = sideTabs.find((item) => item.sessionId === sessionId);
-        if (tab) forgetSideTab(tab);
-      },
-    });
-  }, [workspace, sideTabs, deletedSessionIds, paneSessionId, paneQuery.data, forgetSideTab]);
+  }, [sideTabs, deletedChatIds, deletedChatIds.size, paneSessionId, paneQuery.data, forgetSideTab]);
   const sideSession = sideTab ? paneSession : undefined;
   const sideParentSession = mainChat.session;
   const sideDraftAgent = useMemo(() => sideParentSession?.harness ? {
