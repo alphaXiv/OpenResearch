@@ -1,16 +1,15 @@
 import { routePath } from "./apiPath";
-import type { AttachmentRef, HarnessId, RespondReq, TextAnnotation, UploadedAttachment } from "./api.gen";
-import type { AgentSelection, ChatSearchParams, ChatSessionPatch, NativeChat, SidebarChatCursor, SidebarChatPage, TurnOptions } from "./api";
+import type { AttachmentRef, TextAnnotation, UploadedAttachment } from "./api.gen";
+import type { NativeChat, SidebarChatCursor, SidebarChatPage, TurnOptions } from "./api";
 import { ConnectionLostError, type WorkspaceClient } from "./client";
 import { RejectedResponseError, UnconfirmedSendError } from "./apiErrors";
 import type { Requests } from "./requests";
-import type { WorkspaceInvalidation } from "@/queries/invalidation";
 import { isRecord } from "@/utils/workspaceState";
 import { toMessage, toPart, toProject } from "./wire";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 
-export function createChatApi(client: WorkspaceClient, { json, call }: Requests, { removeSession }: WorkspaceInvalidation) {
+export function createChatApi(client: WorkspaceClient, { json, call }: Requests) {
   const { url } = client;
 
   const chatAttachmentUrl = (name: string) =>
@@ -76,38 +75,8 @@ export function createChatApi(client: WorkspaceClient, { json, call }: Requests,
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
     call("chats.moveToProject", { id: sessionId }, body).then((r) => r.pending ? r : { ...r, project: toProject(r.project) });
 
-  const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
-    call("chats.cancelProjectMove", { id: sessionId }, { requestedAt }).then(() => undefined);
-
-  const getChatLitSources = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.litSources.get", { id: sessionId }, null, signal);
-
-  const setChatLitSources = (sessionId: string, disabledLitSources: string[] | null) =>
-    call("chats.litSources.set", { id: sessionId }, { disabledLitSources });
-
-  const setChatConfiguration = (sessionId: string, optionId: string, value: string) =>
-    call("chats.configure", { id: sessionId }, { optionId, value });
-
-  const listChatSessions = (projectId: string, signal?: AbortSignal) =>
-    call("chats.list", null, { projectId }, signal).then((r) => r.sessions);
-
   const listNativeChats = (signal?: AbortSignal) =>
     call("chats.native.list", null, null, signal).then((r): NativeChat[] => r.chats.map(({ title = null, cwd = null, ...chat }) => ({ ...chat, title, cwd })));
-
-  const importNativeChat = (projectId: string, chat: NativeChat) =>
-    call("chats.native.import", null, {
-      projectId,
-      harness: chat.harness,
-      nativeId: chat.nativeId,
-      title: chat.title,
-    }).then((r) => r.session);
-
-  const listAllChatSessions = (signal?: AbortSignal) =>
-    call("chats.list", null, { scope: "all" }, signal).then((r) => r.sessions);
-
-  const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) => {
-    return call("search", null, { q: query.q, scope: query.scope, sessionId: query.sessionId || null, projectId: query.projectId || null, cursor: cursor || null }, signal);
-  };
 
   const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal): Promise<SidebarChatPage> => {
     const query = {
@@ -119,45 +88,12 @@ export function createChatApi(client: WorkspaceClient, { json, call }: Requests,
     return call("chats.list", null, query, signal).then((page) => "next" in page ? page : { ...page, next: null });
   };
 
-  const createChatSession = (
-    projectId: string,
-    harness: HarnessId,
-    opts: TurnOptions & { profile?: string | null; disabledLitSources?: string[] } = {},
-  ) =>
-    call("chats.create", null, { projectId, harness, ...opts }).then((r) => r.session);
-
-  const getChatSession = (sessionId: string) =>
-    call("chats.get", { id: sessionId }, null).then((r) => r.session);
-
-  const deleteChatSession = (sessionId: string) =>
-    call("chats.delete", { id: sessionId }, null).then((result) => { removeSession(sessionId); return result; });
-
-  const patchChatSession = (sessionId: string, changes: ChatSessionPatch) =>
-    call("chats.update", { id: sessionId }, changes).then((r) => r.session);
-
-  const citedMessage = (cited: string) => call("chats.citedMessage", { cited }, null);
-
-  const openSideChat = (sessionId: string, agent?: AgentSelection) =>
-    call("chats.openSide", { id: sessionId }, { agent }).then((r) => r.session);
-
   const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
     call("chats.messages", { id: sessionId }, null, signal).then((r) => ({
       messages: r.messages.map(toMessage),
       queued: r.queued,
       activeLeafId: r.activeLeafId ?? null,
     }));
-
-  const cancelQueuedMessage = (sessionId: string, itemId: string) =>
-    call("chats.queue.cancel", { id: sessionId, itemId }, null);
-
-  const retryQueuedMessage = (sessionId: string, itemId: string) =>
-    call("chats.queue.retry", { id: sessionId, itemId }, null);
-
-  const editQueuedMessage = (sessionId: string, itemId: string, text: string) =>
-    call("chats.queue.edit", { id: sessionId, itemId }, { text });
-
-  const steerQueuedMessage = (sessionId: string, itemId: string) =>
-    call("chats.queue.steer", { id: sessionId, itemId }, null);
 
   const sendChatMessage = (
     sessionId: string,
@@ -224,33 +160,6 @@ export function createChatApi(client: WorkspaceClient, { json, call }: Requests,
       if (!("turn" in r)) throw new Error("Recovering the turn answered without one");
       return r;
     });
-
-  const resumeChat = (sessionId: string, opts: TurnOptions = {}) =>
-    call("chats.resume", { id: sessionId }, opts);
-
-  const forkChatTurn = (sessionId: string, messageId: string, text?: string) =>
-    call("chats.fork", { id: sessionId }, { messageId, text });
-
-  const selectChatBranch = (sessionId: string, leafId: string) =>
-    call("chats.selectBranch", { id: sessionId }, { leafId });
-
-  const interruptChat = (sessionId: string) =>
-    call("chats.interrupt", { id: sessionId }, null);
-
-  const stopResearch = (sessionId: string) =>
-    call("chats.stopResearch", { id: sessionId }, null);
-
-  const setChatLimitTimer = (sessionId: string, stopped: boolean) =>
-    call("chats.setLimitTimer", { id: sessionId }, { stopped });
-
-  const stopAndArchiveChat = (sessionId: string) =>
-    call("chats.stopAndArchive", { id: sessionId }, null);
-
-  const stopBackgroundTask = (sessionId: string, taskId: string) =>
-    call("chats.stopBackground", { id: sessionId, task: taskId }, null);
-
-  const respondChat = (sessionId: string, answer: RespondReq) =>
-    call("chats.respond", { id: sessionId }, answer);
   const getSubagentTranscript = (sessionId: string, partId: string, signal?: AbortSignal) =>
     call("chats.subagent", { id: sessionId }, { partId }, signal).then((part) => part && toPart(part));
 
@@ -258,42 +167,15 @@ export function createChatApi(client: WorkspaceClient, { json, call }: Requests,
     chatAttachmentUrl,
     uploadChatAttachment,
     moveChatToProject,
-    cancelChatProjectMove,
-    getChatLitSources,
-    setChatLitSources,
-    setChatConfiguration,
-    listChatSessions,
     listNativeChats,
-    importNativeChat,
-    listAllChatSessions,
-    searchChatMessages,
     listSidebarChatSessions,
-    createChatSession,
-    getChatSession,
-    deleteChatSession,
-    patchChatSession,
-    citedMessage,
-    openSideChat,
     getChatMessages,
-    cancelQueuedMessage,
-    retryQueuedMessage,
-    steerQueuedMessage,
-    editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
     awaitChatSubmission,
     compactChatSession,
     runShellCommand,
     recoverChatTurn,
-    resumeChat,
-    forkChatTurn,
-    selectChatBranch,
-    interruptChat,
-    setChatLimitTimer,
-    stopAndArchiveChat,
-    stopResearch,
-    stopBackgroundTask,
-    respondChat,
     getSubagentTranscript,
   };
 }

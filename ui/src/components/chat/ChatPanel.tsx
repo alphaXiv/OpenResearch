@@ -513,7 +513,7 @@ export function ChatPanel({
 
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
-  const { captureUiEvent, sendChatMessage, uploadChatAttachment, awaitChatSubmission, getChatSession, patchChatSession } = useWorkspace().api;
+  const { call, api: { captureUiEvent, sendChatMessage, uploadChatAttachment, awaitChatSubmission } } = useWorkspace();
   const {
     listProjectsQuery,
     listProjectActivityQuery,
@@ -1179,7 +1179,7 @@ export function ChatPanel({
       destructive: true,
       onCancel: () => cancel?.(),
       onConfirm: async () => {
-        await workspace.api.allowClaudeRootFullAccess();
+        await workspace.call("harnesses.claude.allowRootFullAccess", null, null);
         setScopedQueryData(getHarnessesQuery().queryKey, (current) =>
           current?.map((harness) => harness.id === "claude-code" ? { ...harness, fullAccessNeedsRootConsent: false } : harness));
         then();
@@ -2028,7 +2028,7 @@ export function ChatPanel({
             dispatch({ type: "upsertMessage", sessionId: targetSessionId, message, onlyIfMissing: true });
           }
           if (goalRequested) {
-            const session = await patchChatSession(targetSessionId, { goal: text });
+            const { session } = await call("chats.update", { id: targetSessionId }, { goal: text });
             setSessions((current) => current.map((candidate) => candidate.id === session.id ? session : candidate));
           }
           assertNotCancelled(signal);
@@ -2109,7 +2109,7 @@ export function ChatPanel({
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
-    const session = sideParentSessionId && planMode ? await patchChatSession(opened.id, { planMode }) : opened;
+    const session = sideParentSessionId && planMode ? await call("chats.update", { id: opened.id }, { planMode }).then((r) => r.session) : opened;
     const name = newProject?.trim();
     if (created && name) {
       await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
@@ -2455,7 +2455,7 @@ export function ChatPanel({
       const key = activeSwarmDraftKey;
       setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
       try {
-        await workspace.api.answerSwarmQuestion(swarmQuestions.swarmId, qid, {
+        await call("swarms.answerQuestion", { id: swarmQuestions.swarmId, question_id: qid }, {
           answers,
           note: trimmed || undefined,
         });
@@ -2471,7 +2471,7 @@ export function ChatPanel({
         });
       }
     },
-    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, workspace.api, composers],
+    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, call, composers],
   );
   const pickSwarmOption = useCallback(
     (label: string) => {
@@ -2661,7 +2661,7 @@ export function ChatPanel({
       const visit = projectVisitRef.current;
       const scope = composerScopeRef.current;
       try {
-        const session = await getChatSession(sessionId);
+        const { session } = await call("chats.get", { id: sessionId }, null);
         if (projectVisitRef.current !== visit || composerScopeRef.current !== scope) return;
         onOpenDelegate?.(sessionId, session.projectId);
       } catch (error) {
@@ -2669,7 +2669,7 @@ export function ChatPanel({
         showAlert(error instanceof Error ? error.message : String(error), "error");
       }
     },
-    [onOpenDelegate, getChatSession],
+    [onOpenDelegate, call],
   );
   const openSpawnedSessionInBackground = useCallback((sessionId: string) => { void openSpawnedSession(sessionId); }, [openSpawnedSession]);
   const recoverFailedTurnInBackground = useCallback((turnId: string, action: "retry" | "continue") => { void recoverFailedTurn(turnId, action); }, [recoverFailedTurn]);

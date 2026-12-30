@@ -1,10 +1,10 @@
 import { routePath } from "./apiPath";
 import type { FilePresentation } from "./api.gen";
-import type { ArtifactFileMetadata, CheckoutRef, FileAction, FileTextBody, ProjectFile } from "./api";
+import type { ArtifactFileMetadata, CheckoutRef, FileTextBody, ProjectFile } from "./api";
 import type { WorkspaceClient } from "./client";
 import type { Requests } from "./requests";
 
-export const checkoutQuery = (opts: CheckoutRef, params: URLSearchParams = new URLSearchParams()) => {
+const checkoutQuery = (opts: CheckoutRef, params: URLSearchParams = new URLSearchParams()) => {
   if (opts.sessionId) params.set("sessionId", opts.sessionId);
   if (opts.ref) params.set("ref", opts.ref);
   return params;
@@ -29,8 +29,6 @@ const isFilePresentation = (value: string | null): value is FilePresentation =>
   value === "text" || value === "unknown" || value === "download";
 
 export function createFilesApi({ url, request: fetch }: WorkspaceClient, { call }: Requests) {
-  const checkout = (opts: CheckoutRef) => ({ sessionId: opts.sessionId || null, ref: opts.ref || null });
-
   const projectFileUrl = (
     projectId: string,
     path: string,
@@ -59,83 +57,21 @@ export function createFilesApi({ url, request: fetch }: WorkspaceClient, { call 
       `${routePath("projects.files.file", { id: projectId })}?path=${encodeURIComponent(path)}`,
     );
 
+  const overleafUploadUrl = (
+    projectId: string,
+    path: string,
+    opts: { sessionId?: string } = {},
+  ) =>
+    url(
+      `${routePath("projects.file.overleaf.upload", { id: projectId })}?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
+    );
+
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    call("files.get", { id: projectId }, { path, ...checkout(opts) }, signal).then((file): ProjectFile => {
+    call("files.get", { id: projectId }, { path, sessionId: opts.sessionId || null, ref: opts.ref || null }, signal).then((file): ProjectFile => {
       const { root } = file;
       if (root === "abs") throw new Error(`${path} was answered from outside the project`);
       return { ...file, root };
     });
-
-  const getAbsoluteFile = (path: string, signal?: AbortSignal) =>
-    call("files.absolute", null, { path }, signal);
-
-  const saveProjectFile = (
-    projectId: string,
-    path: string,
-    content: string,
-    opts: { sessionId?: string; expectedVersion: string },
-  ) =>
-    call("files.write", { id: projectId }, { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion });
-
-  const manageProjectFile = (
-    projectId: string,
-    path: string,
-    action: FileAction,
-    opts: { sessionId?: string } = {},
-  ) =>
-    call("files.manage", { id: projectId }, { path, ...action, sessionId: opts.sessionId });
-
-  const openFileInEditor = (
-    projectId: string,
-    path: string,
-    opts: { sessionId?: string } = {},
-  ) =>
-    call("files.open", { id: projectId }, { path, sessionId: opts.sessionId });
-
-  const getFileManager = (locale: string, signal?: AbortSignal) =>
-    call("fileManager", null, { locale }, signal);
-
-  const revealFileInManager = (
-    projectId: string,
-    path: string,
-    opts: { sessionId?: string } = {},
-  ) =>
-    call("files.reveal", { id: projectId }, { path, sessionId: opts.sessionId });
-
-  const getLatexEngine = (signal?: AbortSignal) => call("latex.engine", null, null, signal);
-
-  const compileLatex = (
-    projectId: string,
-    path: string,
-    opts: { sessionId?: string } = {},
-  ) =>
-    call("latex.compile", { id: projectId }, { path, sessionId: opts.sessionId });
-
-  const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    call("projects.codeTree", { id: projectId }, checkout(opts), signal);
-
-  const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.worktree", { id: sessionId }, null, signal);
-
-  const getArtifacts = (projectId: string, signal?: AbortSignal) =>
-    call("artifacts.list", { id: projectId }, null, signal);
-
-  const deleteArtifact = (projectId: string, path: string) =>
-    call("artifacts.delete", { id: projectId }, { path });
-
-  const manageArtifactFile = (projectId: string, path: string, action: FileAction) =>
-    call("artifacts.manage", { id: projectId }, { path, ...action });
-
-  const revealArtifactInManager = (projectId: string, path: string) =>
-    call("artifacts.reveal", { id: projectId }, { path });
-
-  const saveArtifactFile = (
-    projectId: string,
-    path: string,
-    content: string,
-    opts: { expectedVersion: string },
-  ) =>
-    call("artifacts.write", { id: projectId }, { path, content, expectedVersion: opts.expectedVersion });
 
   const getArtifactFileText = (
     projectId: string,
@@ -181,22 +117,8 @@ export function createFilesApi({ url, request: fetch }: WorkspaceClient, { call 
     absoluteFileViewUrl,
     artifactUrl,
     artifactViewUrl,
+    overleafUploadUrl,
     getProjectFile,
-    getAbsoluteFile,
-    saveProjectFile,
-    manageProjectFile,
-    openFileInEditor,
-    getFileManager,
-    revealFileInManager,
-    getLatexEngine,
-    compileLatex,
-    getCodeTree,
-    getSessionWorktree,
-    getArtifacts,
-    deleteArtifact,
-    manageArtifactFile,
-    revealArtifactInManager,
-    saveArtifactFile,
     getArtifactFileText,
     getArtifactFileMetadata,
   };

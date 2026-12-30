@@ -475,7 +475,7 @@ export function ArtifactsTab({
   const { showConfirmDialog } = useWorkspace().dialogs;
 
   const workspace = useWorkspace();
-  const { revealArtifactInManager } = workspace.api;
+  const { call } = workspace;
 
   const runtime = useRuntime();
   const storageProjectId = runtime.kind === "ssh" ? `${encodeURIComponent(runtime.session.host)}:${project.id}` : project.id;
@@ -547,7 +547,7 @@ export function ArtifactsTab({
 
   const reveal = async (path: string) => {
     try {
-      await revealArtifactInManager(project.id, path);
+      await call("artifacts.reveal", { id: project.id }, { path });
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
