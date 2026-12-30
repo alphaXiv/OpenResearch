@@ -146,6 +146,8 @@ test('a failed chat lookup can be retried without opening another chat', async (
   const session = `**/api/chat/sessions/${sessionId}`
   await page.route('**/api/chat/sessions?projectId=*', (route) => route.abort('connectionfailed'))
   await page.route(session, (route) => route.abort('connectionfailed'))
+  await page.route('**/api/events', (route) => route.abort())
+  await page.routeWebSocket('**/api/events/ws', (socket) => void socket.close())
   await page.reload()
   const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' })
   await expect(retry).toBeVisible()
