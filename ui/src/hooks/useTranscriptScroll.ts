@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { riseSentMessage, riseSteeredMessage } from "@/utils/chat/riseIntoPlace";
 
 export type TranscriptScroll = ReturnType<typeof useTranscriptScroll>;
 
 export function useTranscriptScroll(threadMounted: boolean, bottomThreshold: number) {
   const threadRef = useRef<HTMLDivElement>(null);
   const threadInnerRef = useRef<HTMLDivElement>(null);
+  const statusLineRef = useRef<HTMLDivElement>(null);
   const scrollToEndRef = useRef<(() => void) | null>(null);
   const stickToBottom = useRef(true);
   const programmaticScroll = useRef<number | null>(null);
@@ -45,5 +47,9 @@ export function useTranscriptScroll(threadMounted: boolean, bottomThreshold: num
     return () => observer.disconnect();
   }, [threadMounted, bottomThreshold]);
 
-  return { threadRef, threadInnerRef, scrollToEndRef, stickToBottom, programmaticScroll, atBottom, onScroll, pinToBottom };
+  return {
+    threadRef, threadInnerRef, statusLineRef, scrollToEndRef, stickToBottom, programmaticScroll, atBottom, onScroll, pinToBottom,
+    riseSentMessage: () => riseSentMessage(threadRef, threadInnerRef, statusLineRef),
+    riseSteeredMessage: () => riseSteeredMessage(threadRef, threadInnerRef),
+  };
 }

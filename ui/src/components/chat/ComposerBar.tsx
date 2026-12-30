@@ -84,7 +84,7 @@ export function ComposerBar({
   agent: {
     composerSelection, activeHarness, nativeSession, acpOptions, selectedModel, switchingAgent, selectModel, setPermissionMode, modelPickerRequest,
   },
-  plan: { planActive, exitPlanMode }, commands: { setGoal, compactSession }, dataSources, litSources, leading,
+  plan: { planActive, exitPlanMode }, commands: { clearGoal, compactSession }, dataSources, litSources, leading,
   swarmProposed, researching, remote, hidePermissions, lockAgentSettings, contentInert, onOpenAgentSettings,
 }: {
   chat: Chat;
@@ -188,7 +188,7 @@ export function ComposerBar({
           className="max-w-60"
           onClear={() => {
             edit({ goal: false });
-            if (sessionGoal) void setGoal("clear");
+            if (sessionGoal) void clearGoal();
           }}
         />
       )}

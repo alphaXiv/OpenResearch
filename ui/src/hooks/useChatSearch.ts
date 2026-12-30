@@ -9,8 +9,8 @@ let openedSearchNonce: number | undefined;
 let handedOffSearchNonce: number | undefined;
 
 export function useChatSearch(
-  { activeId, embedded, allMessages, activeLeafId, messages, busy, historyLoading }: Chat,
-  { find, onClearSearch, threadRef, focusedMessage, searchedPart, contentLoading, question, selectBranch, openPlan, openSubagent }: {
+  { activeId, embedded, allMessages, activeLeafId, messages, busy, historyLoading, selectBranch }: Chat,
+  { find, onClearSearch, threadRef, focusedMessage, searchedPart, contentLoading, question, openPlan, openSubagent }: {
     find?: readonly [number | null, Dispatch<SetStateAction<number | null>>];
     onClearSearch: () => void;
     threadRef: RefObject<HTMLElement | null>;
@@ -18,7 +18,6 @@ export function useChatSearch(
     searchedPart: ChatPart | null | undefined;
     contentLoading: boolean;
     question: ChatPart | null;
-    selectBranch: (leafId: string) => void;
     openPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
     openSubagent?: (spawnPartId: string, label: string | undefined, intent: TabOpenIntent) => void;
   },

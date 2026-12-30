@@ -8,11 +8,11 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutCompactChatSession, mutImportNativeChat, mutPatchChatSession } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
 import { lastResponseText, transcriptFileName, transcriptMarkdown } from "@/utils/chat/chatRendering";
-import { effectiveCommandPlanMode, removeSlashCommand, type ComposerCommandName, type SlashCommandContext } from "@/utils/chat/composerCommands";
+import { parseComposerCommand, removeSlashCommand, takesArgument, type ComposerCommandName, type SlashCommandContext } from "@/utils/chat/composerCommands";
 import { copyToClipboard } from "@/utils/clipboard";
 import { downloadFile } from "@/utils/download";
 import { errorText } from "@/utils/errorText";
-import { autoDir, ltr } from "@/utils/i18n";
+import { ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 
 export type ComposerParts = { chat: Chat; composer: Composer; agent: AgentChoice; plan: PlanMode; newChat: NewChat };
@@ -23,9 +23,9 @@ export function useComposerCommands({
     projectId, activeId, embedded, sideParentSessionId, openSession, messages, busy, dispatch, setSessions,
     projectVisitRef, scopeRef, onActiveSessionChangeRef,
   },
-  composer: { edit, composerRef, setMenuDismissed, setSettingsError },
-  agent: { composerSelection, activeHarness, planActivation, pickedPlanMode, canRun, openModelPicker },
-  plan: { planOverrideRef, togglePlanMode },
+  composer: { draft, goal, edit, composerRef, setMenuDismissed, setSettingsError },
+  agent: { composerSelection, activeHarness, planActivation, canRun, openModelPicker },
+  plan: { planModeForTurn, togglePlanMode },
   newChat: { startChatIn, openNewSession },
   assistantLabel, onOpenSideChat, showResumeDialog,
 }: ComposerParts & {
@@ -34,6 +34,27 @@ export function useComposerCommands({
   showResumeDialog: (onImport: (chat: NativeChat) => void) => void;
 }) {
   const workspace = useWorkspace();
+
+  function runDraftCommand(): boolean {
+    const text = draft.trim();
+    const command = parseComposerCommand(text, planActivation);
+    const goalCommand = command?.name === "goal";
+    if (goalCommand && !command.prompt) {
+      edit({ draft: "", goal: true });
+      setMenuDismissed(false);
+      return true;
+    }
+    if ((goalCommand || goal) && /^(clear|none|off)$/i.test(goalCommand ? command.prompt : text)) {
+      edit({ draft: "", goal: false });
+      void clearGoal();
+      return true;
+    }
+    if (!command || command.name === "plan" || goalCommand) return false;
+    if (command.name !== "side" || !command.prompt) edit({ draft: takesArgument(command.name) ? "" : command.prompt });
+    setMenuDismissed(false);
+    runComposerCommand(command.name, command.prompt);
+    return true;
+  }
 
   function runComposerCommand(name: ComposerCommandName, argument = ""): boolean {
     switch (name) {
@@ -98,15 +119,8 @@ export function useComposerCommands({
     }
   }
 
-  async function setGoal(argument: string) {
-    const wanted = argument.trim();
-    if (!wanted) {
-      const goal = openSession?.goal?.trim();
-      showAlert(goal ? m.chat_goal_current({ goal: autoDir(goal) }) : m.chat_goal_none(), "info");
-      return;
-    }
+  async function clearGoal() {
     const sourceScope = scopeRef.current;
-    const inSourceScope = () => scopeRef.current.activeId === sourceScope.activeId;
     setSettingsError(null);
     let sessionId = activeId;
     if (!sessionId) {
@@ -115,19 +129,17 @@ export function useComposerCommands({
         return;
       }
       try {
-        const planMode = effectiveCommandPlanMode(planActivation, pickedPlanMode, planOverrideRef.current);
-        sessionId = (await openNewSession(composerSelection, planMode)).id;
+        sessionId = (await openNewSession(composerSelection, planModeForTurn())).id;
       } catch (error) {
         setSettingsError(m.chat_goal_failed({ error: ltr(errorText(error)) }));
         return;
       }
     }
-    const clearing = /^(clear|none|off)$/i.test(wanted);
     try {
-      await mutPatchChatSession.runAsHeadlessPromise(workspace, { id: sessionId, projectId }, { goal: clearing ? null : wanted }, {});
-      showAlert(clearing ? m.chat_goal_cleared() : m.chat_goal_set(), "success");
+      await mutPatchChatSession.runAsHeadlessPromise(workspace, { id: sessionId, projectId }, { goal: null }, {});
+      showAlert(m.chat_goal_cleared(), "success");
     } catch (error) {
-      if (!inSourceScope()) return;
+      if (scopeRef.current.activeId !== sourceScope.activeId) return;
       setSettingsError(m.chat_goal_failed({ error: ltr(errorText(error)) }));
     }
   }
@@ -163,5 +175,5 @@ export function useComposerCommands({
     composerRef.current?.setText(next.text, next.cursor);
   }
 
-  return { runComposerCommand, activateComposerCommand, setGoal, compactSession };
+  return { runDraftCommand, activateComposerCommand, clearGoal, compactSession };
 }

@@ -4,12 +4,17 @@ import { DEMO_FIGURE_SESSION_ID, DEMO_LITERATURE_SESSION_ID, DEMO_PROJECT_ID, ty
 import type { ShownRun } from "@/api/runMonitorTypes";
 import { useFollowOpenChat } from "@/hooks/useFollowOpenChat";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { mutSelectChatBranch } from "@/mutations/chat";
+import { m } from "@/paraglide/messages.js";
 import { syncChatSessions } from "@/queries/chat";
 import { LOCAL_UPLOAD_PREFIX } from "@/queries/chatState";
 import { markLiveUpdate } from "@/queries/live";
 import { delegatesOf, delegateStatus, type DelegateRow } from "@/utils/chat/delegates";
 import { loadReadDemoSessions } from "@/utils/chat/demoSessionState";
+import { pendingPrompts } from "@/utils/chat/pendingPrompts";
 import { activePath } from "@/utils/chat/transcriptTree";
+import { errorText } from "@/utils/errorText";
+import { ltr } from "@/utils/i18n";
 
 const NO_MESSAGES: ChatMessage[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
@@ -91,7 +96,14 @@ export function useChat({ projectId, activeId, mainView, embedded, sideParentSes
   const steers = (queueItems ?? []).filter((item) => item.dispatchState === "steering");
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((message) => message.id.startsWith(LOCAL_UPLOAD_PREFIX));
+  const prompts = useMemo(() => pendingPrompts(messages, busy), [messages, busy]);
 
+  const selectBranch = useCallback((leafId: string) => {
+    if (!activeId || busy) return;
+    mutSelectChatBranch.runWithOptions(workspace, activeId, leafId, {
+      onError: (error) => dispatch({ type: "localError", sessionId: activeId, text: m.chat_switch_fork_failed({ error: ltr(errorText(error)) }) }),
+    });
+  }, [workspace, activeId, busy, dispatch]);
   const reseedSession = useCallback(async (sessionId: string) => {
     if (projectVisitRef.current.projectId !== projectId || !isCurrentScope(sessionsOptions.queryKey)) return;
     await Promise.all([
@@ -124,7 +136,7 @@ export function useChat({ projectId, activeId, mainView, embedded, sideParentSes
     sessionsOptions, sessions, sessionsLoaded, setSessions, reseedSession, delegates,
     onActiveSessionChangeRef, projectVisitRef, scopeRef,
     state, dispatch, historyQuery, historyLoading: !!activeId && historyQuery.isPending,
-    openSession, allMessages, activeLeafId, messages, queueItems, queued,
+    openSession, allMessages, activeLeafId, messages, prompts, selectBranch, queueItems, queued,
     unreadSteers: steers.filter(({ id, text }) =>
       !messages.some(({ parts }) => parts.some((part) => part.id.startsWith(`steer-${id}-`) && part.text === text))),
     serverBusy, busy, paused: !busy && Boolean(openSession?.paused),

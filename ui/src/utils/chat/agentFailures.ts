@@ -1,18 +1,15 @@
 import type { ChatMessage, Harness } from "@/api/api";
 import type { FailureActions, FailureInput } from "@/components/chat/ToolRows";
+import type { AgentChoice } from "@/hooks/useAgentSelection";
 import type { TurnControls } from "@/hooks/useTurnControls";
-import { isSignInFailure } from "@/utils/chat/chatRendering";
-import { recoveryAction } from "@/utils/chat/chatRecovery";
-import { harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
+import { isSignInFailure } from "./chatRendering";
+import { recoveryAction } from "./chatRecovery";
+import { harnessKey, selectionHarness } from "./modelSelection";
 
-export function useAgentFailures({ messages, harnesses, activeHarness, openModelPicker, recoverTurn, compactSession, signIn }: {
-  messages: ChatMessage[];
-  harnesses: Harness[];
-  activeHarness: Harness | undefined;
-  openModelPicker: () => void;
+export function agentFailures(messages: ChatMessage[], { harnesses, activeHarness, openModelPicker }: AgentChoice, { signIn, recoverTurn, compactSession }: {
+  signIn: (harness: Harness | undefined, onReady?: () => void) => (() => void) | undefined;
   recoverTurn: TurnControls["recoverTurn"];
   compactSession: () => Promise<void>;
-  signIn: (harness: Harness | undefined, onReady?: () => void) => (() => void) | undefined;
 }) {
   const signInAndRecover = (agent: Harness | undefined, input: FailureInput | undefined) => signIn(agent, () => {
     const action = recoveryAction(input?.recoveryAction);

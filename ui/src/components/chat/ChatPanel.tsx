@@ -41,7 +41,7 @@ import { MentionMenu } from "./MentionMenu";
 import { useDebouncedValue } from "@/components/projects/NewProjectForm";
 import { ComposerEditor } from "./ComposerEditor";
 import { SidebarToggle } from "@/components/layout/Header";
-import { defaultSelection, harnessLabel, knownHarness, usePopover, type ModelSelection } from "./ModelPicker";
+import { harnessLabel, knownHarness, usePopover, type ModelSelection } from "./ModelPicker";
 import { renderNote } from "./agentNote";
 import { ResumeDialog } from "./ResumeDialog";
 import type { TabOpenIntent } from "@/utils/tabPreview";
@@ -62,16 +62,15 @@ import { useNewChat } from "@/hooks/useNewChat";
 import { useComposerCommands } from "@/hooks/useComposerCommands";
 import { useComposerCompletion } from "@/hooks/useComposerCompletion";
 import { useComposerAttachments } from "@/hooks/useComposerAttachments";
-import { usePendingPrompts } from "@/hooks/usePendingPrompts";
 import { useSwarmQuestions, type SwarmQuestionList } from "@/hooks/useSwarmQuestions";
 import { useAutoCompact } from "@/hooks/useAutoCompact";
 import { useTranscriptScroll } from "@/hooks/useTranscriptScroll";
 import { useTurnControls } from "@/hooks/useTurnControls";
-import { useAgentFailures } from "@/hooks/useAgentFailures";
 import { useQueuedMessages } from "@/hooks/useQueuedMessages";
 import { useSendMessage } from "@/hooks/useSendMessage";
 import { useShellCommand } from "@/hooks/useShellCommand";
 import { useChatSearch } from "@/hooks/useChatSearch";
+import { agentFailures } from "@/utils/chat/agentFailures";
 import { errorText } from "@/utils/errorText";
 import { ChatHeader } from "./ChatHeader";
 import { ComposerActions } from "./ComposerActions";
@@ -186,16 +185,16 @@ export function ChatPanel({
   );
 
   const chat = useChat({ projectId, activeId, mainView, embedded, sideParentSessionId, onActiveSessionChange });
-  const { openSession, messages, allMessages, busy, historyQuery, historyLoading, projectVisitRef, scopeRef } = chat;
+  const { openSession, messages, allMessages, prompts, selectBranch, busy, historyQuery, historyLoading, projectVisitRef, scopeRef } = chat;
   const historyError = !historyQuery.data ? historyQuery.error : null;
   const contentReady = !contentLoading && !contentError && !historyLoading;
   const assistantLabel = openSession ? harnessLabel(openSession.harness, openSession.harnessName) : m.chat_the_agent();
   const composer = useComposer(chat);
   const { draft, annotations, missing, newProject, attempts, stashKey, edit, composerRef, bashMode, setMenuDismissed, setSettingsError } = composer;
-  const agent = useAgentSelection(chat, composer, { defaultSelection, preferredAgent, onPreferredAgentChange });
+  const agent = useAgentSelection(chat, composer, { preferredAgent, onPreferredAgentChange });
   const { activeHarness, composerSelection, selectedModel, limitTurn, limitTimerStopped, usageLimit, usage, withFullAccess } = agent;
   const plan = usePlanMode(chat, composer, agent);
-  const newChat = useNewChat(chat, composer, { projects: sidebarProjects, focusNonce: composerFocusNonce, focusable: mainView === "chat" && contentReady });
+  const newChat = useNewChat(chat, composer, { focusNonce: composerFocusNonce, focusable: mainView === "chat" && contentReady });
   const { launchMessages, startChatIn } = newChat;
   const launching = launchMessages !== null;
   const cancelResumeRef = useRef<(() => void) | null>(null);
@@ -215,7 +214,16 @@ export function ChatPanel({
   });
   const paperSearch = useDebouncedValue(composer.mentionQuery ?? "", 200);
   const completion = useComposerCompletion(chat, composer, agent, commands, { paperSearch, chatInfo });
-  const { awaitingInput, pendingQuestions, pendingEnv, pendingSwarmProposals, pendingPlan, revisingPlan, setRevising, canSteerTurn } = usePendingPrompts(chat);
+  const { awaitingInput, plan: pendingPlan } = prompts;
+  const [revising, setRevising] = useState<{ sessionId: string; promptId: string } | null>(null);
+  const revisingPlan = revising?.sessionId === activeId && revising.promptId === pendingPlan?.promptId;
+  const { busySessions } = chat.state;
+  useEffect(() => {
+    if (!revising) return;
+    const stillBusy = busySessions.has(revising.sessionId);
+    const replaced = revising.sessionId === activeId && pendingPlan && pendingPlan.promptId !== revising.promptId;
+    if (!stillBusy || replaced) setRevising(null);
+  }, [revising, pendingPlan, busySessions, activeId]);
 
   const allMessagesRef = useRef(allMessages);
   allMessagesRef.current = allMessages;
@@ -242,7 +250,7 @@ export function ChatPanel({
     [workspace, activeId, projectId],
   );
 
-  const questions = useQuestions(activeId, pendingQuestions, respond, composers);
+  const questions = useQuestions(activeId, prompts.questions, respond, composers);
   const swarm = useSwarmQuestions(swarmQuestions, questions.part !== null);
   const asking = questions.part !== null || swarm.part !== null;
   const composerKey = questions.key ?? swarm.key ?? stashKey;
@@ -257,29 +265,19 @@ export function ChatPanel({
   const threadMounted = launching || (mainView === "chat" && (messages.length > 0 || busy));
   const scroll = useTranscriptScroll(threadMounted, saveProject ? 14 : 60);
   const { threadRef, threadInnerRef, pinToBottom } = scroll;
-  const statusLineRef = useRef<HTMLDivElement>(null);
   const firstTurnStarting = launching || (busy && allMessages.length === 1);
   const sideChat = Boolean(openSession?.sideParentSessionId || sideParentSessionId);
   const statusLine = firstTurnStarting ? (sideChat ? m.chat_starting() : m.chat_setting_up_worktree())
     : busy && !awaitingInput && streamTailTool(messages) == null && !streamTailIsText(messages) ? m.chat_thinking() : null;
   const turn = useTurnControls({ chat, agent, setSettingsError, planOverride: plan.planOverride, pinToBottom });
-  const { recoverTurn, recoveringTurnId, selectBranch } = turn;
-  const { composerSignIn, failure } = useAgentFailures({
-    messages, harnesses: agent.harnesses, activeHarness, openModelPicker: agent.openModelPicker, recoverTurn,
-    compactSession: commands.compactSession, signIn: useAgentSignIn(),
-  });
+  const { recoverTurn, recoveringTurnId } = turn;
+  const { composerSignIn, failure } = agentFailures(messages, agent, { signIn: useAgentSignIn(), recoverTurn, compactSession: commands.compactSession });
   const queue = useQueuedMessages(chat, composer, agent);
-  const send = useSendMessage({
-    chat, composer, attachments, agent, plan, newChat, commands, scroll, statusLineRef, canSteerTurn,
-    compacts: autoCompact.offered && !autoCompact.fullContext,
-    onSent: () => {
-      agent.resetRecoveryOverrides();
-      autoCompact.setFullContext(false);
-    },
-  });
-  const runShell = useShellCommand({
-    chat, composer, agent, planOverrideRef: plan.planOverrideRef, openNewSession: newChat.openNewSession, pinToBottom,
-  });
+  const send = useSendMessage({ chat, composer, attachments, agent, plan, newChat, scroll, autoCompact });
+  const sendDraft = (options?: { queue: boolean }) => {
+    if (!agent.switchingAgent && !commands.runDraftCommand()) void send(options);
+  };
+  const runShell = useShellCommand({ chat, composer, agent, plan, newChat, pinToBottom });
 
   const openPlan = useMemo(() => onOpenPlan && activeId
     ? (plan: string, promptId: string, intent: TabOpenIntent) => onOpenPlan(plan, activeId, promptId, intent)
@@ -297,7 +295,7 @@ export function ChatPanel({
     return message && findPartById(message.parts, focusedHere.partId);
   }, [focusedHere, allMessages]);
   const { findRequest, openFind, closeFind, returnToBranch } = useChatSearch(chat, {
-    find, onClearSearch, threadRef, focusedMessage: focusedHere, searchedPart, contentLoading, question: questions.part, selectBranch, openPlan, openSubagent,
+    find, onClearSearch, threadRef, focusedMessage: focusedHere, searchedPart, contentLoading, question: questions.part, openPlan, openSubagent,
   });
   const showQuestion = questions.show;
   const searchedPartId = focusedHere?.partId;
@@ -350,7 +348,7 @@ export function ChatPanel({
     ? { turnId: limitTurn.turnId, action: limitTurn.recoveryAction }
     : undefined;
   const clearLimit = useMutate(mutClearUsageLimit);
-  const swarmProposal = !(pendingSwarmSourceSessionId && pendingSwarmSourceSessionId === activeId) && pendingSwarmProposals.at(-1);
+  const swarmProposal = !(pendingSwarmSourceSessionId && pendingSwarmSourceSessionId === activeId) && prompts.swarmProposals.at(-1);
   const swarmSetup = swarmProposal ? swarmProposal.prompt?.swarmSetup : undefined;
   const standing = attempts.filter((attempt) => attempt.status === "unconfirmed" || attempt.status === "refused");
   const creatingChat = !activeId && attempts.some((attempt) => attempt.status === "sending");
@@ -523,7 +521,7 @@ export function ChatPanel({
                 <div className="flex items-center gap-2 text-subtext text-sm pt-0.5 px-0 pb-2 italic">{m.chat_panel_waiting_for_your_input()}</div>
               )}
               {statusLine && (
-                <div ref={statusLineRef} className="text-base pt-0.5 px-1 pb-2">
+                <div ref={scroll.statusLineRef} className="text-base pt-0.5 px-1 pb-2">
                   <span className="tool-running-shimmer">{statusLine}</span>
                 </div>
               )}
@@ -604,7 +602,7 @@ export function ChatPanel({
             sibling, the composer's own z-index: 4 capped them below it. */}
           {/* Hidden while a submitted revision is in flight so the outgoing
             card never sits there looking actionable; the revised card swaps
-            in when it arrives (usePendingPrompts). The transcript status covers
+            in when it arrives (pendingPrompts). The transcript status covers
             the interim ("Waiting for your input…" for a beat until the old
             card's resolve broadcast lands, then Working…). */}
           {pendingPlan && !revisingPlan && (
@@ -627,7 +625,7 @@ export function ChatPanel({
               }}
             />
           )}
-          <QueuedMessages chat={chat} queue={queue} agent={agent} canSteerTurn={canSteerTurn} />
+          <QueuedMessages chat={chat} queue={queue} agent={agent} />
           {standing.length > 0 && (
             <div className="max-h-[30vh] overflow-y-auto">
               {standing.map((attempt) => (
@@ -703,12 +701,12 @@ export function ChatPanel({
               sourceSessionId={activeId}
               onOpenAgentSettings={() => onSelectMainView("agents")}
               onCancel={() => {
-                for (const pending of pendingSwarmProposals) {
+                for (const pending of prompts.swarmProposals) {
                   void respond({ promptId: pending.id, approve: false });
                 }
               }}
               onLaunch={onLaunchSwarm ? (req) => {
-                const promptIds = pendingSwarmProposals.map((pending) => pending.id);
+                const promptIds = prompts.swarmProposals.map((pending) => pending.id);
                 onLaunchSwarm({
                   ...req,
                   onCreated: () => {
@@ -719,7 +717,7 @@ export function ChatPanel({
                 });
               } : undefined}
               onStarted={async (detail) => {
-                for (const pending of pendingSwarmProposals) {
+                for (const pending of prompts.swarmProposals) {
                   await respond({ promptId: pending.id, approve: pending.id === swarmProposal.id });
                 }
                 if (onSwarmStarted) {
@@ -731,7 +729,7 @@ export function ChatPanel({
               }}
             />
           )}
-          {pendingEnv && <EnvRequestDock key={pendingEnv.id} part={pendingEnv} projectId={projectId} onRespond={respond} />}
+          {prompts.env && <EnvRequestDock key={prompts.env.id} part={prompts.env} projectId={projectId} onRespond={respond} />}
           {composerTop}
           <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
             <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>
@@ -891,13 +889,13 @@ export function ChatPanel({
                     if (questions.part) questions.next();
                     else if (swarm.part) void swarm.askDirector(send);
                     else if (bashMode) void runShell();
-                    else void send({ queue: matchesKeyboardEvent(event, "Mod+Enter") });
+                    else sendDraft({ queue: matchesKeyboardEvent(event, "Mod+Enter") });
                   }}
                 />
                 <ComposerActions
                   chat={chat} composer={composer} agent={agent} turn={turn} questions={questions} swarm={swarm} autoCompact={autoCompact}
                   researching={researching} confirmStop={confirmStop} highlightSend={demoHintVisible && Boolean(activeHarness?.agentReady)} onFiles={attachments.addFiles}
-                  onSend={() => void send()} onRunShell={() => void runShell()} onAskDirector={() => void swarm.askDirector(send)}
+                  onSend={() => sendDraft()} onRunShell={() => void runShell()} onAskDirector={() => void swarm.askDirector(send)}
                 />
               </div>
             </div>

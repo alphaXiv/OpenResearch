@@ -5,6 +5,7 @@ import type { Composer } from "@/hooks/useComposer";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutPatchChatSession, mutSetChatConfiguration } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
+import { effectiveCommandPlanMode } from "@/utils/chat/composerCommands";
 
 export type PlanMode = ReturnType<typeof usePlanMode>;
 
@@ -111,5 +112,8 @@ export function usePlanMode(
     };
   }
 
-  return { planActive, planOverride, planOverrideRef, setIndependentPlanMode, exitPlanMode, togglePlanMode, showRequestedPlan };
+  const planModeForTurn = (requested = false) =>
+    effectiveCommandPlanMode(acpMode ? undefined : planActivation, requested || pickedPlanMode, planOverrideRef.current);
+
+  return { planActive, planOverride, planModeForTurn, setIndependentPlanMode, exitPlanMode, togglePlanMode, showRequestedPlan };
 }

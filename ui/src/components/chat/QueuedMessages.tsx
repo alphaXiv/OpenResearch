@@ -10,11 +10,10 @@ import { queuedRetryLabel } from "@/utils/chat/chatRecovery";
 import { autoDir, fmtClock } from "@/utils/i18n";
 import { isImeKey } from "@/utils/imeKey";
 
-export function QueuedMessages({ chat: { activeId, queued, paused }, queue, agent: { usageLimit, limitTimerStopped, limitTurn }, canSteerTurn }: {
+export function QueuedMessages({ chat: { activeId, queued, paused, prompts: { canSteerTurn } }, queue, agent: { usageLimit, limitTimerStopped, limitTurn } }: {
   chat: Chat;
   queue: QueuedMessageControls;
   agent: AgentChoice;
-  canSteerTurn: boolean;
 }) {
   const { parked, editingQueued, setEditingQueued } = queue;
   const nextRetryAt = queued.reduce<number | null>((earliest, item) => {

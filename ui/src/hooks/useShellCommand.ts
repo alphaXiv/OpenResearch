@@ -1,12 +1,9 @@
-import type { RefObject } from "react";
 import { RejectedResponseError } from "@/api/api";
 import type { ComposerParts } from "@/hooks/useComposerCommands";
-import type { NewChat } from "@/hooks/useNewChat";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutRunShellCommand } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
 import { LOCAL_PREFIX } from "@/queries/chatState";
-import { effectiveCommandPlanMode } from "@/utils/chat/composerCommands";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
@@ -14,13 +11,9 @@ import { ltr } from "@/utils/i18n";
 export function useShellCommand({
   chat: { activeId, embedded, busy, dispatch, scopeRef },
   composer: { stashKey, draft, newProject, settings, shellCommand: command, setMenuDismissed, setSettingsError },
-  agent: { switchingAgent, canRun, composerSelection, planActivation, pickedPlanMode },
-  planOverrideRef, openNewSession, pinToBottom,
-}: Pick<ComposerParts, "chat" | "composer" | "agent"> & {
-  planOverrideRef: RefObject<boolean | null>;
-  openNewSession: NewChat["openNewSession"];
-  pinToBottom: () => void;
-}) {
+  agent: { switchingAgent, canRun, composerSelection },
+  plan: { planModeForTurn }, newChat: { openNewSession }, pinToBottom,
+}: ComposerParts & { pinToBottom: () => void }) {
   const workspace = useWorkspace();
   const { composers } = workspace;
 
@@ -50,9 +43,8 @@ export function useShellCommand({
     setMenuDismissed(false);
     if (!sid) {
       try {
-        const planMode = effectiveCommandPlanMode(planActivation, pickedPlanMode, planOverrideRef.current);
         if (!composerSelection) throw new Error(m.chat_selected_harness_unavailable());
-        sid = (await openNewSession(composerSelection, planMode)).id;
+        sid = (await openNewSession(composerSelection, planModeForTurn())).id;
         composers.update(attemptId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid, stash });
       } catch (error) {
         const detail = errorText(error);

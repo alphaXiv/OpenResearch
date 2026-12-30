@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import type { AgentSelection, ChatMessage, Project } from "@/api/api";
+import type { AgentSelection, ChatMessage } from "@/api/api";
 import type { Chat } from "@/hooks/useChat";
 import type { Composer } from "@/hooks/useComposer";
 import { useComposerFocus } from "@/hooks/useComposerFocus";
@@ -18,10 +18,10 @@ export type NewChat = ReturnType<typeof useNewChat>;
 export function useNewChat(
   { projectId, activeId, mainView, embedded, sideParentSessionId, sessionsOptions, setSessions, projectVisitRef, scopeRef, onActiveSessionChangeRef }: Chat,
   { stashKey, newProject, setNewProject, composerRef }: Composer,
-  { projects, focusNonce, focusable }: { projects: Project[]; focusNonce: number; focusable: boolean },
+  { focusNonce, focusable }: { focusNonce: number; focusable: boolean },
 ) {
   const workspace = useWorkspace();
-  const { composers, queryClient, isCurrentScope, api: { patchChatSession }, requests: { newChat } } = workspace;
+  const { composers, queryClient, isCurrentScope, api: { patchChatSession }, queries: { listProjectsQuery }, requests: { newChat } } = workspace;
   const [litDraft, setLitDraft] = useState<{ projectId: string; disabled: string[] | null }>({ projectId, disabled: null });
   const draftLitSources = litDraft.projectId === projectId ? litDraft.disabled : null;
 
@@ -54,7 +54,7 @@ export function useNewChat(
     onActiveSessionChangeRef.current(null);
   };
   const startChatIn = (target: string) => {
-    if (projects.find((project) => project.id === target)?.unnamed) {
+    if (queryClient.getQueryData(listProjectsQuery().queryKey)?.find((project) => project.id === target)?.unnamed) {
       startNewProject();
       return;
     }
@@ -65,6 +65,7 @@ export function useNewChat(
   };
 
   async function openNewSession(selection: AgentSelection, planMode: boolean | undefined, launchMessage?: ChatMessage) {
+    if (launchMessage) setLaunch({ projectId, sessionId: null, message: launchMessage });
     const scope = scopeRef.current;
     const visit = projectVisitRef.current;
     const created = newProject !== null ? await mutCreateScratchProject.runAsHeadlessPromise(workspace, {}) : null;
@@ -108,7 +109,6 @@ export function useNewChat(
   return {
     draftLitSources, setDraftLitSources: (disabled: string[] | null) => setLitDraft({ projectId, disabled }),
     launchMessages: useMemo(() => launchingMessage && [launchingMessage], [launchingMessage]),
-    startLaunch: (message: ChatMessage) => setLaunch({ projectId, sessionId: null, message }),
     endLaunch: () => setLaunch(null),
     startNewProject, startChatIn, openNewSession,
   };

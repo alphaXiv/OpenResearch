@@ -27,7 +27,6 @@ import { getLocale } from "@/paraglide/runtime.js";
 import { Brain, Check, ChevronDown, ChevronRight, ListChecks, Lock, LockOpen, Minus, Pencil, Plus, Rocket, Ruler, Settings, ShieldCheck, Turtle, Workflow, Zap, type LucideIcon } from "lucide-react";
 import {
   modelLabel,
-  reasoningFor,
   reconcileReasoning,
   reconcileServiceTier,
   REASONING_DEFAULT_ID,
@@ -85,20 +84,6 @@ export function knownHarness(id: HarnessId): boolean {
 
 export function harnessLabel(id: HarnessId, name?: string | null): string {
   return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
-}
-
-export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
-  const ready = harnesses.find((h) => h.defaultModel);
-  const model = ready?.defaultModel;
-  if (!ready || !model) return null;
-  return {
-    harness: ready.id,
-    profile: ready.profile?.id ?? null,
-    model,
-    serviceTier: reconcileServiceTier(ready, model, null),
-    permissionMode: ready.options?.defaultPermissionMode ?? null,
-    reasoningLevel: reasoningFor(ready, model).defaultId,
-  };
 }
 
 export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {

@@ -20,9 +20,11 @@ export function useAutoCompact({ activeId, openSession, busy }: Chat, available:
   }, [cacheWarmUntil]);
   const [fullContextSessionId, setFullContextSessionId] = useState<string | null>(null);
   const fullContext = fullContextSessionId === activeId;
+  const offered = cacheCold && !busy && available;
   return {
-    offered: cacheCold && !busy && available,
+    offered,
     fullContext,
+    compactsNextTurn: offered && !fullContext,
     setFullContext: (full: boolean) => setFullContextSessionId(full ? activeId : null),
   };
 }

@@ -1,4 +1,4 @@
-import { modelLabel, reconcileReasoning, reconcileServiceTier, tidyModelName, type AgentSelection, type Harness, type HarnessModel, type OptionChoice } from "@/api/api";
+import { modelLabel, reconcileReasoning, reconcileServiceTier, tidyModelName, reasoningFor, type AgentSelection, type Harness, type HarnessModel, type OptionChoice } from "@/api/api";
 import { groupModelLines } from "./modelLines.ts";
 import { fmtNumber } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
@@ -43,6 +43,20 @@ export function harnessDisplayName(h: Harness): string {
 export function keepsUnlistedModel(harness: Harness | undefined): boolean {
   if (!harness || harness.id === "opencode" || harness.catalogEmpty) return false;
   return Boolean(harness.catalogPending) || (harness.agentReady && harness.models.length === 0);
+}
+
+export function defaultSelection(harnesses: Harness[]): AgentSelection | null {
+  const ready = harnesses.find((h) => h.defaultModel);
+  const model = ready?.defaultModel;
+  if (!ready || !model) return null;
+  return {
+    harness: ready.id,
+    profile: ready.profile?.id ?? null,
+    model,
+    serviceTier: reconcileServiceTier(ready, model, null),
+    permissionMode: ready.options?.defaultPermissionMode ?? null,
+    reasoningLevel: reasoningFor(ready, model).defaultId,
+  };
 }
 
 export function deriveComposerSelection(

@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { AgentChoice } from "@/hooks/useAgentSelection";
 import type { Chat } from "@/hooks/useChat";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutForkChatTurn, mutInterruptChat, mutRecoverChatTurn, mutResumeChat, mutSelectChatBranch } from "@/mutations/chat";
+import { mutForkChatTurn, mutInterruptChat, mutRecoverChatTurn, mutResumeChat } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
 import { recoveryTurnOptions } from "@/utils/chat/chatRecovery";
 import { errorText } from "@/utils/errorText";
@@ -94,12 +94,5 @@ export function useTurnControls({
     });
   }, [workspace, activeId, projectId, busy, agentReady, pinToBottom, dispatch]);
 
-  const selectBranch = useCallback((leafId: string) => {
-    if (!activeId || busy) return;
-    mutSelectChatBranch.runWithOptions(workspace, activeId, leafId, {
-      onError: (error) => dispatch({ type: "localError", sessionId: activeId, text: m.chat_switch_fork_failed({ error: ltr(errorText(error)) }) }),
-    });
-  }, [workspace, activeId, busy, dispatch]);
-
-  return { stop, confirmStop, resume, resuming, recoverTurn, recoveringTurnId, forkTurn, selectBranch };
+  return { stop, confirmStop, resume, resuming, recoverTurn, recoveringTurnId, forkTurn };
 }

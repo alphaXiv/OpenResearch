@@ -1,16 +1,16 @@
-import { useRef, type RefObject } from "react";
+import { useRef } from "react";
 import { DEMO_PROJECT_ID, RejectedResponseError, UnconfirmedSendError } from "@/api/api";
+import type { AutoCompact } from "@/hooks/useAutoCompact";
 import type { ComposerAttachments } from "@/hooks/useComposerAttachments";
-import type { ComposerCommands, ComposerParts } from "@/hooks/useComposerCommands";
+import type { ComposerParts } from "@/hooks/useComposerCommands";
 import type { TranscriptScroll } from "@/hooks/useTranscriptScroll";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutCompactChatSession } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/queries/chatState";
-import { effectiveCommandPlanMode, parseComposerCommand, takesArgument } from "@/utils/chat/composerCommands";
+import { parseComposerCommand } from "@/utils/chat/composerCommands";
 import { citedAttachments, EMPTY_COMPOSER_STASH, PendingSendCancelled } from "@/utils/chat/composerStash";
 import { harnessDisplayName, sameAgent, selectionHarness } from "@/utils/chat/modelSelection";
-import { riseSentMessage, riseSteeredMessage } from "@/utils/chat/riseIntoPlace";
 import { errorText } from "@/utils/errorText";
 import { autoDir, ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
@@ -21,28 +21,23 @@ function assertNotCancelled(signal: AbortSignal) {
 
 export function useSendMessage({
   chat: {
-    projectId, activeId, mainView, embedded, sideParentSessionId, sessionsOptions, openSession, queued, busy, paused,
+    projectId, activeId, mainView, embedded, sideParentSessionId, sessionsOptions, openSession, queued, busy, paused, prompts,
     dispatch, setSessions, reseedSession, scopeRef,
   },
   composer: { stashKey, draft, attachments, annotations, goal, edit, mountedRef, setMenuDismissed },
   attachments: { clearErrors, imageInputBlocked },
   agent: {
-    harnesses, activeHarness, composerSelection, pendingAgent, pickedPlanMode, picks, planActivation, acpMode, confirmedEmpty, canRun,
-    switchingAgent, setPermissionMode, openModelPicker, usageLimit,
+    harnesses, activeHarness, composerSelection, pendingAgent, picks, planActivation, acpMode, confirmedEmpty, canRun,
+    switchingAgent, setPermissionMode, openModelPicker, resetRecoveryOverrides, usageLimit,
   },
-  plan: { planOverrideRef, setIndependentPlanMode, togglePlanMode, showRequestedPlan },
-  newChat: { openNewSession, startLaunch, endLaunch },
-  commands: { runComposerCommand, setGoal },
-  scroll: { threadRef, threadInnerRef, pinToBottom },
-  statusLineRef, canSteerTurn, compacts, onSent,
+  plan: { planModeForTurn, setIndependentPlanMode, togglePlanMode, showRequestedPlan },
+  newChat: { openNewSession, endLaunch },
+  scroll: { pinToBottom, riseSentMessage, riseSteeredMessage },
+  autoCompact: { compactsNextTurn, setFullContext },
 }: ComposerParts & {
   attachments: ComposerAttachments;
-  commands: ComposerCommands;
   scroll: TranscriptScroll;
-  statusLineRef: RefObject<HTMLElement | null>;
-  canSteerTurn: boolean;
-  compacts: boolean;
-  onSent: () => void;
+  autoCompact: AutoCompact;
 }) {
   const workspace = useWorkspace();
   const {
@@ -71,24 +66,7 @@ export function useSendMessage({
     const originalText = (starter ?? draft).trim();
     if (starter === undefined && /^\s*\/lit-review\s*$/i.test(originalText) && annotations.length === 0) return;
     const composerCommand = starter === undefined ? parseComposerCommand(originalText, planActivation) : null;
-    const goalCommand = composerCommand?.name === "goal";
-    if (goalCommand && !composerCommand.prompt) {
-      edit({ draft: "", goal: true });
-      setMenuDismissed(false);
-      return;
-    }
-    const goalRequested = !answeringKey && (goalCommand || goal);
-    if (goalRequested && /^(clear|none|off)$/i.test(goalCommand ? composerCommand.prompt : originalText)) {
-      edit({ draft: "", goal: false });
-      await setGoal("clear");
-      return;
-    }
-    if (composerCommand && composerCommand.name !== "plan" && !goalCommand) {
-      if (composerCommand.name !== "side" || !composerCommand.prompt) edit({ draft: takesArgument(composerCommand.name) ? "" : composerCommand.prompt });
-      setMenuDismissed(false);
-      runComposerCommand(composerCommand.name, composerCommand.prompt);
-      return;
-    }
+    const goalRequested = !answeringKey && (composerCommand?.name === "goal" || goal);
     if (!answeringKey && imageInputBlocked) return;
     if (starter === undefined) {
       captureUiEvent({ name: "first_action", surface: projectId === DEMO_PROJECT_ID ? "demo" : "project", action: "typed_prompt" });
@@ -109,9 +87,7 @@ export function useSendMessage({
       return;
     }
     const planRequested = composerCommand?.name === "plan";
-    const independentPlanMode = effectiveCommandPlanMode(
-      acpMode ? undefined : planActivation, planRequested || pickedPlanMode, planOverrideRef.current,
-    );
+    const independentPlanMode = planModeForTurn(planRequested);
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code" ? "plan" : undefined;
     const { text, attachments: pending } = answeringKey
       ? { text: originalText, attachments: [] }
@@ -143,8 +119,8 @@ export function useSendMessage({
     const clientTurnId = `ct_${crypto.randomUUID()}`;
     const takeover = openSession && effective && !sameAgent(effective, openSession) ? effective : undefined;
     const steerable = !queue && !takeover && !planRequested && !goalRequested;
-    const mode = queue && (busy || paused) && !takeover ? "queue" : busy && canSteerTurn && steerable ? "steer" : null;
-    const compactFirst = compacts && !takeover;
+    const mode = queue && (busy || paused) && !takeover ? "queue" : busy && prompts.canSteerTurn && steerable ? "steer" : null;
+    const compactFirst = compactsNextTurn && !takeover;
     const turnOpts = effective ? {
       agent: takeover,
       model: effective.model,
@@ -155,7 +131,9 @@ export function useSendMessage({
     } : {};
     const finishSentMessage = () => {
       composers.settle(clientTurnId);
-      if (inSourceScope()) onSent();
+      if (!inSourceScope()) return;
+      resetRecoveryOverrides();
+      setFullContext(false);
     };
     const busySend = busy || (paused && mode === "queue") || !!takeover || compactFirst;
     if (busySend) {
@@ -163,7 +141,7 @@ export function useSendMessage({
         clearFailedPlanCommand();
         return;
       }
-      if (mode === "steer") riseSteeredMessage(threadRef, threadInnerRef);
+      if (mode === "steer") riseSteeredMessage();
     } else if (!canRun || !effective) {
       clearFailedPlanCommand();
       if (!canRun && activeHarness?.agentReady) openModelPicker();
@@ -191,9 +169,8 @@ export function useSendMessage({
         preparingSend.current = true;
         try {
           if (!sid && effective) {
-            riseSentMessage(threadRef, threadInnerRef, statusLineRef);
+            riseSentMessage();
             const launchMessage = optimisticUserMessage(local, null);
-            startLaunch(launchMessage);
             const session = await openNewSession(effective, independentPlanMode, launchMessage);
             sid = session.id;
             composers.update(clientTurnId, { key: `${embedded ? "side:" : ""}${sid}`, sessionId: sid, stash: { ...stash, settings: {} } });
@@ -208,7 +185,7 @@ export function useSendMessage({
       }
       if (!sid || !active()) return;
       if (showIdle || showUpload) {
-        if (showIdle && activeId !== null && inSourceScope()) riseSentMessage(threadRef, threadInnerRef, statusLineRef);
+        if (showIdle && activeId !== null && inSourceScope()) riseSentMessage();
         dispatch({ type: "optimisticUser", sessionId: sid, ...local });
         if (showIdle) dispatch({ type: "busy", sessionId: sid, busy: true });
       }
