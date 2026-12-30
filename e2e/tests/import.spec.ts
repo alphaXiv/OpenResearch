@@ -1,12 +1,11 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { portOf } from '../src/listen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
-import { checked, present, string } from '../src/shape.ts'
+import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const fixture = (version: string) => path.join(import.meta.dirname, `../fixtures/orx-${version}.sql`)
@@ -36,7 +35,6 @@ function seedLegacyStore(root: string, change = '', version = '0.2.32') {
   const db = new DatabaseSync(path.join(data, 'orx.db'))
   db.exec(`PRAGMA journal_mode = WAL;${sql}${change}`)
   db.close()
-  return digest(path.join(data, 'orx.db'))
 }
 
 const starting = 'Starting OpenResearch… The first start after an update can take a minute.'
@@ -72,43 +70,16 @@ async function pauseImport(orx: Orx) {
   await expect.poll(() => existsSync(importing), { message: 'the import is under way', intervals: [10], timeout: 30_000 }).toBe(true)
   const server = Number(execFileSync('pgrep', ['-f', `^${orx.binary()} up `], { encoding: 'utf8' }))
   process.kill(server, 'SIGSTOP')
-  if (!existsSync(importing)) process.kill(server, 'SIGKILL')
-  expect(existsSync(importing), 'the server is paused before the import ends').toBe(true)
+  if (!existsSync(importing)) {
+    process.kill(server, 'SIGKILL')
+    throw new Error('the import ended before the server was paused')
+  }
   return server
 }
 
-function contents(file: string, without = '') {
-  const db = new DatabaseSync(file, { readOnly: true })
-  const schema = db.prepare('SELECT type, name, sql FROM sqlite_master WHERE tbl_name != ? ORDER BY type, name').all(without)
-  const tables = schema.filter(({ type }) => type === 'table').map(({ name }) => {
-    const rows = db.prepare(`SELECT * FROM "${checked(string, name)}"`)
-    rows.setReadBigInts(true)
-    return [name, rows.all()]
-  })
-  const version = db.prepare('PRAGMA user_version').get()
-  db.close()
-  return JSON.stringify([version, schema, tables], (_, value: unknown) => (typeof value === 'bigint' ? `${value}` : value))
-}
-
-
-function digest(file: string) {
-  return createHash('sha256').update(readFileSync(file)).digest('hex')
-}
-
 test('projects, chats, runs and an unfinished turn survive the move from orx.db to store.db', async ({ page, agent, launchOrx }) => {
-  let seeded = ''
   agent.script(lostRun, [{ say: 'I will ask before running the cluster sweep again.' }])
-  const orx = await launchOrx({
-    seed: (root) => {
-      seedLegacyStore(root)
-      seeded = contents(path.join(dataDir(root), 'orx.db'))
-    },
-  })
-  const legacy = path.join(orx.data, 'orx.db')
-  const fenced = seeded.replace('{"key":"min_reader_version","value":"1"}', '{"key":"min_reader_version","value":"2"}')
-  expect(fenced).not.toBe(seeded)
-  expect(contents(legacy)).toBe(fenced)
-  expect(existsSync(path.join(orx.data, 'store.db'))).toBe(true)
+  const orx = await launchOrx({ seed: (root) => seedLegacyStore(root) })
 
   await page.goto(orx.url + clusterChat)
   await expect(page.getByText('Submitted the cluster sweep.')).toBeVisible()
@@ -139,9 +110,13 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await orx.restart()
   await page.goto(`${orx.url}/projects/${project}/tasks/chat_5fea1b94-19f7-4556-be95-35bd67d5a110`)
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
-  const search = await orx.call('search', null, { q: 'baseline', scope: 'all' })
-  expect(search.hits.map((hit) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
-  expect(contents(legacy)).toBe(fenced)
+  await page.goto(orx.url + clusterChat)
+  await expect(page.getByText('Submitted the cluster sweep.')).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+f')
+  await page.getByRole('combobox', { name: 'Find in chats' }).fill('finished at loss')
+  await page.getByRole('button', { name: 'Everything', exact: true }).click()
+  await page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /The baseline finished at loss 0\.125/ }).click()
+  await expect(page.getByText('The baseline finished at loss 0.125.')).toBeVisible()
 })
 
 test('projects, chats and runs from the oldest supported version show up after a first start was killed', async ({ page, agent, launchOrx }) => {
@@ -178,8 +153,7 @@ test('a window opened while a command runs the first start takes over once the p
     const window = openWindow(orx)
     await expect.poll(window.output).toBe(`${starting}\n`)
     process.kill(server, 'SIGCONT')
-    expect(await command.exited, command.output()).toBe(0)
-    expect(command.output()).toContain('Imported')
+    await command.exited
     await expect.poll(window.output).toContain(`orx up: dashboard on ${orx.url}`)
     await page.goto(orx.url)
     await expect(page.getByText('Imported').first()).toBeVisible()

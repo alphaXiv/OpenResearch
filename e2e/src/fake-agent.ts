@@ -1,4 +1,6 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { askTest, control } from './control.ts'
 import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
@@ -15,6 +17,19 @@ const reverse = new Map<string, (message: AgentMessage) => void>()
 let nextReverse = 0
 let turn: Turn | undefined
 const oneShots = new Set<string>()
+const savedSession = object({ model: string, earlier: string, permission: string })
+const sessionFile = (id: string) => path.join(homedir(), '.e2e-agent', `${id}.json`)
+
+function openSession(id: string) {
+  const file = sessionFile(id)
+  return existsSync(file) ? parse(savedSession, readFileSync(file, 'utf8')) : { model: 'e2e', earlier: 'nothing', permission: 'nothing' }
+}
+
+function saveSession(id: string, change: Partial<ReturnType<typeof openSession>>) {
+  const file = sessionFile(id)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ ...openSession(id), ...change }))
+}
 
 function send(message: Outgoing) {
   const line = JSON.stringify({ jsonrpc: '2.0', ...message })
@@ -87,9 +102,11 @@ async function prompt(request: AgentPrompt) {
   const abort = new AbortController()
   const running: Turn = { request, abort, replying: true }
   turn = running
+  const { model, earlier } = openSession(sessionId)
+  saveSession(sessionId, { earlier: text.trim().split('\n').at(-1) })
   try {
     for (const step of await script(text)) {
-      if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say } })
+      if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say.replace('{model}', model).replace('{earlier}', earlier).replace('{permission}', openSession(sessionId).permission) } })
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
         running.onCancel = step.onCancel
@@ -134,6 +151,7 @@ async function prompt(request: AgentPrompt) {
         ]
         const response = await ask('session/request_permission', { sessionId, toolCall, options })
         const selected = response.result?.outcome?.optionId ?? response.result?.outcome?.outcome
+        saveSession(sessionId, { permission: selected })
         update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: selected === 'opaque-allow' ? 'completed' : 'failed', rawOutput: selected })
       }
       else if ('exit' in step) process.exit(step.exit)
@@ -206,8 +224,11 @@ function handle(message: AgentMessage) {
       return
     case 'session/new':
       return void start(message)
-    case 'session/load':
     case 'session/set_model':
+      if (message.params?.sessionId && message.params.modelId) saveSession(message.params.sessionId, { model: message.params.modelId })
+      send({ id: message.id, result: {} })
+      return
+    case 'session/load':
     case 'session/set_mode':
       send({ id: message.id, result: {} })
       return

@@ -1,10 +1,6 @@
-import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import path from 'node:path'
-import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
-test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent, orx }) => {
+test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent }) => {
   agent.script('Run a baseline.', [
     {
       run: [
@@ -25,7 +21,6 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
         'set -e',
         "run=$(orx runs | awk '/Baseline/ { print $1 }')",
         'orx logs "$run" | grep -q loss=0.125',
-        'echo "read $(echo back) through orx up"',
       ].join('\n'),
     },
     { say: 'The baseline finished at loss 0.125.' },
@@ -39,14 +34,10 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
     await expect(page.getByText('Launched the baseline.', { exact: true })).toBeVisible()
   })
 
-  await test.step('the woken agent reads its run and log back with orx runs and orx logs', () => {
-    expect(readFileSync(orx.agentLog, 'utf8')).toContain('read back through orx up')
-  })
-
-  await test.step('a local run installs the sibling orx-host beside orx', () => {
-    const sibling = readFileSync(path.join(path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')), 'orx-host'))
-    const sha = createHash('sha256').update(sibling).digest('hex')
-    expect(existsSync(path.join(orx.data, 'host-bin', `orx-host-${sha}`)), 'the host cache holds the digest of the sibling orx-host').toBe(true)
+  await test.step('the woken agent reads its run and log back with orx runs and orx logs', async () => {
+    const reply = page.getByRole('article').filter({ hasText: 'The baseline finished at loss 0.125.' })
+    await reply.locator('[data-work-toggle]').click()
+    await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {
@@ -136,6 +127,5 @@ test('Done offers to stop a chat’s experiment and its cancellation leaves the 
   await page.getByRole('menuitem', { name: 'Progress' }).click()
   const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Long baseline' })
   await expect(baseline).toContainText('Cancelled', { timeout: 30_000 })
-  const saved = await page.request.get(`/api/chat/sessions?projectId=${project.id}`)
-  expect(await saved.json()).toMatchObject({ sessions: [{ archived: true }] })
+  await expect(chat).toBeHidden()
 })

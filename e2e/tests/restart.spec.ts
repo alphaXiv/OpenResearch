@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import { SPEEDUP, type Orx } from '../src/orx.ts'
@@ -90,7 +89,7 @@ test('an ACP permission card and running command survive a crash on the adopted 
 
   agent.script('Run the analysis.', [
     { say: 'Analysis started. ' },
-    { run: `curl --fail --silent --request POST '${agent.url}/hold/command' && printf COMMAND_FINISHED` },
+    { run: `curl --fail --silent --request POST '${agent.url}/hold/command'` },
     { say: 'Analysis finished.' },
   ])
   await send(page, 'Run the analysis.')
@@ -101,5 +100,7 @@ test('an ACP permission card and running command survive a crash on the adopted 
   await expect(page.getByText('Analysis finished.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await expect(page.getByText(/before this turn finished/)).toBeHidden()
-  expect(readFileSync(orx.agentLog, 'utf8')).toContain('COMMAND_FINISHED')
+  const reply = page.getByRole('article').filter({ hasText: 'Analysis finished.' })
+  await reply.locator('[data-work-toggle]').click()
+  await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
 })

@@ -27,15 +27,19 @@ export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.
   return output('chats.messages', response)
 }
 
-export const told = (state: ChatState, text: string) => ({
-  sent: state.messages.filter(({ role, parts }) => role === 'user' && parts.some((part) => part.text?.includes(text))).length,
-  steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
-})
-
 export async function showsSteerOnce(page: Page, text: string) {
   await expect(page.getByRole('note', { name: 'You, mid-task' })).toHaveText(text)
   await expect(page.getByText(text, { exact: true })).toHaveCount(1)
   await expect(page.getByText('Steering…', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+}
+
+export async function showsTurnOnce(page: Page, text: string, reply: string) {
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.reload()
+  await expect(page.getByText(reply, { exact: true })).toHaveCount(1)
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
 }
 

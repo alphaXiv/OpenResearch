@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs'
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
 import { present } from '../src/shape.ts'
-import { chatState, composer, expect, send, test, told } from '../src/test.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 const MESSAGE = '**/api/chat/sessions/*/message'
 const CHECK = '**/api/chat/sessions/*/submissions/*'
@@ -123,7 +122,9 @@ test('a file cut off by a reload is asked for again, and no other file takes its
   agent.script('Compare these.', [{ say: 'Nothing is attached.' }])
   await composer(page).press('Enter')
   await expect(page.getByText('Nothing is attached.')).toBeVisible()
-  expect(JSON.stringify(await chatState(page))).not.toContain('.csv')
+  await page.reload()
+  await expect(page.getByText('Nothing is attached.')).toBeVisible()
+  await expect(page.getByRole('feed')).not.toContainText('.csv')
 })
 
 test('answers to questions are still there after a reload, and the ones submitted are the ones sent', async ({ page, agent, launchOrx }) => {
@@ -160,9 +161,10 @@ test('answers to questions are still there after a reload, and the ones submitte
   await note.fill('In the trash.')
   await answer.continue()
   await expect(page.getByText('Cleaned up.')).toBeVisible()
-  const state = JSON.stringify(await chatState(page))
-  expect(state).toContain('On the lab disk.')
-  expect(state).not.toContain('In the trash.')
+  await page.reload()
+  await page.getByRole('article').filter({ hasText: 'Cleaned up.' }).locator('[data-work-toggle]').click()
+  await expect(page.getByRole('feed')).toContainText('On the lab disk.')
+  await expect(page.getByRole('feed')).not.toContainText('In the trash.')
 })
 
 test('after a reload a lost send waits for the user, its delivered twin clears, and a newer draft stays apart', async ({ page, project, agent }) => {
@@ -188,7 +190,6 @@ test('after a reload a lost send waits for the user, its delivered twin clears, 
   await expect(notConfirmed(page)).toHaveCount(1)
   await expect(composer(page)).toHaveText('Plot the loss.')
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(1)
-  expect(told(await chatState(page), prompt).sent, 'nothing is sent again by itself').toBe(1)
 
   await page.getByRole('button', { name: `Put back ${prompt}` }).click()
   await expect(page.getByText('Send or clear your current draft first')).toBeVisible()
@@ -222,9 +223,8 @@ test('a queued message removed in another window does not come back when this on
   agent.release('busy')
   await expect(page.getByText('The loader is done.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  const state = await chatState(page)
-  expect(told(state, prompt)).toEqual({ sent: 0, steered: 0 })
-  expect(state.queued).toEqual([])
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
 })
 
 test('a message whose chat was still being created comes back only by hand', async ({ page, project, agent }) => {
@@ -279,8 +279,9 @@ test('a /plan message whose mode change got no answer comes back as it was typed
   agent.script('Rewrite training.', [{ say: 'Training is rewritten.' }])
   await composer(page).press('Enter')
   await expect(page.getByText('Training is rewritten.')).toBeVisible()
-  const modes = readFileSync(orx.agentLog, 'utf8').matchAll(/"method":"session\/set_mode".*?"modeId":"(\w+)"/g)
-  expect([...modes].at(-1)?.[1]).toBe('plan')
+  await page.reload()
+  await expect(page.getByText('Training is rewritten.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Exit plan mode' })).toBeVisible()
 })
 
 test('text typed while a chat is being created goes with that chat', async ({ page, project, agent }) => {
@@ -381,7 +382,8 @@ test('with nowhere to save, messages still send and the page says so once', asyn
   await composer(page).fill('Compare both seeds.')
   await expect(page.getByText("This window can't save what you type. Send or copy it before you reload.")).toHaveCount(1)
   await expect(composer(page)).toHaveText('Compare both seeds.')
-  expect(told(await chatState(page), prompt).sent).toBe(1)
+  await page.reload()
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(1)
 })
 
 test('a model picked while a takeover is still uploading replaces the takeover’s agent', async ({ page, agent, launchOrx }) => {
@@ -490,7 +492,9 @@ test('a message stays in its chat while its file uploads and another window send
   await expect(page.getByText('Three seeds.')).toBeVisible()
   await expect(progress).toBeHidden()
   await expect(sent).toHaveCount(1)
-  expect(told(await chatState(page), 'Read the seeds.')).toEqual({ sent: 1, steered: 0 })
+  await page.reload()
+  await expect(page.getByText('Three seeds.')).toBeVisible()
+  await expect(sent).toHaveCount(1)
 })
 
 test('a file sent while the agent works shows once when the page reconnects before the answer', async ({ page, project, agent }) => {

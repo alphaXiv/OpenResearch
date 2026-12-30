@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Harness, HarnessQuery } from '../../ui/src/api/api.gen.ts'
+import type { Page } from '@playwright/test'
+import type { HarnessQuery } from '../../ui/src/api/api.gen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
 import { composer, expect, send, test } from '../src/test.ts'
 
@@ -157,38 +158,35 @@ async function setupCachedHarnesses(orx: Orx) {
       { message: 'ACP harness finishes initial detection', timeout: 30_000 },
     )
     .toBe(true)
-  return id
 }
 
-function expectModelsKept(harnesses: Harness[], acpId: string) {
-  for (const [id, model] of [...BUILTIN_MODELS, [acpId, 'e2e'] as const]) {
-    const entry = harnesses.find((h) => h.id === id)
-    expect(entry, `${id} stays ready with cached models`).toMatchObject({ agentReady: true })
-    expect(entry?.catalogPending).not.toBe(true)
-    expect(entry?.models.map((m) => m.id)).toContain(model)
+async function expectModelsKept(page: Page) {
+  await page.getByRole('button', { name: /^Agent and model for this chat/ }).click()
+  const search = page.getByRole('textbox', { name: /Search models/i })
+  for (const [model, agent] of [['Gemini 4 Neon', 'Google Antigravity'], ['Claude E2E', 'Claude Code'], ['GPT E2E', 'OpenAI Codex'], ['Cursor E2E', 'Cursor'], ['Qwen Local', 'Ollama'], ['E2E Model', 'E2E ACP']]) {
+    await search.fill(model)
+    await expect(page.getByRole('button', { name: `${model} on ${agent}`, exact: true }).first()).toBeVisible()
   }
+  await page.keyboard.press('Escape')
+  await expect(search).toBeHidden()
 }
 
 test('transient probe failures keep cached models and composer usable across all harnesses', async ({ page, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
-  const acpId = await setupCachedHarnesses(orx)
+  await setupCachedHarnesses(orx)
   await orx.call('onboarding.complete', null, { harness: 'antigravity', model: 'gemini-4-neon' })
   await orx.call('settings.uiState.set', null, { tourCompleted: true })
   const project = await orx.createProject('transient-cache')
   await project.open(page)
 
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
-  expect(existsSync(path.join(orx.data, 'harness-catalog.json'))).toBe(true)
+  for (const mode of ['transient-fail', 'models-fail']) {
+    writeFileSync(path.join(orx.root, 'probe-mode'), mode)
+    await getHarnesses(orx, { refresh: 1 })
+    await page.reload()
+    await expectModelsKept(page)
+  }
 
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  expectModelsKept(await getHarnesses(orx, { refresh: 1 }), acpId)
-
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'models-fail')
-  const claude = (await getHarnesses(orx, { refresh: 1, harness: 'claude-code' })).find((h) => h.id === 'claude-code')
-  expect(claude).toMatchObject({ agentReady: true, authState: 'ready' })
-  expect(claude?.models.map((m) => m.id)).toContain('claude-e2e')
-
-  await page.reload()
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
   await expect(page.getByText(/is unavailable/)).toBeHidden()
   await composer(page).click()
@@ -198,17 +196,18 @@ test('transient probe failures keep cached models and composer usable across all
 
 test('restarting orx hydrates cached models from disk even while probes fail', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
-  const acpId = await setupCachedHarnesses(orx)
+  await setupCachedHarnesses(orx)
   await orx.call('onboarding.complete', null, { harness: 'antigravity', model: 'gemini-4-neon' })
   await orx.call('settings.uiState.set', null, { tourCompleted: true })
   const project = await orx.createProject('disk-cache-restart')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
   await orx.restart('SIGTERM')
-  expectModelsKept(await getHarnesses(orx), acpId)
-  expectModelsKept(await getHarnesses(orx, { refresh: 1 }), acpId)
-
   await project.open(page)
+  await expectModelsKept(page)
+  await getHarnesses(orx, { refresh: 1 })
+  await page.reload()
+  await expectModelsKept(page)
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
   await expect(page.getByText(/is unavailable|Checking…/)).toBeHidden()
   await composer(page).click()

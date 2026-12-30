@@ -11,6 +11,7 @@ import { boolean, type Checked, either, literal, number, object, optional, parse
 const faultsCheck = object({
   prompt: optional(string),
   pauseAt: optional(literal('prompt', 'reuse')),
+  pauseShared: optional(boolean),
   refuse: optional(either(literal(true), string)),
   forwardOnly: optional(boolean),
   quiet: optional(boolean),
@@ -203,6 +204,7 @@ async function signIn() {
   const setting = (name: string) => new RegExp(`^${name} (.*)$`, 'im').exec(resolved.stdout)?.[1] ?? 'none'
   const patience = Number(process.env.ORX_E2E_SSH_PATIENCE) || Infinity
   if (isJump) log('jump', { seconds: Number(setting('connecttimeout')), controlPath: setting('controlpath') })
+  if (isJump && faults.pauseShared && setting('controlpath') !== 'none') await fetch(`${process.env.ORX_E2E_AGENT}/hold/jump`)
   const implicit = /^debug1: Setting implicit ProxyCommand from ProxyJump: (.*)$/m.exec(resolved.stderr)?.[1]
   const proxy = implicit?.replace(' -vv -W ', ' -W ') ?? setting('proxycommand')
   if (proxy !== 'none') {

@@ -15,6 +15,8 @@ type Session = {
   permissions: Permission[]
   running?: AbortController
   outcome: string | null
+  prompts: string[]
+  decision?: string
 }
 
 const log = process.env.ORX_E2E_AGENT_LOG
@@ -56,7 +58,7 @@ async function fault(method: string): Promise<Fault> {
 function session(id: string) {
   let found = sessions.get(id)
   if (!found && database.prepare('SELECT 1 FROM session_v2 WHERE id = ?').get(id)) {
-    found = { id, messages: [], inbox: [], permissions: [], outcome: null }
+    found = { id, messages: [], inbox: [], permissions: [], outcome: null, prompts: [] }
     sessions.set(id, found)
   }
   return found
@@ -73,6 +75,11 @@ function say(chat: Session, text: string, messageId = id('msg')) {
   emit('session.step.ended', { sessionID, assistantMessageID: messageId }, true)
 }
 
+function fill({ prompts, decision }: Session, text: string) {
+  const given: Record<string, string> = { decision: decision ?? 'none', earlier: prompts.slice(0, -1).join(', ') || 'nothing' }
+  return text.replaceAll(/\{(\w+)\}/g, (all, name: string) => given[name] ?? all)
+}
+
 function deliver(chat: Session, item: { id: string; text: string }, announce = true) {
   chat.inbox = chat.inbox.filter((waiting) => waiting.id !== item.id)
   chat.messages.push({ id: item.id, type: 'user', text: item.text, time: { created: Date.now(), completed: Date.now() } })
@@ -86,6 +93,7 @@ async function permission(chat: Session, command: string, signal: AbortSignal) {
     signal.addEventListener('abort', () => reject(new Error('interrupted')))
     emit('permission.asked', { sessionID: chat.id, id: request.id })
   })
+  chat.decision = decision
   chat.permissions = chat.permissions.filter((waiting) => waiting.id !== request.id)
   emit('permission.replied', { sessionID: chat.id, id: request.id, decision })
   const messageId = id('msg')
@@ -98,11 +106,12 @@ async function execute(chat: Session, first: { id: string; text: string }) {
   const abort = new AbortController()
   chat.running = abort
   chat.outcome = null
+  chat.prompts.push(present(first.text.split('\n').at(-1), 'a prompt'))
   deliver(chat, first)
   const steps = control ? await askTest(stepList, '/turn', { text: first.text }) : []
   try {
     for (const step of steps) {
-      if ('say' in step) say(chat, step.say)
+      if ('say' in step) say(chat, fill(chat, step.say))
       else if ('hold' in step) await hold(step.hold, abort.signal)
       else if ('permission' in step) await permission(chat, step.permission, abort.signal)
       else if ('nativeRetry' in step) {
@@ -147,6 +156,7 @@ function interrupt(chat: Session) {
   chat.permissions = []
   running.abort(new Error('interrupted'))
   chat.outcome = 'interrupted'
+  chat.prompts.push(`${chat.prompts.pop()} (interrupted)`)
   emit('session.execution.interrupted', { sessionID: chat.id }, true)
 }
 
@@ -203,7 +213,7 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   if (request.method === 'POST' && route === '/api/session') {
     const created = id('ses')
     database.prepare('INSERT INTO session_v2 (id, directory, parent_id, time_updated) VALUES (?, ?, NULL, ?)').run(created, body.location?.directory ?? '', Date.now())
-    sessions.set(created, { id: created, messages: [], inbox: [], permissions: [], outcome: null })
+    sessions.set(created, { id: created, messages: [], inbox: [], permissions: [], outcome: null, prompts: [] })
     reply(response, 200, { data: { id: created } })
     return
   }

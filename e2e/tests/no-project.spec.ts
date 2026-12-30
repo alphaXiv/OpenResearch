@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Orx } from '../src/orx.ts'
 import { composer, expect, openChatRow, send, test } from '../src/test.ts'
@@ -53,12 +52,14 @@ test('a new project is saved from the button under the composer, with a suggeste
     await expect(dialog).toBeHidden()
     await expect(page.getByRole('complementary').getByText('Tokenizer Probes', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Save project' })).toBeHidden()
-    expect(readFileSync(path.join(folder, 'notes.md'), 'utf8')).toBe('ideas\n')
-    expect(existsSync(path.join(folder, 'draft.md'))).toBe(false)
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Files' }).click()
+    await page.getByRole('button', { name: /notes\.md/ }).click()
+    await expect(page.getByText('ideas', { exact: true })).toBeVisible()
   })
 })
 
-test('naming a new project makes it a project of its own, which outlives its last chat', async ({ page, project, agent, orx }) => {
+test('naming a new project makes it a project of its own, which outlives its last chat', async ({ page, project, agent }) => {
   agent.script('Compare tokenizers on a small corpus.', [{ say: 'Comparing tokenizers.' }])
   await project.open(page)
   await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
@@ -80,12 +81,14 @@ test('naming a new project makes it a project of its own, which outlives its las
   await page.getByRole('menuitem', { name: 'Delete Forever', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Forever', exact: true }).click()
   await expect(page.getByRole('complementary').getByRole('button', { name: /^Compare tokenizers on a small corpus\./ })).toHaveCount(0)
-  expect((await projectsOf(orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
   await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
   await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
+  await page.reload()
+  await page.getByRole('button', { name: /^Tokenizer probes/, expanded: false }).click()
+  await expect(page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: /^Tokenizer probes/ })).toBeVisible()
 })
 
-test('starting a regular chat leaves the new project draft', async ({ page, project, agent, orx }) => {
+test('starting a regular chat leaves the new project draft', async ({ page, project, agent }) => {
   agent.script('Stay in this project.', [{ say: 'Staying.' }])
   await project.open(page)
   await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
@@ -97,7 +100,13 @@ test('starting a regular chat leaves the new project draft', async ({ page, proj
 
   await send(page, 'Stay in this project.')
   await expect(page.getByText('Staying.', { exact: true })).toBeVisible()
-  expect((await projectsOf(orx)).map((candidate) => candidate.name)).not.toContain('No project')
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await expect(page).toHaveURL(/\/tasks\/new$/)
+  await page.reload()
+  await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
+  const projects = page.getByRole('dialog', { name: 'Projects' })
+  await expect(projects.getByRole('button', { name: /^e2e-/ }).first()).toBeVisible()
+  await expect(projects.getByRole('button', { name: /^No project/ })).toHaveCount(0)
 })
 
 test('switching projects keeps the new chat in place while the project loads', async ({ page, project, orx }) => {
@@ -149,7 +158,10 @@ test('a chat in a project moves into a new one once its turn ends', async ({ pag
   agent.release('working')
   await expect(page.getByText('Carrying on in the new project.', { exact: true })).toBeVisible()
   await expect(page.getByRole('complementary').getByText('Split off', { exact: true })).toBeVisible()
-  expect(readFileSync(path.join(folder, 'probe.txt'), 'utf8')).toBe('probe\n')
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Files' }).click()
+  await page.getByRole('button', { name: /probe\.txt/ }).click()
+  await expect(page.getByRole('textbox', { name: 'probe.txt' })).toHaveValue('probe\n')
 })
 
 test('a stopped chat holding a queued message moves into a new project at once', async ({ page, project, agent, orx }) => {
@@ -175,5 +187,4 @@ test('a stopped chat holding a queued message moves into a new project at once',
   await expect(page.getByRole('complementary').getByText('Held queue', { exact: true })).toBeVisible()
   await expect(page.getByText(/Moves to .*Held queue.* when this turn ends/)).toBeHidden()
   await expect(heldMessage).toBeVisible()
-  expect(existsSync(path.join(folder, '.git'))).toBe(true)
 })

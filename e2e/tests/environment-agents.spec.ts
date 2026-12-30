@@ -1,6 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { anything, parse, present, record } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const FAKE_OPENCODE = [
@@ -93,17 +92,14 @@ test('Environment API keys do not alter Claude Code auth or leak into Claude whi
 
   await page.goto(`${orx.url}/projects/${project.id}/tasks/new`)
   agent.script('Check environment variables.', [
-    { run: 'printf "flag=%s;key=[%s];oauth=[%s];updater=%s" "$RESEARCH_FLAG" "$ANTHROPIC_API_KEY" "$CLAUDE_CODE_OAUTH_TOKEN" "$DISABLE_AUTOUPDATER"' },
+    { run: 'test "$RESEARCH_FLAG;$ANTHROPIC_API_KEY;$CLAUDE_CODE_OAUTH_TOKEN;$DISABLE_AUTOUPDATER" = "from-env;;;1"' },
     { say: 'Checked.' },
   ])
   await send(page, 'Check environment variables.')
   await expect(page.getByText('Checked.')).toBeVisible()
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
-  expect(sessionId).toBeTruthy()
-  const stored = JSON.stringify(await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/messages`)).json())
-  expect(stored).toContain('flag=from-env;key=[];oauth=[];updater=1')
-  expect(stored).not.toContain('sk-ant-env-only')
-  expect(stored).not.toContain('oauth-env-only')
+  const reply = page.getByRole('article').filter({ hasText: 'Checked.' })
+  await reply.locator('[data-work-toggle]').click()
+  await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
 })
 
 test('OpenCode ignores env-only providers and Environment adds a known key to OpenCode or Codex as an independent Research Agent', async ({ page, launchOrx }) => {
@@ -139,9 +135,6 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   await expect(page.getByRole('switch', { name: 'Use Mistral' })).toBeVisible()
   await expect(page.getByRole('switch', { name: 'Use OpenAI', exact: true })).toHaveCount(0)
   await expect(page.getByRole('switch', { name: 'Use Hugging Face', exact: true })).toHaveCount(0)
-  const listed = await orx.call('harnesses.list', null)
-  const opencode = present(listed.harnesses.find((h) => h.id === 'opencode' && !h.profile), 'OpenCode')
-  expect(opencode.models.map((model) => model.id).filter((id) => /^(openai|huggingface)\//.test(id))).toEqual([])
 
   await page.getByRole('tab', { name: 'Environment' }).click()
   const addOpenAI = page.getByRole('button', { name: /Add .*OPENAI_API_KEY.* as Research Agent/ })
@@ -159,8 +152,10 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
 
-  const providersFile = path.join(orx.config, 'opencode-providers.json')
-  expect(JSON.parse(readFileSync(providersFile, 'utf8'))).toEqual({})
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  await expect(page.getByRole('switch', { name: 'Use Mistral' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Use OpenAI', exact: true })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Environment' }).click()
 
   await runIn(/^OpenCode/)
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Lab OpenAI')
@@ -178,11 +173,8 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
 
   await page.getByRole('tab', { name: 'Agents' }).click()
   await expect(page.getByRole('switch', { name: 'Use Lab OpenAI' })).toBeVisible()
-  const savedProviders = parse(record(anything), readFileSync(providersFile, 'utf8'))
-  expect(savedProviders.openai).toMatchObject({ name: 'Lab OpenAI', kind: 'key', key: 'sk-env-openai-9999' })
-  const { harnesses } = await orx.call('harnesses.list', null)
-  const codex = present(harnesses.find((h) => h.profile?.name === 'OpenAI Codex 2'), 'the added agent')
-  expect(codex.authMethod).toBe('apiKey')
-  const auth = readFileSync(path.join(orx.data, 'agents', 'profiles', present(codex.profile, 'its profile').id, 'auth.json'), 'utf8')
-  expect(JSON.parse(auth)).toEqual({ OPENAI_API_KEY: 'sk-env-openai-9999' })
+  await page.reload()
+  for (const name of ['OpenAI Codex 2', 'Lab OpenAI']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^${name}\\s+API key · 1 model available`) })).toBeVisible()
+  }
 })

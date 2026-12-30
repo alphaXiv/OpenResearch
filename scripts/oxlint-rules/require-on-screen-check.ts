@@ -1,38 +1,13 @@
 import type { Node, Rule } from './rule.ts'
-import { calledMethod } from './syntax.ts'
+import { calledMethod, onScreenMatchers } from './syntax.ts'
 
 const message =
   'An e2e test must drive the app in a browser and check the result on screen, e.g. expect(page.getByText(…)).toBeVisible(). Delete tests that only check the server, the command line or a function.'
-const onScreen = new Set([
-  'toBeAttached',
-  'toBeChecked',
-  'toBeDisabled',
-  'toBeEditable',
-  'toBeEnabled',
-  'toBeFocused',
-  'toBeInViewport',
-  'toBeVisible',
-  'toContainText',
-  'toHaveAccessibleDescription',
-  'toHaveAccessibleName',
-  'toHaveAttribute',
-  'toHaveClass',
-  'toHaveCount',
-  'toHaveCSS',
-  'toHaveJSProperty',
-  'toHaveText',
-  'toHaveTitle',
-  'toHaveURL',
-  'toHaveValue',
-  'toHaveValues',
-  'toMatchAriaSnapshot',
-])
-
 const testCalls = /^test(\.(fail|only))?$/
 
 function checksScreen(call: Node<'CallExpression'>) {
   const { callee, arguments: args } = call
-  if (callee.type !== 'MemberExpression' || !onScreen.has(calledMethod(call)?.name ?? '')) return false
+  if (callee.type !== 'MemberExpression' || !onScreenMatchers.has(calledMethod(call)?.name ?? '')) return false
   const { object } = callee
   const negated = object.type === 'MemberExpression' && object.property.type === 'Identifier' && object.property.name === 'not'
   const [first] = args

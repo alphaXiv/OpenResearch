@@ -67,6 +67,8 @@ const codexParams = {
   'turn/steer': object({ input: blocks, expectedTurnId: string }),
   'turn/interrupt': object({ turnId: string }),
 }
+export const codexLogin = object({ OPENAI_API_KEY: nullish(string), tokens: nullish(object({ id_token: nullish(string) })), email: nullish(string) })
+export const codexLine = object({ payload: object({ type: nullish(string), message: nullish(string) }) })
 type CodexParams = { [M in keyof typeof codexParams]: Checked<(typeof codexParams)[M]> }
 const codexParamChecks: { [M in keyof CodexParams]: Check<CodexParams[M]> } = codexParams
 export type CodexMessage = Checked<typeof codexMessage>
@@ -83,18 +85,10 @@ const claudeControl = object({ type: literal('control_request'), request_id: str
 export const claudeMessages = {
   user: claudeUser,
   control_request: claudeControl,
-  system: object({ type: literal('system'), subtype: string, session_id: string, apiKeySource: optional(string), model: optional(string), permissionMode: optional(string) }),
-  result: object({ type: literal('result'), result: optional(string) }),
-  command_lifecycle: object({ type: literal('command_lifecycle') }),
 }
 export const claudeAny = object({ type: string })
 export type ClaudeUser = Checked<typeof claudeUser>
 export type ClaudeControl = Checked<typeof claudeControl>
-export type ClaudeMessages = { [T in keyof typeof claudeMessages]: Checked<(typeof claudeMessages)[T]> }
-export const claudeMessage = <T extends keyof ClaudeMessages>(type: T): Check<ClaudeMessages[T]> => {
-  const checks: { [K in keyof ClaudeMessages]: Check<ClaudeMessages[K]> } = claudeMessages
-  return checks[type]
-}
 
 export const agentMessage = object({
   id: optional(id),
@@ -107,7 +101,6 @@ export type AgentMessage = Checked<typeof agentMessage>
 export type AgentPrompt = Checked<typeof agentPrompt>
 
 export const opencodeBody = object({ id: nullish(string), text: nullish(string), prompt: nullish(string), decision: nullish(string), location: nullish(object({ directory: nullish(string) })) })
-export type OpencodeBody = Checked<typeof opencodeBody>
 
 export const sshEvents = {
   any: object({ event: string, pid: number }),

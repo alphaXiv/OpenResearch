@@ -1,5 +1,5 @@
 import { present } from '../src/shape.ts'
-import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
+import { composer, expect, openChatRow, send, test } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -159,10 +159,11 @@ test('a message queued behind a turn whose agent exits runs once after the failu
   await expect(page.getByText('Added a 10% validation split.')).toBeVisible()
   await expect(page.getByText('Queued', { exact: true })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  const state = await chatState(page)
-  expect(told(state, 'Then add a validation split.')).toEqual({ sent: 1, steered: 0 })
-  expect(state.queued).toEqual([])
-  expect(state.messages.flatMap(({ parts }) => parts).some((part) => part.state?.status === 'error')).toBe(true)
+  await page.reload()
+  await expect(page.getByText(/closed its connection\./)).toBeVisible()
+  await expect(page.getByText('Added a 10% validation split.')).toHaveCount(1)
+  await expect(page.getByRole('feed').getByText('Then add a validation split.', { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
 })
 
 test('a queued message can be edited until it sends, and an edit it outruns comes back to the composer', async ({ page, project, agent }) => {

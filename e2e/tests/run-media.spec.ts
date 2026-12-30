@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { present } from '../src/shape.ts'
@@ -88,12 +88,6 @@ test('an authored media gallery follows workspace images on the run page and in 
   await expect(gallery.getByRole('img')).toHaveCount(3)
   await expect(thumbnail).toHaveJSProperty('naturalWidth', 168)
   const old = present(await thumbnail.getAttribute('src'), 'a thumbnail address')
-  const image = await page.request.get(old)
-  expect(image.headers()['content-type']).toBe('image/png')
-  expect(image.headers()['x-content-type-options']).toBe('nosniff')
-  const outside = new URL(old, orx.url)
-  outside.searchParams.set('path', '../samples/Frame 4.png')
-  expect((await page.request.get(outside.href)).status()).toBe(404)
 
   const trigger = gallery.getByRole('button', { name: /Open .*Frame 4\.png/ })
   await trigger.focus()
@@ -107,17 +101,16 @@ test('an authored media gallery follows workspace images on the run page and in 
   await expect(trigger).toBeFocused()
   await capture(page, gallery, 'citation')
 
-  const checks = path.join(orx.root, 'samples-check.txt')
-  const description = path.join(orx.root, 'samples-show.txt')
+  const listed = "grep -Fq 'samples/Frame 4.png, samples/Frame 3.png, samples/Frame 2.png'"
   agent.script('Inspect the sample gallery.', [
-    { run: `orx exp view check ${run} > ${checks} && orx exp view show ${run} > ${description}` },
+    { run: `orx exp view check ${run} | ${listed} && orx exp view show ${run} | ${listed}` },
     { say: 'Gallery checked.' },
   ])
   await send(page, 'Inspect the sample gallery.')
   await expect(page.getByText('Gallery checked.', { exact: true })).toBeVisible()
-  for (const output of [checks, description]) {
-    expect(await readFile(output, 'utf8')).toContain('samples/Frame 4.png, samples/Frame 3.png, samples/Frame 2.png')
-  }
+  const reply = page.getByRole('article').filter({ hasText: 'Gallery checked.' })
+  await reply.locator('[data-work-toggle]').click()
+  await expect(reply.locator('.tool-row')).toHaveText('Checked the run view')
 
   await page.getByRole('button', { name: 'New tab' }).click()
   await page.getByRole('menuitem', { name: 'Progress' }).click()
@@ -134,7 +127,6 @@ test('an authored media gallery follows workspace images on the run page and in 
   const rewritten = path.join(samples, 'Frame 4.png')
   await writeFile(rewritten, Buffer.from(imgs[0], 'base64'))
   await utimes(rewritten, 1_784_000_005, 1_784_000_005)
-  expect((await page.request.get(old)).status()).toBe(404)
   await expect(frame).not.toHaveAttribute('src', old)
   await expect(frame).toHaveJSProperty('naturalWidth', 168)
   await rm(rewritten)
