@@ -13,28 +13,41 @@ const onScreen = new Set([
   'toBeInViewport',
   'toBeVisible',
   'toContainText',
+  'toHaveAccessibleDescription',
   'toHaveAccessibleName',
   'toHaveAttribute',
+  'toHaveClass',
   'toHaveCount',
+  'toHaveCSS',
   'toHaveJSProperty',
   'toHaveText',
   'toHaveTitle',
   'toHaveURL',
   'toHaveValue',
+  'toHaveValues',
+  'toMatchAriaSnapshot',
 ])
 
-function definesTest({ callee, arguments: args }: Node<'CallExpression'>) {
-  const test = callee.type === 'MemberExpression' && callee.property.type === 'Identifier' && ['fail', 'only'].includes(callee.property.name) ? callee.object : callee
-  return test.type === 'Identifier' && test.name === 'test' && Boolean(args.at(-1)?.type.includes('Function'))
+const testCalls = /^test(\.(fail|only))?$/
+
+function checksScreen(call: Node<'CallExpression'>) {
+  const { callee, arguments: args } = call
+  if (callee.type !== 'MemberExpression' || !onScreen.has(calledMethod(call)?.name ?? '')) return false
+  const { object } = callee
+  const negated = object.type === 'MemberExpression' && object.property.type === 'Identifier' && object.property.name === 'not'
+  const [first] = args
+  const countsNone = calledMethod(call)?.name === 'toHaveCount' && first.type === 'Literal' && first.value === 0
+  return !negated && !countsNone
 }
 
 export default {
   create: (context) => {
     let checked = false
+    const definesTest = ({ callee, arguments: args }: Node<'CallExpression'>) => args.length > 1 && testCalls.test(context.sourceCode.getText(callee)) && !['Literal', 'TemplateLiteral'].includes(args.at(-1)?.type ?? '')
     return {
       CallExpression(node) {
         if (definesTest(node)) checked = false
-        else if (onScreen.has(calledMethod(node)?.name ?? '')) checked = true
+        else if (checksScreen(node)) checked = true
       },
       'CallExpression:exit'(node) {
         if (definesTest(node) && !checked) context.report({ node: node.callee, message })
