@@ -95,7 +95,7 @@ const answering = (orx: Orx, { host, prefix }: Machine) =>
 async function freezeResponses(orx: Orx, machine: Machine) {
   shapeLink(machine, { frozen: 'responses' })
   const answered = fetch(`${orx.url}${machine.prefix}/api/health`, { signal: AbortSignal.timeout(1_000) }).then(({ ok }) => ok, () => false)
-  expect(await answered, `${machine.host} hears requests, and nothing comes back`).toBe(false)
+  if (await answered) throw new Error(`${machine.host} still answers`)
 }
 
 const thisComputer = (orx: Orx): Machine => ({ id: 'local', host: '', home: path.join(orx.root, 'home'), prefix: '', gatewayUrl: orx.url })

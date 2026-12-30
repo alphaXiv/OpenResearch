@@ -4,7 +4,7 @@ import { calledMethod, onScreenMatchers } from './syntax.ts'
 const message =
   'An e2e test must take its result from the screen, not from the chat API, a server response, a log, a file or the database. Check what the user sees, reloading the page if it must have been saved.'
 const files = new Set(['existsSync', 'globSync', 'readFile', 'readFileSync', 'readdir', 'readdirSync', 'stat', 'statSync'])
-const internals = new Set(['chatState', 'DatabaseSync', 'shownRuns', 'sshLog', ...files])
+const internals = new Set(['chatState', 'DatabaseSync', 'fetch', 'shownRuns', 'sshLog', ...files])
 const internalMethods = new Set(['cli', 'steers', 'waitForResponse', ...files])
 const internalCalls = /(^|\.)(request\.(delete|fetch|get|patch|post|put)|api|call)$/
 
@@ -55,6 +55,7 @@ export default {
         const { callee } = node
         const method = calledMethod(node)?.name ?? ''
         if (method === 'ok') return false
+        if (method === 'evaluate' && callee.type === 'MemberExpression') return readsInternals(callee.object, seen, given)
         if ((callee.type === 'Identifier' && internals.has(callee.name)) || internalMethods.has(method) || internalCalls.test(sourceCode.getText(callee).replaceAll(/\s/g, ''))) return true
         const local = calledFunction(node)
         if (local) {
