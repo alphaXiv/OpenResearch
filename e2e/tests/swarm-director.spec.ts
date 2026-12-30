@@ -1,7 +1,49 @@
+import { output, routeOf } from '../src/api.ts'
 import { literal, object, present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const reseeded = object({ reseeded: literal(true) })
+
+test('a swarm Director can send a first message in a side chat', async ({ page, project, agent, orx }) => {
+  const { harnesses } = await orx.call('harnesses.list', null)
+  const harness = present(harnesses.find((entry) => entry.defaultModel === 'e2e'), 'the E2E ACP agent')
+
+  const { swarm } = await orx.call('swarms.create', { id: project.id }, {
+    title: 'Baseline Swarm',
+    goal: 'Compare the baseline with the new run.',
+    config: { agents: [{ harness: harness.id, model: present(harness.defaultModel, 'a default model'), count: 1 }] },
+    launchTurns: false,
+  })
+  const directorId = present(swarm.companionSessionId, 'the Director chat')
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  expect(sessions.find(({ id }) => id === directorId)?.sideParentSessionId).toBe(swarm.sessionId)
+
+  agent.script('What did the baseline use?', [{ say: 'The baseline used a batch size of 32.' }])
+  await orx.call('chats.send', { id: directorId }, { text: 'What did the baseline use?' })
+  await page.goto(`/projects/${project.id}/tasks/${directorId}`)
+  await expect(page.getByText('The baseline used a batch size of 32.')).toBeVisible()
+
+  agent.script(/<orx-side-chat-context>[\s\S]*The baseline used a batch size of 32\.[\s\S]*Which batch size should I report\?/, [
+    { say: 'Report a batch size of 32.' },
+  ])
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'New side chat' }).click()
+  const draft = page.getByRole('region', { name: 'Side chat', exact: true }).getByRole('textbox')
+  await draft.fill('Which batch size should I report?')
+  const openedSide = page.waitForResponse((response) => response.url() === orx.url + routeOf('chats.openSide', { id: directorId })
+    && response.request().method() === 'POST')
+  await draft.press('Enter')
+  const { session } = await output('chats.openSide', await openedSide)
+  expect(session.sideParentSessionId).toBe(directorId)
+  const reply = page.getByRole('region', { name: /^Which batch size should I report/ }).getByText('Report a batch size of 32.')
+  await expect(reply).toBeVisible()
+
+  const nested = await page.request.post(routeOf('chats.openSide', { id: session.id }), { data: {}, headers: { origin: orx.url } })
+  expect(nested.status()).toBe(400)
+  await page.reload()
+  await expect(reply).toBeVisible()
+  await orx.call('swarms.control', { id: swarm.id }, { action: 'stop' })
+})
 
 test('starting a swarm compacts the planning chat into a fresh Director session with the director playbook', async ({ page, project, agent, orx }) => {
   agent.script('Plan a swarm on baseline commit abc123.', [

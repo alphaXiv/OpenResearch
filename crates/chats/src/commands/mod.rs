@@ -1140,10 +1140,15 @@ impl Command for OpenSideChat {
         if let Some(agent) = &req.agent {
             check_agent(agent)?;
         }
-        let parent = Store::open()?
+        let store = Store::open()?;
+        let parent = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        if parent.side_parent_session_id.is_some() {
+        if parent.side_parent_session_id.is_some()
+            && ChatsDb(&store)
+                .get_swarm_by_companion_session(&parent.id)?
+                .is_none()
+        {
             return Err(bad_request("a side chat cannot open its own side chat"));
         }
         let _admission = state.host.admit(Admit::Project(&parent.project_id))?;
