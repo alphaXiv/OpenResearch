@@ -74,7 +74,6 @@ async fn configuration_key(target: &SshTarget, options: &[String]) -> Result<Str
             .arg("-G")
             .args(options)
             .args(["--", &target.dest])
-            .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output(),
     )

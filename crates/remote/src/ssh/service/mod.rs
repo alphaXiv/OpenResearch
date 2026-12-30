@@ -301,7 +301,6 @@ async fn ensure() -> Result<Endpoint> {
     let mut command = system::process::command(executable);
     command
         .arg("ssh-service")
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     command.env("ORX_DATA_DIR", system::paths::data_dir());

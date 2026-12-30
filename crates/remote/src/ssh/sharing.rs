@@ -4,7 +4,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use super::hosts::config_quote;
 use super::{control_dir, control_dir_for, control_path, SshTarget};
@@ -184,7 +183,6 @@ fn included(ssh_dir: &Path) -> Result<bool> {
 async fn require_sharing() -> Result<()> {
     let version = system::process::tokio_command("ssh")
         .arg("-V")
-        .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()
         .await?;
@@ -338,7 +336,6 @@ pub async fn setup(target: &SshTarget) -> Result<()> {
         .arg("-G")
         .args(shell)
         .env("ORX_SSH_CONTROL_DIR", control_dir())
-        .stdin(Stdio::null())
         .kill_on_drop(true);
     let output = tokio::time::timeout(std::time::Duration::from_secs(10), command.output())
         .await

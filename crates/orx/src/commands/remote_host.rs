@@ -206,9 +206,9 @@ impl ControlServer {
         task.abort();
         let _ = task.await;
         let _ = std::fs::remove_file(socket_path);
-        if read_descriptor(&descriptor_path)
-            .is_some_and(|descriptor| descriptor.instance_id == instance_id && !keep::handing_off())
-        {
+        if read_descriptor(&descriptor_path).is_some_and(|descriptor| {
+            descriptor.instance_id == instance_id && !keeper_client::handing_off()
+        }) {
             let _ = std::fs::remove_file(descriptor_path);
         }
     }
@@ -1077,6 +1077,7 @@ pub(crate) fn relaunch(instance: &str, port: u16) -> std::io::Error {
             &port.to_string(),
         ])
         .env("ORX_REMOTE_INSTANCE", instance)
+        .stdin(std::process::Stdio::inherit())
         .exec()
 }
 
@@ -1335,7 +1336,6 @@ fn spawn_detached_host(
     }
     command
         .args(mode.args())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));
     if matches!(mode, ServerMode::Headless) {
@@ -1442,7 +1442,6 @@ fn spawn_detached_host(
     }
     let child = fallback
         .args(mode.args())
-        .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()

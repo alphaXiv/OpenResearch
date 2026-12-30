@@ -11,7 +11,6 @@ const order = object({
 export const TOKEN = 'e2e'
 
 export async function startOpenResearch(sshHostname: string) {
-  const leases: { sandbox: string; operation: string; token?: string; agent?: string; body: string }[] = []
   const sandboxes = new Map<string, { sandbox: object; reads: number }>()
   let created = 0
   const answer = async (request: IncomingMessage, response: ServerResponse) => {
@@ -20,7 +19,6 @@ export async function startOpenResearch(sshHostname: string) {
     const reply = (value: object, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
     const [, resource, id, , operation] = present(request.url).split('/')
     if (operation) {
-      leases.push({ sandbox: id, operation, token: request.headers.authorization, agent: request.headers['user-agent'], body })
       if (request.headers.authorization !== `Bearer lease-${id}`) return reply({ error: { message: 'Forbidden' } }, 403)
       return ['activate', 'heartbeat', 'release'].includes(operation) && body === '{}' ? response.writeHead(204).end() : reply({ error: { message: 'Bad request' } }, 400)
     }
@@ -47,5 +45,5 @@ export async function startOpenResearch(sshHostname: string) {
   }
   const server = createServer((request, response) => void answer(request, response))
   const url = await listen(server)
-  return { url, leases, close: () => new Promise((resolve) => server.close(resolve)) }
+  return { url, close: () => new Promise((resolve) => server.close(resolve)) }
 }

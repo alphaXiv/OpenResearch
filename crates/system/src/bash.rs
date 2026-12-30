@@ -80,7 +80,6 @@ fn install_root(git: &Path) -> Option<PathBuf> {
     }
     let out = crate::process::command(git)
         .arg("--exec-path")
-        .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .output()

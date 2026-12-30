@@ -55,7 +55,6 @@ pub(super) fn is_signed_out_message(message: &str) -> bool {
 pub(super) async fn agy_model_list(bin: &Path) -> Result<Vec<ModelInfo>> {
     let mut cmd = system::process::tokio_command(bin);
     cmd.arg("models")
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -129,9 +128,7 @@ fn configured_model(models: &[ModelInfo]) -> Option<String> {
 
 pub(super) async fn read_plan(bin: &Path) -> Read {
     let mut cmd = system::process::tokio_command(bin);
-    cmd.args(["usage", "--json"])
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+    cmd.args(["usage", "--json"]).kill_on_drop(true);
     prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let out = match agents_shared::detect::detect_spawn_output_timed(cmd, USAGE_TIMEOUT).await {

@@ -61,7 +61,7 @@ impl remote::gateway::Laptop for Orx {
     }
 
     fn handing_off(&self) -> bool {
-        keep::handing_off()
+        keeper_client::handing_off()
     }
 
     fn alphaxiv_access(&self) -> BoxFuture<'static, Result<Option<serde_json::Value>>> {

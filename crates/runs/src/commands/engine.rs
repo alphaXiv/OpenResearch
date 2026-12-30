@@ -1092,7 +1092,7 @@ impl Command for Cleanup {
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct CleanedUp(orx_host_proto::CleanupAck);
+pub struct CleanedUp(supervisor_shared::messages::CleanupAck);
 
 impl JsonSchema for CleanedUp {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -1357,7 +1357,9 @@ pub async fn read_log(
     range: ByteRange,
     expected: Option<compute::backend::FileIdent>,
 ) -> ApiResult<std::result::Result<LogPage, Unavailable>> {
-    if range.end < range.start || range.end - range.start > orx_host_proto::MAX_PAGE_LEN {
+    if range.end < range.start
+        || range.end - range.start > supervisor_shared::messages::MAX_PAGE_LEN
+    {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Choose a log range of at most 1 MiB".into(),
@@ -1409,7 +1411,7 @@ pub async fn read_log(
         };
         if snapshot.offset != range.start || expected.as_ref().is_some_and(|e| *e != ident) {
             return Ok(Ok(LogPage::Reset {
-                info: Some(orx_host_proto::LogInfo {
+                info: Some(supervisor_shared::messages::LogInfo {
                     ident,
                     len: snapshot.size,
                 }),

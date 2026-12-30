@@ -8,7 +8,7 @@ use std::future::Future;
 
 use agents_contract::transcript::SteerMessage;
 use agents_contract::{AgentSpec, TurnFailure, TurnHost, TurnInput, TurnOutcome, TurnResult};
-use keep::KeptHandle;
+use keeper_client::KeptHandle;
 use system::error::{anyhow, Result};
 
 pub struct Turn<'a, H = ()> {
@@ -122,7 +122,7 @@ pub fn report_output_limit_hit(
 pub fn oversized_message_error(agent_name: &str) -> system::error::Error {
     anyhow!(
         "{agent_name} {}. Try again, or start a new chat.",
-        keep::OversizedMessage
+        keeper_client::OversizedMessage
     )
 }
 

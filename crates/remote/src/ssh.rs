@@ -12,7 +12,6 @@ pub use container::{resolve as resolve_container, ContainerRun};
 #[cfg(unix)]
 use std::path::PathBuf;
 #[cfg(unix)]
-use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -429,7 +428,6 @@ fn over_socket(path: &std::path::Path) -> tokio::process::Command {
     command
         .args(["-F", "/dev/null", "-oProxyCommand=false", "-S"])
         .arg(path)
-        .stdin(Stdio::null())
         .kill_on_drop(true);
     command
 }

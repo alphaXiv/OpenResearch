@@ -73,8 +73,7 @@ impl Askpass {
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("DISPLAY", "orx-engine")
             .env("ORX_ENGINE_ASKPASS", &self.endpoint)
-            .env("ORX_ENGINE_ASKPASS_TOKEN", &self.token)
-            .stdin(std::process::Stdio::null());
+            .env("ORX_ENGINE_ASKPASS_TOKEN", &self.token);
         // Askpass is a console program: a detached ssh would open a window for it. Batch
         // logins stay detached, so a ProxyJump hop fails instead of waiting on a hidden console.
         #[cfg(windows)]

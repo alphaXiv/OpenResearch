@@ -36,7 +36,7 @@ try {
     const musl = target.endsWith('linux-musl')
     if (musl && !zigbuild) throw new Error('Missing cargo-zigbuild; install with: cargo install --locked cargo-zigbuild')
     if (musl && spawnSync('zig', ['version'], { stdio: 'ignore' }).status !== 0) throw new Error('Missing Zig; install Zig and put zig on PATH (https://ziglang.org/download/)')
-    const result = spawnSync('cargo', [musl ? 'zigbuild' : 'build', '-p', 'orx-host', '--profile', 'host', '--locked', '--target', target, '--target-dir', join(root, 'target')], { cwd: root, stdio: 'inherit' })
+    const result = spawnSync('cargo', [musl ? 'zigbuild' : 'build', '-p', 'supervisor', '--profile', 'host', '--locked', '--target', target, '--target-dir', join(root, 'target')], { cwd: root, stdio: 'inherit' })
     if (result.status !== 0) throw new Error(`orx-host build failed for ${target}; check the compiler/linker diagnostics above`)
     const source = join(root, 'target', target, 'host/orx-host')
     if (target.includes('apple-darwin')) darwin.push(source)

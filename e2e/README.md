@@ -88,11 +88,14 @@ No test has an older build read runs this one stored, so three rules rest on rev
   its absence for a run that never started.
 - Local runs on Windows and process identity on macOS keep their formats too.
 
-## Why not the desktop window
+## The desktop window
 
 The desktop app is a webview over this same dashboard and server, so the browser covers all but
-the window itself: the native menu, zoom, window controls and link routing. Of the three
-webviews only Windows' can be driven without changing the app: WebView2 reads
-`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`, and Playwright attaches
-with `chromium.connectOverCDP`. WKWebView on macOS has no WebDriver for third-party apps, and
-WebKitGTK on Linux needs the app to opt into automation before `WebKitWebDriver` can attach.
+the window itself: the native menu, zoom, window controls, system dialogs and link routing. Only
+what a user can see nowhere else belongs in `desktop.spec.ts`, which runs in CI's `windows` job
+and skips on other systems. `src/desktop.ts` reads and presses system dialogs through UI Automation.
+Playwright attaches to WebView2 with `chromium.connectOverCDP`, on the port that CI sets in the
+registry (`Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`), since WebView2
+ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` when the app runs as an administrator.
+WKWebView on macOS has no WebDriver for third-party apps, and WebKitGTK on Linux needs the app to
+opt into automation before `WebKitWebDriver` can attach.

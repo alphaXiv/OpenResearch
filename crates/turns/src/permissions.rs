@@ -84,7 +84,7 @@ impl Drop for PendingGuard {
                 return;
             }
         }
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return;
         }
         self.host

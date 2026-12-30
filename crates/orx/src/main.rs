@@ -1219,7 +1219,7 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(std::ffi::OsStr::new("keep")) {
         let status = match (args.next(), args.next()) {
-            (Some(dir), None) => orx_keep::run(std::path::Path::new(&dir)).map_or(1, |()| 0),
+            (Some(dir), None) => keeper::run(std::path::Path::new(&dir)).map_or(1, |()| 0),
             _ => {
                 eprintln!("usage: orx keep KEEPER_DIR");
                 2
@@ -1466,7 +1466,6 @@ fn relaunch_as_app(no_telemetry: bool) {
             app.env(commands::app::APP_NO_TELEMETRY_ENV, "1");
         }
         app.arg(commands::app::APP_ARG)
-            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)

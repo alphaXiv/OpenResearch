@@ -25,7 +25,7 @@ use agents_contract::SetupFailure;
 use agents_contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionHost};
 use agents_shared::agent_home::AgentHome;
 use agents_shared::lifecycle::{IdlePolicy, REAPER_INTERVAL};
-use keep::{self, KeptHandle, KeptLines, KeptStdin};
+use keeper_client::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -317,7 +317,7 @@ struct Record {
 
 impl Record {
     fn owner(&self, session_id: &str) -> Value {
-        keep::Owner::Agent {
+        keeper_client::Owner::Agent {
             harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.to_string(),
             state: serde_json::to_value(self).expect("Claude records serialize"),
@@ -369,7 +369,7 @@ impl ClaudeClient {
     fn new(
         events: Arc<dyn SessionHost>,
         session_id: &str,
-        mut kept: keep::Kept,
+        mut kept: keeper_client::Kept,
         record: Record,
         auth_generation: u64,
         resume_at: Option<u64>,
@@ -889,7 +889,7 @@ async fn end_client(client: &Arc<ClaudeClient>, interrupt: bool) {
 }
 
 async fn end_detached(client: &ClaudeClient, interrupt: bool) {
-    if client.terminated.swap(true, Ordering::AcqRel) || keep::handing_off() {
+    if client.terminated.swap(true, Ordering::AcqRel) || keeper_client::handing_off() {
         return;
     }
     let abandoned = {
@@ -910,7 +910,7 @@ async fn end_detached(client: &ClaudeClient, interrupt: bool) {
         .end_agent(input_closed && !interrupt, TERMINATION_TIMEOUT)
         .await
         .is_none()
-        && !keep::handing_off()
+        && !keeper_client::handing_off()
     {
         eprintln!(
             "orx up: timed out stopping Claude worker session={}",
@@ -1082,12 +1082,12 @@ async fn spawn_client(
         invocation_model,
         skills: spec.skills,
     };
-    let kept = keep::spawn(keep::Keep {
+    let kept = keeper_client::spawn(keeper_client::Keep {
         command: cmd.as_std(),
-        io: keep::Io::Pipes {
+        io: keeper_client::Io::Pipes {
             stderr: Some(system::paths::data_dir().join("agent-claude.log")),
         },
-        retain: keep::LOSSLESS,
+        retain: keeper_client::LOSSLESS,
         owner: record.owner(&spec.session_id),
     })
     .await
@@ -1724,7 +1724,7 @@ impl ClaudeHost {
             )
         })?;
         record.generation += 1;
-        let kept = keep::attach(&adoption.keep_id).await?;
+        let kept = keeper_client::attach(&adoption.keep_id).await?;
         let (client, lines) = ClaudeClient::new(
             events.clone(),
             &session,
@@ -1871,7 +1871,7 @@ impl ClaudeHost {
     }
 
     pub async fn shutdown(&self) {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return;
         }
         let clients = std::mem::take(&mut *self.inner.lock().await);
