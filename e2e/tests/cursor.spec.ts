@@ -121,7 +121,7 @@ test('Stop ends a Cursor turn and its process', async ({ page, agent, launchOrx 
 test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ cursor: true })
   await openCursor(orx, page, 'cursor-stop-long')
-  agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: `echo epoch-1-done # ${'x'.repeat(20_000)}` }, { hold: 'training' }])
+  agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: `echo epoch-1-diverged >&2; exit 1 # ${'x'.repeat(20_000)}` }, { hold: 'training' }])
   await send(page, 'Train for ten epochs.')
   await agent.reached('comparing')
   await page.reload()
@@ -131,7 +131,8 @@ test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, l
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await page.reload()
-  await expect(page.getByText(/^Ran .*\[output truncated\]x+/)).toBeVisible()
+  await page.getByRole('button', { name: /^Show error details for Ran / }).click()
+  await expect(page.getByText('epoch-1-diverged', { exact: true })).toBeVisible()
 })
 
 test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
