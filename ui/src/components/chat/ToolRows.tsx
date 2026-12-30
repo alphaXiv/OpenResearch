@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { harnessDisplayName } from "@/utils/chat/modelSelection";
 import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
 import { m } from "@/paraglide/messages.js";
 import { autoDir, pluralMessage } from "@/utils/i18n";
@@ -148,7 +149,6 @@ export type FailureInput = NonNullable<ChatToolState["input"]>;
 
 export interface FailureActions {
   agent: (input: FailureInput) => Harness | undefined;
-  name: (input: FailureInput) => string | undefined;
   fix: (cause: FailureCause, input: FailureInput) => (() => void) | undefined;
 }
 
@@ -224,7 +224,7 @@ export function TurnStatusRow({
   const errorHeadline = errorMessage.split("\n", 1)[0].trim();
   const modelError = input?.errorKind === "claude_model_limit" || input?.errorKind === "claude_model_credits";
   const label = modelError && errorHeadline ? errorHeadline
-    : cause ? FAILURE_LABEL[cause](input && failure?.name(input))
+    : cause ? FAILURE_LABEL[cause](agent && (agent.profile?.name ?? harnessDisplayName(agent)))
     : errorHeadline || m.chat_turn_incomplete();
   const Icon = cause === "network" ? WifiOff : cause === "overloaded" ? Hourglass : cause === "sign_in" ? LogIn : cause === "usage_limit" ? Gauge : TriangleAlert;
   const quiet = cause === "network" || cause === "overloaded";

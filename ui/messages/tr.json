@@ -2096,7 +2096,6 @@
   "settings_agent_use": "{name} kullan",
   "settings_found_config": "OpenCode yapılandırmanızda",
   "settings_found_signed_in": "OpenCode'da oturum açık",
-  "settings_terminal_login": "Yalnızca terminalinizde oturum açık",
   "settings_found_opencode": "OpenCode'da",
   "settings_found_config_file": "Yapılandırma dosyası",
   "settings_found_config_note": "Bu sağlayıcıyı silmek için {path} dosyasından kaldırın veya burada kapatın.",

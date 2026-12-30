@@ -2065,7 +2065,6 @@
   "settings_agent_use": "استفاده از {name}",
   "settings_found_config": "در پیکربندی OpenCode شما",
   "settings_found_signed_in": "وارد OpenCode شده",
-  "settings_terminal_login": "فقط در ترمینال وارد شده",
   "settings_found_opencode": "در OpenCode",
   "settings_found_config_file": "فایل پیکربندی",
   "settings_found_config_note": "برای حذف این ارائه‌دهنده، آن را از {path} بردارید یا اینجا خاموشش کنید.",

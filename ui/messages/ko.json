@@ -2065,7 +2065,6 @@
   "settings_agent_use": "{name} 사용",
   "settings_found_config": "OpenCode 설정에 있음",
   "settings_found_signed_in": "OpenCode에 로그인됨",
-  "settings_terminal_login": "터미널에서만 로그인됨",
   "settings_found_opencode": "OpenCode에 있음",
   "settings_found_config_file": "설정 파일",
   "settings_found_config_note": "이 제공업체를 삭제하려면 {path}에서 제거하거나 여기서 끄세요.",

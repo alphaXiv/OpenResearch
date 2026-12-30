@@ -2065,7 +2065,6 @@
   "settings_agent_use": "使用{name}",
   "settings_found_config": "在你的 OpenCode 配置中",
   "settings_found_signed_in": "已在 OpenCode 中登录",
-  "settings_terminal_login": "仅在终端中登录",
   "settings_found_opencode": "在 OpenCode 中",
   "settings_found_config_file": "配置文件",
   "settings_found_config_note": "要删除此提供方，请从 {path} 中移除它，或在此关闭它。",

@@ -2065,7 +2065,6 @@
   "settings_agent_use": "Use {name}",
   "settings_found_config": "In your OpenCode config",
   "settings_found_signed_in": "Signed in to OpenCode",
-  "settings_terminal_login": "Signed in only in your terminal",
   "settings_found_opencode": "In OpenCode",
   "settings_found_config_file": "Config file",
   "settings_found_config_note": "To delete this provider, remove it from {path}, or turn it off here.",

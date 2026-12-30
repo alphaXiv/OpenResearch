@@ -83,7 +83,10 @@ const CODEX: AgentTile = {
 };
 const OPENCODE_GO: AgentTile = {
   id: "opencode-go", name: "OpenCode Go", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_go_blurb,
-  methods: [{ kind: "key", id: "opencode-go", platform: "OpenCode Go", keyUrl: "https://opencode.ai/console" }],
+  methods: [
+    { kind: "oauth", integration: "opencode", plan: "OpenCode account" },
+    { kind: "key", id: "opencode-go", platform: "OpenCode Go", keyUrl: "https://opencode.ai/console" },
+  ],
 };
 const LABS: AgentTile[] = [
   {
@@ -442,12 +445,12 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     if (!methodId) throw new Error(m.add_agent_oauth_unavailable({ name: from.name }));
     const fields = found?.type === "oauth" ? found.form : undefined;
     if (fields?.some((field) => !field.hidden) && !answer) {
-      setAnswers(defaultAnswers(fields));
+      setAnswers(Object.fromEntries(fields.flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]])));
       setQuestions({ signIn, from, fields });
       return;
     }
     const recordName = freeName(from.name, takenNames(signIn.integration));
-    setOauth({ ...await api.startOpenCodeSignIn({ integration: signIn.integration, method: methodId, name: recordName, answer: answer ?? defaultAnswers(fields ?? []) }), replaced: Boolean(target?.connected) });
+    setOauth({ ...await api.startOpenCodeSignIn({ integration: signIn.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
     setName(recordName);
   });
   const begin = (signIn: SignIn | null, from: AgentTile, canSignIn = opencodeReady) => {
@@ -770,11 +773,15 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     </form>;
     primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !signedIn) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method?.kind === "oauth" && questions && !oauth) {
-    const { shown, answered, complete } = readAnswers(questions.fields, answers);
+    const shown = askedFields(questions.fields, answers);
+    const answered = Object.fromEntries(shown.flatMap((field) => {
+      const answer = answers[field.key];
+      return answer === undefined || answer === "" ? [] : [[field.key, answer]];
+    }));
     body = <SignInQuestions formId={formId} fields={shown} answers={answers} disabled={disabled}
       onAnswer={(key, value) => setAnswers((current) => ({ ...current, [key]: value }))}
       onSubmit={() => void startOAuth(questions.signIn, questions.from, answered)} />;
-    primary = <Button type="submit" form={formId} variant="primary" disabled={!complete || disabled}>
+    primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && !(field.key in answered)) || disabled}>
       {busy && <Spinner />}{m.onboarding_continue()}
     </Button>;
   } else if (step === "signin" && method?.kind === "oauth") {
@@ -1060,19 +1067,6 @@ function askedFields(fields: OpenCodeFormField[], answers: Partial<Record<string
   }));
 }
 
-export function defaultAnswers(fields: OpenCodeFormField[]): Record<string, OpenCodeAnswer> {
-  return Object.fromEntries(fields.flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]]));
-}
-
-function readAnswers(fields: OpenCodeFormField[], answers: Partial<Record<string, OpenCodeAnswer>>) {
-  const asked = askedFields(fields, answers);
-  const answered: Record<string, OpenCodeAnswer> = Object.fromEntries(asked.flatMap((field) => {
-    const answer = answers[field.key];
-    return answer === undefined || answer === "" ? [] : [[field.key, answer]];
-  }));
-  return { shown: asked.filter((field) => !field.hidden), answered, complete: asked.every((field) => !field.required || field.key in answered) };
-}
-
 function SignInQuestions({ formId, fields, answers, disabled, onAnswer, onSubmit }: {
   formId: string;
   fields: OpenCodeFormField[];
@@ -1198,51 +1192,26 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   </div>;
 }
 
-export function OpenCodeSignInDialog({ name, fields, first, start, confirm, cancel, isDisabled }: DialogContentProps<void> & {
+export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDisabled }: DialogContentProps<void> & {
   name: string;
-  fields: OpenCodeFormField[];
-  first: OpenCodeSignIn | null;
-  start: (answer: Record<string, OpenCodeAnswer>) => Promise<OpenCodeSignIn>;
+  first: OpenCodeSignIn;
+  start: () => Promise<OpenCodeSignIn>;
 }) {
   const { cancelOpenCodeSignIn } = useWorkspace().api;
-  const formId = useId();
   const [signIn, setSignIn] = useState(first);
-  const [answers, setAnswers] = useState<Partial<Record<string, OpenCodeAnswer>>>(() => defaultAnswers(fields));
-  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { shown, answered, complete } = readAnswers(fields, answers);
-  const disabled = isDisabled || starting;
-  const closed = useRef(false);
-  const begin = async () => {
-    setError(null);
-    setStarting(true);
-    try {
-      const next = await start(answered);
-      if (closed.current) await cancelOpenCodeSignIn(next.attempt).catch(() => {});
-      else setSignIn(next);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally { setStarting(false); }
-  };
   return <DialogContent className="w-140 p-5 text-text">
     <DialogTitle className="m-0 mb-4 text-xl font-medium">{m.add_agent_sign_in_title({ name })}</DialogTitle>
-    {signIn ? <OAuthPanel
+    <OAuthPanel
       key={signIn.attempt}
       signIn={signIn}
-      disabled={disabled}
+      disabled={isDisabled}
       onComplete={() => confirm()}
-      onRetry={() => void begin()}
-    /> : <SignInQuestions formId={formId} fields={shown} answers={answers} disabled={disabled}
-      onAnswer={(key, value) => setAnswers((current) => ({ ...current, [key]: value }))}
-      onSubmit={() => void begin()} />}
+      onRetry={() => { setError(null); start().then(setSignIn, (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))); }}
+    />
     {error && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{error}</p>}
-    <div className="mt-5 flex justify-end gap-2">
-      <Button onClick={() => {
-        closed.current = true;
-        if (signIn) void cancelOpenCodeSignIn(signIn.attempt).catch(() => {});
-        cancel();
-      }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
-      {!signIn && <Button type="submit" form={formId} variant="primary" disabled={!complete || disabled}>{starting && <Spinner />}{m.onboarding_continue()}</Button>}
+    <div className="mt-5 flex justify-end">
+      <Button onClick={() => { void cancelOpenCodeSignIn(signIn.attempt).catch(() => {}); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
     </div>
   </DialogContent>;
 }

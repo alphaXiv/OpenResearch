@@ -2065,7 +2065,6 @@
   "settings_agent_use": "{name} का उपयोग करें",
   "settings_found_config": "आपके OpenCode कॉन्फ़िग में",
   "settings_found_signed_in": "OpenCode में साइन इन है",
-  "settings_terminal_login": "केवल आपके टर्मिनल में साइन इन है",
   "settings_found_opencode": "OpenCode में",
   "settings_found_config_file": "कॉन्फ़िग फ़ाइल",
   "settings_found_config_note": "इस प्रदाता को हटाने के लिए इसे {path} से हटाएँ, या यहाँ बंद करें।",

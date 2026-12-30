@@ -161,7 +161,7 @@ function titleCase(id: string) {
   return id.split(/[-_\s]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
 }
 
-export function foundProviderLook(provider: FoundProvider, known?: { name?: string; logo: Logo }) {
+export function foundProviderLook(provider: FoundProvider, known?: { name: string; logo: Logo }) {
   const label = provider.label ?? {};
   const pinned = logoMark(label.logo);
   const hostname = host(provider.baseUrl);

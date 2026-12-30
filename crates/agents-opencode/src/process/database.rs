@@ -234,15 +234,6 @@ pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {
     Ok(ids.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn has_oauth_login(path: &Path, integration: &str) -> Result<bool> {
-    Ok(open_readonly(path)?.query_row(
-        "SELECT EXISTS(SELECT 1 FROM credential
-                       WHERE integration_id = ?1 AND json_extract(value, '$.type') = 'oauth')",
-        [integration],
-        |row| row.get(0),
-    )?)
-}
-
 fn delete_oauth_logins(path: &Path) -> Result<()> {
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     connection.busy_timeout(std::time::Duration::from_secs(5))?;

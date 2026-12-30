@@ -24,7 +24,7 @@ export interface PickerAgent {
 const FREE_PROVIDER = "opencode";
 const HOSTED_PREFIX = "openresearch-";
 
-export const modelProvider = (model: string) => {
+const modelProvider = (model: string) => {
   const provider = model.split("/")[0];
   return provider.startsWith(HOSTED_PREFIX) ? FREE_PROVIDER : provider;
 };
@@ -57,7 +57,7 @@ export const FREE_MODELS_MARK: AgentMark = { icon: BRAND_ICON, brand: (size) => 
 
 export function foundProviderMark(provider: FoundProvider): AgentMark & { name: string } {
   const { tile } = providerTile({ id: provider.id, name: provider.id });
-  const known = "letter" in tile.mark ? undefined : { name: tile.name === provider.id ? undefined : tile.name, logo: (size: number) => <TileMark tile={tile} size={size} /> };
+  const known = "letter" in tile.mark ? undefined : { name: tile.name, logo: (size: number) => <TileMark tile={tile} size={size} /> };
   return foundProviderLook(provider, known);
 }
 

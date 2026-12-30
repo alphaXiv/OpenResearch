@@ -224,8 +224,6 @@ pub struct HarnessInfo {
     pub options: crate::options::HarnessOptions,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub found_providers: Vec<FoundProvider>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terminal_logins: Vec<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -290,7 +288,6 @@ impl HarnessInfo {
             models: Default::default(),
             options: Default::default(),
             found_providers: Default::default(),
-            terminal_logins: Default::default(),
         }
     }
 

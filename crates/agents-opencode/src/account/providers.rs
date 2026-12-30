@@ -18,7 +18,7 @@ pub(crate) fn env_only_providers(
 ) -> HashSet<String> {
     let (layers, _) = user_configs();
     let endpoints = local_models::read().unwrap_or_default();
-    let mut explicit = HashSet::new();
+    let mut explicit: HashSet<String> = opencode_providers().into_iter().collect();
     for layer in &layers {
         for (group, ..) in CONFIG_GROUPS {
             if let Some(blocks) = layer.value.get(group).and_then(Value::as_object) {
@@ -50,38 +50,9 @@ pub(crate) fn env_only_providers(
         .collect()
 }
 
-pub(crate) fn terminal_logins(
-    integrations: &Value,
-    records: &std::collections::BTreeMap<String, local_models::Provider>,
-    config: &Value,
-) -> Vec<String> {
-    let in_terminal = opencode_providers();
-    integrations["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|integration| {
-            let has = |list: &str, kind: &str| {
-                integration[list]
-                    .as_array()
-                    .is_some_and(|items| items.iter().any(|item| item["type"] == kind))
-            };
-            has("methods", "oauth") && !has("connections", "credential")
-        })
-        .filter_map(|integration| integration["id"].as_str())
-        .filter(|id| {
-            in_terminal.iter().any(|provider| provider == id)
-                && !records.contains_key(*id)
-                && provider_enabled(config, id)
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
 pub(crate) fn found_providers<'a>(
     catalog: impl IntoIterator<Item = &'a str>,
     integrations: &Value,
-    terminal_logins: &[String],
 ) -> Vec<FoundProvider> {
     let (layers, _) = user_configs();
     let records = local_models::providers().unwrap_or_default();
@@ -104,8 +75,18 @@ pub(crate) fn found_providers<'a>(
     let catalog: HashSet<&str> = catalog.into_iter().collect();
     let skip = |id: &str| owned(id) || !provider_enabled(&gates, id);
     let mut found = std::collections::BTreeMap::new();
+    let connected = |id: &str| {
+        integrations["data"].as_array().is_none_or(|all| {
+            all.iter().any(|integration| {
+                integration["id"] == id
+                    && integration["connections"]
+                        .as_array()
+                        .is_some_and(|connections| !connections.is_empty())
+            })
+        })
+    };
     for id in opencode_providers() {
-        if !skip(&id) && !terminal_logins.contains(&id) {
+        if !skip(&id) && connected(&id) {
             add_source(&mut found, &id, "auth");
         }
     }
@@ -179,7 +160,7 @@ pub fn delete_found_provider(id: &str) -> Result<()> {
     if let Some(problem) = unread.into_iter().next() {
         return Err(anyhow!("{problem}"));
     }
-    let found = found_providers([], &Value::Null, &[])
+    let found = found_providers([], &Value::Null)
         .into_iter()
         .find(|found| found.id == id)
         .ok_or_else(|| FoundProviderGone(id.to_owned()))?;

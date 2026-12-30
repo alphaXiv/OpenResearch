@@ -6,9 +6,7 @@ mod runtime;
 mod server;
 
 pub use database::DatabaseLease;
-pub(super) use database::{
-    credential_integrations, has_oauth_login, has_session, sign_out_everywhere,
-};
+pub(super) use database::{credential_integrations, sign_out_everywhere};
 pub use home::sweep_opencode;
 pub use home::{
     delete_opencode_sessions, opencode_has_session, opencode_relocation, opencode_session,

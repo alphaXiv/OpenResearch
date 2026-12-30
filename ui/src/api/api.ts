@@ -664,7 +664,6 @@ export interface ToolInput {
   cause?: FailureCause | null;
   harness?: HarnessId;
   profile?: string | null;
-  model?: string | null;
   recoveryAction?: "retry" | "continue";
   [k: string]: unknown;
 }

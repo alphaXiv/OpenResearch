@@ -507,7 +507,6 @@ impl TurnCtx {
                 "recoveryAction": recovery_action,
                 "harness": self.harness,
                 "profile": self.profile,
-                "model": self.model,
             });
             if let Some(reset_at) = self
                 .usage_resets

@@ -2065,7 +2065,6 @@
   "settings_agent_use": "Sử dụng {name}",
   "settings_found_config": "Trong cấu hình OpenCode của bạn",
   "settings_found_signed_in": "Đã đăng nhập vào OpenCode",
-  "settings_terminal_login": "Chỉ đăng nhập trong terminal",
   "settings_found_opencode": "Trong OpenCode",
   "settings_found_config_file": "Tệp cấu hình",
   "settings_found_config_note": "Để xóa nhà cung cấp này, hãy xóa nó khỏi {path} hoặc tắt nó tại đây.",

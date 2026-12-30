@@ -32,10 +32,9 @@ import { AcpAuthDialog } from "./AcpAuthDialog";
 import { accountErrorMessage, OpenResearchAccount } from "./OpenResearchAccount";
 import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
-import { useOpenCodeSignIn } from "./useOpenCodeSignIn";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
-import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, envVarProvider, keyKind, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
+import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, envVarProvider, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
 import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "@/utils/harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
@@ -433,11 +432,14 @@ export function AgentList({ remote, host, onboarding }: {
   const [adding, setAdding] = useState<string | null>(null);
   const setupRun = useCommandRun();
   const signIn = useAgentSignIn();
-  const signInToProvider = useOpenCodeSignIn();
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
   const definitions = useQuery(listAcpHarnessesQuery());
   const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: api.listAcpPresets });
   const { data: uiState } = useQuery(getUiStateQuery());
+  const withAlert = async (action: () => Promise<unknown>) => {
+    try { await action(); }
+    catch (error) { showAlert(error instanceof Error ? error.message : String(error), "error"); }
+  };
 
   const load = (retryRejected = false) => {
     void refreshHarnesses(true, retryRejected).catch(() => {});
@@ -453,8 +455,6 @@ export function AgentList({ remote, host, onboarding }: {
   const signIns = opencode && works(opencode) ? [...(opencode.account?.split(", ") ?? []), ...opencode.models.map((model) => model.id.split("/")[0])] : [];
   const found: FoundProvider[] = !opencode?.installed ? []
     : opencode.foundProviders ?? [...new Set(signIns)].filter((id) => id && !recorded(id)).map((id) => ({ id, sources: ["catalog"], removable: false }));
-  const terminalLogins = opencode?.terminalLogins ?? [];
-  const terminalOnly = terminalLogins.filter((id) => !found.some((provider) => provider.id === id));
   const kept = (h: Harness) => Boolean(h.profile || keptInstall(h) || definitions.data?.some((definition) => definition.id === h.id));
   const signedIn = (h: Harness) => !(h.profile || keptInstall(h)) || h.authState !== "needsLogin" || listedSignedOut(h);
   const rows = orderedHarnesses
@@ -465,7 +465,7 @@ export function AgentList({ remote, host, onboarding }: {
   const offersFreeModels = opencode?.installed && !opencode.installBroken;
   const freeModels = opencode?.models.filter((model) => model.id.startsWith("opencode/")) ?? [];
   const listed = (provider: string) => `opencode:${provider}` !== adding;
-  const empty = rows.length === 0 && !records.length && !endpoints.data?.length && !found.length && !terminalLogins.length && !offersFreeModels;
+  const empty = rows.length === 0 && !records.length && !endpoints.data?.length && !found.length && !offersFreeModels;
 
   const openAcp = (definition?: AcpDefinition) => showCustomDialog({
     component: AcpHarnessDialog,
@@ -516,6 +516,22 @@ export function AgentList({ remote, host, onboarding }: {
       props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
       onConfirm: (run) => run(),
       onCancel: "close",
+    });
+  };
+  const signInAgain = async (provider: OpenCodeProvider) => {
+    const start = async () => {
+      const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
+      if (!method?.id) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
+      return api.startOpenCodeSignIn({ integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
+    };
+    await withAlert(async () => {
+      const first = await start();
+      showCustomDialog({
+        component: OpenCodeSignInDialog,
+        props: { name: provider.name, first, start },
+        onConfirm: () => { void refreshHarness("opencode").catch(() => {}); },
+        onCancel: "disable",
+      });
     });
   };
   const confirmRemove = (name: string, action: () => Promise<unknown>, description = m.settings_remove_agent_description()) => showConfirmDialog({
@@ -766,7 +782,7 @@ export function AgentList({ remote, host, onboarding }: {
         </div>
         <div className="mt-3 flex items-center gap-2">
           {!remote && provider.kind === "key" && <Button size="small" onClick={() => openReplaceKey(provider)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
-          {!remote && provider.kind === "oauth" && missing && <Button size="small" onClick={() => void signInToProvider(provider)} aria-haspopup="dialog">{m.harness_setup_login()}</Button>}
+          {!remote && provider.kind === "oauth" && missing && <Button size="small" onClick={() => void signInAgain(provider)} aria-haspopup="dialog">{m.harness_setup_login()}</Button>}
           <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
         </div>
       </RecordRow>
@@ -790,8 +806,6 @@ export function AgentList({ remote, host, onboarding }: {
     />
   );
 
-  const signInButton = (provider: { id: string; name: string }) =>
-    !remote && <Button size="small" onClick={() => void signInToProvider(provider)} aria-haspopup="dialog">{m.harness_setup_login()}</Button>;
   const foundRow = (provider: FoundProvider) => {
     const key = `opencode:${provider.id}`;
     const look = foundProviderMark(provider);
@@ -803,7 +817,6 @@ export function AgentList({ remote, host, onboarding }: {
         : m.settings_found_opencode();
     const count = opencode?.catalogPending ? m.common_checking()
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
-    const needsSignIn = terminalLogins.includes(provider.id);
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
     const remove = provider.removable && !remote && !opencode?.catalogPending
       ? () => confirmRemove(look.name, () => api.removeFoundProvider(provider.id), m.settings_remove_found_description())
@@ -815,10 +828,10 @@ export function AgentList({ remote, host, onboarding }: {
         icon={look.icon}
         brand={look.brand}
         name={look.name}
-        detail={needsSignIn ? m.settings_terminal_login() : `${where} · ${count}`}
+        detail={`${where} · ${count}`}
         off={turnedOff.has(key)}
         warn={false}
-        action={<>{needsSignIn && signInButton({ id: provider.id, name: look.name })}{agentSwitch(key, look.name)}</>}
+        action={agentSwitch(key, look.name)}
         logo={provider.label?.logo}
         onRemove={remove}
         onSave={saveLabel(key, look.name, harnessesOptions.queryKey)}
@@ -844,24 +857,6 @@ export function AgentList({ remote, host, onboarding }: {
     );
   };
 
-  const terminalLoginRow = (id: string) => {
-    const look = foundProviderMark({ id, sources: ["auth"], removable: false });
-    return (
-      <RecordRow
-        key={id}
-        {...rowProps(`terminal:${id}`)}
-        expandable={false}
-        icon={look.icon}
-        brand={look.brand}
-        name={look.name}
-        detail={m.settings_terminal_login()}
-        warn={false}
-        action={signInButton({ id, name: look.name })}
-        onSave={async () => {}}
-      >{null}</RecordRow>
-    );
-  };
-
   const addButton = <Button onClick={() => openAdd()} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.harness_add()}</Button>;
   const anyAdded = rows.length > 0 || records.length > 0 || Boolean(endpoints.data?.length) || found.length > 0;
   const otherProviders = (
@@ -881,7 +876,6 @@ export function AgentList({ remote, host, onboarding }: {
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}
-      {terminalOnly.filter(listed).map(terminalLoginRow)}
       {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
       <h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{anyAdded ? m.onboarding_sign_in_more_accounts() : m.onboarding_sign_in_ai_provider()}</h3>
       <ChoiceGrid featured columns={3} choices={RECOMMENDED_TILES.map((tile) => ({ key: tile.id, name: tile.name, blurb: tile.blurb?.(), mark: <TileMark tile={tile} size={24} />, select: () => openAdd(tile.id) }))} />
@@ -900,7 +894,6 @@ export function AgentList({ remote, host, onboarding }: {
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}
-      {terminalOnly.filter(listed).map(terminalLoginRow)}
       {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
     </div>
   );
