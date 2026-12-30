@@ -23,7 +23,7 @@ import {
 import type { OpenTranscriptFile } from "./ActivityLabel";
 import { Md } from "@/components/files/Md";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
-import { Button } from "@/components/ui";
+import { Button, InlineLink } from "@/components/ui";
 import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import { AnnotationsPopover } from "./Annotations";
 import { Disclosure } from "./Disclosure";
@@ -66,7 +66,7 @@ function AlphaXivApproval({ tool, input }: { tool: string; input: Record<string,
                 <LitSourceLogo source="alphaxiv" size={14} className="shrink-0" />
                 <span className="flex min-w-0 items-center">
                   <span className="min-w-0 truncate" dir="auto" title={title}>
-                    <a className="tool-target" href={paperUrl("alphaxiv", paper)} target="_blank" rel="noopener noreferrer">{title || ltr(paper)}</a>
+                    <InlineLink as="a" href={paperUrl("alphaxiv", paper)} target="_blank" rel="noopener noreferrer">{title || ltr(paper)}</InlineLink>
                   </span>
                   <ArrowUpRight className="ms-1 shrink-0 opacity-50" size={14} aria-hidden="true" />
                 </span>
