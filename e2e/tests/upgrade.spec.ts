@@ -93,6 +93,9 @@ for (const { release, shape } of formats) {
       await page.getByRole('button', { name: 'Progress', exact: true }).click()
       await experiment('Baseline').getByRole('button', { name: 'Baseline', exact: true }).click()
       await expect(page.getByRole('img', { name: /^loss 0\.25/ })).toBeVisible()
+      const chart = page.getByRole('group', { name: /Left and right arrow keys read each value/ })
+      await chart.press('Home')
+      await expect(chart.getByRole('status')).toHaveText(/step.*1.*: loss 0\.5$/)
 
       const after = await launch('Follow-up', [{ log: 'follow-up finished' }])
       await expect((await openProgress(page, orx))('Follow-up')).toContainText('Done')
