@@ -17,14 +17,9 @@ const faultsCheck = object({
   busyForward: optional(string),
   beforeForward: optional(string),
   trace: optional(boolean),
-  killShellAt: optional(string),
-  dropAfter: optional(string),
   before: optional(object({ match: string, run: string })),
   hold: optional(string),
-  sentinel: optional(boolean),
-  replace: optional(object({ from: string, to: string })),
   cut: optional(object({ at: string, exit: optional(number) })),
-  partial: optional(boolean),
 })
 
 const args = process.argv.slice(2)
@@ -80,7 +75,6 @@ const env = {
   USER: process.env.USER ?? 'e2e',
   LOGNAME: process.env.LOGNAME ?? 'e2e',
   PATH: `${path.join(home, '../bin')}:${read('path') || '/usr/bin:/bin:/usr/sbin:/sbin'}`,
-  ...(existsSync(file('ca.pem')) ? { CURL_CA_BUNDLE: file('ca.pem') } : {}),
   ...(nonce && faults.trace ? { SHELLOPTS: 'xtrace:errexit' } : {}),
   SHELL: shell,
   TMPDIR: path.join(home, 'tmp'),
@@ -98,7 +92,6 @@ const linkShape = object({
   breakAnswer: optional(string),
   refuseSession: optional(boolean),
   health: optional(literal('protocol', 'unhealthy')),
-  leavingMaster: optional(number),
   master: optional(number),
 })
 export type LinkShape = Checked<typeof linkShape>
@@ -323,10 +316,6 @@ if (isJump) {
 } else if (process.send) {
   const serve = async (socket: Socket) => {
     readShape()
-    if (shape.leavingMaster === process.pid) {
-      socket.destroy()
-      process.exit(0)
-    }
     let body = ''
     socket.on('error', () => {})
     socket.on('data', (chunk) => { body += chunk.toString() })
@@ -460,8 +449,6 @@ if (isJump) {
       changes.on('shape', () => shape.frozen === true ? process.stdin.pause() : process.stdin.resume())
       readShape()
     }
-    let drop = ''
-    let i = 0
     if (!nonce) {
       process.stdin.pipe(child.stdin)
     } else {
@@ -484,12 +471,6 @@ if (isJump) {
               break
             }
             if (line) log('record', { line })
-            if (line.startsWith('R ')) i++
-            if (matches(faults.killShellAt, line)) {
-              child.kill('SIGKILL')
-              process.exit(255)
-            }
-            if (matches(faults.dropAfter, line)) drop = `${nonce}F${i}\n`
             if (faults.before && matches(faults.before.match, line)) {
               const result = spawnSync('/bin/sh', ['-c', faults.before.run], { cwd: home, env })
               if (result.status) throw new Error(result.stderr.toString())
@@ -497,8 +478,7 @@ if (isJump) {
             if (faults.hold && matches(faults.hold, line)) await fetch(`${process.env.ORX_E2E_AGENT}/hold/${encodeURIComponent(faults.hold)}`)
             if (line.startsWith('X ')) {
               attached = true
-              const extra = faults.sentinel ? 'R touch sentinel\n' : ''
-              child.stdin.write(`${line}\n${pending}${extra}`)
+              child.stdin.write(`${line}\n${pending}`)
               break
             }
             child.stdin.write(`${line}\n`)
@@ -512,21 +492,20 @@ if (isJump) {
     const send = async (bytes: Buffer) => {
       if (!process.stdout.write(bytes)) await once(process.stdout, 'drain')
     }
-    if (nonce && (faults.replace || faults.cut || faults.dropAfter)) {
-      const expand = (value: string) => value.replaceAll('<N>', nonce)
+    const { cut } = faults
+    if (nonce && cut) {
+      const last = cut.at.replaceAll('<N>', nonce)
       let pending = ''
       child.stdout.setEncoding('utf8')
       for await (const chunk of child.stdout) {
         pending += chunk
         const n = pending.lastIndexOf('\n') + 1
-        let lines = pending.slice(0, n)
+        const lines = pending.slice(0, n)
         pending = pending.slice(n)
-        if (faults.replace) lines = lines.replace(expand(faults.replace.from), expand(faults.replace.to))
-        const cut = drop || (faults.cut && expand(faults.cut.at))
-        if (cut && lines.includes(cut)) {
-          const end = lines.indexOf(cut) + (drop ? (faults.partial ? nonce.length + 1 : 0) : cut.length)
+        if (lines.includes(last)) {
+          const end = lines.indexOf(last) + last.length
           child.kill('SIGKILL')
-          process.stdout.write(lines.slice(0, end), () => process.exit(faults.cut?.exit ?? 255))
+          process.stdout.write(lines.slice(0, end), () => process.exit(cut.exit ?? 255))
           break
         }
         await send(Buffer.from(lines))

@@ -202,9 +202,9 @@ async fn raw(generator: &mut SchemaGenerator, refusal: &Value) -> Result<Vec<Val
     let integer = || json!({ "type": "integer" });
     let anything = || json!(true);
     let none = || json!({ "type": "null" });
-    let session = subschema::<remote::gateway::RemoteSessionInfo>(generator);
-    let install_paths = subschema::<remote::gateway::RemoteInstallPathsInfo>(generator);
-    let restart_stops = subschema::<Option<remote::host::RestartReq>>(generator);
+    let session = subschema::<remote_app::gateway::RemoteSessionInfo>(generator);
+    let install_paths = subschema::<remote_app::gateway::RemoteInstallPathsInfo>(generator);
+    let restart_stops = subschema::<Option<remote_app::host::RestartReq>>(generator);
     let counts = [
         "activeTurnCount",
         "queuedMessageCount",
@@ -509,7 +509,7 @@ fn mounts() -> Result<Vec<Mount>> {
             .display()
             .to_string();
         let router = if file.ends_with("src/commands/up_remote.rs")
-            || file.ends_with("crates/remote/src/gateway.rs")
+            || file.ends_with("crates/remote-app/src/gateway/routes.rs")
         {
             GATEWAY
         } else {

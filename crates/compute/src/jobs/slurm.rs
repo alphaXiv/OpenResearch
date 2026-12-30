@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use remote::ssh::{ssh_run, SshTarget};
+use ssh::{ssh_run, SshTarget};
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
 

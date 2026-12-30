@@ -1,0 +1,30 @@
+[package]
+name = "supervisor-shared"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+base64 = "0.22"
+fd-lock = "4"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[build-dependencies]
+cc = "1"
+
+[lints]
+workspace = true

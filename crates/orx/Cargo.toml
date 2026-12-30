@@ -29,6 +29,7 @@ path = "src/main.rs"
 desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gstreamer"]
 
 [dependencies]
+supervisor-shared = { path = "../supervisor-shared" }
 tower.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -62,16 +63,15 @@ futures.workspace = true
 portable-pty = "0.9"
 async-trait.workspace = true
 agents = { path = "../agents" }
-orx-host-proto = { path = "../orx-host-proto" }
-orx-keep = { path = "../orx-keep" }
-orx-signals = { path = "../orx-signals" }
+keeper = { path = "../keeper" }
 system = { path = "../system" }
 store = { path = "../store" }
 store-sql = { path = "../store-sql" }
 api = { path = "../api" }
 account = { path = "../account" }
-keep = { path = "../keep" }
-remote = { path = "../remote" }
+keeper-client = { path = "../keeper-client" }
+remote-app = { path = "../remote-app" }
+ssh = { path = "../ssh" }
 compute = { path = "../compute" }
 projects = { path = "../projects" }
 runs = { path = "../runs" }
@@ -82,7 +82,6 @@ hmac = "0.12"
 
 
 [target.'cfg(unix)'.dependencies]
-orx-host = { path = "../orx-host" }
 # Free-space pre-check for the data-dir move (statvfs). Already in the tree
 # transitively; taken as a direct dep only on unix, where we call it.
 libc.workspace = true
@@ -142,4 +141,4 @@ embed-resource = "3"
 # A paused clock, so tests reach long timeouts without waiting on them.
 tokio = { workspace = true, features = ["test-util"] }
 system = { path = "../system", features = ["test-hooks"] }
-remote = { path = "../remote", features = ["test-hooks"] }
+ssh = { path = "../ssh", features = ["test-hooks"] }

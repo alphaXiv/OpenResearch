@@ -36,7 +36,6 @@ async fn gh(args: &[&str], timeout: Duration) -> Result<String> {
     let mut command = system::process::tokio_command("gh");
     command
         .args(args)
-        .stdin(std::process::Stdio::null())
         .env("GH_HOST", "github.com")
         .env("GH_PROMPT_DISABLED", "1")
         .kill_on_drop(true);

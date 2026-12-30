@@ -7,7 +7,7 @@ import { autoDir, pluralMessage } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
 import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
 import type { FailureCause } from "@/api/api.gen";
-import { findPartById, isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
+import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
 import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {
@@ -24,7 +24,7 @@ import {
   type OpenTranscriptTarget,
 } from "./ActivityLabel";
 import { ToolActivityIcon } from "./glyphs";
-import { baseName } from "@/utils/chat/worklog/steps";
+import { baseName } from "@/utils/chat/worklog/stepTargets";
 import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
 import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
 import type { PaperMeta } from "@/utils/chat/researchActivity";
@@ -832,6 +832,15 @@ function isSpawnTool(tool: string | undefined): boolean {
 
 function isSubagentPart(part: ChatPart): boolean {
   return part.type === "tool" && (isParentUpdate(part) || isSpawnTool(part.tool) || part.state?.title === "subagent" || (part.children?.length ?? 0) > 0);
+}
+
+export function findPartById(parts: ChatPart[], id: string): ChatPart | null {
+  for (const part of parts) {
+    if (part.id === id) return part;
+    const nested = part.children && findPartById(part.children, id);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 export function AgentUpdateRow({ part }: { part: ChatPart }) {
