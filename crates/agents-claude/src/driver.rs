@@ -111,7 +111,12 @@ struct Progress {
     steers: Vec<SteerMessage>,
 }
 
-fn checkpoint(ctx: &mut Turn<'_>, keeper: &keep::KeptHandle, applied: u64, progress: &Progress) {
+fn checkpoint(
+    ctx: &mut Turn<'_>,
+    keeper: &keeper_client::KeptHandle,
+    applied: u64,
+    progress: &Progress,
+) {
     if let Err(error) = ctx.save(keeper, applied, progress) {
         eprintln!("orx up: could not save turn {}: {error:#}", ctx.turn_id);
     }
@@ -423,7 +428,9 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
                 }
-                return Err(anyhow!("claude exited mid-turn; see {}", log.display()));
+                return Err(
+                    client.closed_error(format!("claude exited mid-turn; see {}", log.display()))
+                );
             }
         }
     }

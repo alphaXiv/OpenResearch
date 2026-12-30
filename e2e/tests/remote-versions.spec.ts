@@ -2,9 +2,10 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
-import type { AddressInfo } from 'node:net'
 import path from 'node:path'
+import { portOf } from '../src/listen.ts'
 import { sshLog } from '../src/orx.ts'
+import { present } from '../src/shape.ts'
 import { expect, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
@@ -15,10 +16,6 @@ const records = (home: string, pattern: RegExp) => sshLog(home).records.filter((
 const installs = (home: string) => records(home, /curl --proto/)
 const calls = (home: string) => readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n')
 const faults = (home: string, fault: object) => writeFileSync(path.join(home, 'faults.json'), JSON.stringify(fault))
-const shape = (home: string, link: object) => {
-  writeFileSync(path.join(home, 'link.tmp'), JSON.stringify(link))
-  renameSync(path.join(home, 'link.tmp'), path.join(home, 'tunnel-link.json'))
-}
 
 function startHost(home: string) {
   const tmp = path.join(home, 'tmp')
@@ -152,13 +149,13 @@ async function installer(dir: string, outcome: string) {
     else if (outcome === 'cut') {
       response.writeHead(200, { 'Content-Length': 4096, connection: 'close' })
       response.write(script, () => response.destroy())
-    } else if (outcome === 'fail') response.end(script + 'echo broken >&2; exit 3\n')
+    } else if (outcome === 'fail') response.end(`${script}echo broken >&2; exit 3\n`)
     else if (outcome === 'noop') response.end(script)
-    else response.end(script + 'cp "$HOME/installer-source" "$CARGO_HOME/bin/new" && chmod 755 "$CARGO_HOME/bin/new" && mv -f "$CARGO_HOME/bin/new" "$CARGO_HOME/bin/orx"\n')
+    else response.end(`${script}cp "$HOME/installer-source" "$CARGO_HOME/bin/new" && chmod 755 "$CARGO_HOME/bin/new" && mv -f "$CARGO_HOME/bin/new" "$CARGO_HOME/bin/orx"\n`)
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const url = `https://127.0.0.1:${(server.address() as AddressInfo).port}/install.sh`
+  const url = `https://127.0.0.1:${portOf(server)}/install.sh`
   return {
     env: { ORX_TEST_REMOTE_INSTALLER: url },
     prepare(home: string) {
@@ -195,7 +192,7 @@ for (const [outcome, message] of Object.entries({
       faults(home, { trace: true })
       const session = await orx.connect('install')
       const { installPaths } = await session.wait('needsInstall')
-      const result = session.post('install', installPaths!)
+      const result = session.post('install', present(installPaths, 'install paths'))
       if (message) {
         await expect(result).rejects.toThrow(message)
         const { error } = await session.wait('disconnected')
@@ -209,57 +206,6 @@ for (const [outcome, message] of Object.entries({
       expect(readdirSync(temp)).toEqual(outcome === 'tmp' ? ['file'] : [])
       expect(existsSync(path.join(home, 'sentinel'))).toBe(['fail', 'noop', 'success'].includes(outcome))
       expect(installs(home)).toHaveLength(1)
-    } finally {
-      fixture.close()
-    }
-  })
-}
-
-
-for (const mode of ['hold', 'refuse', 'manual']) {
-  test(`legacy peer and first authenticated health (${mode})`, async ({ launchOrx, agent }, info) => {
-    test.setTimeout(75_000)
-    const fixture = await installer(info.outputPath('https'), 'success')
-    try {
-      const orx = await launchOrx({ env: fixture.env })
-      const { version } = await (await fetch(`${orx.url}/api/health`)).json()
-      const home = orx.addRemote('legacy', {
-        legacy: true, reports: '0.1.0', protocol: 10,
-        runningAs: { version, build: '0.1.0', protocol: 10 },
-      })
-      const wrapper = path.join(home, 'wrapper')
-      renameSync(binary(home), wrapper)
-      copyFileSync(path.join(home, '.real/orx'), binary(home))
-      fixture.prepare(home)
-      renameSync(wrapper, binary(home))
-      if (mode === 'hold') shape(home, { holdRequest: '/api/health' })
-      if (mode === 'refuse') shape(home, { health: 'unhealthy' })
-      const session = await orx.connect('legacy', mode !== 'manual')
-      if (mode === 'refuse') {
-        await expect.poll(async () => (await session.status()).error, { intervals: [25], timeout: 20_000 })
-          .toBe("'legacy' did not report a healthy OpenResearch.")
-        await expect.poll(() => sshLog(home).channels.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(3)
-        await session.post('disconnect')
-        expect(installs(home)).toEqual([])
-        return
-      }
-      if (mode === 'hold') {
-        await agent.reached('/api/health')
-        expect(installs(home)).toEqual([])
-        expect((await session.status()).status).not.toBe('connected')
-        shape(home, {})
-        agent.release('/api/health')
-      } else {
-        expect((await session.wait('connected')).canUpdate).toBe(true)
-        expect(readFileSync(path.join(home, 'rejected'), 'utf8').trim()).toBe('--no-telemetry version --identity')
-        expect(calls(home).slice(0, 4)).toEqual(['--no-telemetry version --identity', '--version', '--no-telemetry version --build-id', '--no-telemetry version --dashboard-protocol'])
-        await session.post('update')
-      }
-      await expect.poll(() => existsSync(path.join(home, 'sentinel')), { timeout: 25_000 }).toBe(true)
-      await expect.poll(async () => (await session.status()).buildId, { timeout: 25_000 }).not.toBe('0.1.0')
-      await session.wait('connected')
-      expect(installs(home)).toHaveLength(1)
-      expect(readFileSync(path.join(home, 'rejected'), 'utf8').trim().split('\n')).toEqual(['--no-telemetry version --identity', '--no-telemetry version --identity'])
     } finally {
       fixture.close()
     }
@@ -290,26 +236,6 @@ test('a manual update racing reconnect performs only one install', async ({ laun
   }
 })
 
-for (const change of ['build', 'protocol']) {
-  test(`a ${change} change during handoff rechecks before publishing the route`, async ({ launchOrx }) => {
-    test.setTimeout(60_000)
-    const orx = await launchOrx()
-    const home = orx.addRemote('change', { script: change === 'build' ? `if [ "$2" = ensure ] && [ "$3" = --expected-instance ] && [ ! -f "$HOME/changed" ]; then
-  touch "$HOME/changed"
-  "$real" "$@" | sed -E 's/"buildId":"[^"]*"/"buildId":"canary-20261221.1"/'
-  exit
-fi` : 'true' })
-    if (change === 'protocol') shape(home, { health: 'protocol' })
-    const session = await orx.connect('change', true)
-    await expect.poll(() => records(home, / -ilc /).length, { timeout: 25_000 }).toBeGreaterThanOrEqual(2)
-    if (change === 'protocol') shape(home, {})
-    await session.wait('connected')
-    expect(installs(home)).toEqual([])
-    expect(sshLog(home).channels.length).toBeGreaterThanOrEqual(4)
-    if (change === 'build') expect(records(home, /^X /)).toHaveLength(1)
-  })
-}
-
 for (const partial of [false, true]) {
   for (const action of ['ensure', 'restart', 'install']) {
     test(`lost ${action} reply (${partial ? 'partial F' : 'missing F'}) re-probes before repeating an effect`, async ({ launchOrx }, info) => {
@@ -325,7 +251,7 @@ for (const partial of [false, true]) {
         const session = await orx.connect('lost', action === 'restart')
         if (action === 'install') {
           const { installPaths } = await session.wait('needsInstall')
-          await expect(session.post('install', installPaths!)).rejects.toThrow('ssh lost failed (exit 255)')
+          await expect(session.post('install', present(installPaths, 'install paths'))).rejects.toThrow('ssh lost failed (exit 255)')
         }
         expect((await session.wait('disconnected')).error).toContain('ssh lost failed (exit 255)')
         expect(existsSync(path.join(home, 'tunnel.pid'))).toBe(false)

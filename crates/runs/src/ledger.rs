@@ -47,6 +47,10 @@ impl Ledger for Engine {
             .and_then(|state| state.launch))
     }
 
+    fn source(&self, run_id: &str) -> Result<compute::CommitSource> {
+        crate::env::run_source(&Engine::load(self, run_id)?.0)
+    }
+
     fn observe(&self, run_id: &str, observation: Observation) -> Result<()> {
         Engine::observe(self, run_id, observation)
     }
@@ -149,7 +153,7 @@ fn kept_page(
     let kept = super::logs::kept_ranges(data_dir, run)?;
     if range.start > len {
         return Ok(LogPage::Reset {
-            info: Some(orx_host_proto::LogInfo { ident, len }),
+            info: Some(supervisor_shared::messages::LogInfo { ident, len }),
         });
     }
     match super::logs::kept_page(&kept, &range, expected)? {

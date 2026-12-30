@@ -1,16 +1,16 @@
 pub mod askpass;
 mod ssh;
 
-pub use host_binary::Unsupported;
 pub use ssh::read_stderr;
+pub use supervisor_binary::Unsupported;
 
 use anyhow::{anyhow, bail, Result};
-use orx_host_proto::{Message, Request, Response};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use supervisor_shared::messages::{Message, Request, Response};
 
 use system::clock::{Clock, JumpDetector};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -27,11 +27,7 @@ fn deadline() -> Duration {
 
 const HOST_WORK: Duration = Duration::from_secs(80);
 
-const BLOB_WORK: Duration = Duration::from_secs(320);
-
-fn hash_time(len: u64) -> Duration {
-    Duration::from_secs(len / (16 << 20))
-}
+const SOURCE_WORK: Duration = Duration::from_secs(320);
 
 fn reply_deadline(body: &Request) -> Duration {
     deadline()
@@ -40,12 +36,10 @@ fn reply_deadline(body: &Request) -> Duration {
             Request::Changes { wait_ms, .. } => {
                 Duration::from_millis(u64::from(*wait_ms)) + HOST_WORK
             }
-            Request::HasBlob { len, .. } => BLOB_WORK + hash_time(*len),
-            Request::PutBlob { .. } => BLOB_WORK,
+            Request::PutSource { .. } => SOURCE_WORK,
             Request::Launch(_)
             | Request::SlurmSubmit { .. }
             | Request::SlurmQueue { .. }
-            | Request::PinSource { .. }
             | Request::Cancel { .. }
             | Request::Cleanup { .. } => HOST_WORK,
             Request::Hello { .. }
@@ -272,7 +266,7 @@ impl HostConn {
 
     pub async fn request(&self, body: Request) -> Result<Response> {
         match &body {
-            Request::PutBlob { bytes, .. } if bytes.len() > CHUNK => {
+            Request::PutSource { bytes, .. } if bytes.len() > CHUNK => {
                 bail!("Upload chunks must be at most 256 KiB")
             }
             Request::ReadLog { range, .. }
@@ -341,7 +335,7 @@ fn lane(body: &Request) -> usize {
     match body {
         Request::Changes { .. } | Request::SlurmQueue { .. } => 1,
         Request::ReadLog { .. } | Request::ReadSignals { .. } | Request::Sample {} => 2,
-        Request::PutBlob { .. } | Request::HasBlob { .. } | Request::PinSource { .. } => 3,
+        Request::PutSource { .. } => 3,
         _ => 0,
     }
 }
@@ -667,7 +661,7 @@ impl Actor {
             } else if !attach {
                 self.classify(HostClass::Key);
             }
-            let binary = host_binary::binary(self.config.binary_dir.as_deref(), &os, &arch)?;
+            let binary = supervisor_binary::binary(self.config.binary_dir.as_deref(), &os, &arch)?;
             session.bootstrap(&binary).await
         })
         .await
@@ -796,7 +790,7 @@ impl Actor {
                         || pending.values().any(|call| now >= call.deadline) {
                         disconnect = Some("Connection timed out".into());
                     } else if let Some(current) = session.as_mut().filter(|_| now >= last_reply + system::clock::paced(Duration::from_secs(15)) && !pending.values().any(|call| matches!(call.reply, Reply::Probe))) {
-                        let body = Request::Hello { proto: orx_host_proto::PROTOCOL_VERSION };
+                        let body = Request::Hello { proto: supervisor_shared::messages::PROTOCOL_VERSION };
                         let remaining = (last_reply + deadline()).saturating_sub(now);
                         let result = tokio::time::timeout(remaining, ssh::write(&mut current.input, &Message { id, body })).await;
                         if matches!(result, Ok(Ok(()))) {

@@ -22,6 +22,12 @@ pub(crate) static SPEC: AgentSpec = {
         "Claude Code",
         claude_options,
         CLAUDE_SKILLS_DIR,
+        &[
+            "artifact-design",
+            "artifact-diagramming",
+            "artifact-capabilities",
+            "anthropic-skills:morning",
+        ],
     );
     spec.caps = AgentCaps {
         steering: true,
@@ -259,6 +265,11 @@ pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
     let mut settings = launch_settings(profile);
     settings["hooks"] = json!({"PreToolUse": hooks});
     settings["permissions"] = json!({"allow": allow, "ask": ask});
+    settings["skillOverrides"] = SPEC
+        .unsupported_skills
+        .iter()
+        .map(|name| (*name, "off"))
+        .collect();
     if cfg!(debug_assertions) {
         if let Ok(checkout) =
             system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))

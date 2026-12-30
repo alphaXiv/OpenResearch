@@ -1,17 +1,18 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState } from "react";
-import type { ComputeUsage, GpuUsage, MachineUsage, SwarmMember, SwarmShownRun, UsageMachine } from "../../api";
-import { autoDir, fmtBytes, ltr } from "../../i18n";
-import { m } from "../../paraglide/messages.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { BackendLogo, backendName } from "../BackendLogos";
-import { Button, Tooltip } from "../ui";
-import { cn } from "../ui/cn";
-import { backendFamily } from "../machines/usage";
+import type { ComputeUsage, GpuUsage, MachineUsage, SwarmMember, SwarmShownRun, UsageMachine } from "@/api/api";
+import { autoDir, fmtBytes, ltr } from "@/utils/i18n";
+import { m } from "@/paraglide/messages.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { BackendLogo } from "@/components/settings/BackendLogos";
+import { backendName } from "@/utils/computeTargets";
+import { Button, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { backendFamily, usageQuery, useAgentMachines } from "@/utils/usage";
 import { AgentShapeMark } from "./AgentShapeMark";
-import { asAgentShape, memberToneClasses } from "./swarmConfig";
+import { asAgentShape, memberToneClasses } from "@/utils/swarmConfig";
 
 const GPU_POLL_MS = 5_000;
 
@@ -257,20 +258,21 @@ export function SwarmComputePill({
   onInspectMember: (member: SwarmMember) => void;
 }) {
   const workspace = useWorkspace();
+  const agent = useAgentMachines().of(workspace);
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
 
   const family = backendFamily(backend);
-  const gpuQuery = useQuery({
+  const local = family === "local";
+  const localQuery = useQuery({ ...usageQuery(agent, open && local), select: localReport });
+  const computeQuery = useQuery({
     queryKey: [...workspace.workspaceScope(), "computeUsage", family],
-    queryFn: async ({ signal }) => family === "local"
-      ? localReport(await workspace.api.getSystemMetrics(signal))
-      : reportOf(await workspace.api.getComputeUsage(signal, family)) ?? { machines: [], gaps: [m.metrics_update_to_see()], flavors: {} },
-    enabled: open,
-    refetchInterval: open ? GPU_POLL_MS : false,
-    retry: false,
+    queryFn: async ({ signal }) => reportOf(await workspace.api.getComputeUsage(signal, family)) ?? { machines: [], gaps: [m.metrics_update_to_see()], flavors: {} },
+    enabled: open && !local,
+    refetchInterval: GPU_POLL_MS,
     staleTime: 3_000,
   });
+  const gpuQuery = local ? localQuery : computeQuery;
 
   const { total, holders, owners } = useMemo(() => {
     const empty = (): Hold => ({ running: 0, starting: 0, queued: 0 });

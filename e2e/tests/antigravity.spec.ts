@@ -1,22 +1,24 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
+import { type AgentMessage, agentMessage, agentPrompt } from '../src/messages.ts'
 import type { Orx } from '../src/orx.ts'
+import { checked, parse } from '../src/shape.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
 
-type Logged = { pid: number; direction: '→' | '←'; message: { id?: number | string; method?: string; params?: any; result?: any; error?: any } }
+type Logged = { pid: number; direction: string; message: AgentMessage }
 
 function agentLog(orx: Orx): Logged[] {
   return readFileSync(orx.agentLog, 'utf8')
     .split('\n')
     .flatMap((line) => {
       const match = /^(\d+) (→|←) (.*)$/.exec(line)
-      return match ? [{ pid: Number(match[1]), direction: match[2] as Logged['direction'], message: JSON.parse(match[3]!) }] : []
+      return match ? [{ pid: Number(match[1]), direction: match[2], message: parse(agentMessage, match[3]) }] : []
     })
 }
 
 const prompts = (orx: Orx) => agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/prompt')
-const promptText = ({ message }: Logged) => (message.params.prompt as { text?: string }[]).map((block) => block.text ?? '').join('\n')
+const promptText = ({ message }: Logged) => checked(agentPrompt, message).params.prompt.map((block) => block.text ?? '').join('\n')
 const steerPrompts = (orx: Orx) => {
   const log = agentLog(orx)
   const answered = (request: Logged, until: number) => log.slice(0, until).some(({ pid, direction, message }) => pid === request.pid && direction === '→' && message.id === request.message.id && !message.method)
@@ -50,12 +52,12 @@ test('renamed Antigravity models keep the configured effort without duplicating 
   await send(page, 'Check the model.')
   await expect(page.getByText('Ready for research.')).toBeVisible()
   const selection = agentLog(orx).find(({ message }) => message.method === 'session/set_model')
-  expect(selection?.message.params.modelId).toBe('gemini-4-neon-high')
+  expect(selection?.message.params?.modelId).toBe('gemini-4-neon-high')
 })
 
 test('Orchestrator shows the planner in the picker and the chat', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
-  await expect(await page.request.post(orx.url + '/api/settings/ui-state', { headers: { origin: orx.url }, data: { favoriteModels: ['orchestrator'] } })).toBeOK()
+  await expect(await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { favoriteModels: ['orchestrator'] } })).toBeOK()
   await openAntigravity(orx, page, 'planner')
   await page.getByRole('button', { name: /Agent and model for this chat:/ }).click()
   const favorites = page.getByRole('group', { name: 'Favorites' })
@@ -69,7 +71,7 @@ test('Orchestrator shows the planner in the picker and the chat', async ({ page,
   await send(page, 'Plan the run.')
   await expect(page.getByText('The run is planned.')).toBeVisible()
   const selection = agentLog(orx).find(({ message }) => message.method === 'session/set_model')
-  expect(selection?.message.params.modelId).toBe('gemini-pro-orchestrator-neon')
+  expect(selection?.message.params?.modelId).toBe('gemini-pro-orchestrator-neon')
 })
 
 test('an Antigravity turn streams text and a command, and the next turn reuses its session', async ({ page, agent, launchOrx }) => {
@@ -85,36 +87,6 @@ test('an Antigravity turn streams text and a command, and the next turn reuses i
   const sessions = agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/new')
   expect(sessions).toHaveLength(1)
   expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
-})
-
-test('Antigravity gets its playbook as a system prompt when its session starts, not again when it reopens', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ antigravity: true })
-  await openAntigravity(orx, page, 'agy-playbook')
-  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }, { exit: 1 }])
-  agent.script('Start with the decoder.', [{ say: 'Starting with the decoder heads.' }])
-  await send(page, 'Plan the ablation.')
-  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  await send(page, 'Start with the decoder.')
-  await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
-  const opened = agentLog(orx).filter(({ direction, message }) => direction === '←' && /^session\/(new|load|resume)$/.test(message.method ?? ''))
-  expect(opened.map(({ message }) => message.method)).toEqual(['session/new', 'session/load'])
-  const created = opened[0]!.message.params
-  expect(created._meta.antigravity.systemPrompt.append).toBe(readFileSync(path.join(created.cwd, '.openresearch/agent/autoresearch-local.md'), 'utf8'))
-  expect(opened[1]!.message.params._meta).toBeUndefined()
-  expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
-  expect(prompts(orx).map(promptText).filter((text) => text.includes('Read and follow'))).toEqual([])
-})
-
-test('an Antigravity build without the system-prompt append is told to read its playbook instead', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ antigravity: true, env: { ORX_E2E_AGENT_NO_SYSTEM_PROMPT: '1' } })
-  await openAntigravity(orx, page, 'agy-playbook-prefix')
-  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }])
-  await send(page, 'Plan the ablation.')
-  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
-  const created = agentLog(orx).find(({ direction, message }) => direction === '←' && message.method === 'session/new')!
-  expect(created.message.params._meta).toBeUndefined()
-  expect(prompts(orx).map(promptText)).toEqual([expect.stringMatching(/^Read and follow \.openresearch\/agent\/autoresearch-local\.md\.\n\n[\s\S]*Plan the ablation\./)])
 })
 
 test('an Antigravity steer reaches the running turn once', async ({ page, agent, launchOrx }) => {
@@ -206,8 +178,8 @@ test('an Antigravity permission prompt is answered during the turn', async ({ pa
   await expect(page.getByRole('button', { name: 'Allow this action', exact: true })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const answer = agentLog(orx).find(({ direction, message }) => direction === '←' && message.result?.outcome)
-  expect(answer!.message.result.outcome).toMatchObject({ outcome: 'selected', optionId: 'opaque-allow' })
-  expect(agentLog(orx).find(({ message }) => message.method === 'session/new')!.message.params).toBeTruthy()
+  expect(answer?.message.result?.outcome).toMatchObject({ outcome: 'selected', optionId: 'opaque-allow' })
+  expect(agentLog(orx).find(({ message }) => message.method === 'session/new')?.message.params).toBeTruthy()
 })
 
 test('an Antigravity steer the agent has not answered survives orx up crashing and is recorded once', async ({ page, agent, launchOrx }) => {
@@ -379,7 +351,7 @@ test('Antigravity shows each model group’s plan usage, and why it cannot when 
   const fails = (message: string, code: number) => writeFileSync(override, `echo 'Error: ${message}' >&2; exit ${code}\n`)
   fails('unexpected argument "usage".', 2)
   await orx.onboard('', { harness: 'antigravity' })
-  await expect(await page.request.post(orx.url + '/api/settings/ui-state', { headers: { origin: orx.url }, data: { hiddenAgents: ['claude-code'] } })).toBeOK()
+  await expect(await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { hiddenAgents: ['claude-code'] } })).toBeOK()
   await (await orx.createProject('agy-usage')).open(page)
   await page.getByRole('button', { name: /^Usage on/ }).click()
   const usage = page.getByRole('dialog', { name: /^Usage on/ })

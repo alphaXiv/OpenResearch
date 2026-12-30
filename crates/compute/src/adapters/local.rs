@@ -14,13 +14,9 @@ use crate::backend::{
 };
 #[cfg(windows)]
 use crate::jobs::localbox;
+#[cfg(unix)]
+use supervisor_shared::messages::LaunchIntent;
 use system::error::{anyhow, bail, Result};
-
-#[path = "../../../orx-host/src/log.rs"]
-pub(super) mod log;
-
-#[path = "../../../orx-host/src/signals.rs"]
-pub mod signals;
 
 #[cfg(windows)]
 pub fn keep_awake() -> std::io::Result<std::os::windows::io::OwnedHandle> {
@@ -69,7 +65,7 @@ impl Local {
     }
 
     fn directory(&self, intent: &RunIntent) -> Result<PathBuf> {
-        signals::validate_run(&intent.run.id)?;
+        supervisor_shared::messages::validate_run(&intent.run.id)?;
         Ok(self.root.join(&intent.run.id))
     }
 
@@ -98,13 +94,13 @@ impl Local {
         Ok(Path::new(dir))
     }
 
-    pub fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
+    pub fn cleanup(&self, run: &WatchedRun) -> Result<supervisor_shared::messages::CleanupAck> {
         #[cfg(unix)]
-        return Ok(orx_host::RunDir::open(self.dir(run)?).clean_up()?);
+        return Ok(supervisor_shared::folder::cleanup(self.dir(run)?)?);
         #[cfg(windows)]
         {
             localbox::windows::cancel(self.dir(run)?)?;
-            Ok(orx_host_proto::CleanupAck::NothingLingering)
+            Ok(supervisor_shared::messages::CleanupAck::NothingLingering)
         }
     }
 
@@ -118,7 +114,7 @@ impl Local {
             }
         };
         #[cfg(unix)]
-        match orx_host::RunDir::open(&dir).cancel() {
+        match supervisor_shared::folder::cancel(&dir) {
             Ok(_) => StopProof::Pending,
             Err(error) => StopProof::Undelivered {
                 detail: format!("Local cancel: {error}"),
@@ -163,16 +159,17 @@ impl Local {
         let _ownership = system::lock::FileLock::new(ownership);
         let launch = dir.join("launch.json");
         #[cfg(unix)]
-        let existing = match orx_host::RunDir::open(&dir).launch_intent() {
-            Ok(existing)
-                if existing.run == intent.run.id && existing.digest == intent.spec_digest =>
-            {
-                Some((existing.run_sh, existing.env))
-            }
-            Ok(_) => bail!("Local launch intent differs"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
+        let existing =
+            match supervisor_shared::files::read_json::<LaunchIntent>(&dir.join("launch.json")) {
+                Ok(existing)
+                    if existing.run == intent.run.id && existing.digest == intent.spec_digest =>
+                {
+                    Some((existing.run_sh, existing.env))
+                }
+                Ok(_) => bail!("Local launch intent differs"),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
         #[cfg(windows)]
         match fs::read_to_string(&launch) {
             Ok(digest) if digest != intent.spec_digest => bail!("Local launch intent differs"),
@@ -195,20 +192,10 @@ impl Local {
             return Ok(self.handle(intent, &dir));
         }
         let prepare = || -> Result<(String, std::collections::BTreeMap<String, String>)> {
-            let payload = match options.run_sh {
-                Some(script) => script,
-                None => {
-                    let metadata =
-                        crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)?;
-                    match metadata.source_path {
-                        Some(path) => crate::snapshot_script(
-                            &system::process::bash_path(Path::new(&path)),
-                            &system::process::local_run_command(&intent.run.command),
-                        ),
-                        None => intent.run.command.clone(),
-                    }
-                }
-            };
+            let payload = crate::checkout_script(
+                &(intent.env.source)(&intent.run)?,
+                &system::process::local_run_command(&intent.run.command),
+            );
             let mut env = crate::launch_env(intent)?;
             env.insert(
                 crate::TENSORBOARD_LOGDIR.into(),
@@ -244,9 +231,9 @@ impl Local {
         let (payload, env) = prepare()?;
         #[cfg(unix)]
         {
-            let binary = host_binary::local_binary(&self.root)?;
+            let binary = supervisor_binary::local_binary(&self.root)?;
             if !launch.try_exists()? {
-                let sha = orx_host::sha(&fs::read(&binary)?);
+                let sha = supervisor_shared::files::sha(&fs::read(&binary)?);
                 let probe = system::process::command(system::process::bash_program())
                     .args(["-c", "\"$@\"", "orx-local"])
                     .arg(&binary)
@@ -265,20 +252,23 @@ impl Local {
                         String::from_utf8_lossy(&probe.stderr).trim()
                     );
                 }
-                orx_host::RunDir::open(&dir).publish_intent(&orx_host_proto::LaunchIntent {
-                    run: intent.run.id.clone(),
-                    digest: intent.spec_digest.clone(),
-                    run_sh: payload.clone(),
-                    env: env.clone(),
-                    source: None,
-                    cancel_sh: None,
-                })?;
+                supervisor_shared::files::publish(
+                    &dir.join("launch.json"),
+                    &LaunchIntent {
+                        run: intent.run.id.clone(),
+                        digest: intent.spec_digest.clone(),
+                        run_sh: payload.clone(),
+                        env: env.clone(),
+                        source: None,
+                        cancel_sh: None,
+                    },
+                )?;
             }
             if !dir.join("run.sh").try_exists()? {
-                orx_host::RunDir::open(&dir).publish_run_sh(payload.as_bytes())?;
+                supervisor_shared::files::publish_bytes(&dir.join("run.sh"), payload.as_bytes())?;
             }
             if cancelled() {
-                orx_host::RunDir::open(&dir).cancel()?;
+                supervisor_shared::folder::cancel(&dir)?;
                 return Ok(self.handle(intent, &dir));
             }
             let diagnostics = OpenOptions::new()
@@ -302,7 +292,7 @@ impl Local {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             while !dir.join("started").try_exists()? && !dir.join("exit.json").try_exists()? {
                 if cancelled() {
-                    orx_host::RunDir::open(&dir).cancel()?;
+                    supervisor_shared::folder::cancel(&dir)?;
                     return Ok(self.handle(intent, &dir));
                 }
                 if tokio::time::Instant::now() >= deadline {
@@ -398,7 +388,7 @@ impl Backend for Local {
             }
         };
         #[cfg(unix)]
-        return match orx_host::RunDir::open(&dir).launch_intent() {
+        return match supervisor_shared::files::read_json::<LaunchIntent>(&dir.join("launch.json")) {
             Ok(accepted)
                 if accepted.run != intent.run.id || accepted.digest != intent.spec_digest =>
             {
@@ -456,27 +446,28 @@ impl Backend for Local {
             };
             #[cfg(unix)]
             {
-                let summary = (|| -> std::io::Result<orx_host_proto::Summary> {
+                let summary = (|| -> std::io::Result<supervisor_shared::messages::Summary> {
                     let len = |file: &str| match fs::metadata(dir.join(file)) {
                         Ok(metadata) => Ok(metadata.len()),
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
                         Err(error) => Err(error),
                     };
-                    let host = orx_host::RunDir::open(dir);
-                    let mut state = host.state()?;
-                    if matches!(state, orx_host_proto::RunState::Starting { .. })
-                        && dir.join("cancel.req").try_exists()?
+                    let mut state = supervisor_shared::folder::state(dir)?;
+                    if matches!(
+                        state,
+                        supervisor_shared::messages::RunState::Starting { .. }
+                    ) && dir.join("cancel.req").try_exists()?
                     {
-                        host.cancel()?;
-                        state = host.state()?;
+                        supervisor_shared::folder::cancel(dir)?;
+                        state = supervisor_shared::folder::state(dir)?;
                     }
-                    Ok(orx_host_proto::Summary {
+                    Ok(supervisor_shared::messages::Summary {
                         signals: None,
-                        started_at: host.started_at(),
+                        started_at: supervisor_shared::folder::started_at(dir),
                         state,
                         log_len: Some(len("log")?),
                         notify_len: len("notify")?,
-                        cleanup: host.cleanup_result()?,
+                        cleanup: supervisor_shared::folder::cleanup_result(dir)?,
                     })
                 })();
                 match summary {
@@ -566,10 +557,10 @@ impl Backend for Local {
         let run_id = run.id.clone();
         let scanned = tokio::task::spawn_blocking(move || -> Result<_> {
             #[cfg(unix)]
-            let started_at = orx_host::RunDir::open(&dir).started_at();
+            let started_at = supervisor_shared::folder::started_at(&dir);
             #[cfg(windows)]
             let started_at = None;
-            Ok(signals::scan(
+            Ok(supervisor_shared::signals::scan(
                 &dir.join("log"),
                 &data.join("run-signals").join(format!("{run_id}.json")),
                 &run_id,
@@ -594,6 +585,6 @@ impl Backend for Local {
             LogFile::Log => "log",
             LogFile::Notify => "notify",
         });
-        Ok(log::read(&path, ident, &range, None)?)
+        Ok(supervisor_shared::log::read(&path, ident, &range, None)?)
     }
 }

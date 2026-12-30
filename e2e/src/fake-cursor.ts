@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { text } from 'node:stream/consumers'
-import type { Step } from './agent.ts'
+import { askTest, control } from './control.ts'
+import { oneShotReply, steps as stepList } from './messages.ts'
 
-const control = process.env.ORX_E2E_AGENT
 const log = process.env.ORX_E2E_AGENT_LOG
 const args = process.argv.slice(2)
 const option = (name: string) => {
@@ -44,7 +44,7 @@ async function turn(prompt: string) {
   if (home) mkdirSync(path.join(home, 'chats', 'e2e', sessionId), { recursive: true })
   emit({ type: 'system', subtype: 'init', model, cwd: option('--workspace'), permissionMode: args.includes('--force') ? 'force' : 'default' })
   emit({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } })
-  const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text: prompt }) })).json()) as Step[]) : []
+  const steps = control ? await askTest(stepList, '/turn', { text: prompt }) : []
   let last = ''
   for (const step of steps) {
     if ('say' in step) {
@@ -70,6 +70,6 @@ const prompt = await text(process.stdin)
 note(`← ${prompt}`)
 if (option('--output-format') === 'stream-json') await turn(prompt)
 else {
-  const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text: prompt }) })).json() : {}
+  const reply = control ? await askTest(oneShotReply, '/one-shot', { text: prompt }) : {}
   process.stdout.write(reply.say ?? '')
 }

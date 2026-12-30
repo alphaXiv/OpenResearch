@@ -1,6 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { output } from '../src/api.ts'
+import { anything, array, boolean, checked, object, optional, parse, string } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const logText = 'orx-move-log'
@@ -41,14 +43,14 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
   expect(readFileSync(originalCheck, 'utf8')).toBe('ok')
   const run = readFileSync(runIdFile, 'utf8').trim()
   const manifest = (data: string) => path.join(data, 'run-logs', `${run}.ranges.json`)
-  const readRanges = (data: string) => JSON.parse(readFileSync(manifest(data), 'utf8')) as { file: string; eof: boolean; futureField?: unknown }[]
+  const readRanges = (data: string) => parse(array(object({ file: string, eof: boolean, futureField: optional(anything) })), readFileSync(manifest(data), 'utf8'))
   await expect.poll(() => {
     try { return readRanges(orx.data).at(-1)?.eof }
     catch { return false }
   }).toBe(true)
   const before = await page.request.get(`${orx.url}/api/runs/${run}/log?start=0&end=1024`)
   expect(before.ok()).toBe(true)
-  const originalPage = await before.json()
+  const originalPage: unknown = await before.json()
   const readLog = async (label: string) => {
     const check = path.join(orx.root, `checked-${label}`)
     await project.open(page)
@@ -85,7 +87,7 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
     }, { timeout: 30_000 }).toBe(true)
     await expect.poll(() => orx.serves(), { message: 'orx up serves again after the move', timeout: 30_000 }).toBe(serves + 1)
     const dataDir = await page.request.get(`${orx.url}/api/settings/data-dir`)
-    expect((await dataDir.json()).current).toBe(target)
+    expect((await output('settings.dataDir.get', dataDir)).current).toBe(target)
     const log = await page.request.get(`${orx.url}/api/runs/${run}/log?start=0&end=1024`)
     expect(await log.json()).toEqual(originalPage)
   }
@@ -135,7 +137,7 @@ test('the data folder stays where it is while running experiments cannot be coun
   store.exec('ALTER TABLE runs RENAME TO runs_out_of_reach')
   const refused = await move()
   expect(refused.status()).toBe(500)
-  expect((await refused.json()).error).toMatch(/^Could not check for running experiments, so the data folder was not moved: /)
+  expect(checked(object({ error: string }), await refused.json()).error).toMatch(/^Could not check for running experiments, so the data folder was not moved: /)
 
   store.exec('ALTER TABLE runs_out_of_reach RENAME TO runs')
   store.close()

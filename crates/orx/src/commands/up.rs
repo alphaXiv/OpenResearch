@@ -466,7 +466,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
             event_clients: event_clients.clone(),
         }));
-    terminals.adopt(keep::entries()?).await;
+    terminals.adopt(keeper_client::entries()?).await;
     if let Err(error) = remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
@@ -1004,12 +1004,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
 #[cfg(unix)]
 fn remove_unused_host_binaries(data_dir: &std::path::Path) -> Result<()> {
-    let old = host_binary::old_local_binaries(data_dir)?;
+    let old = supervisor_binary::old_local_binaries(data_dir)?;
     if old.is_empty() {
         return Ok(());
     }
-    for keeper in keep::entries()? {
-        if keeper.liveness != keep::Liveness::Dead {
+    for keeper in keeper_client::entries()? {
+        if keeper.liveness != keeper_client::Liveness::Dead {
             return Ok(());
         }
     }

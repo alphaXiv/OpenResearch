@@ -111,7 +111,7 @@ test('a chat saved by a newer version stays listed and asks for an update when u
 
   const id = `chat_newer_${test.info().testId.slice(-8)}_${test.info().repeatEachIndex}`
   await orx.restart('SIGTERM', {
-    meanwhile: async () => {
+    meanwhile: () => {
       const db = new DatabaseSync(path.join(orx.data, 'store.db'))
       const now = Date.now()
       db.prepare('INSERT INTO chat_sessions (id, project_id, harness, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, project.id, 'gemini', 'Plan the ablation', now, now)

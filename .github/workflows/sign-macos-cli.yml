@@ -100,8 +100,7 @@ jobs:
           fi
 
           rm "$archive"
-          # shellcheck disable=SC2046 # one argument per top-level entry
-          (cd "$work" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$GITHUB_WORKSPACE/$archive" $(ls -A))
+          (cd "$work" && shopt -s dotglob && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$GITHUB_WORKSPACE/$archive" -- *)
 
           # Same format dist writes, including its trailing blank line.
           sum="$(shasum -a 256 "$archive" | cut -d' ' -f1)"

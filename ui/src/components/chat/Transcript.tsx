@@ -1,17 +1,17 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useWorkspace } from "../../workspace";
-import { chatSearchRanges } from "../../chatSearch";
-import { DelegateCard } from "../DelegateCard";
-import { asksForReview } from "../../agentMessages";
-import type { DelegateRow } from "../../delegates";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { chatSearchRanges } from "@/utils/chat/chatSearch";
+import { DelegateCard } from "./DelegateCard";
+import { asksForReview } from "@/utils/chat/agentMessages";
+import type { DelegateRow } from "@/utils/chat/delegates";
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
-import { LOCAL_PREFIX } from "../../queries/chatState";
-import { m } from "../../paraglide/messages.js";
-import { autoDir } from "../../i18n";
-import { useLocale } from "../../locale";
-import { fmtNumber, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
-import type { RespondReq } from "../../api.gen";
-import { forkPositions } from "../../transcriptTree";
+import { LOCAL_PREFIX } from "@/queries/chatState";
+import { m } from "@/paraglide/messages.js";
+import { autoDir } from "@/utils/i18n";
+import { useLocale } from "@/utils/locale";
+import { fmtNumber, type ChatMessage, type ChatPart, type SkillInfo } from "@/api/api";
+import type { RespondReq } from "@/api/api.gen";
+import { forkPositions } from "@/utils/chat/transcriptTree";
 import {
   groupResponseMessages,
   questionsInPlace,
@@ -19,15 +19,15 @@ import {
   isTurnStatusPart,
   questionReplies,
   streamTailTool,
-} from "../../chatRendering";
-import { recoveryAction as parseRecoveryAction } from "../../chatRecovery";
-import { activityInProgress, inputString, permissionActivityLabel, toolActivity } from "../../worklog/activity";
-import type { OpenTranscriptFile, OpenTranscriptTarget } from "../../worklog/ActivityLabel";
-import type { TabOpenIntent } from "../../tabPreview";
+} from "@/utils/chat/chatRendering";
+import { recoveryAction as parseRecoveryAction } from "@/utils/chat/chatRecovery";
+import { activityInProgress, inputString, permissionActivityLabel, toolActivity } from "@/utils/chat/worklog/activity";
+import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
+import type { TabOpenIntent } from "@/utils/tabPreview";
 import { DisclosureState } from "./Disclosure";
 import { findPartById, type OpenSubagent, type FailureActions } from "./ToolRows";
 import { messageHasVisibleContent, Message, startsTurn } from "./Message";
-import { dayKey, dayLabel, useTodayMs } from "../../chatDates";
+import { dayKey, dayLabel, useTodayMs } from "@/utils/chat/chatDates";
 
 interface AnnouncedToolState {
   status: string;
@@ -458,7 +458,7 @@ export const Transcript = memo(({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const feed = feedRef.current;
-    if (!scroll || !feed || targetIndex === undefined || focusNonce === undefined || handledFocusNonce === focusNonce) return;
+    if (!scroll || !feed || targetIndex === undefined || focusNonce === undefined || handledFocusNonce === focusNonce) return undefined;
     handledFocusNonce = focusNonce;
     const rowId = virtualizer.options.getItemKey(targetIndex);
     const selector = `[data-message-id="${CSS.escape(String(rowId))}"]`;
@@ -514,16 +514,16 @@ export const Transcript = memo(({
   }, [focusedRowId, focusedPartId, focusNonce, targetIndex, searchQuery, scrollRef, virtualizer, stickToBottom]);
   const virtualItems = virtualizer.getVirtualItems();
   useLayoutEffect(() => {
-    if (!("highlights" in CSS) || typeof Highlight === "undefined") return;
+    if (!("highlights" in CSS) || typeof Highlight === "undefined") return undefined;
     const row = focusedRowId ? feedRef.current?.querySelector<HTMLElement>("[data-search-target=true]") : null;
-    if (!row || !searchQuery) { CSS.highlights.delete(highlightName); return; }
+    if (!row || !searchQuery) { CSS.highlights.delete(highlightName); return undefined; }
     const part = focusedPartId ? row.querySelector<HTMLElement>(`[data-part-id="${CSS.escape(focusedPartId)}"]`) : null;
     const highlight = new Highlight(...chatSearchRanges(part ?? row, searchQuery));
     CSS.highlights.set(highlightName, highlight);
     return () => { if (CSS.highlights.get(highlightName) === highlight) CSS.highlights.delete(highlightName); };
   }, [focusedRowId, focusedPartId, searchQuery, highlightName, virtualItems]);
   useEffect(() => {
-    if (!markedRowId) return;
+    if (!markedRowId) return undefined;
     const timer = window.setTimeout(() => setMarkedRowId(null), 1600);
     return () => window.clearTimeout(timer);
   }, [markedRowId]);

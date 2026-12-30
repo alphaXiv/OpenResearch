@@ -225,7 +225,7 @@ fn phase_range(
         mid_ms: r.mid_ms * remaining,
         hi_ms: (r.mid_ms * 1.3).max(r.hi_ms) * remaining,
     });
-    let bins = orx_signals::slice_count(total);
+    let bins = supervisor_shared::signals::slice_count(total);
     let Some(first) = points.first() else {
         return (prior, 0);
     };
@@ -234,7 +234,7 @@ fn phase_range(
     let mut j = 0;
     let mut last_bin = 0;
     for k in 0..=bins {
-        let goal = orx_signals::slice_boundary(total, k);
+        let goal = supervisor_shared::signals::slice_boundary(total, k);
         if goal > done {
             break;
         }
@@ -333,8 +333,9 @@ fn phase_range(
     let sum = |trend: f64| {
         let predict =
             |k: usize| (0.3 * level).max(last_level + trend * (k as f64 - (last_bin as f64 - 1.0)));
-        let partial =
-            (1.0 - (done - orx_signals::slice_boundary(total, last_bin)) / width).clamp(0.0, 1.0);
+        let partial = (1.0
+            - (done - supervisor_shared::signals::slice_boundary(total, last_bin)) / width)
+            .clamp(0.0, 1.0);
         partial * predict(last_bin) + ((last_bin + 1)..bins).map(predict).sum::<f64>()
     };
     let mid_ms = sum(slope);
@@ -571,9 +572,9 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
         }
     }
     let cadence = if gaps.is_empty() {
-        phase
-            .prior
-            .map(|prior| prior.mid_ms / total.map_or(1, orx_signals::slice_count) as f64)
+        phase.prior.map(|prior| {
+            prior.mid_ms / total.map_or(1, supervisor_shared::signals::slice_count) as f64
+        })
     } else {
         Some(median(&gaps[gaps.len().saturating_sub(12)..]))
     };
@@ -734,7 +735,10 @@ pub enum TimedBy {
     Parent,
 }
 
-pub fn prior_scale(stage: &Stage, previous: &orx_signals::Phase) -> Result<f64, &'static str> {
+pub fn prior_scale(
+    stage: &Stage,
+    previous: &supervisor_shared::signals::Phase,
+) -> Result<f64, &'static str> {
     if stage
         .unit
         .as_deref()
@@ -753,12 +757,12 @@ pub fn prior_scale(stage: &Stage, previous: &orx_signals::Phase) -> Result<f64, 
 }
 
 pub fn stages(
-    plan: &[orx_signals::Stage],
-    signals: Option<&orx_signals::Snapshot>,
+    plan: &[supervisor_shared::signals::Stage],
+    signals: Option<&supervisor_shared::signals::Snapshot>,
     finished: bool,
-    timed: &[(&orx_signals::Snapshot, bool, TimedBy)],
+    timed: &[(&supervisor_shared::signals::Snapshot, bool, TimedBy)],
 ) -> Vec<Stage> {
-    let planned = |stage: &orx_signals::Stage, skipped: bool| Stage {
+    let planned = |stage: &supervisor_shared::signals::Stage, skipped: bool| Stage {
         name: stage.phase.clone(),
         of: stage.of.as_ref().and_then(serde_json::Number::as_f64),
         unit: stage.unit.clone(),
@@ -833,7 +837,7 @@ pub(crate) struct Run {
 
 pub(crate) fn with_signals(
     run: Run,
-    signals: &orx_signals::Snapshot,
+    signals: &supervisor_shared::signals::Snapshot,
     plan: &[Stage],
     clock: Option<(f64, f64)>,
     now: f64,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orx_host_proto::{LogTarget, Request, Response};
+use supervisor_shared::messages::{LogTarget, Request, Response};
 
 use super::ssh::Ssh;
 use crate::backend::*;
@@ -325,8 +325,7 @@ impl OpenResearch {
             let handle = Handle::OpenResearch {
                 descriptor: Box::new(descriptor.clone()),
             };
-            let metadata = BackendDescriptor::from_value(&stored.backend_json)?;
-            stored.backend_json = handle::backend_json(&stored.id, Some(&handle), &metadata)?;
+            stored.backend_json = handle::backend_json(&stored.id, Some(&handle))?;
             self.ledger
                 .set_backend_json(&stored.id, &stored.backend_json)?;
         }
@@ -345,7 +344,8 @@ impl OpenResearch {
             .1;
         if matches!(
             summary.state,
-            orx_host_proto::RunState::Missing | orx_host_proto::RunState::Staging
+            supervisor_shared::messages::RunState::Missing
+                | supervisor_shared::messages::RunState::Staging
         ) {
             let (current, current_state) = self.ledger.load(&watched.id)?;
             if current_state.cancel_accepted_at.is_some() || phase_of(&current)?.is_terminal() {
@@ -411,9 +411,9 @@ impl OpenResearch {
         }
         if !matches!(
             summary.state,
-            orx_host_proto::RunState::Missing
-                | orx_host_proto::RunState::Staging
-                | orx_host_proto::RunState::Starting { .. }
+            supervisor_shared::messages::RunState::Missing
+                | supervisor_shared::messages::RunState::Staging
+                | supervisor_shared::messages::RunState::Starting { .. }
         ) {
             self.bootstrap.lock().await.take();
         }

@@ -2,15 +2,14 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Cpu, HardDrive, MemoryStick } from "lucide-react";
 import { useContext, useEffect, useId, useMemo, useState } from "react";
-import type { MachineUsage } from "../../api";
-import { m } from "../../paraglide/messages.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { Button } from "../ui";
-import { cn } from "../ui/cn";
+import { m } from "@/paraglide/messages.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { usageQuery, useAgentMachines } from "@/utils/usage";
+import { Button } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
 
 const HISTORY_LEN = 60;
-const POLL_MS = 2_500;
 
 function formatGiB(bytes: number): string {
   const gib = bytes / (1024 ** 3);
@@ -183,33 +182,16 @@ function SegmentedMeter({ percent, segments = 12 }: { percent: number; segments?
 }
 
 export function SystemMetricsPill() {
-  const workspace = useWorkspace();
+  const agent = useAgentMachines().of(useWorkspace());
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
   const [sortBy, setSortBy] = useState<"cpu" | "mem">("cpu");
-  const [visible, setVisible] = useState(() =>
-    typeof document === "undefined" ? true : document.visibilityState === "visible",
-  );
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [memHistory, setMemHistory] = useState<number[]>([]);
   const [diskReadHistory, setDiskReadHistory] = useState<number[]>([]);
   const [diskWriteHistory, setDiskWriteHistory] = useState<number[]>([]);
 
-  useEffect(() => {
-    const onVis = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
-
-  const query = useQuery<MachineUsage>({
-    queryKey: [...workspace.workspaceScope(), "systemMetrics"],
-    queryFn: () => workspace.api.getSystemMetrics(),
-    refetchInterval: visible ? POLL_MS : false,
-    retry: false,
-    staleTime: 1_500,
-  });
-
-  const { data } = query;
+  const { data } = useQuery(usageQuery(agent, true));
   const sampledAt = data?.sampledAt;
   const cpuPercent = data?.cpuPercent;
   const memPercent = data?.memPercent;

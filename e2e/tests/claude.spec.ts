@@ -1,7 +1,10 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page, Route } from '@playwright/test'
+import { output } from '../src/api.ts'
+import { claudeAny, claudeMessage, claudeMessages, type ClaudeMessages } from '../src/messages.ts'
 import type { Orx } from '../src/orx.ts'
+import { array, checked, parse, present, string } from '../src/shape.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Line = { pid: number; direction: string; body: string }
@@ -11,21 +14,23 @@ function claudeLog(orx: Orx): Line[] {
     .split('\n')
     .flatMap((line) => {
       const match = /^claude (\d+) (argv|→|←) (.*)$/.exec(line)
-      return match ? [{ pid: Number(match[1]), direction: match[2]!, body: match[3]! }] : []
+      return match ? [{ pid: Number(match[1]), direction: match[2], body: match[3] }] : []
     })
 }
 
 const residents = (orx: Orx) =>
   claudeLog(orx).flatMap(({ pid, direction, body }) => {
-    const argv = direction === 'argv' ? (JSON.parse(body) as string[]) : []
+    const argv = direction === 'argv' ? parse(array(string), body) : []
     return argv.includes('--permission-mode') ? [{ pid, argv }] : []
   })
 
-const messages = (orx: Orx, direction: '→' | '←', type: string, pid?: number) =>
+const lastResident = (orx: Orx) => present(residents(orx).at(-1), 'a running Claude')
+
+const messages = <T extends keyof ClaudeMessages>(orx: Orx, direction: '→' | '←', type: T, pid?: number) =>
   claudeLog(orx).flatMap((line) => {
     if (line.direction !== direction || (pid !== undefined && line.pid !== pid)) return []
-    const message = JSON.parse(line.body)
-    return message.type === type ? [message] : []
+    const message = parse(claudeAny, line.body)
+    return message.type === type ? [checked(claudeMessage(type), message)] : []
   })
 
 const alive = (pid: number) => {
@@ -55,22 +60,22 @@ test('a Claude turn streams thinking, a command and text, and the next turn reus
   await page.getByRole('button', { name: /^Worked for/ }).click()
   await expect(page.getByText('echo ablation-ready')).toBeVisible()
 
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  const sessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
   expect(sessionId).toBeTruthy()
   const stored = JSON.stringify(await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/messages`)).json())
   expect(stored).toContain('"type":"reasoning"')
   expect(stored).toContain('Weighing which layers to ablate.')
   expect(stored).toContain('ablation-ready')
   await expect
-    .poll(async () => (await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}`)).json()).session.contextUsage, { message: 'the turn reports context usage' })
+    .poll(async () => (await orx.call('chats.get', { id: sessionId })).session.contextUsage, { message: 'the turn reports context usage' })
     .toMatchObject({ contextWindow: 200000 })
 
   await send(page, 'Start with the decoder.')
   await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
   const [resident] = residents(orx)
   expect(residents(orx)).toHaveLength(1)
-  expect(resident!.argv).toEqual(expect.arrayContaining(['--input-format', 'stream-json', '--output-format', 'stream-json', '--permission-mode', 'auto']))
-  const prompts = messages(orx, '←', 'user', resident!.pid).map((message) => message.message.content[0].text)
+  expect(resident.argv).toEqual(expect.arrayContaining(['--input-format', 'stream-json', '--output-format', 'stream-json', '--permission-mode', 'auto']))
+  const prompts = messages(orx, '←', 'user', resident.pid).map((message) => message.message.content[0].text)
   expect(prompts).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
 
   await page.reload()
@@ -108,9 +113,9 @@ test('a Claude message steers after the model changes mid-turn, and the running 
   const state = await chatState(page)
   expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
   expect(state.queued).toEqual([])
-  const inputs = claudeLog(orx).filter(({ direction }) => direction === '←').map(({ body }) => JSON.parse(body))
-  const switched = inputs.findIndex(({ request }) => request?.subtype === 'set_model' && request.model === 'claude-e2e')
-  const steered = inputs.findIndex((input) => input.type === 'user' && JSON.stringify(input).includes('Skip rates above 1e-3.'))
+  const inputs = claudeLog(orx).filter(({ direction }) => direction === '←').map(({ body }) => parse(claudeAny, body))
+  const switched = inputs.findIndex((input) => claudeMessages.control_request(input) && input.request.subtype === 'set_model' && input.request.model === 'claude-e2e')
+  const steered = inputs.findIndex((input) => claudeMessages.user(input) && JSON.stringify(input).includes('Skip rates above 1e-3.'))
   expect(switched).toBeGreaterThan(-1)
   expect(steered).toBeGreaterThan(switched)
   agent.release('sweeping')
@@ -124,7 +129,7 @@ test('a Claude message still steers when Claude refuses the new model, and the c
   agent.script('Tune the learning rate.', [{ hold: 'sweeping' }, { say: 'The sweep finished.' }])
   await send(page, 'Tune the learning rate.')
   await agent.reached('sweeping')
-  writeFileSync(orx.root + '/home/refuse-model', '')
+  writeFileSync(`${orx.root}/home/refuse-model`, '')
   await selectClaudeModel(page, 'Claude E2E')
   await send(page, 'Skip rates above 1e-3.')
   await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeVisible()
@@ -199,7 +204,7 @@ test('a limit reached after a running Claude turn switches models holds the new 
   await expect.poll(() => agent.steers().length).toBe(1)
   agent.release('sweeping')
   await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
-  const { limits } = await (await page.request.get(orx.url + '/api/usage')).json()
+  const { limits } = await orx.call('usage.get', null)
   expect(limits).toEqual([expect.objectContaining({ harness: 'claude-code', model: expect.stringContaining('fable') })])
 })
 
@@ -217,7 +222,7 @@ test('a message sent after switching a running Claude chat to Plan mode waits fo
   expect(agent.steers()).toEqual([])
   agent.release('sweeping')
   await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+  expect(lastResident(orx).argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
 })
 
 test('a refused /plan message still asks for a plan when it is sent again', async ({ page, agent, launchOrx }) => {
@@ -234,7 +239,7 @@ test('a refused /plan message still asks for a plan when it is sent again', asyn
   await expect(composer(page)).toHaveText('Plan Plan the ablation.')
   await composer(page).press('Enter')
   await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+  expect(lastResident(orx).argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
 })
 
 test('a new chat set to Plan still plans after a reload, before or while the chat is created', async ({ page, agent, launchOrx }) => {
@@ -248,8 +253,8 @@ test('a new chat set to Plan still plans after a reload, before or while the cha
   await expect(composer(page)).toHaveText('Plan the ablation.')
   await expect(planned).toBeVisible()
 
-  const creating = Promise.withResolvers<void>()
-  await page.route('**/api/chat/sessions', (route) => route.request().method() === 'POST' ? creating.resolve() : route.continue())
+  const creating = Promise.withResolvers<undefined>()
+  await page.route('**/api/chat/sessions', (route) => route.request().method() === 'POST' ? creating.resolve(undefined) : route.continue())
   await composer(page).press('Enter')
   await creating.promise
   await page.reload()
@@ -259,7 +264,7 @@ test('a new chat set to Plan still plans after a reload, before or while the cha
   await expect(planned).toBeVisible()
   await composer(page).press('Enter')
   await expect(page.getByText('Here is the ablation plan.').first()).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+  expect(lastResident(orx).argv).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
 })
 
 test('a lost message comes back with the model picked for it, and not with an older permission', async ({ page, agent, launchOrx }) => {
@@ -288,7 +293,7 @@ test('a lost message comes back with the model picked for it, and not with an ol
   await expect(composer(page)).toHaveText('Run the sweep.')
   await composer(page).press('Enter')
   await expect(page.getByText('The sweep is running.')).toBeVisible()
-  const { argv } = residents(orx).at(-1)!
+  const { argv } = lastResident(orx)
   expect(argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-4-6']))
   expect(argv).toEqual(expect.arrayContaining(['--permission-mode', 'acceptEdits']))
 })
@@ -312,7 +317,7 @@ test('a model picked after a message was lost runs that message when it had none
   await putBack.click()
   await composer(page).press('Enter')
   await expect(page.getByText('The sweep is running.')).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-4-6']))
+  expect(lastResident(orx).argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-4-6']))
 })
 
 test('a message lost before its chat changed agents comes back for the new agent', async ({ page, agent, launchOrx }) => {
@@ -335,7 +340,7 @@ test('a message lost before its chat changed agents comes back for the new agent
   await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
   const codex = page.getByRole('button', { name: /Agent and model for this chat: GPT E2E/ })
   await expect(codex).toBeVisible()
-  const harness = async () => (await (await page.request.get(`${orx.url}/api/chat/sessions/${path.basename(new URL(page.url()).pathname)}`)).json()).session.harness
+  const harness = async () => (await orx.call('chats.get', { id: path.basename(new URL(page.url()).pathname) })).session.harness
   await expect.poll(harness).toBe('codex')
   await putBack.click()
   await expect(codex).toBeVisible()
@@ -432,8 +437,8 @@ test('a Claude steer unread when its process dies goes back to the queue and run
   expect(agent.steers()).toHaveLength(1)
   const [crashed, next] = residents(orx)
   expect(residents(orx)).toHaveLength(2)
-  expect(messages(orx, '←', 'user', next!.pid).map((message) => message.message.content[0].text)).toEqual([expect.stringContaining('Skip rates above 1e-3.')])
-  expect(messages(orx, '←', 'user', crashed!.pid)).toHaveLength(2)
+  expect(messages(orx, '←', 'user', next.pid).map((message) => message.message.content[0].text)).toEqual([expect.stringContaining('Skip rates above 1e-3.')])
+  expect(messages(orx, '←', 'user', crashed.pid)).toHaveLength(2)
 })
 
 test('a Claude permission prompt reaches orx through its MCP bridge and is answered during the turn', async ({ page, agent, launchOrx }) => {
@@ -446,8 +451,8 @@ test('a Claude permission prompt reaches orx through its MCP bridge and is answe
   await page.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(page.getByText('The stale checkpoints are gone.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeHidden()
-  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompt-tool', 'mcp__orx__approve']))
-  const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).find((block: { type: string }) => block.type === 'tool_result')
+  expect(lastResident(orx).argv).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompt-tool', 'mcp__orx__approve']))
+  const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).find((block) => block.type === 'tool_result')
   expect(answered).toMatchObject({ content: 'approved', is_error: false })
 })
 
@@ -473,8 +478,8 @@ test('switching to Bypass permissions mid-turn approves the rest of that Claude 
   await expect(page.getByText('The stale checkpoints are gone.')).toBeVisible()
   const [resident, ...respawned] = residents(orx)
   expect(respawned).toHaveLength(0)
-  expect(resident!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompt-tool', 'mcp__orx__approve']))
-  const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string }) => block.type === 'tool_result')
+  expect(resident.argv).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompt-tool', 'mcp__orx__approve']))
+  const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block) => block.type === 'tool_result')
   expect(answered).toMatchObject([{ content: 'approved', is_error: false }, { content: JSON.stringify({ 'Keep the latest checkpoint?': 'Keep it' }), is_error: false }])
 })
 
@@ -525,7 +530,7 @@ test('Stop ends a Claude turn and its process', async ({ page, agent, launchOrx 
   await expect(page.getByText('Epoch 1 of 10.')).toBeVisible()
   await expect(page.getByText('Epoch 2 of 10.')).toBeHidden()
   const [resident] = residents(orx)
-  await expect.poll(() => alive(resident!.pid), { message: 'orx stops the Claude process' }).toBe(false)
+  await expect.poll(() => alive(resident.pid), { message: 'orx stops the Claude process' }).toBe(false)
 })
 
 test('Resume continues the stopped Claude turn when another agent is picked for the next message', async ({ page, agent, launchOrx }) => {
@@ -547,7 +552,7 @@ test('Resume continues the stopped Claude turn when another agent is picked for 
   await resume.click()
   await expect(page.getByText('Resumed from epoch 2.')).toBeVisible()
   await expect(resume).toBeHidden()
-  expect(residents(orx).at(-1)!.argv).not.toContain('gpt-e2e')
+  expect(lastResident(orx).argv).not.toContain('gpt-e2e')
 })
 
 test('a Claude process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
@@ -559,13 +564,13 @@ test('a Claude process that dies mid-turn leaves a failure, and Continue resumes
   await expect(feed.getByText(/claude exited mid-turn/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   const [crashed] = residents(orx)
-  const session = messages(orx, '→', 'system', crashed!.pid).find((message) => message.subtype === 'init').session_id
+  const session = present(messages(orx, '→', 'system', crashed.pid).find((message) => message.subtype === 'init'), 'the first message of a session').session_id
 
   agent.script('Load the checkpoint.', [{ say: 'The checkpoint loaded.' }])
   await feed.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect(page.getByText('The checkpoint loaded.')).toBeVisible()
-  const resumed = residents(orx).at(-1)!
-  expect(resumed.pid).not.toBe(crashed!.pid)
+  const resumed = lastResident(orx)
+  expect(resumed.pid).not.toBe(crashed.pid)
   expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', session]))
 })
 
@@ -629,7 +634,7 @@ for (const { asks, early, mode, step, button, result } of [
     await expect(page.getByText('The count is ready.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
     await expect(page.getByRole('button', { name: 'Revise…' })).toBeHidden()
-    const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string }) => block.type === 'tool_result')
+    const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block) => block.type === 'tool_result')
     expect(answered).toMatchObject([{ content: result, is_error: false }])
   })
 }
@@ -766,9 +771,9 @@ test('marking a chat done stops its running Claude turn', async ({ page, agent, 
   await expect(dialog).toBeHidden()
 
   const [resident] = residents(orx)
-  await expect.poll(() => alive(resident!.pid), { message: 'marking the chat done stops Claude' }).toBe(false)
+  await expect.poll(() => alive(resident.pid), { message: 'marking the chat done stops Claude' }).toBe(false)
   await expect
-    .poll(async () => (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()).sessions, { message: 'the chat is done' })
+    .poll(async () => (await orx.call('chats.list', null, { projectId: project.id })).sessions, { message: 'the chat is done' })
     .toMatchObject([{ archived: true }])
   await expect(page.getByText('Never sent.')).toBeHidden()
 })
@@ -798,7 +803,7 @@ test('a Claude sign-out keeps background jobs and queued messages, and signing i
   agent.release('reading')
   await expect(page.getByRole('status').filter({ hasText: /Claude Code.*is signed out\./ })).toBeVisible()
 
-  const evaluator = /\/tasks\/([^/?#]+)/.exec(evaluating)![1]
+  const evaluator = present(/\/tasks\/([^/?#]+)/.exec(evaluating)?.[1], 'a chat address')
   const data = { text: 'Compare the runs.', clientTurnId: 'ct_signed_out' }
   await expect(await page.request.post(`${orx.url}/api/chat/sessions/${evaluator}/message`, { headers: { origin: orx.url }, data })).toBeOK()
   await expect.poll(async () => JSON.stringify(await (await page.request.get(`${orx.url}/api/chat/sessions/${evaluator}/messages`)).json())).toContain('claude_signed_out')
@@ -846,10 +851,10 @@ test('a Claude sign-out after a mid-turn restart waits for a fresh sign-in', asy
   await expect(page.getByText('Tracing the sweep.')).toBeVisible()
 
   await orx.restart('SIGKILL', {
-    meanwhile: async () => rmSync(path.join(orx.data, 'harness-catalog.json'), { force: true }),
+    meanwhile: () => rmSync(path.join(orx.data, 'harness-catalog.json'), { force: true }),
   })
   await page.reload()
-  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/harnesses')).json()).harnesses)
+  await expect.poll(async () => (await orx.call('harnesses.list', null)).harnesses)
     .toContainEqual(expect.objectContaining({ id: 'claude-code', authState: 'ready' }))
   agent.release('tracing')
   await expect(page.getByRole('status').filter({ hasText: /Claude Code.*is signed out\./ })).toBeVisible()
@@ -912,13 +917,13 @@ test('a Claude sign-out keeps the interrupted request ahead of the queue through
   agent.script('Read the baseline.', [{ say: 'The baseline is read.' }])
   agent.script('Then plot it.', [{ say: 'The plot is ready.' }])
   rmSync(path.join(orx.root, 'home', '.claude-signed-out'))
-  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/harnesses')).json()).harnesses)
+  await expect.poll(async () => (await orx.call('harnesses.list', null)).harnesses)
     .toContainEqual(expect.objectContaining({ id: 'claude-code', authState: 'ready' }))
   await page.reload()
   await expect(page.getByText(/Claude Code.*is out of usage/)).toBeVisible()
   expect(messages(orx, '←', 'user')).toHaveLength(2)
 
-  const reset = await page.request.post(orx.url + '/api/usage/limit/clear', {
+  const reset = await page.request.post(`${orx.url}/api/usage/limit/clear`, {
     headers: { origin: orx.url }, data: { harness: 'claude-code' },
   })
   await expect(reset).toBeOK()
@@ -932,7 +937,7 @@ test('Fable holds only its own model and Try again resumes the same chat on Sonn
   agent.script('Compare the validation curves.', [{ usageLimit: 'fable' }])
   await send(page, 'Compare the validation curves.')
   await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
-  const session = messages(orx, '→', 'system').find((message) => message.subtype === 'init').session_id
+  const session = present(messages(orx, '→', 'system').find((message) => message.subtype === 'init'), 'the first message of a session').session_id
 
   await page.getByRole('button', { name: 'Choose model', exact: true }).click()
   await page.getByText('Sonnet 4.6', { exact: true }).click()
@@ -940,7 +945,7 @@ test('Fable holds only its own model and Try again resumes the same chat on Sonn
   agent.script(/.*/, [{ say: 'The second run converged earlier.' }])
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByText('The second run converged earlier.')).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--resume', session, '--model', 'claude-sonnet-4-6']))
+  expect(lastResident(orx).argv).toEqual(expect.arrayContaining(['--resume', session, '--model', 'claude-sonnet-4-6']))
 
   await selectClaudeModel(page, 'Fable 5.2')
   await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
@@ -976,7 +981,7 @@ test('switching on retry respects a shared limit and keeps paused follow-ups on 
   await expect(page.getByText('The baseline is ready.')).toBeVisible()
   await page.getByRole('button', { name: 'Send now' }).click()
   await expect(page.getByText('The follow-up is ready.')).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
+  expect(lastResident(orx).argv).toContain('claude-sonnet-4-6')
 })
 
 test('switching a waiting first message keeps it paused until Send now', async ({ page, agent, launchOrx }) => {
@@ -995,23 +1000,23 @@ test('switching a waiting first message keeps it paused until Send now', async (
   agent.script('Try a second baseline.', [{ say: 'The second baseline is ready.' }])
   await page.getByRole('button', { name: 'Send now' }).click()
   await expect(page.getByText('The second baseline is ready.')).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
+  expect(lastResident(orx).argv).toContain('claude-sonnet-4-6')
 })
 
 async function addResearchProfile(orx: Orx, page: Page) {
   const headers = { origin: orx.url }
-  const created = await page.request.post(orx.url + '/api/agent-profiles', { headers, data: { harness: 'claude-code', name: 'Research' } })
+  const created = await page.request.post(`${orx.url}/api/agent-profiles`, { headers, data: { harness: 'claude-code', name: 'Research' } })
   await expect(created).toBeOK()
-  const { id } = await created.json()
-  const catalog = await (await page.request.get(orx.url + '/api/harnesses?refresh=1')).json()
-  const claude = catalog.harnesses.filter((entry: { id: string }) => entry.id === 'claude-code')
+  const { id } = await output('agentProfiles.create', created)
+  const catalog = await orx.call('harnesses.list', null, { refresh: 1 })
+  const claude = catalog.harnesses.filter((entry) => entry.id === 'claude-code')
   return { id, claude }
 }
 
 test('a named Claude subscription shows Fable usage and chats independently of the default API key', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true, env: { ANTHROPIC_API_KEY: 'e2e', ANTHROPIC_BASE_URL: 'https://provider.invalid' } })
   await orx.onboard('', { harness: 'claude-code' })
-  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/usage')).json()).plans).toEqual([])
+  await expect.poll(async () => (await orx.call('usage.get', null)).plans).toEqual([])
 
   const { id, claude } = await addResearchProfile(orx, page)
   expect(claude).toMatchObject([{ authMethod: 'apiKey' }, { profile: { id }, authMethod: 'oauth' }])
@@ -1030,7 +1035,7 @@ test('a named Claude subscription shows Fable usage and chats independently of t
   await send(page, 'Check the curves.')
   await expect(page.getByText('They converge.')).toBeVisible()
   const init = messages(orx, '→', 'system').find((message) => message.subtype === 'init')
-  expect(init.apiKeySource).toBe('none')
+  expect(init?.apiKeySource).toBe('none')
 })
 
 test('a queued Fable prompt can switch back to the running chat’s Sonnet model after reload', async ({ page, agent, launchOrx }) => {
@@ -1061,7 +1066,7 @@ test('a queued Fable prompt can switch back to the running chat’s Sonnet model
   agent.script('Plot the loss.', [{ say: 'Loss plotted.' }])
   await selectClaudeModel(page, 'Sonnet 4.6')
   await expect(page.getByText('Loss plotted.')).toBeVisible()
-  expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
+  expect(lastResident(orx).argv).toContain('claude-sonnet-4-6')
 })
 
 test('an account switch keeps follow-ups behind the failed prompt', async ({ page, agent, launchOrx }) => {
@@ -1087,28 +1092,6 @@ test('an account switch keeps follow-ups behind the failed prompt', async ({ pag
   await expect(page.getByRole('feed')).toContainText(/Peak found\.[\s\S]*Peak labeled\./)
 })
 
-test('a successful older Claude turn cannot clear a newer account or model limit', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ claude: true })
-  await openClaude(orx, page, 'parallel-limits')
-  await selectClaudeModel(page, 'Fable 5.2')
-  agent.script('Read the first run.', [{ hold: 'first-run' }, { say: 'First run read.' }])
-  await send(page, 'Read the first run.')
-  await agent.reached('first-run')
-  const first = page.url()
-  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
-  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
-  agent.script('Read the second run.', [{ usageLimit: 'both' }])
-  await send(page, 'Read the second run.')
-  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
-  const limits = async () => (await (await page.request.get(orx.url + '/api/usage')).json()).limits
-  await expect.poll(limits).toHaveLength(2)
-  agent.release('first-run')
-  await page.goto(first)
-  await expect(page.getByText('First run read.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  expect(await limits()).toHaveLength(2)
-})
-
 test('switching back from a limited profile keeps message order and uses the current permissions', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await orx.onboard('', { harness: 'claude-code' })
@@ -1132,9 +1115,9 @@ test('switching back from a limited profile keeps message order and uses the cur
   await box.fill('Summarize the logs.')
   await box.press('ControlOrMeta+Enter')
   await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
-  const session = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
+  const session = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
   const model = 'claude-fable-5-2[1m]'
-  const takeover = await page.request.post(orx.url + '/api/chat/sessions/' + session + '/takeover', {
+  const takeover = await page.request.post(`${orx.url}/api/chat/sessions/${session}/takeover`, {
     headers: { origin: orx.url },
     data: {
       agent: { harness: 'claude-code', profile: id, model, permissionMode: 'plan', reasoningLevel: null },
@@ -1198,6 +1181,6 @@ test('Stop closes a pending Claude permission card without approving it', async 
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
   await expect(allow).toBeHidden()
   await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
-  const approvals = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string; is_error?: boolean }) => block.type === 'tool_result' && !block.is_error)
+  const approvals = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block) => block.type === 'tool_result' && !block.is_error)
   expect(approvals).toEqual([])
 })

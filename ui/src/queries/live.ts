@@ -40,3 +40,20 @@ export async function readLiveSnapshot<T>(
     if (repairs.get(query) === changed) repairs.delete(query);
   }
 }
+
+export function upsertNewer<T extends { id: string; updatedAt: number }>(rows: T[] | undefined, next: T) {
+  if (!rows) return undefined;
+  const old = rows.find((row) => row.id === next.id);
+  if (old && old.updatedAt > next.updatedAt) return rows;
+  return old ? rows.map((row) => row.id === next.id ? next : row) : [...rows, next];
+}
+
+export function coalesce(run: () => void, delayMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return () => {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      run();
+    }, delayMs);
+  };
+}

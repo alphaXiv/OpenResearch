@@ -19,9 +19,21 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - Report related problems you notice. If you identify a poorly designed abstraction, a module that is too large, or an interface that is too wide, flag it to the user. Code quality is critical.
 - **Ask before a choice that is costly to undo:** a stored field, a file format, a command agents call, a new dependency.
 - **Prefer less code.** Use what exists and delete what your change makes dead.
+- **Name functions so a reader knows what they do** without opening them.
 - **Say what you tested and what you didn't.**
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
+
+## Where run code goes
+
+A run is handled by two programs: `orx` on the user's machine, and `orx-host`, a small binary orx starts on the machine doing the run. The `supervisor` crate builds `orx-host`; the program keeps its name because `crates/keeper/FROZEN.md` fixes it.
+
+- **`compute`** is orx's side: choosing, setting up and signing in to a backend, and launching, observing and stopping its jobs.
+- **`supervisor`** is the other side: anything that must keep working while orx is closed (`wrap`) or answers orx from that machine (`serve`). It is only a program, so no crate depends on it.
+- **`supervisor-shared`** is what both need: the messages between them, a run's folder and processes, its log, signals and usage. It ends up in `orx-host`, which must stay under 8 MiB, so keep its dependencies few.
+- **`supervisor-binary`** finds the `orx-host` build that fits a machine.
+
+Agents and terminals outlive orx the same way: **`keeper`** is the background process that holds one, and **`keeper-client`** is orx's code for starting and reconnecting to it.
 
 ## Running and checking
 
@@ -30,12 +42,13 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 Run the checks your change touches:
 
 ```sh
-cargo fmt --all && cargo clippy --all-targets --locked -- -D warnings
-pnpm --dir ui build && pnpm --dir ui lint && pnpm --dir ui lint:styles
+cargo fmt --all && pnpm lint:rust
+pnpm --dir ui build && pnpm lint
 pnpm --dir e2e typecheck && node e2e/run.ts <spec>.spec.ts
 ```
 
 - **Don't add unit tests.** Tests live in `e2e/`. Run only the specs that cover your change; CI runs the full suite.
+- **Lint rules live in one place per language:** `oxlint.config.ts` with our own rules in `scripts/oxlint-rules/`, and `Cargo.toml` with `scripts/ast-grep-rules/` for Rust. Install the tools with `pnpm install` in the root, `ui/` and `e2e/`.
 - **Never silence, loosen or skip a lint rule or a test.**
 - **Don't run Prettier** or reformat lines you didn't change.
 - **Never run `docker` or `container:` jobs in `ci.yml`.** Blacksmith's shared Docker cache can print private repos' images in this public repo's logs.

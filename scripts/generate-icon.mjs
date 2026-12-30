@@ -24,17 +24,22 @@ const s = N / 1024;
 const X = 88 * s, Y = 88 * s, W = 848 * s, H = 848 * s, R = 188 * s;
 // brand triangle (favicon path, translate 88 + scale 8.48), right angle at B
 const A = [218.38 * s, 230.31 * s], B = [218.38 * s, 805.62 * s], C = [793.69 * s, 805.62 * s];
-const FILL = (process.argv[4] ?? '#9a2036').match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i).slice(1).map((hex) => parseInt(hex, 16));
+const FILL = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(process.argv[4] ?? '#9a2036')?.slice(1).map((hex) => parseInt(hex, 16));
+if (!FILL) throw new Error(`Expected a #rrggbb color, got ${process.argv[4]}`);
 
+/** @type {(v: number, lo: number, hi: number) => number} */
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+/** @type {(px: number, py: number) => boolean} */
 function inSquircle(px, py) {
   const cx = clamp(px, X + R, X + W - R), cy = clamp(py, Y + R, Y + H - R);
   const dx = px - cx, dy = py - cy;
   return dx * dx + dy * dy <= R * R;
 }
+/** @type {(p: number[], a: number[], b: number[]) => number} */
 function edge(p, a, b) {
   return (p[0] - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (p[1] - b[1]);
 }
+/** @type {(px: number, py: number) => boolean} */
 function inTriangle(px, py) {
   const p = [px, py];
   const d1 = edge(p, A, B), d2 = edge(p, B, C), d3 = edge(p, C, A);
@@ -63,6 +68,7 @@ for (let y = 0; y < N; y++) {
   }
 }
 
+/** @type {(type: string, data: Buffer) => Buffer} */
 function chunk(type, data) {
   const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
   const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
@@ -80,4 +86,4 @@ const png = Buffer.concat([
   chunk('IEND', Buffer.alloc(0)),
 ]);
 writeFileSync(out, png);
-console.log(`wrote ${out} (${N}x${N}, ${png.length} bytes)`);
+console.info(`wrote ${out} (${N}x${N}, ${png.length} bytes)`);

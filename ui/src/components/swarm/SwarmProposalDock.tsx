@@ -9,18 +9,18 @@ import {
   type SwarmDetail,
   type SwarmMember,
   type SwarmSetupProposal,
-} from "../../api";
-import { autoDir } from "../../i18n";
-import { selectionHarness } from "../../modelSelection";
-import { m } from "../../paraglide/messages.js";
-import { getLocale } from "../../paraglide/runtime.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { BackendLogo } from "../BackendLogos";
-import { ModelMark } from "../HarnessLogo";
-import { ModelPicker, type ModelSelection } from "../ModelPicker";
-import { Button, IconButton, Input, Switch, Textarea, Tooltip } from "../ui";
-import { cn } from "../ui/cn";
+} from "@/api/api";
+import { autoDir } from "@/utils/i18n";
+import { selectionHarness } from "@/utils/chat/modelSelection";
+import { m } from "@/paraglide/messages.js";
+import { getLocale } from "@/paraglide/runtime.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { BackendLogo } from "@/components/settings/BackendLogos";
+import { ModelMark } from "@/components/settings/HarnessLogo";
+import { ModelPicker, type ModelSelection } from "@/components/chat/ModelPicker";
+import { Button, IconButton, Input, Switch, Textarea, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
 import {
   agentsBilled,
   computeBackendsFromSettings,
@@ -36,7 +36,7 @@ import {
   type SwarmDraftConfig,
   type SwarmSpendLimit,
   type SwarmTimeUnit,
-} from "./swarmConfig";
+} from "@/utils/swarmConfig";
 import { SwarmIcon } from "./SwarmIcon";
 
 const EMPTY_HARNESSES: Harness[] = [];
@@ -62,6 +62,7 @@ function formatSwarmTimeLimit(limit: SwarmDraftConfig["timeLimit"]): string {
     case "h": return one ? m.swarm_unit_hour_one({ count: n }) : m.swarm_unit_hour_other({ count: n });
     case "d": return one ? m.swarm_unit_day_one({ count: n }) : m.swarm_unit_day_other({ count: n });
     case "w": return one ? m.swarm_unit_week_one({ count: n }) : m.swarm_unit_week_other({ count: n });
+    default: return limit.unit satisfies never;
   }
 }
 

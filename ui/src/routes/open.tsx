@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { OpenSharedProjectPage } from "../components/OpenSharedProjectPage";
+import { OpenSharedProjectPage } from "@/components/projects/OpenSharedProjectPage";
 
 export const Route = createFileRoute("/open")({
   validateSearch: (search: Record<string, unknown>): { file?: string; shared?: string } => ({

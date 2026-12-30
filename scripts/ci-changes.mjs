@@ -3,14 +3,16 @@ import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const names = ['frontend', 'rust', 'windows', 'linux', 'harness']
+const names = ['frontend', 'rust', 'windows', 'linux', 'harness', 'typescript-lint']
 const all = () => Object.fromEntries(names.map(name => [name, true]))
 
+/** @param {string[]} paths */
 export function classifyChanges(paths) {
   const checks = Object.fromEntries(names.map(name => [name, false]))
 
   for (const path of paths) {
-    if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || /^scripts\/ci-/.test(path)) return all()
+    if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || path.startsWith('scripts/ci-')) return all()
+    if (/\.[cm]?[jt]sx?$/.test(path)) checks['typescript-lint'] = true
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
     if (path.startsWith('ui/')) checks.frontend = true
     else if (/^(crates\/|shipped-prompts\/|Cargo\.(toml|lock)$)/.test(path)) {
@@ -26,6 +28,10 @@ export function classifyChanges(paths) {
   return checks
 }
 
+/**
+ * @param {{ base?: string, head?: string, forceAll?: boolean }} options
+ * @param {(args: string[]) => string} git
+ */
 export function changedChecks({ base, head = 'HEAD', forceAll = false }, git = args => execFileSync('git', args, { encoding: 'utf8' })) {
   if (forceAll) return all()
   try {
@@ -46,6 +52,8 @@ export function changedChecks({ base, head = 'HEAD', forceAll = false }, git = a
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const checks = changedChecks({ base: process.env.BASE_SHA, head: process.env.HEAD_SHA || 'HEAD', forceAll: process.env.FORCE_ALL === 'true' })
   checks.e2e = checks.rust || checks.frontend || checks.harness
+  checks['typescript-lint'] ||= checks.frontend || checks.harness
+  checks['rust-lint'] = checks.rust || checks.windows
 
   const output = Object.entries(checks).map(([name, enabled]) => `${name}=${enabled}\n`).join('')
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output)

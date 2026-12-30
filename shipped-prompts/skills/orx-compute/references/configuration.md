@@ -10,7 +10,7 @@ orx compute show ssh --json
 orx compute configure ssh --default-host lab
 orx compute configure ssh --host lab --container research
 orx compute configure ssh --host lab --clear container
-orx compute configure ssh --host lab --remote-root /data/me/orx  # runs + source cache; default ~/.orx
+orx compute configure ssh --host lab --remote-root /data/me/orx  # runs; default ~/.orx
 orx compute configure ssh --host lab --clear remote-root
 orx compute configure ssh --host lab --keep-remote-runs true   # keep every finished run dir on the host
 orx compute test ssh --host lab                     # tests saved container too

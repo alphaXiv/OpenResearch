@@ -533,7 +533,7 @@ impl ApiClient {
                     .timeout(Duration::from_secs(35))
                     .query(&[
                         ("start", cursor),
-                        ("end", cursor + orx_host_proto::MAX_PAGE_LEN),
+                        ("end", cursor + supervisor_shared::messages::MAX_PAGE_LEN),
                     ]);
                 if let Some(ident) = &identity {
                     request = request.query(&[("ident", String::from(ident.clone()))]);
