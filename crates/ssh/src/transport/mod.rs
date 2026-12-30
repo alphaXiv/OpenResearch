@@ -345,7 +345,7 @@ async fn publish_master(config: &Config, route: &str) {
     let result = async {
         if let Some(home) = &config.sharing_home {
             let path = ssh::socket(config, route)?;
-            crate::ssh::sharing::publish_engine(
+            crate::sharing::publish_engine(
                 home,
                 &config.alias,
                 config.ssh_config.as_deref(),

@@ -14,7 +14,7 @@ use crate::backend::{
     Backend, Fence, Fold, Folded, Handle, LaunchError, Observation, Recovery, Release, RunIntent,
     Stop, StopProof, WatchedRun,
 };
-use remote::transport::{HostConn, Status, Unavailable, Unsupported};
+use ::ssh::transport::{HostConn, Status, Unavailable, Unsupported};
 use system::error::{anyhow, bail, Result};
 use system::process::sh_quote;
 
@@ -30,7 +30,7 @@ pub struct LaunchOptions {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     pub cancel_sh: Option<String>,
-    pub container: Option<remote::ssh::ContainerRun>,
+    pub container: Option<::ssh::ContainerRun>,
     pub container_reference: Option<String>,
     pub root: Option<String>,
 }

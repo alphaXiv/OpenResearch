@@ -129,7 +129,7 @@ impl Handle {
         matches!(self, Self::OpenResearch { .. })
     }
 
-    pub fn rental_box(&self) -> Option<remote::ssh::SshTarget> {
+    pub fn rental_box(&self) -> Option<ssh::SshTarget> {
         match self {
             Self::OpenResearch { descriptor } | Self::Legacy { descriptor }
                 if descriptor.kind == "openresearch_job" =>

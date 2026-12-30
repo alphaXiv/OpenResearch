@@ -56,7 +56,7 @@ fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
             }
         }
     }
-    for (host, root) in remote::transport::due_source_sweeps(store)? {
+    for (host, root) in ssh::transport::due_source_sweeps(store)? {
         hosts.entry(host).or_default().1.insert((root, false));
     }
     let batches = hosts
@@ -129,7 +129,7 @@ fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
     let mut failures = Vec::new();
     for result in results {
         for (root, _) in result.roots.iter().filter(|(_, engine)| !engine) {
-            remote::transport::settle_source_sweep(
+            ssh::transport::settle_source_sweep(
                 store,
                 &result.host,
                 root.as_deref(),
