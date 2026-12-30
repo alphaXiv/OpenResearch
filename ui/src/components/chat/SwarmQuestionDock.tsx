@@ -29,9 +29,7 @@ export function SwarmQuestionDock({ swarm: { question, part, index, total, answe
           {pluralMessage(subscriberCount, m.swarm_question_subscribers_one, m.swarm_question_subscribers_other)({ count: subscriberCount })}
         </span>
       )}
-      {asker && (
-        <span aria-hidden="true" className="text-muted">·</span>
-      )}
+      {asker && <span aria-hidden="true" className="text-muted">·</span>}
       <span className="shrink-0 font-mono text-xs text-muted">{ltr(question.id)}</span>
       {showTitleInHeader && (
         <>
@@ -43,9 +41,7 @@ export function SwarmQuestionDock({ swarm: { question, part, index, total, answe
   );
   const footnoteLines = [
     question.directorNote?.trim() || null,
-    question.fallbackAction?.trim()
-      ? `${m.swarm_question_meanwhile()} ${question.fallbackAction.trim()}`
-      : null,
+    question.fallbackAction?.trim() ? `${m.swarm_question_meanwhile()} ${question.fallbackAction.trim()}` : null,
     paused ? m.swarm_question_paused_hint() : null,
   ].filter((line): line is string => Boolean(line));
   return (

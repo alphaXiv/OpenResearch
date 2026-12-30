@@ -100,10 +100,7 @@ export function useAgentSelection(
   const acpMode = acpOptions.find((option) => option.category === "mode" && option.choices.some((choice) => choice.id === "plan"));
   const composerSelection = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
-  const confirmedEmpty = !!activeHarness?.agentReady
-    && activeHarness.models.length === 0
-    && Boolean(activeHarness.catalogEmpty)
-    && !acpModel;
+  const confirmedEmpty = !!activeHarness?.agentReady && activeHarness.models.length === 0 && Boolean(activeHarness.catalogEmpty) && !acpModel;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
 
   const pick = (change: ComposerSettings, from = openSession ? picks() : { ...composerSelection, planMode: pickedPlanMode }) =>

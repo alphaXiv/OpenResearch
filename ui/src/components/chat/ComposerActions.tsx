@@ -14,8 +14,9 @@ import { m } from "@/paraglide/messages.js";
 import type { useQuestions } from "./QuestionDock";
 
 export function ComposerActions({
-  chat: { activeId, busy, paused }, composer: { draft, attachments, annotations, bashMode, shellCommand, bareLitReview }, agent: { activeHarness, canRun, switchingAgent },
-  turn, questions, swarm, autoCompact: { offered, fullContext, setFullContext }, researching, confirmStop, highlightSend, onFiles, onSend, onRunShell, onAskDirector,
+  chat: { activeId, busy, paused }, composer: { draft, attachments, annotations, bashMode, shellCommand, bareLitReview },
+  agent: { activeHarness, canRun, switchingAgent }, turn, questions, swarm, autoCompact: { offered, fullContext, setFullContext },
+  researching, confirmStop, highlightSend, onFiles, onSend, onRunShell, onAskDirector,
 }: {
   chat: Chat;
   composer: Composer;
@@ -75,7 +76,10 @@ export function ComposerActions({
           </TooltipIconButton>
           {/* Stays put on the first question: Skip must not slide under a second click. */}
           {questions.total > 1 && (
-            <TooltipIconButton label={m.chat_question_back()} type="button" variant="filled" disabled={questions.busy || questions.index === 0} onClick={questions.back}>
+            <TooltipIconButton
+              label={m.chat_question_back()} type="button" variant="filled"
+              disabled={questions.busy || questions.index === 0} onClick={questions.back}
+            >
               <ChevronLeft size={16} className="rtl:rotate-180" />
             </TooltipIconButton>
           )}
@@ -111,7 +115,10 @@ export function ComposerActions({
           <Square size={14} className="fill-current text-subtext" />
         </TooltipIconButton>
       ) : paused && empty ? (
-        <TooltipIconButton label={m.chat_panel_resume()} className="send-btn" variant="primary" onClick={() => void turn.resume()} disabled={switchingAgent || !canRun || turn.resuming}>
+        <TooltipIconButton
+          label={m.chat_panel_resume()} className="send-btn" variant="primary"
+          disabled={switchingAgent || !canRun || turn.resuming} onClick={() => void turn.resume()}
+        >
           <Play size={16} className="fill-current" />
         </TooltipIconButton>
       ) : (

@@ -23,7 +23,9 @@ const EMPTY_SKILLS: SkillInfo[] = [];
 
 export function useComposerCompletion(
   { projectId, activeId, sessions }: Chat,
-  { draft, attachments, edit, composerRef, cursor, setCursor, menuDismissed, setMenuDismissed, bashMode, slashContext, mentionContext, mentionQuery }: Composer,
+  {
+    draft, attachments, edit, composerRef, cursor, setCursor, menuDismissed, setMenuDismissed, bashMode, slashContext, mentionContext, mentionQuery,
+  }: Composer,
   { composerSelection, activeHarness, planActivation }: AgentChoice,
   { activateComposerCommand }: ComposerCommands,
   { paperSearch, chatInfo }: { paperSearch: string; chatInfo?: ChatLinks["chat"] },
@@ -64,9 +66,7 @@ export function useComposerCompletion(
     if (!searchesBeyondFiles) return files;
 
     const needle = mentionQuery.toLowerCase();
-    const papers = (mentionPapers.data?.papers ?? [])
-      .slice(0, 3)
-      .map((paper) => ({ kind: "paper" as const, paper }));
+    const papers = (mentionPapers.data?.papers ?? []).slice(0, 3).map((paper) => ({ kind: "paper" as const, paper }));
     const chats = sessions
       .filter((session) => session.id !== activeId && !session.archived)
       .map((session) => ({

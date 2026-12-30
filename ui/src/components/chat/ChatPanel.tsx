@@ -88,6 +88,10 @@ const SkeletonLines = ({ widths }: { widths: string[] }) => (
   </div>
 );
 
+const DismissButton = ({ onClick }: { onClick: () => void }) => (
+  <TooltipIconButton label={m.chat_panel_dismiss_demo_hint()} size="small" onClick={onClick}><X size={14} /></TooltipIconButton>
+);
+
 export function ChatPanel({
   projectId, projectName, contentLoading = false, contentError = null, onRetryContent, contentInert = false, onImportProject, mainView,
   onSelectMainView, onOpenFile, onOpenRun, onOpenRunPage, runExperimentName, chatInfo, onOpenMessage, onOpenSearchHit, onClearSearch, focusedMessage,
@@ -195,9 +199,8 @@ export function ChatPanel({
   const { launchMessages, startChatIn } = newChat;
   const launching = launchMessages !== null;
   const cancelResumeRef = useRef<(() => void) | null>(null);
-  const commands = useComposerCommands(chat, composer, agent, plan, newChat, {
-    assistantLabel,
-    onOpenSideChat,
+  const commands = useComposerCommands({
+    chat, composer, agent, plan, newChat, assistantLabel, onOpenSideChat,
     showResumeDialog: (onImport) => dialogs.showCustomDialog({
       component: ResumeDialog,
       props: {
@@ -259,20 +262,24 @@ export function ChatPanel({
   const sideChat = Boolean(openSession?.sideParentSessionId || sideParentSessionId);
   const statusLine = firstTurnStarting ? (sideChat ? m.chat_starting() : m.chat_setting_up_worktree())
     : busy && !awaitingInput && streamTailTool(messages) == null && !streamTailIsText(messages) ? m.chat_thinking() : null;
-  const turn = useTurnControls(chat, composer, agent, plan, pinToBottom);
+  const turn = useTurnControls({ chat, agent, setSettingsError, planOverride: plan.planOverride, pinToBottom });
   const { recoverTurn, recoveringTurnId, selectBranch } = turn;
-  const { composerSignIn, failure } = useAgentFailures(chat, agent, turn, commands.compactSession, useAgentSignIn());
+  const { composerSignIn, failure } = useAgentFailures({
+    messages, harnesses: agent.harnesses, activeHarness, openModelPicker: agent.openModelPicker, recoverTurn,
+    compactSession: commands.compactSession, signIn: useAgentSignIn(),
+  });
   const queue = useQueuedMessages(chat, composer, agent);
-  const send = useSendMessage(chat, composer, attachments, agent, plan, newChat, commands, scroll, {
-    statusLineRef,
-    canSteerTurn,
+  const send = useSendMessage({
+    chat, composer, attachments, agent, plan, newChat, commands, scroll, statusLineRef, canSteerTurn,
     compacts: autoCompact.offered && !autoCompact.fullContext,
     onSent: () => {
       agent.resetRecoveryOverrides();
       autoCompact.setFullContext(false);
     },
   });
-  const runShell = useShellCommand(chat, composer, agent, plan, newChat, pinToBottom);
+  const runShell = useShellCommand({
+    chat, composer, agent, planOverrideRef: plan.planOverrideRef, openNewSession: newChat.openNewSession, pinToBottom,
+  });
 
   const openPlan = useMemo(() => onOpenPlan && activeId
     ? (plan: string, promptId: string, intent: TabOpenIntent) => onOpenPlan(plan, activeId, promptId, intent)
@@ -318,10 +325,9 @@ export function ChatPanel({
     const visit = projectVisitRef.current;
     const scope = scopeRef.current;
     const stillHere = () => projectVisitRef.current === visit && scopeRef.current === scope;
-    getChatSession(sessionId).then(
-      (session) => { if (stillHere()) onOpenDelegate?.(sessionId, session.projectId); },
-      (error: unknown) => { if (stillHere()) showAlert(errorText(error), "error"); },
-    );
+    getChatSession(sessionId)
+      .then((session) => { if (stillHere()) onOpenDelegate?.(sessionId, session.projectId); })
+      .catch((error: unknown) => { if (stillHere()) showAlert(errorText(error), "error"); });
   }, [onOpenDelegate, getChatSession, projectVisitRef, scopeRef]);
 
   const dataSources = usePopover();
@@ -426,8 +432,9 @@ export function ChatPanel({
         {headerTools}
         <span role="status" className="sr-only">{firstTurnStarting ? statusLine : null}</span>
         {findRequest !== null && <div className="relative z-30 shrink-0 px-4">
-          <ChatSearch key={chat.sessionsOptions.queryKey[1]} projectId={projectId} sessionId={activeId} projects={sidebarProjects} assistantLabel={assistantLabel} focusRequest={findRequest} embedded={embedded}
-            onOpen={onOpenSearchHit} onClose={closeFind} branchReturn={returnToBranch}
+          <ChatSearch
+            key={chat.sessionsOptions.queryKey[1]} projectId={projectId} sessionId={activeId} projects={sidebarProjects} assistantLabel={assistantLabel}
+            focusRequest={findRequest} embedded={embedded} onOpen={onOpenSearchHit} onClose={closeFind} branchReturn={returnToBranch}
             pendingMessageId={busy && focusedHere && !messages.some((message) => message.id === focusedHere.messageId) ? focusedHere.messageId : undefined} />
         </div>}
         {contentError || historyError ? (
@@ -521,7 +528,9 @@ export function ChatPanel({
                 </div>
               )}
               {/* Below everything the turn shows until its agent reads them; each then moves to where it did. */}
-              <PendingSentMessages chat={chat} queue={queue} chatLinks={chatLinks} runExperimentName={runExperimentName} onOpenFile={openFileInSession} onOpenRun={onOpenRun} />
+              <PendingSentMessages
+                chat={chat} queue={queue} chatLinks={chatLinks} runExperimentName={runExperimentName} onOpenFile={openFileInSession} onOpenRun={onOpenRun}
+              />
               </ChatImageScope>
             </div>
             </div>
@@ -648,16 +657,12 @@ export function ChatPanel({
                 <FlaskConical size={16} className="inline-block align-text-bottom me-2 text-subtext" />
                 {m.chat_panel_demo_hint_body()}
               </span>
-              <TooltipIconButton
-                label={m.chat_panel_dismiss_demo_hint()}
-                size="small"
+              <DismissButton
                 onClick={() => {
                   setDemoHintDismissed(true);
                   composerRef.current?.focus();
                 }}
-              >
-                <X size={14} />
-              </TooltipIconButton>
+              />
             </div>
           )}
           {!embedded && !activeId && !launching && onImportProject && (
@@ -805,16 +810,12 @@ export function ChatPanel({
                   <span role="alert" className="min-w-0 flex-1 wrap-anywhere">
                     {m.chat_attach_again({ names: new Intl.ListFormat(getLocale()).format(missing.map(ltr)) })}
                   </span>
-                  <TooltipIconButton
-                    label={m.chat_panel_dismiss_demo_hint()}
-                    size="small"
+                  <DismissButton
                     onClick={() => {
                       edit({ missing: [] });
                       composerRef.current?.focus();
                     }}
-                  >
-                    <X size={14} />
-                  </TooltipIconButton>
+                  />
                 </div>
               )}
               {composer.settingsError && (
@@ -894,15 +895,15 @@ export function ChatPanel({
                   }}
                 />
                 <ComposerActions
-                  chat={chat} composer={composer} agent={agent} turn={turn} questions={questions} swarm={swarm} autoCompact={autoCompact} researching={researching}
-                  confirmStop={confirmStop} highlightSend={demoHintVisible && Boolean(activeHarness?.agentReady)} onFiles={attachments.addFiles}
+                  chat={chat} composer={composer} agent={agent} turn={turn} questions={questions} swarm={swarm} autoCompact={autoCompact}
+                  researching={researching} confirmStop={confirmStop} highlightSend={demoHintVisible && Boolean(activeHarness?.agentReady)} onFiles={attachments.addFiles}
                   onSend={() => void send()} onRunShell={() => void runShell()} onAskDirector={() => void swarm.askDirector(send)}
                 />
               </div>
             </div>
             <ComposerBar
-              chat={chat} composer={composer} agent={agent} plan={plan} commands={commands} dataSources={dataSources} litSources={litSources} leading={composerLeading}
-              swarmProposed={Boolean(swarmSetup)} researching={researching} remote={runtime.kind === "ssh"} hidePermissions={hidePermissions}
+              chat={chat} composer={composer} agent={agent} plan={plan} commands={commands} dataSources={dataSources} litSources={litSources}
+              leading={composerLeading} swarmProposed={Boolean(swarmSetup)} researching={researching} remote={runtime.kind === "ssh"} hidePermissions={hidePermissions}
               lockAgentSettings={lockAgentSettings} contentInert={contentInert} onOpenAgentSettings={() => onSelectMainView("agents")}
             />
           </div>

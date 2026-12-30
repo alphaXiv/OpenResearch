@@ -1,8 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { AgentChoice } from "@/hooks/useAgentSelection";
 import type { Chat } from "@/hooks/useChat";
-import type { Composer } from "@/hooks/useComposer";
-import type { PlanMode } from "@/hooks/usePlanMode";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutForkChatTurn, mutInterruptChat, mutRecoverChatTurn, mutResumeChat, mutSelectChatBranch } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
@@ -12,13 +10,17 @@ import { autoDir, ltr } from "@/utils/i18n";
 
 export type TurnControls = ReturnType<typeof useTurnControls>;
 
-export function useTurnControls(
-  { projectId, activeId, openSession, busy, serverBusy, dispatch, reseedSession }: Chat,
-  { setSettingsError }: Composer,
-  { composerSelection, activeHarness, pendingAgent, planActivation, recoveryOverrides, resetRecoveryOverrides }: AgentChoice,
-  { planOverride }: PlanMode,
-  pinToBottom: () => void,
-) {
+export function useTurnControls({
+  chat: { projectId, activeId, openSession, busy, serverBusy, dispatch, reseedSession },
+  agent: { composerSelection, activeHarness, pendingAgent, planActivation, recoveryOverrides, resetRecoveryOverrides },
+  setSettingsError, planOverride, pinToBottom,
+}: {
+  chat: Chat;
+  agent: AgentChoice;
+  setSettingsError: (error: string | null) => void;
+  planOverride: boolean | null;
+  pinToBottom: () => void;
+}) {
   const workspace = useWorkspace();
   const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
   const resuming = resumingSessionId !== null && resumingSessionId === activeId;

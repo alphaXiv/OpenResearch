@@ -1,24 +1,25 @@
-import type { Harness } from "@/api/api";
+import type { ChatMessage, Harness } from "@/api/api";
 import type { FailureActions, FailureInput } from "@/components/chat/ToolRows";
-import type { AgentChoice } from "@/hooks/useAgentSelection";
-import type { Chat } from "@/hooks/useChat";
 import type { TurnControls } from "@/hooks/useTurnControls";
 import { isSignInFailure } from "@/utils/chat/chatRendering";
 import { recoveryAction } from "@/utils/chat/chatRecovery";
 import { harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
 
-export function useAgentFailures(
-  { messages }: Chat,
-  { harnesses, activeHarness, openModelPicker }: AgentChoice,
-  { recoverTurn }: TurnControls,
-  compactSession: () => Promise<void>,
-  signIn: (harness: Harness | undefined, onReady?: () => void) => (() => void) | undefined,
-) {
+export function useAgentFailures({ messages, harnesses, activeHarness, openModelPicker, recoverTurn, compactSession, signIn }: {
+  messages: ChatMessage[];
+  harnesses: Harness[];
+  activeHarness: Harness | undefined;
+  openModelPicker: () => void;
+  recoverTurn: TurnControls["recoverTurn"];
+  compactSession: () => Promise<void>;
+  signIn: (harness: Harness | undefined, onReady?: () => void) => (() => void) | undefined;
+}) {
   const signInAndRecover = (agent: Harness | undefined, input: FailureInput | undefined) => signIn(agent, () => {
     const action = recoveryAction(input?.recoveryAction);
     if (input?.turnId && action) recoverTurn(input.turnId, action);
   });
-  const signedOut = activeHarness?.authState === "needsLogin" && (activeHarness.id !== "claude-code" || Boolean(activeHarness.profile) || activeHarness.loginEligible);
+  const signedOut = activeHarness?.authState === "needsLogin"
+    && (activeHarness.id !== "claude-code" || Boolean(activeHarness.profile) || activeHarness.loginEligible);
   const composerSignIn = signedOut
     ? signInAndRecover(activeHarness, messages.at(-1)?.parts.find((part) => part.id === "turn-recovery" && isSignInFailure(part))?.state?.input)
     : undefined;

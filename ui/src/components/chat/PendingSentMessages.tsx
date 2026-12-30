@@ -7,7 +7,9 @@ import { ChatLinksContext, type ChatLinks } from "./ChatLinks";
 import { SteerUserBubble } from "./MessageAttachments";
 import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
 
-export function PendingSentMessages({ chat: { unreadSteers }, queue: { sentBehindCompaction, remove }, chatLinks, runExperimentName, onOpenFile, onOpenRun }: {
+export function PendingSentMessages({
+  chat: { unreadSteers }, queue: { sentBehindCompaction, remove }, chatLinks, runExperimentName, onOpenFile, onOpenRun,
+}: {
   chat: Chat;
   queue: QueuedMessageControls;
   chatLinks: ChatLinks | null;

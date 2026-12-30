@@ -1,9 +1,7 @@
+import type { RefObject } from "react";
 import { RejectedResponseError } from "@/api/api";
-import type { AgentChoice } from "@/hooks/useAgentSelection";
-import type { Chat } from "@/hooks/useChat";
-import type { Composer } from "@/hooks/useComposer";
+import type { ComposerParts } from "@/hooks/useComposerCommands";
 import type { NewChat } from "@/hooks/useNewChat";
-import type { PlanMode } from "@/hooks/usePlanMode";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutRunShellCommand } from "@/mutations/chat";
 import { m } from "@/paraglide/messages.js";
@@ -13,14 +11,16 @@ import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 import { errorText } from "@/utils/errorText";
 import { ltr } from "@/utils/i18n";
 
-export function useShellCommand(
-  { activeId, embedded, busy, dispatch, scopeRef }: Chat,
-  { stashKey, draft, newProject, settings, shellCommand: command, setMenuDismissed, setSettingsError }: Composer,
-  { switchingAgent, canRun, composerSelection, planActivation, pickedPlanMode }: AgentChoice,
-  { planOverrideRef }: PlanMode,
-  { openNewSession }: NewChat,
-  pinToBottom: () => void,
-) {
+export function useShellCommand({
+  chat: { activeId, embedded, busy, dispatch, scopeRef },
+  composer: { stashKey, draft, newProject, settings, shellCommand: command, setMenuDismissed, setSettingsError },
+  agent: { switchingAgent, canRun, composerSelection, planActivation, pickedPlanMode },
+  planOverrideRef, openNewSession, pinToBottom,
+}: Pick<ComposerParts, "chat" | "composer" | "agent"> & {
+  planOverrideRef: RefObject<boolean | null>;
+  openNewSession: NewChat["openNewSession"];
+  pinToBottom: () => void;
+}) {
   const workspace = useWorkspace();
   const { composers } = workspace;
 
@@ -39,13 +39,14 @@ export function useShellCommand(
     const sourceScope = scopeRef.current;
     const inSourceScope = () => {
       const { current } = scopeRef;
-      return current.projectId === sourceScope.projectId
-        && current.activeId === sid
-        && current.mainView === sourceScope.mainView;
+      return current.projectId === sourceScope.projectId && current.activeId === sid && current.mainView === sourceScope.mainView;
     };
     const attemptId = `sh_${crypto.randomUUID()}`;
     const stash = { ...EMPTY_COMPOSER_STASH, draft, newProject };
-    composers.begin({ id: attemptId, key: stashKey, sessionId: sid, stash: { ...stash, settings: sid ? {} : settings } }, { ...composers.stashOf(stashKey), draft: "", newProject: null, settings: sid ? settings : {} });
+    composers.begin(
+      { id: attemptId, key: stashKey, sessionId: sid, stash: { ...stash, settings: sid ? {} : settings } },
+      { ...composers.stashOf(stashKey), draft: "", newProject: null, settings: sid ? settings : {} },
+    );
     setMenuDismissed(false);
     if (!sid) {
       try {

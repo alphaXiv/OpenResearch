@@ -1,9 +1,11 @@
 import type { RefObject } from "react";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 
+type ElementRef = RefObject<HTMLElement | null>;
+
 function riseIntoPlace(
-  threadRef: RefObject<HTMLElement | null>,
-  innerRef: RefObject<HTMLElement | null>,
+  threadRef: ElementRef,
+  innerRef: ElementRef,
   arrived: (started: boolean) => { rising: HTMLElement[]; fading?: Element | null } | null,
   waitMs: number,
 ) {
@@ -12,7 +14,7 @@ function riseIntoPlace(
   const userScroll = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
   const giveUpAt = performance.now() + waitMs;
   const raised = new Map<HTMLElement, number>();
-  let tail: { rising: HTMLElement[] } | null = null;
+  let tail: HTMLElement[] = [];
   let from = innerRef.current?.getBoundingClientRect().top;
   let listening: HTMLElement | null = null;
   let start: number | null = null;
@@ -46,12 +48,10 @@ function riseIntoPlace(
       start = now;
       found.fading?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, delay: 350, easing: "ease", fill: "backwards" });
     }
-    if (found) tail = found;
-    const risen = tail?.rising ?? [];
-    const lead = risen.at(0);
-    const others = risen.slice(1);
+    if (found) tail = found.rising;
+    const lead = tail.at(0);
     if (!thread || !inner || !lead?.isConnected || settled === undefined) { stop(); return; }
-    const rising = [lead, ...others.filter((element) => element.isConnected)];
+    const rising = tail.filter((element) => element.isConnected);
 
     const progress = Math.min(1, (now - start) / 600);
     const remaining = 2 ** (-10 * progress);
@@ -78,7 +78,7 @@ function riseIntoPlace(
   frame = requestAnimationFrame(step);
 }
 
-export function riseSentMessage(threadRef: RefObject<HTMLElement | null>, innerRef: RefObject<HTMLElement | null>, statusLineRef: RefObject<HTMLElement | null>) {
+export function riseSentMessage(threadRef: ElementRef, innerRef: ElementRef, statusLineRef: ElementRef) {
   let sent: string | null = null;
   riseIntoPlace(threadRef, innerRef, (started) => {
     const bubble = [...innerRef.current?.querySelectorAll(".msg-user") ?? []].at(-1);
@@ -91,7 +91,7 @@ export function riseSentMessage(threadRef: RefObject<HTMLElement | null>, innerR
   }, 500);
 }
 
-export function riseSteeredMessage(threadRef: RefObject<HTMLElement | null>, innerRef: RefObject<HTMLElement | null>) {
+export function riseSteeredMessage(threadRef: ElementRef, innerRef: ElementRef) {
   const waiting = () => innerRef.current?.querySelector(".msg-steer-pending");
   const waitingBefore = waiting()?.childElementCount ?? 0;
   riseIntoPlace(threadRef, innerRef, () => {

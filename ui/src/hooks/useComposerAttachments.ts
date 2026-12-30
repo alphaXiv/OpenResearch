@@ -116,16 +116,13 @@ export function useComposerAttachments(
       e.preventDefault();
       dropFiles.current(e.dataTransfer);
     };
-    window.addEventListener("dragenter", dragenter);
-    window.addEventListener("dragleave", dragleave);
-    document.addEventListener("dragover", dragover);
-    document.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", dragenter);
-      window.removeEventListener("dragleave", dragleave);
-      document.removeEventListener("dragover", dragover);
-      document.removeEventListener("drop", drop);
-    };
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("dragenter", dragenter, { signal });
+    window.addEventListener("dragleave", dragleave, { signal });
+    document.addEventListener("dragover", dragover, { signal });
+    document.addEventListener("drop", drop, { signal });
+    return () => listeners.abort();
   }, [embedded]);
 
   function onPaste(e: ClipboardEvent) {
@@ -143,13 +140,9 @@ export function useComposerAttachments(
       return;
     }
     const types = Array.from(data.types);
-    const hasImageType =
-      types.some((type) => type.startsWith("image/")) ||
-      files.some((file) => file.type.startsWith("image/"));
+    const hasImageType = [...types, ...files.map((file) => file.type)].some((type) => type.startsWith("image/"));
     const mayContainImage = hasImageType || types.length === 0 || types.includes("Files");
-    const hasText =
-      types.some((type) => type.startsWith("text/")) ||
-      Boolean(data.getData("text/plain"));
+    const hasText = types.some((type) => type.startsWith("text/")) || Boolean(data.getData("text/plain"));
     if (!mayContainImage || (hasText && !hasImageType) || !secureClipboard()?.read) return;
     e.preventDefault();
     const scope = scopeRef.current;

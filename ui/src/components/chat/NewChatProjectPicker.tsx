@@ -20,7 +20,9 @@ const showError = (error: unknown) => showAlert(errorText(error), "error");
 
 const projectSettingsLocation = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/settings/project`;
 
-export function NewChatProjectPicker({ runtime, projects, activity, chat: { projectId }, composer: { draft, newProject, setNewProject }, newChat, projectName, machines, onImport }: {
+export function NewChatProjectPicker({
+  runtime, projects, activity, chat: { projectId }, composer: { draft, newProject, setNewProject }, newChat, projectName, machines, onImport,
+}: {
   runtime: RuntimeInfo;
   projects: Project[];
   activity: ProjectActivity[];

@@ -87,13 +87,8 @@ export function useChat({ projectId, activeId, mainView, embedded, sideParentSes
     return pendingUploads.length ? [...path, ...pendingUploads] : path;
   }, [allMessages, activeLeafId]);
   const queueItems = activeId ? state.queuedBySession[activeId] : undefined;
-  const [queued, steers] = useMemo(() => {
-    const items = queueItems ?? [];
-    return [
-      items.filter((item) => item.dispatchState !== "steering"),
-      items.filter((item) => item.dispatchState === "steering"),
-    ];
-  }, [queueItems]);
+  const queued = useMemo(() => (queueItems ?? []).filter((item) => item.dispatchState !== "steering"), [queueItems]);
+  const steers = (queueItems ?? []).filter((item) => item.dispatchState === "steering");
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((message) => message.id.startsWith(LOCAL_UPLOAD_PREFIX));
 

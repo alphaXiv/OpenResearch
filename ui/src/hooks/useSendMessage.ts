@@ -1,12 +1,7 @@
 import { useRef, type RefObject } from "react";
 import { DEMO_PROJECT_ID, RejectedResponseError, UnconfirmedSendError } from "@/api/api";
-import type { AgentChoice } from "@/hooks/useAgentSelection";
-import type { Chat } from "@/hooks/useChat";
-import type { Composer } from "@/hooks/useComposer";
 import type { ComposerAttachments } from "@/hooks/useComposerAttachments";
-import type { ComposerCommands } from "@/hooks/useComposerCommands";
-import type { NewChat } from "@/hooks/useNewChat";
-import type { PlanMode } from "@/hooks/usePlanMode";
+import type { ComposerCommands, ComposerParts } from "@/hooks/useComposerCommands";
 import type { TranscriptScroll } from "@/hooks/useTranscriptScroll";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutCompactChatSession } from "@/mutations/chat";
@@ -20,34 +15,49 @@ import { errorText } from "@/utils/errorText";
 import { autoDir, ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 
-export function useSendMessage(
-  {
+function assertNotCancelled(signal: AbortSignal) {
+  if (signal.aborted) throw new PendingSendCancelled();
+}
+
+export function useSendMessage({
+  chat: {
     projectId, activeId, mainView, embedded, sideParentSessionId, sessionsOptions, openSession, queued, busy, paused,
     dispatch, setSessions, reseedSession, scopeRef,
-  }: Chat,
-  { stashKey, draft, attachments, annotations, goal, edit, mountedRef, setMenuDismissed }: Composer,
-  { clearErrors, imageInputBlocked }: ComposerAttachments,
-  {
+  },
+  composer: { stashKey, draft, attachments, annotations, goal, edit, mountedRef, setMenuDismissed },
+  attachments: { clearErrors, imageInputBlocked },
+  agent: {
     harnesses, activeHarness, composerSelection, pendingAgent, pickedPlanMode, picks, planActivation, acpMode, confirmedEmpty, canRun,
     switchingAgent, setPermissionMode, openModelPicker, usageLimit,
-  }: AgentChoice,
-  { planOverrideRef, setIndependentPlanMode, togglePlanMode, showRequestedPlan }: PlanMode,
-  { openNewSession, startLaunch, endLaunch }: NewChat,
-  { runComposerCommand, setGoal }: ComposerCommands,
-  { threadRef, threadInnerRef, pinToBottom }: TranscriptScroll,
-  { statusLineRef, canSteerTurn, compacts, onSent }: {
-    statusLineRef: RefObject<HTMLElement | null>;
-    canSteerTurn: boolean;
-    compacts: boolean;
-    onSent: () => void;
   },
-) {
+  plan: { planOverrideRef, setIndependentPlanMode, togglePlanMode, showRequestedPlan },
+  newChat: { openNewSession, startLaunch, endLaunch },
+  commands: { runComposerCommand, setGoal },
+  scroll: { threadRef, threadInnerRef, pinToBottom },
+  statusLineRef, canSteerTurn, compacts, onSent,
+}: ComposerParts & {
+  attachments: ComposerAttachments;
+  commands: ComposerCommands;
+  scroll: TranscriptScroll;
+  statusLineRef: RefObject<HTMLElement | null>;
+  canSteerTurn: boolean;
+  compacts: boolean;
+  onSent: () => void;
+}) {
   const workspace = useWorkspace();
   const {
     api: { captureUiEvent, sendChatMessage, uploadChatAttachment, awaitChatSubmission, patchChatSession },
     queries: { loadChatMessages }, composers, isCurrentScope, deletedSessionIds,
   } = workspace;
   const preparingSend = useRef(false);
+
+  async function awaitUploads(uploadIds: number[], signal: AbortSignal) {
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(new PendingSendCancelled()), { once: true });
+    });
+    const uploads = Promise.all(uploadIds.map((id) => composers.uploads.awaitUpload(id, uploadChatAttachment)));
+    return (await Promise.race([uploads, aborted])).map(({ fileName, displayName }) => ({ fileName, displayName }));
+  }
 
   return async function send({ queue = false, starter, takeoverConfirmed = false, answeringKey }: {
     queue?: boolean;
@@ -100,9 +110,7 @@ export function useSendMessage(
     }
     const planRequested = composerCommand?.name === "plan";
     const independentPlanMode = effectiveCommandPlanMode(
-      acpMode ? undefined : planActivation,
-      planRequested || pickedPlanMode,
-      planOverrideRef.current,
+      acpMode ? undefined : planActivation, planRequested || pickedPlanMode, planOverrideRef.current,
     );
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code" ? "plan" : undefined;
     const { text, attachments: pending } = answeringKey
@@ -126,10 +134,7 @@ export function useSendMessage(
       if (!await togglePlanMode(inSourceScope) && active() && !composers.stashOf(stashKey).draft) edit({ draft });
       return;
     }
-    const effective = composerSelection && {
-      ...composerSelection,
-      ...(planPermissionMode ? { permissionMode: planPermissionMode } : {}),
-    };
+    const effective = composerSelection && { ...composerSelection, ...(planPermissionMode && { permissionMode: planPermissionMode }) };
     const undoRequestedPlan = planRequested && !acpMode && planActivation === "command" ? showRequestedPlan() : undefined;
     const clearFailedPlanCommand = () => {
       if (inSourceScope()) undoRequestedPlan?.();
@@ -151,16 +156,6 @@ export function useSendMessage(
     const finishSentMessage = () => {
       composers.settle(clientTurnId);
       if (inSourceScope()) onSent();
-    };
-    const assertNotCancelled = (signal: AbortSignal) => {
-      if (signal.aborted) throw new PendingSendCancelled();
-    };
-    const awaitPendingUploads = async (signal: AbortSignal) => {
-      const aborted = new Promise<never>((_, reject) => {
-        signal.addEventListener("abort", () => reject(new PendingSendCancelled()), { once: true });
-      });
-      const uploads = Promise.all(pending.map((a) => composers.uploads.awaitUpload(a.id, uploadChatAttachment)));
-      return (await Promise.race([uploads, aborted])).map(({ fileName, displayName }) => ({ fileName, displayName }));
     };
     const busySend = busy || (paused && mode === "queue") || !!takeover || compactFirst;
     if (busySend) {
@@ -221,7 +216,7 @@ export function useSendMessage(
 
       const targetSessionId = sid;
       const response = await composers.runPendingSend(targetSessionId, !busySend, async (signal, markSubmitted) => {
-        const attachmentRefs = await awaitPendingUploads(signal);
+        const attachmentRefs = await awaitUploads(uploadIds, signal);
         assertNotCancelled(signal);
         if (acpMode && planRequested) await setIndependentPlanMode(true);
         return workspace.chat.serialize(async () => {

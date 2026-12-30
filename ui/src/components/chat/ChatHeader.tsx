@@ -171,7 +171,14 @@ export function ChatHeader({
           </Button>
         </Tooltip>
       )}
-      {embedded && <IconButton aria-label={m.chat_search_title()} data-tip={findOpen ? undefined : m.chat_search_title()} aria-expanded={findOpen} aria-keyshortcuts="Control+f Meta+f" onClick={onFind}><Search size={16} /></IconButton>}
+      {embedded && (
+        <IconButton
+          aria-label={m.chat_search_title()} data-tip={findOpen ? undefined : m.chat_search_title()} aria-expanded={findOpen}
+          aria-keyshortcuts="Control+f Meta+f" onClick={onFind}
+        >
+          <Search size={16} />
+        </IconButton>
+      )}
       </div>
     </div>
   );

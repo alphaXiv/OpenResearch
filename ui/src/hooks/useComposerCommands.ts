@@ -15,20 +15,24 @@ import { errorText } from "@/utils/errorText";
 import { autoDir, ltr } from "@/utils/i18n";
 import { showAlert } from "@/utils/showAlert";
 
+export type ComposerParts = { chat: Chat; composer: Composer; agent: AgentChoice; plan: PlanMode; newChat: NewChat };
 export type ComposerCommands = ReturnType<typeof useComposerCommands>;
 
-export function useComposerCommands(
-  { projectId, activeId, embedded, sideParentSessionId, openSession, messages, busy, dispatch, setSessions, projectVisitRef, scopeRef, onActiveSessionChangeRef }: Chat,
-  { edit, composerRef, setMenuDismissed, setSettingsError }: Composer,
-  { composerSelection, activeHarness, planActivation, pickedPlanMode, canRun, openModelPicker }: AgentChoice,
-  { planOverrideRef, togglePlanMode }: PlanMode,
-  { startChatIn, openNewSession }: NewChat,
-  { assistantLabel, onOpenSideChat, showResumeDialog }: {
-    assistantLabel: string;
-    onOpenSideChat?: (parentSessionId: string, question: string) => void;
-    showResumeDialog: (onImport: (chat: NativeChat) => void) => void;
+export function useComposerCommands({
+  chat: {
+    projectId, activeId, embedded, sideParentSessionId, openSession, messages, busy, dispatch, setSessions,
+    projectVisitRef, scopeRef, onActiveSessionChangeRef,
   },
-) {
+  composer: { edit, composerRef, setMenuDismissed, setSettingsError },
+  agent: { composerSelection, activeHarness, planActivation, pickedPlanMode, canRun, openModelPicker },
+  plan: { planOverrideRef, togglePlanMode },
+  newChat: { startChatIn, openNewSession },
+  assistantLabel, onOpenSideChat, showResumeDialog,
+}: ComposerParts & {
+  assistantLabel: string;
+  onOpenSideChat?: (parentSessionId: string, question: string) => void;
+  showResumeDialog: (onImport: (chat: NativeChat) => void) => void;
+}) {
   const workspace = useWorkspace();
 
   function runComposerCommand(name: ComposerCommandName, argument = ""): boolean {
