@@ -1,103 +1,52 @@
 import type {
-  CodeTree as CodeTreeOutput,
-  Commands,
-  Routes,
-  CreatedProject,
-  FilePresentation,
-  ProjectFileResponse,
-  ProjectSettings,
-  ProjectView,
-  SearchScope,
-  SidebarTotals,
-  UploadedAttachment,
-  FailureCause,
-} from "./api.gen";
-
-
-import type {
-  StoredAgentSelection,
-  SidebarCard as GeneratedSidebarCard,
-  Contact,
-  SetupCommand,
-  SidebarSession,
-  SessionCurrentRun,
-  ChatActiveRun as GeneratedActiveRun,
-  ChatSession as SessionView,
-  SwarmDetail as GeneratedSwarmDetail,
-  AcpDefinition,
-  AfterQuit,
   AgentIcon,
   AgentIconColor,
-  AgentLabel,
-  AgentProfile,
   AlphaXivFolders,
   AlphaXivPage,
   ApiRun,
-  ChangedFile,
-  ChangedStatus,
-  CitedMessage,
-  ComputeDefault,
-  ComputeSettings,
+  CodeTree as CodeTreeOutput,
+  Commands,
   ComputeTarget,
-  ComputeTargetId,
-  ComputeUsage,
   ConnectionView,
-  GpuUsage,
+  Contact,
+  CreatedProject,
+  FailureCause,
+  FilePresentation,
+  ChatActiveRun as GeneratedActiveRun,
+  SidebarCard as GeneratedSidebarCard,
+  SwarmDetail as GeneratedSwarmDetail,
   Harness,
   HarnessId,
   HarnessModel,
-  HarnessOptions,
-  HfSettings,
-  HfTokenSource,
-  HfValidationStatus,
-  Instructions,
-  MachineUsage,
-  ModalSettings,
-  ModalTokenSource,
-  ModelName,
-  ModelVariant,
-  OpenCodeFormField,
-  OpenResearchSettings,
+  NativeChatView,
   OptionChoice,
-  PendingAgent,
-  PendingRun,
-  PendingSession,
-  PendingWork,
-  PendingWrite,
-  PlanUsage,
-  ProcessUsage,
+  ProjectFileResponse,
+  ProjectSettings,
+  ProjectView,
   ProviderView,
-  QueuedMessage,
-  RestartReq,
+  Routes,
   RunLogPage,
-  RunStatus,
+  SearchScope,
+  SessionCurrentRun,
   SessionExperimentRow,
-  SessionWorktree,
+  ChatSession as SessionView,
+  SetupCommand,
   SidebarCursor,
-  SlurmSettings,
-  SshHost,
-  SshSettings,
+  SidebarSession,
+  SidebarTotals,
+  StoredAgentSelection,
   StoredSwarm,
   StoredSwarmPost,
   StoredSwarmQuestion,
   SwarmAgentConfig,
-  SwarmConfig,
   SwarmMemberRow,
   SwarmSpendView,
-  UiState,
-  UsageLimit,
-  UsageMachine,
-  UsageReport,
-  UsageTarget,
-  UsageRun,
-  UsagePlace,
-  Cost,
-  NativeChatView,
   WireMessage,
   WirePart,
   WirePrompt,
   WireToolState,
 } from "./api.gen";
+
 export type {
   AcpDefinition,
   AfterQuit,
@@ -155,7 +104,7 @@ export type {
   UsagePlace,
   Cost,
   UploadedAttachment,
-};
+} from "./api.gen";
 type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
 export type LogPage = RunLogPage;
@@ -232,8 +181,6 @@ export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
 
 
-
-
 export type RunContact = Exclude<Contact, { type: "live" }>;
 
 export type OnboardingSelection = StoredAgentSelection;
@@ -246,20 +193,12 @@ export type AgentSelection = StoredAgentSelection;
 
 
 
-
-
-
-
 export type CreateProjectResult = Omit<CreatedProject, "project"> & { project: Project };
 
 
 
 
-
-
 export type LogIdent = string;
-
-
 
 
 
@@ -282,14 +221,9 @@ export type FileAction =
 
 
 
-
-
-
 export type OverleafResolution = "keep-local" | "take-overleaf";
 
-
 export type CodeTree = CodeTreeOutput;
-
 
 
 
@@ -298,7 +232,6 @@ export const githubBranchUrl = (owner: string, repo: string, branch: string) =>
     .split("/")
     .map(encodeURIComponent)
     .join("/")}`;
-
 
 
 
@@ -311,15 +244,6 @@ export type InstallChannel =
   | "homebrew"
   | "nix"
   | "unknown";
-
-
-
-
-
-
-
-
-
 
 
 
@@ -367,9 +291,6 @@ export interface ArtifactFileMetadata {
 
 
 
-
-
-
 export type OnboardingStep = "welcome" | "environment" | "profile";
 export type FirstActionSurface = "demo" | "project";
 export type FirstAction =
@@ -396,8 +317,6 @@ export type WorkspacePane = "search" | "files" | "artifacts" | "experiments" | "
 
 
 
-
-
 export function harnessModelLabel(model: HarnessModel): string {
   if (!model.id.startsWith("orx-local-")) return model.displayName ? tidyModelName(model.displayName) : modelLabel(model.id);
   const provider = model.displayName?.split(" · ").slice(1).join(" · ").replace(/ \(local\)$/, "");
@@ -407,7 +326,6 @@ export function harnessModelLabel(model: HarnessModel): string {
   const label = modelLabel(model.id.replace(/-(?:FP|BF)\d+$/i, ""));
   return endpoint ? `${label} · ${endpoint}` : label;
 }
-
 
 
 /**
@@ -493,15 +411,11 @@ export function reconcileReasoning(
 }
 
 
-
 export type ProjectIcon = AgentIcon | { color?: AgentIconColor; file: string };
 
 
 
-
-
 export type HarnessSetupCommands = SetupCommand;
-
 
 export interface SkillInfo {
   name: string;
@@ -511,7 +425,6 @@ export interface SkillInfo {
   description: string;
   source?: "builtin" | "user" | "project" | "command";
 }
-
 
 
 
@@ -547,7 +460,6 @@ export function tidyModelName(name: string): string {
     .replace(/(?<![A-Z]{2})-(?=[A-Z])|(?<=[a-z])-(?=\d)/g, " ")
     .replace(/(?<![\w-])(?!(?:and|for|the|via|with)\b)[a-z]{3,}\b/g, (word) => MODEL_WORDS[word] ?? word[0].toUpperCase() + word.slice(1))).join(""), ...owner].join(" · ");
 }
-
 
 export interface ToolInput {
   outputFiles?: string[];
@@ -597,9 +509,6 @@ export interface SwarmSetupProposal {
 
 
 
-
-
-
 export type { ChatShownRun as SwarmShownRun };
 
 export type ChatPart = Omit<WirePart, "state" | "prompt" | "children"> & {
@@ -611,11 +520,6 @@ export type ChatPart = Omit<WirePart, "state" | "prompt" | "children"> & {
 };
 
 export type ChatMessage = Omit<WireMessage, "parts"> & { parts: ChatPart[]; uploadIds?: number[]; submitted?: boolean };
-
-
-
-
-
 
 
 
@@ -655,8 +559,6 @@ export interface TurnOptions {
   planMode?: boolean;
   reasoningLevel?: string | null;
 }
-
-
 
 
 
@@ -713,9 +615,7 @@ export function backendDetail(backend: Run["backend"]): string {
 
 
 
-
 export type OpenCodeAnswer = string | number | boolean;
-
 
 export interface OpenCodeSignIn {
   attempt: string;
@@ -723,7 +623,6 @@ export interface OpenCodeSignIn {
   mode: "auto" | "code";
   instructions: string;
 }
-
 
 
 
@@ -737,7 +636,6 @@ export interface OpenedSharedProject {
   project: Project;
   missingBranches: string[];
 }
-
 
 
 export type SharedSource = File | string | { link: string };
