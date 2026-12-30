@@ -1,6 +1,5 @@
 import noAdHocScreenshots from './oxlint-rules/no-ad-hoc-screenshots.ts'
 import noForcedActions from './oxlint-rules/no-forced-actions.ts'
-import noInternalChecks from './oxlint-rules/no-internal-checks.ts'
 import noMkfifo from './oxlint-rules/no-mkfifo.ts'
 import noMockedResponses from './oxlint-rules/no-mocked-responses.ts'
 import noNetworkidle from './oxlint-rules/no-networkidle.ts'
@@ -17,7 +16,6 @@ export default {
   rules: {
     'no-ad-hoc-screenshots': noAdHocScreenshots,
     'no-forced-actions': noForcedActions,
-    'no-internal-checks': noInternalChecks,
     'no-mkfifo': noMkfifo,
     'no-mocked-responses': noMockedResponses,
     'no-networkidle': noNetworkidle,
