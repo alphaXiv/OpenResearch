@@ -1,6 +1,7 @@
-import { useCallback, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import { mutPostSwarmMessage } from "@/mutations/swarms";
+import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
 export function useSwarmComposer({
@@ -23,11 +24,11 @@ export function useSwarmComposer({
   const [replyToId, setReplyToId] = useState<number | null>(null);
   const [posting, setPosting] = useState(false);
 
-  const handleReplyPost = useCallback((postId: number) => {
+  const handleReplyPost = useStableCallback((postId: number) => {
     if (starting) return;
     setReplyToId(postId);
     composerRef.current?.focus();
-  }, [starting, composerRef]);
+  });
 
   async function sendPost() {
     const trimmed = draft.trim();

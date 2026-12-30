@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useRef, type RefObject } from "react";
+import { useMemo, useRef, type RefObject } from "react";
 import type { SwarmDetail, SwarmPost } from "@/api/api";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import { mutMarkSwarmRead } from "@/mutations/swarms";
+import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
 export function useSwarmReadTracking({
@@ -25,7 +26,7 @@ export function useSwarmReadTracking({
   );
   const latestPostId = posts.at(-1)?.id ?? 0;
 
-  const markAsRead = useCallback(async () => {
+  const markAsRead = useStableCallback(async () => {
     if (starting || latestPostId <= swarm.userLastReadPostId) return;
     const focusedNew = unreadDividerRef.current?.contains(document.activeElement);
     try {
@@ -36,11 +37,7 @@ export function useSwarmReadTracking({
     } catch (err) {
       setBoardError(err instanceof Error ? err.message : String(err));
     }
-  }, [latestPostId, starting, swarm.id, swarm.userLastReadPostId, workspace, composerRef, setBoardError]);
+  });
 
-  const markAsReadRef = useRef(markAsRead);
-  markAsReadRef.current = markAsRead;
-  const markAsReadStable = useCallback(() => void markAsReadRef.current(), []);
-
-  return { firstUnreadPost, unreadDividerRef, markAsReadStable };
+  return { firstUnreadPost, unreadDividerRef, markAsRead };
 }

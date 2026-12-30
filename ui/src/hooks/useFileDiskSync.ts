@@ -32,9 +32,7 @@ export function useFileDiskSync({
   const isAbsolute = source === "abs";
   const editState = bufferSession.getSnapshot();
   const updateEditState = bufferSession.set;
-  const { saving } = bufferSession;
-  const { saveRevision } = bufferSession;
-  const { setSaveError } = bufferSession;
+  const { saving, saveRevision, setSaveError } = bufferSession;
   const reload = useCallback(() => {
     if (!bufferSession.saving) setNonce((value) => value + 1);
   }, [bufferSession, setNonce]);

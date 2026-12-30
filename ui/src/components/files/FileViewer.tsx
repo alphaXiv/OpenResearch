@@ -128,15 +128,17 @@ export function FileViewer({
     setActivated(true);
     onRestoreActivated?.();
   };
-  const { saving } = bufferSession;
-  const { saveError } = bufferSession;
-  const { editing } = bufferSession;
+  const { saving, saveError, editing } = bufferSession;
   const bodyRef = useRef<HTMLDivElement>(null);
   const selectableContentRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [copiedContents, setCopiedContents] = useState(false);
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
   const scrollPositionRef = useRef(scrollPosition);
+  const rememberScrollPosition = (position: FileScrollPosition) => {
+    scrollPositionRef.current = position;
+    onScrollPositionChange?.(position);
+  };
   const data = loaded?.file ?? null;
   const artifactsMode = loaded?.source === "artifact";
   const mediaKind = mediaPreviewKind(data?.presentation);
@@ -548,12 +550,10 @@ export function FileViewer({
         className="file-view-body flex-1 min-h-0 overflow-auto bg-background"
         tabIndex={canSelectContents ? 0 : undefined}
         onScroll={(event) => {
-          const position = {
+          rememberScrollPosition({
             top: Math.max(0, event.currentTarget.scrollTop),
             left: Math.max(0, event.currentTarget.scrollLeft),
-          };
-          scrollPositionRef.current = position;
-          onScrollPositionChange?.(position);
+          });
         }}
       >
         {error && data === null ? (
@@ -572,10 +572,7 @@ export function FileViewer({
             scrollRequest={settledLineScrollRequest}
             onScrollRequestHandled={onLineScrollRequestHandled}
             scrollPosition={scrollPositionRef.current}
-            onScrollPositionChange={(position) => {
-              scrollPositionRef.current = position;
-              onScrollPositionChange?.(position);
-            }}
+            onScrollPositionChange={rememberScrollPosition}
           />
         ) : showingMarkdownPreview ? (
           <MarkdownEditor
@@ -589,10 +586,7 @@ export function FileViewer({
             scrollRequest={settledLineScrollRequest}
             onScrollRequestHandled={onLineScrollRequestHandled}
             scrollPosition={scrollPositionRef.current}
-            onScrollPositionChange={(position) => {
-              scrollPositionRef.current = position;
-              onScrollPositionChange?.(position);
-            }}
+            onScrollPositionChange={rememberScrollPosition}
             resolveImage={resolveMarkdownImage}
             onOpenLink={openMarkdownLink}
             onOpenFile={openResolvedFile}
@@ -640,10 +634,7 @@ export function FileViewer({
             path={path}
             truncated={data.truncated}
             scrollPosition={scrollPositionRef.current}
-            onScrollPositionChange={(position) => {
-              scrollPositionRef.current = position;
-              onScrollPositionChange?.(position);
-            }}
+            onScrollPositionChange={rememberScrollPosition}
           />
         ) : (
           <>

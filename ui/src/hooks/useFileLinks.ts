@@ -11,6 +11,7 @@ import {
   type ImageCandidate,
 } from "@/utils/files/markdownTarget";
 import type { TabOpenIntent } from "@/utils/tabPreview";
+import { useStableCallback } from "./useStableCallback";
 import { useWorkspace } from "./useWorkspace";
 
 export function useFileLinks({
@@ -97,12 +98,11 @@ export function useFileLinks({
     },
     [artifactsMode, artifactUrl, isAbsolute, parentFolder, projectId, rawFileUrl, viewFileUrl],
   );
-  const onOpenFileRef = useRef(onOpenFile);
-  onOpenFileRef.current = onOpenFile;
+  const openFile = useStableCallback((path: string, intent: TabOpenIntent) => onOpenFile?.(path, sessionId, gitRef, intent));
   const openResolvedFile = useCallback(
     (target: string, intent: TabOpenIntent = "preview") =>
-      onOpenFileRef.current?.(artifactsMode ? `artifacts/${target}` : target, sessionId, gitRef, intent),
-    [artifactsMode, gitRef, sessionId],
+      openFile(artifactsMode ? `artifacts/${target}` : target, intent),
+    [artifactsMode, openFile],
   );
   const openHtmlLink = useCallback(
     (href: string) => {
@@ -117,7 +117,7 @@ export function useFileLinks({
       const { path } = splitLineSuffix(href);
       const native = nativeMarkdownPath(path);
       if (native) {
-        onOpenFileRef.current?.(native, sessionId, gitRef, intent);
+        openFile(native, intent);
         return;
       }
       if (isExternalMarkdownTarget(path)) {
@@ -127,7 +127,7 @@ export function useFileLinks({
       const target = resolveMarkdownFilePath(path);
       if (target) openResolvedFile(target, intent);
     },
-    [gitRef, openResolvedFile, resolveMarkdownFilePath, sessionId],
+    [openFile, openResolvedFile, resolveMarkdownFilePath],
   );
 
   return { rawFileUrl, viewFileUrl, resolveMarkdownImage, openResolvedFile, openHtmlLink, openMarkdownLink };

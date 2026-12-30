@@ -1,25 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowDown,
-  CornerDownLeft,
-  X,
-} from "lucide-react";
-import {
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  modelLabel,
-  tidyModelName,
-  type Harness,
-  type SwarmDetail,
-  type SwarmMember,
-} from "@/api/api";
+import { ArrowDown, CornerDownLeft, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import type { Harness, SwarmDetail, SwarmMember } from "@/api/api";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import type { TabOpenIntent } from "@/utils/tabPreview";
+import { useStableCallback } from "@/hooks/useStableCallback";
 import { useSwarmComposer } from "@/hooks/useSwarmComposer";
 import { useSwarmFeedScroll } from "@/hooks/useSwarmFeedScroll";
 import { useSwarmMentionCompletion } from "@/hooks/useSwarmMentionCompletion";
@@ -27,15 +13,12 @@ import { useSwarmReadTracking } from "@/hooks/useSwarmReadTracking";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import type { OpenFile } from "@/components/files/FileReference";
-import { ModelMark } from "@/components/settings/HarnessLogo";
 import { ChatImageScope, MentionContext } from "@/components/files/Md";
 import { swarmMention } from "./MentionChip";
 import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "@/components/ui";
-import { cn } from "@/components/ui/cn";
-import { AgentShapeMark } from "./AgentShapeMark";
 import type { SwarmPostJumpTarget } from "./SwarmBoardContext";
-import { asAgentShape, memberModelName, memberToneClasses } from "@/utils/swarmConfig";
-import { SwarmIcon } from "./SwarmIcon";
+import { memberModelName } from "@/utils/swarmConfig";
+import { SwarmMentionMenu } from "./SwarmMentionMenu";
 import { SwarmPingBar } from "./SwarmPingBar";
 import { SwarmPostRow } from "./SwarmPostRow";
 import { useYouName } from "./YouMark";
@@ -96,46 +79,18 @@ export function SwarmBoardView({
     [harnesses, members],
   );
 
-  const membersByIdRef = useRef(membersById);
-  membersByIdRef.current = membersById;
-  const membersByNameRef = useRef(membersByName);
-  membersByNameRef.current = membersByName;
-  const onInspectMemberRef = useRef(onInspectMember);
-  onInspectMemberRef.current = onInspectMember;
-  const onOpenExperimentRef = useRef(onOpenExperiment);
-  onOpenExperimentRef.current = onOpenExperiment;
-  const onOpenFileRef = useRef(onOpenFile);
-  onOpenFileRef.current = onOpenFile;
-  const onOpenRunRef = useRef(onOpenRun);
-  onOpenRunRef.current = onOpenRun;
-  const onOpenDirectorRef = useRef(onOpenDirector);
-  onOpenDirectorRef.current = onOpenDirector;
-
-  const inspectMemberById = useCallback((memberId: string, jump?: SwarmPostJumpTarget) => {
-    const target = membersByIdRef.current.get(memberId);
-    if (target) onInspectMemberRef.current(target, jump);
-  }, []);
-
-  const openExperimentStable = useCallback((experimentId: string, runId?: string) => {
-    onOpenExperimentRef.current(experimentId, runId);
-  }, []);
-
-  const openFileStable = useCallback<OpenFile>((path, line, exp, ref, intent) => {
-    onOpenFileRef.current?.(path, line, exp, ref, intent);
-  }, []);
-
-  const openRunStable = useCallback((runId: string, intent: TabOpenIntent) => {
-    onOpenRunRef.current?.(runId, intent);
-  }, []);
-
-  const openDirectorStable = useCallback((jump?: SwarmPostJumpTarget) => {
-    onOpenDirectorRef.current?.(jump);
-  }, []);
-
-  const renderSwarmMention = useCallback((token: string) => swarmMention(token, membersByNameRef.current, {
-    inspect: (member) => onInspectMemberRef.current(member),
-    openDirector: () => onOpenDirectorRef.current?.(),
-  }), []);
+  const inspectMemberById = useStableCallback((memberId: string, jump?: SwarmPostJumpTarget) => {
+    const member = membersById.get(memberId);
+    if (member) onInspectMember(member, jump);
+  });
+  const openExperiment = useStableCallback(onOpenExperiment);
+  const openFile = useStableCallback((...args: Parameters<OpenFile>) => onOpenFile?.(...args));
+  const openRun = useStableCallback((runId: string, intent: TabOpenIntent) => onOpenRun?.(runId, intent));
+  const openDirector = useStableCallback((jump?: SwarmPostJumpTarget) => onOpenDirector?.(jump));
+  const renderSwarmMention = useStableCallback((token: string) => swarmMention(token, membersByName, {
+    inspect: (member) => onInspectMember(member),
+    openDirector: () => onOpenDirector?.(),
+  }));
 
   const {
     feedRef,
@@ -149,7 +104,7 @@ export function SwarmBoardView({
     scrollToBottom,
     scrollToMessage,
   } = useSwarmFeedScroll({ swarmId: swarm.id, posts, focusedPost });
-  const { firstUnreadPost, unreadDividerRef, markAsReadStable } =
+  const { firstUnreadPost, unreadDividerRef, markAsRead } =
     useSwarmReadTracking({ swarm, posts, starting, composerRef, setBoardError });
   const { draft, setDraft, replyToId, setReplyToId, posting, sendPost, handleReplyPost } =
     useSwarmComposer({ swarmId: swarm.id, starting, composerRef, stickToBottom, scrollToBottom, setBoardError });
@@ -188,16 +143,8 @@ export function SwarmBoardView({
                 {virtualizer.getVirtualItems().map((virtualRow) => {
                   const post = posts.at(virtualRow.index);
                   if (!post) return null;
-                  const member = post.authorMemberId ? membersById.get(post.authorMemberId) : undefined;
-                  const isFirstUnread = firstUnreadPost?.id === post.id;
-                  const replyTarget = post.replyToPostId ? postsById.get(post.replyToPostId) : undefined;
-                  const replyMember = replyTarget?.authorMemberId ? membersById.get(replyTarget.authorMemberId) : undefined;
-                  const runOwner = post.meta?.ownerMemberId ? membersById.get(post.meta.ownerMemberId) : undefined;
-                  const runReviewer = post.meta?.reviewerMemberId ? membersById.get(post.meta.reviewerMemberId) : undefined;
-                  const linkedQuestion = post.meta?.questionId ? questionsById.get(post.meta.questionId) : undefined;
-                  const prettyModelName = member
-                    ? (prettyModelByMember.get(member.id) ?? tidyModelName(modelLabel(member.model)))
-                    : undefined;
+                  const member = membersById.get(post.authorMemberId ?? "");
+                  const replyTo = post.replyToPostId ? postsById.get(post.replyToPostId) : undefined;
 
                   return (
                     <div
@@ -209,47 +156,26 @@ export function SwarmBoardView({
                     >
                       <SwarmPostRow
                         post={post}
-                        isFirstUnread={isFirstUnread}
-                        isHighlighted={highlightedId === post.id}
-                        unreadDividerRef={isFirstUnread ? unreadDividerRef : undefined}
-                        memberId={member?.id}
-                        memberName={member?.name}
-                        memberShape={member?.shape}
-                        memberTone={member?.tone}
-                        memberModel={member?.model}
-                        memberHarness={member?.harness}
-                        prettyModelName={prettyModelName}
-                        replyTargetId={replyTarget?.id}
-                        replyAuthorKind={replyTarget?.authorKind}
-                        replyMemberName={replyMember?.name}
-                        replyMemberShape={replyMember?.shape}
-                        replyMemberTone={replyMember?.tone}
-                        replyPreview={
-                          replyTarget
-                            ? (replyTarget.meta?.slug
-                              ? `${replyTarget.meta.slug} · ${replyTarget.meta.summary ?? replyTarget.body}`
-                              : replyTarget.body)
-                            : undefined
-                        }
-                        runOwnerId={runOwner?.id}
-                        runOwnerName={runOwner?.name}
-                        runOwnerShape={runOwner?.shape}
-                        runOwnerTone={runOwner?.tone}
-                        runReviewerId={runReviewer?.id}
-                        runReviewerName={runReviewer?.name}
-                        runReviewerShape={runReviewer?.shape}
-                        runReviewerTone={runReviewer?.tone}
-                        question={linkedQuestion}
+                        member={member}
+                        modelName={member && prettyModelByMember.get(member.id)}
+                        replyTo={replyTo}
+                        replyToMember={membersById.get(replyTo?.authorMemberId ?? "")}
+                        runOwner={membersById.get(post.meta?.ownerMemberId ?? "")}
+                        runReviewer={membersById.get(post.meta?.reviewerMemberId ?? "")}
+                        question={questionsById.get(post.meta?.questionId ?? "")}
                         swarmPaused={swarm.status === "paused"}
+                        isFirstUnread={firstUnreadPost?.id === post.id}
+                        isHighlighted={highlightedId === post.id}
+                        unreadDividerRef={unreadDividerRef}
                         onInspectMemberById={inspectMemberById}
-                        onOpenExperiment={openExperimentStable}
-                        onOpenFile={onOpenFile ? openFileStable : undefined}
-                        onOpenRun={onOpenRun ? openRunStable : undefined}
-                        onOpenDirector={onOpenDirector ? openDirectorStable : undefined}
+                        onOpenExperiment={openExperiment}
+                        onOpenFile={onOpenFile && openFile}
+                        onOpenRun={onOpenRun && openRun}
+                        onOpenDirector={onOpenDirector && openDirector}
                         onOpenQuestion={onOpenQuestion}
                         onJumpToMessage={scrollToMessage}
                         onReply={handleReplyPost}
-                        onMarkRead={markAsReadStable}
+                        onMarkRead={markAsRead}
                       />
                     </div>
                   );
@@ -295,70 +221,12 @@ export function SwarmBoardView({
           />
           <div className="composer-frame relative flex flex-col min-h-0 rounded-xl bg-surface">
             {mentionOptions.length > 0 && (
-              <div
-                role="listbox"
-                aria-label={m.swarm_mention_action()}
-                className="absolute inset-x-0 bottom-full z-40 mb-1.5 max-h-60 overflow-y-auto rounded-xl border border-border bg-background p-1.5 shadow-menu"
-              >
-                {mentionOptions.map((option, idx) => {
-                  const active = idx === mentionIndex;
-                  const tones = option.member ? memberToneClasses(option.member.tone) : null;
-                  return (
-                    <button
-                      key={option.handle}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        applyMentionOption(option);
-                      }}
-                      onMouseEnter={() => setMentionIndex(idx)}
-                      className={cn(
-                        "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs transition-colors duration-100 ease-standard",
-                        active ? "bg-surface text-text" : "text-subtext hover:bg-surface/60",
-                      )}
-                    >
-                      {option.member ? (
-                        <AgentShapeMark
-                          shape={asAgentShape(option.member.shape)}
-                          size={12}
-                          className={tones?.toneClass}
-                        />
-                      ) : (
-                        <SwarmIcon size={12} className="shrink-0 text-ink-amber" />
-                      )}
-                      <span
-                        className={cn(
-                          "font-medium",
-                          option.member ? tones?.toneClass : "text-ink-amber",
-                        )}
-                      >
-                        {autoDir(option.handle)}
-                      </span>
-                      {option.member ? (
-                        <span className="inline-flex min-w-0 items-center gap-1 truncate text-subtext">
-                          <ModelMark model={{ id: option.member.model }} harness={option.member.harness} size={11} />
-                          <span className="truncate">{autoDir(option.prettyModel ?? option.member.model)}</span>
-                        </span>
-                      ) : (
-                        <span className="truncate text-2xs text-muted">
-                          {m.swarm_mention_all_description()}
-                        </span>
-                      )}
-                      {option.member && (
-                        <span
-                          className={cn(
-                            "ms-auto size-1.5 shrink-0 rounded-full",
-                            option.member.busy ? "bg-accent-green" : "bg-border-strong",
-                          )}
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <SwarmMentionMenu
+                options={mentionOptions}
+                activeIndex={mentionIndex}
+                onActivate={setMentionIndex}
+                onChoose={applyMentionOption}
+              />
             )}
 
             <div className="composer-box relative flex flex-col min-h-0 rounded-xl border border-border bg-background shadow-control-subtle">

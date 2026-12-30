@@ -32,9 +32,7 @@ export function useFileBuffer({
   useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
   const editState = bufferSession.getSnapshot();
   const updateEditState = bufferSession.set;
-  const { setSaving } = bufferSession;
-  const { saveError } = bufferSession;
-  const { setSaveError } = bufferSession;
+  const { saveError, setSaving, setSaveError } = bufferSession;
   const data = loaded?.file ?? null;
   const filePath = editState && isDirtyFileBuffer(editState)
     ? editState.path

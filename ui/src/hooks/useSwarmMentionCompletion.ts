@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type RefObject } from "react";
 import { modelLabel, tidyModelName, type SwarmMember } from "@/api/api";
 import type { ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 
-interface MentionOption {
+export interface MentionOption {
   handle: string;
   member?: SwarmMember;
   prettyModel?: string;
