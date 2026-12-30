@@ -462,7 +462,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
             event_clients: event_clients.clone(),
         }));
-    terminals.adopt(keep::entries()?).await;
+    terminals.adopt(keeper_client::entries()?).await;
     if let Err(error) = remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }

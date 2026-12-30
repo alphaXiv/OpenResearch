@@ -22,13 +22,11 @@ diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
 once_cell = "1"
-orx-host-proto = { path = "../orx-host-proto" }
-orx-signals = { path = "../orx-signals" }
-orx-usage = { path = "../orx-usage" }
 projects = { path = "../projects" }
 # The watcher's count tokens and its sentence length (src/watch); both already in the tree,
-# regex through orx-signals and unicode-segmentation through the desktop window (tao).
+# regex through supervisor-shared and unicode-segmentation through the desktop window (tao).
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+supervisor-shared = { path = "../supervisor-shared" }
 unicode-segmentation = "1"
 remote = { path = "../remote" }
 reqwest.workspace = true

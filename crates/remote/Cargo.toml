@@ -20,11 +20,11 @@ base64.workspace = true
 diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
-host-binary = { path = "../host-binary" }
+supervisor-binary = { path = "../supervisor-binary" }
 hyper.workspace = true
 hyper-util.workspace = true
-orx-host-proto = { path = "../orx-host-proto" }
 reqwest.workspace = true
+supervisor-shared = { path = "../supervisor-shared" }
 rusqlite.workspace = true
 schemars.workspace = true
 semver.workspace = true

@@ -23,10 +23,10 @@ use compute::adapters::{local::Local, ssh::Ssh};
 use compute::backend::{Ledger, Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use compute::StoredRun;
-use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
 use store::Store;
+use supervisor_shared::messages::LogInfo;
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
@@ -1163,9 +1163,12 @@ impl Runtime {
             .join(format!("{run}.json"))
     }
 
-    fn held_signals(&self, run: &str) -> Result<Option<orx_signals::Snapshot>, String> {
+    fn held_signals(
+        &self,
+        run: &str,
+    ) -> Result<Option<supervisor_shared::signals::Snapshot>, String> {
         let path = self.signals_path(run);
-        let held = compute::adapters::local::signals::load(&path)
+        let held = supervisor_shared::signals::load(&path)
             .map_err(|error| format!("Run {run}'s signal checkpoint cannot be read: {error}"))?;
         if held.is_some() {
             return Ok(held);
@@ -1188,7 +1191,7 @@ impl Runtime {
     fn signal_progress(&self, run: &str) -> [Option<(String, u64)>; 2] {
         let path = self.signals_path(run);
         [path.with_extension("replay"), path].map(|path| {
-            compute::adapters::local::signals::load(&path)
+            supervisor_shared::signals::load(&path)
                 .ok()
                 .flatten()
                 .map(|s| (s.generation, s.rev))
@@ -1313,7 +1316,7 @@ impl Runtime {
             loop {
                 let range = ByteRange {
                     start: cursor,
-                    end: end.min(cursor + orx_host_proto::MAX_PAGE_LEN),
+                    end: end.min(cursor + supervisor_shared::messages::MAX_PAGE_LEN),
                 };
                 match backend
                     .read_log(run, LogFile::Log, range, Some(&ident))
@@ -1520,16 +1523,21 @@ impl super::Runs {
         Ok(())
     }
 
-    pub(crate) async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
+    pub(crate) async fn cleanup(
+        &self,
+        run: &WatchedRun,
+    ) -> Result<supervisor_shared::messages::CleanupAck> {
         if run.handle.is_local() {
             return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
         if run.handle.is_rental() {
             let backend = self.runtime.backend_for(&Key::of_handle(&run.handle)?)?;
             return match backend.stop(run, Stop::Leftovers).await {
-                super::StopProof::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
+                super::StopProof::Verified => {
+                    Ok(supervisor_shared::messages::CleanupAck::NothingLingering)
+                }
                 super::StopProof::Undelivered { detail } => bail!("{detail}"),
-                _ => Ok(orx_host_proto::CleanupAck::Accepted),
+                _ => Ok(supervisor_shared::messages::CleanupAck::Accepted),
             };
         }
         let key = Key::of_handle(&run.handle)?;
@@ -1627,8 +1635,8 @@ impl super::Runs {
     pub(crate) async fn request_live(
         &self,
         host: LiveHost,
-        body: orx_host_proto::Request,
-    ) -> Result<Option<orx_host_proto::Response>> {
+        body: supervisor_shared::messages::Request,
+    ) -> Result<Option<supervisor_shared::messages::Response>> {
         let key = match host {
             LiveHost::Rental(run) => {
                 let alias = RunsDb(&*self.runtime.store()?)

@@ -1,7 +1,5 @@
 use super::{askpass::Askpass, deadline, Config, Unsupported};
 use anyhow::{anyhow, bail, Context, Result};
-use host_binary::{Binary, MAX_BOOTSTRAP_BINARY_LEN};
-use orx_host_proto::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 #[cfg(unix)]
@@ -10,6 +8,10 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use supervisor_binary::{Binary, MAX_BOOTSTRAP_BINARY_LEN};
+use supervisor_shared::messages::{
+    ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION,
+};
 use system::process::sh_quote;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -538,7 +540,7 @@ impl Session {
             "macos" => "Darwin",
             os => os,
         };
-        Ok(host_binary::binary(directory, os, &arch).is_ok_and(|binary| binary.sha == sha))
+        Ok(supervisor_binary::binary(directory, os, &arch).is_ok_and(|binary| binary.sha == sha))
     }
 
     async fn hello(&mut self) -> Result<(String, String, String)> {
@@ -618,7 +620,7 @@ pub async fn write(
     message: &Message<Request>,
 ) -> Result<()> {
     let mut bytes = Vec::new();
-    orx_host_proto::write_frame(&mut bytes, message)?;
+    supervisor_shared::messages::write_frame(&mut bytes, message)?;
     writer.write_all(&bytes).await?;
     writer.flush().await?;
     Ok(())
@@ -634,7 +636,8 @@ pub async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Message<Respo
     let mut bytes = vec![0; len + 4];
     bytes[..4].copy_from_slice(&prefix);
     reader.read_exact(&mut bytes[4..]).await?;
-    orx_host_proto::read_frame(&mut bytes.as_slice())?.ok_or_else(|| anyhow!("orx-host EOF"))
+    supervisor_shared::messages::read_frame(&mut bytes.as_slice())?
+        .ok_or_else(|| anyhow!("orx-host EOF"))
 }
 
 fn diagnostics(stderr: &str) -> impl Iterator<Item = &str> {

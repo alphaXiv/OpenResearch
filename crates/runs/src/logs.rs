@@ -204,7 +204,7 @@ pub fn kept_page(
         }
         if expected.is_some_and(|ident| *ident != kept.ident) {
             return Ok(Some(LogPage::Reset {
-                info: Some(orx_host_proto::LogInfo {
+                info: Some(supervisor_shared::messages::LogInfo {
                     ident: kept.ident.clone(),
                     len: known_len.unwrap_or(kept.offset + kept.len),
                 }),
