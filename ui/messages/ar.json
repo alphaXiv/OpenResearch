@@ -2065,6 +2065,7 @@
   "settings_agent_use": "استخدام {name}",
   "settings_found_config": "في إعدادات OpenCode لديك",
   "settings_found_signed_in": "مسجّل الدخول في OpenCode",
+  "settings_terminal_login": "مسجّل الدخول في الطرفية فقط",
   "settings_found_opencode": "في OpenCode",
   "settings_found_config_file": "ملف الإعدادات",
   "settings_found_config_note": "لحذف هذا المزوّد، أزله من {path}، أو أوقفه هنا.",

@@ -176,7 +176,7 @@ static CREDENTIALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const CREDENTIAL_COLUMNS: &str =
     "id, integration_id, label, value, connector_id, method_id, active, time_created, time_updated";
 
-pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
+pub fn copy_api_keys(user: &Path, orx: &Path) -> Result<usize> {
     let _copying = CREDENTIALS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -199,7 +199,8 @@ pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
             "UPDATE main.credential AS mine SET ({CREDENTIAL_COLUMNS}) =
                (SELECT {CREDENTIAL_COLUMNS} FROM user.credential AS theirs WHERE theirs.id = mine.id)
              WHERE EXISTS (SELECT 1 FROM user.credential AS theirs
-                           WHERE theirs.id = mine.id AND theirs.time_updated > mine.time_updated)"
+                           WHERE theirs.id = mine.id AND theirs.time_updated > mine.time_updated
+                             AND json_extract(theirs.value, '$.type') IS NOT 'oauth')"
         ),
         [],
     )?;
@@ -207,7 +208,8 @@ pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
         &format!(
             "INSERT INTO main.credential ({CREDENTIAL_COLUMNS})
              SELECT {CREDENTIAL_COLUMNS} FROM user.credential AS theirs
-             WHERE NOT EXISTS (SELECT 1 FROM main.credential AS mine
+             WHERE json_extract(theirs.value, '$.type') IS NOT 'oauth'
+               AND NOT EXISTS (SELECT 1 FROM main.credential AS mine
                                WHERE mine.id = theirs.id
                                   OR mine.integration_id IS theirs.integration_id)"
         ),
@@ -230,6 +232,23 @@ pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {
     )?;
     let ids = query.query_map([], |row| row.get(0))?;
     Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn has_oauth_login(path: &Path, integration: &str) -> Result<bool> {
+    Ok(open_readonly(path)?.query_row(
+        "SELECT EXISTS(SELECT 1 FROM credential
+                       WHERE integration_id = ?1 AND json_extract(value, '$.type') = 'oauth')",
+        [integration],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn delete_oauth_logins(path: &Path) -> Result<()> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?.execute(
+        "DELETE FROM credential WHERE json_extract(value, '$.type') = 'oauth'",
+        [],
+    )?;
+    Ok(())
 }
 
 pub fn sign_out_everywhere(orx: &Path, user: &Path, integration: &str) -> Result<()> {
@@ -651,6 +670,10 @@ impl DatabaseLease {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn imports_terminal_logins(&self) -> bool {
+        matches!(self.state, DatabaseState::Empty | DatabaseState::V1)
     }
 
     pub fn requires_migration(&self) -> bool {

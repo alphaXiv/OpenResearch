@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use agents_contract::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
-use agents_contract::{AgentCaps, AgentSpec, Harness};
+use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::agent_home::{home_dir, user_env_path, AgentHome};
 use local_models::is_loopback_url;
@@ -35,6 +35,7 @@ pub(crate) static SPEC: AgentSpec = {
     spec.login = Some(("opencode auth login", &["auth", "login"]));
     spec.update = Some(("opencode upgrade", &["upgrade"]));
     spec.origin_env = Some("OPENCODE");
+    spec.failure_kinds = &[("opencode_signed_out", FailureCause::SignIn)];
     spec
 };
 

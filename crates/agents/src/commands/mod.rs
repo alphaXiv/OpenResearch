@@ -154,6 +154,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "off": { "type": "boolean" },
             "hasChats": { "type": "boolean" },
             "foundProviders": found,
+            "terminalLogins": strings,
             "offProviders": strings,
             "name": { "type": "string" },
             "installed": { "type": "boolean" },

@@ -96,7 +96,10 @@ fn signed_out_session(session_id: &str) -> Result<Option<StoredChatSession>> {
     let Some(session) = store.get_chat_session(session_id)? else {
         return Ok(None);
     };
-    if session.archived || !waits_behind_failure(&store, &session, FailureCause::SignIn)? {
+    if session.archived
+        || session.harness == agents::Harness::OpenCode
+        || !waits_behind_failure(&store, &session, FailureCause::SignIn)?
+    {
         return Ok(None);
     }
     Ok(Some(session))

@@ -2065,6 +2065,7 @@
   "settings_agent_use": "{name} を使う",
   "settings_found_config": "OpenCode の設定にあります",
   "settings_found_signed_in": "OpenCode でサインイン済み",
+  "settings_terminal_login": "ターミナルでのみサインイン済み",
   "settings_found_opencode": "OpenCode にあります",
   "settings_found_config_file": "設定ファイル",
   "settings_found_config_note": "このプロバイダを削除するには {path} から取り除くか、ここでオフにしてください。",

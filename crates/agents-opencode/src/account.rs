@@ -19,7 +19,7 @@ use agents_contract::DetectInput;
 use agents_contract::{HarnessAuthState, HarnessInfo, ModelInfo};
 use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::BinProbe;
-use providers::{env_only_providers, found_providers, opencode_providers};
+use providers::{env_only_providers, found_providers, opencode_providers, terminal_logins};
 use system::error::{anyhow, Result};
 
 fn reconnect_command(path: &Path) -> String {
@@ -215,7 +215,8 @@ async fn detect(
         _ => &Value::Null,
     };
     let catalog = info.models.iter().map(|model| model_provider(&model.id));
-    info.found_providers = found_providers(catalog, integrations);
+    info.terminal_logins = terminal_logins(integrations, &records, &config);
+    info.found_providers = found_providers(catalog, integrations, &info.terminal_logins);
     if let Err(error) = refreshed {
         info.agent_note = Some(format!("Could not refresh provider models: {error}"));
     }
@@ -359,7 +360,7 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
                         BinProbe::Unknown,
                     );
                     info.agent_note = Some(error.to_string());
-                    info.found_providers = found_providers([], &Value::Null);
+                    info.found_providers = found_providers([], &Value::Null, &[]);
                     return Some(info);
                 }
                 Err(error) => agents_shared::detect::record_bin(
@@ -401,6 +402,6 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
     if let Err(error) = crate::process::native::local_models::read() {
         info.agent_note = Some(error.to_string());
     }
-    info.found_providers = found_providers([], &Value::Null);
+    info.found_providers = found_providers([], &Value::Null, &[]);
     Some(info)
 }

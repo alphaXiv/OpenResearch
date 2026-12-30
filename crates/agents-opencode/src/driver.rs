@@ -33,8 +33,8 @@ pub(super) use cards::answer;
 use cards::prompts;
 pub use events::to_wire_part;
 use events::{
-    error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
-    Events, Folded,
+    error_retry_after_ms, error_text, failure_kind, fold, merge_projection, messages,
+    projected_parts, subscribe, Events, Folded,
 };
 use keep::KeptHandle;
 use system::error::{anyhow, Result};
@@ -307,7 +307,10 @@ impl Attempt<'_> {
                 {
                     ended = self.finished(ctx).await? && !self.settle_steers(ctx).await?;
                     if ended {
-                        failure = data.get("error").map(error_text);
+                        failure = data.get("error").map(|error| {
+                            let kind = failure_kind(self.native_id, ctx.model.as_deref(), error);
+                            (kind, error_text(error))
+                        });
                         failure_retry_after = data.get("error").and_then(error_retry_after_ms);
                         stopped = kind == "session.execution.interrupted";
                     }
@@ -351,7 +354,7 @@ impl Attempt<'_> {
                 ctx.sink.report(Report::FinalTextTail);
                 return Ok(());
             }
-            if let (true, Some(message)) = (delivered, &failure) {
+            if let (true, Some((kind, message))) = (delivered, &failure) {
                 ctx.sink.report(Report::NativeRetryExhausted);
                 if let Some(wait) = failure_retry_after {
                     let mut resets = ctx.sink.view().usage_resets.clone();
@@ -359,7 +362,7 @@ impl Attempt<'_> {
                     ctx.sink.report(Report::UsageResets(resets));
                 }
                 ctx.sink.report(Report::Failed {
-                    kind: "opencode_terminal",
+                    kind,
                     message: message.clone(),
                 });
                 return Err(anyhow!("OpenCode V2: {message}"));

@@ -2065,6 +2065,7 @@
   "settings_agent_use": "Использовать {name}",
   "settings_found_config": "В вашей конфигурации OpenCode",
   "settings_found_signed_in": "Вход выполнен в OpenCode",
+  "settings_terminal_login": "Вход выполнен только в терминале",
   "settings_found_opencode": "В OpenCode",
   "settings_found_config_file": "Файл конфигурации",
   "settings_found_config_note": "Чтобы удалить провайдера, уберите его из {path} или выключите здесь.",

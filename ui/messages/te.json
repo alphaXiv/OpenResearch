@@ -2065,6 +2065,7 @@
   "settings_agent_use": "{name}ని ఉపయోగించండి",
   "settings_found_config": "మీ OpenCode కాన్ఫిగ్‌లో",
   "settings_found_signed_in": "OpenCodeకి సైన్ ఇన్ అయింది",
+  "settings_terminal_login": "మీ టెర్మినల్‌లో మాత్రమే సైన్ ఇన్ అయింది",
   "settings_found_opencode": "OpenCodeలో",
   "settings_found_config_file": "కాన్ఫిగ్ ఫైల్",
   "settings_found_config_note": "ఈ ప్రొవైడర్‌ను తొలగించడానికి, దాన్ని {path} నుండి తీసివేయండి, లేదా ఇక్కడ ఆఫ్ చేయండి.",

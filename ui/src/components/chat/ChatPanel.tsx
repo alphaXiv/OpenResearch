@@ -60,6 +60,8 @@ import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "@/utils/chat/modelSelection";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
+import { useOpenCodeSignIn } from "@/components/settings/useOpenCodeSignIn";
+import { foundProviderMark, modelProvider } from "./pickerAgents";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/queries/chatState";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -523,6 +525,7 @@ export function ChatPanel({
     listChatShownRunsQuery,
     listProjectSwarmsQuery,
     getHarnessesQuery,
+    getOpenCodeProvidersQuery,
     getUiStateQuery,
     getSkillsQuery,
     getHarnessSetupCommandsQuery,
@@ -661,6 +664,7 @@ export function ChatPanel({
   }, [shownRuns, queryClient, listSidebarChatSessionsQuery]);
   const [state, dispatch, historyQuery] = useChatState(projectId, mainView === "chat" ? activeId : null);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(getHarnessesQuery());
+  const { data: opencodeProviders } = useQuery(getOpenCodeProvidersQuery());
   const [selection, setSelection] = useState<ModelSelection | null>(preferredAgent);
   useEffect(() => setSelection(preferredAgent), [preferredAgent]);
   const preferredAgentRef = useRef(preferredAgent);
@@ -2267,6 +2271,7 @@ export function ChatPanel({
     [workspace, activeId, recoveryOverrides, reseedSession],
   );
   const signIn = useAgentSignIn();
+  const signInToProvider = useOpenCodeSignIn();
   const agentName = activeHarness?.profile?.name ?? (activeHarness && harnessDisplayName(activeHarness));
   const accountOf = (entry: { harness: string; profile?: string | null }) =>
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
@@ -2299,12 +2304,28 @@ export function ChatPanel({
   const failedAgent = (input: FailureInput) => input.harness
     ? selectionHarness(harnesses, { harness: input.harness, profile: input.profile ?? null }) ?? (input.harness === activeHarness?.id ? activeHarness : undefined)
     : activeHarness;
+  const failedProvider = (input: FailureInput) => {
+    if (input.harness !== "opencode" || !input.model) return undefined;
+    const id = modelProvider(input.model);
+    return opencodeProviders?.find((provider) => provider.id === id)
+      ?? { id, name: foundProviderMark({ id, sources: ["auth"], removable: false }).name };
+  };
   const failureActions: FailureActions | undefined = activeHarness && {
     agent: failedAgent,
+    name: (input) => {
+      const agent = failedAgent(input);
+      return failedProvider(input)?.name ?? (agent && (agent.profile?.name ?? harnessDisplayName(agent)));
+    },
     fix: (cause, input) => {
       if (cause === "sign_in") {
         const agent = failedAgent(input);
         const action = parseRecoveryAction(input.recoveryAction);
+        const provider = failedProvider(input);
+        if (provider) {
+          return () => void signInToProvider(provider, () => {
+            if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action);
+          });
+        }
         if (agent && harnessKey(agent) === harnessKey(activeHarness) && composerSignIn) return undefined;
         return signIn(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
       }

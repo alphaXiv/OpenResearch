@@ -11265,6 +11265,12 @@
             ]
           }
         },
+        "terminalLogins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "offProviders": {
           "type": "array",
           "items": {

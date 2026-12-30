@@ -7,10 +7,12 @@ use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 
 use super::usage::{opencode_used_tokens, record_message_usage};
-use crate::process::{get, AgentEndpoint};
+use crate::process::native::{model_provider, opencode_db};
+use crate::process::{get, has_oauth_login, has_session, AgentEndpoint};
 use agents_contract::transcript::{
     upsert_preserving_children, ContextUsage, WirePart, WireToolState,
 };
+use agents_shared::agent_home::AgentHome;
 use agents_shared::Turn;
 use system::error::{anyhow, Context, Result};
 
@@ -159,6 +161,7 @@ pub(super) async fn merge_projection(
                 .filter(|error| !error.is_null() && !is_interrupted_step(error))
             {
                 let message = error_text(error);
+                let kind = failure_kind(native_id, ctx.model.as_deref(), error);
                 ctx.sink.report(Report::NativeRetryExhausted);
                 if let Some(wait) = error_retry_after_ms(error) {
                     let mut resets = ctx.sink.view().usage_resets.clone();
@@ -166,7 +169,7 @@ pub(super) async fn merge_projection(
                     ctx.sink.report(Report::UsageResets(resets));
                 }
                 ctx.sink.report(Report::Failed {
-                    kind: "opencode_terminal",
+                    kind,
                     message: message.clone(),
                 });
                 return Err(anyhow!("OpenCode V2: {message}"));
@@ -239,6 +242,24 @@ pub(super) fn error_retry_after_ms(error: &Value) -> Option<i64> {
         .into_iter()
         .find_map(|path| error.pointer(path).and_then(Value::as_i64))
         .filter(|ms| *ms >= 0)
+}
+
+pub(super) fn failure_kind(native_id: &str, model: Option<&str>, error: &Value) -> &'static str {
+    if error["type"] != "provider.auth" {
+        return "opencode_terminal";
+    }
+    let database = opencode_db(AgentHome::Isolated);
+    let signed_out = has_session(&database, native_id).and_then(|in_orx| {
+        Ok(in_orx && has_oauth_login(&database, model_provider(model.unwrap_or_default()))?)
+    });
+    match signed_out {
+        Ok(true) => "opencode_signed_out",
+        Ok(false) => "opencode_terminal",
+        Err(error) => {
+            eprintln!("orx up: could not read OpenCode's sign-ins: {error:#}");
+            "opencode_terminal"
+        }
+    }
 }
 
 pub(super) fn error_text(error: &Value) -> String {
