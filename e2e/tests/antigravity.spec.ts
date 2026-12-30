@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 import { type AgentMessage, agentMessage, agentPrompt } from '../src/messages.ts'
 import type { Orx } from '../src/orx.ts'
 import { checked, parse } from '../src/shape.ts'
-import { chatState, expect, send, test, told } from '../src/test.ts'
+import { chatState, expect, send, showsSteerOnce, test, told } from '../src/test.ts'
 
 type Logged = { pid: number; direction: string; message: AgentMessage }
 
@@ -117,12 +117,12 @@ test('an Antigravity message steers after permissions change mid-turn', async ({
   await page.getByRole('button', { name: /^Permissions:/ }).click()
   await page.getByRole('menuitemradio', { checked: false }).filter({ hasNotText: /^Plan/ }).last().click()
   await send(page, 'Skip rates above 1e-3.')
-  await expect.poll(() => agent.steers().length).toBe(1)
+  await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeVisible()
   agent.release('sweeping')
   await expect(page.getByText('The sweep finished.')).toBeVisible()
-  const state = await chatState(page)
-  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
-  expect(state.queued).toEqual([])
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.reload()
+  await showsSteerOnce(page, 'Skip rates above 1e-3.')
 })
 
 test('an Antigravity steer the agent rejects goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {

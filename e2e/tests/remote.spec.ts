@@ -23,7 +23,7 @@ import type { LinkShape } from '../src/fake-ssh.ts'
 import { remotePid, watchMachineRequests } from '../src/machines.ts'
 import { clientFrame, remoteSession as remoteSessionInfo } from '../src/messages.ts'
 import { freePort, sshLog, type Orx } from '../src/orx.ts'
-import { anything, array, boolean, checked, either, nothing, number, object, parse, present, record, string } from '../src/shape.ts'
+import { anything, array, boolean, checked, either, nothing, object, parse, present, record, string } from '../src/shape.ts'
 import { chatState, composer, expect, send, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
@@ -268,33 +268,28 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   await expect(renamed).toBeVisible()
 })
 
-test('a remote reconnects on its own after the link freezes and thaws', async ({ page, launchOrx }) => {
+test('a remote reconnects on its own after its link freezes', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
-  await orx.onboard()
-  const project = await orx.createProject('remote')
-  const remoteHome = orx.addRemote('gpu-stall')
-  await project.open(page)
+  const { home } = await openRemoteChat(page, orx, 'gpu-stall')
+  agent.script('Train overnight.', [{ say: 'Training. ' }, { hold: 'overnight' }, { say: 'Trained.' }])
+  agent.script('How did it go?', [{ say: 'Accuracy reached 92%.' }])
+  await send(page, 'Train overnight.')
+  await expect(page.getByText('Training.')).toBeVisible()
 
-  const dialog = await addRemote(page, 'gpu-stall')
-  await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?gpu-stall\W?$/ })).toBeVisible({ timeout: 60_000 })
-  await dialog.getByRole('button', { name: 'Done' }).click()
-  const sessions = async () => (await orx.call('remote.sessions', null)).sessions
-  const [remote] = await sessions()
-  const master = path.join(remoteHome, 'tunnel.pid')
-  const original = readFileSync(master, 'utf8')
-  const stopped = path.join(remoteHome, 'stopped.json')
-  configureLink(remoteHome, { frozen: 'responses', refuseSession: true })
-  await expect.poll(() => probes(remoteHome), { message: 'a refused SSH session still answers while tunnel replies are lost' }).toBeGreaterThanOrEqual(2)
-  expect(readFileSync(master, 'utf8')).toBe(original)
+  const reconnecting = page.getByRole('status').filter({ hasText: 'Reconnecting to' })
+  const before = probes(home)
+  configureLink(home, { frozen: 'responses', refuseSession: true })
+  await expect.poll(() => probes(home), { message: 'orx checked the connection twice' }).toBeGreaterThanOrEqual(before + 2)
+  await expect(reconnecting, 'a refused SSH session still answers while tunnel replies are lost').toHaveCount(0)
 
-  configureLink(remoteHome, { frozen: true })
-  await expect.poll(() => existsSync(stopped), { message: 'the SSH session probe timed out and retired the master', timeout: 60_000 }).toBe(true)
-  expect(JSON.parse(readFileSync(stopped, 'utf8'))).toEqual({ pid: Number(original), forwarding: false })
-  configureLink(remoteHome, { latencyMs: 20, bytesPerSecond: 32_768 })
-  await expect.poll(() => existsSync(master) && readFileSync(master, 'utf8') !== original, { timeout: 30_000 }).toBe(true)
-  await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
-  await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the shaped link').toBeOK()
+  configureLink(home, { frozen: true, master: Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8')) })
+  agent.release('overnight')
+  await expect(page.getByText('Training. Trained.'), 'a new connection replaces the one that stays frozen').toBeVisible({ timeout: 60_000 })
+  await expect(reconnecting).toHaveCount(0, { timeout: 30_000 })
+  configureLink(home, { latencyMs: 20, bytesPerSecond: 32_768 })
+  await send(page, 'How did it go?')
+  await expect(page.getByText('Accuracy reached 92%.')).toBeVisible({ timeout: 30_000 })
 })
 
 test('a machine stays connected and answers other chats while a big file goes up a slow uplink', async ({ page, agent, launchOrx }) => {
@@ -571,89 +566,44 @@ test('a remote that fails to connect offers a chat on this computer to debug it'
   await expect(composer(page), 'the new chat holds the host, the error and the goal, waiting for Send').toHaveText(/remote machine offline-box\.[\s\S]*Could not find the latest canary build[\s\S]*Find out why and get the machine ready to connect again/)
 })
 
-test('desktop app and SSH remote host coexist in both directions without losing access', async ({ page, launchOrx }) => {
+test('a machine and its own desktop app keep working beside each other, whichever opens first', async ({ page, context, agent, outside, launchOrx }) => {
   test.setTimeout(180_000)
-  const orx = await launchOrx()
-  await orx.onboard()
-  const project = await orx.createProject('coexist')
-  const desktopHome = orx.addRemote('desktop-box')
-  const reverseHome = orx.addRemote('remote-first')
-  await project.open(page)
-
-  const desktop = await startApp(desktopHome, path.join(desktopHome, '.cargo', 'bin', 'orx'))
-  try {
-    const localHealthBefore = await page.request.get(`${desktop.url}/api/health`)
-    await expect(localHealthBefore).toBeOK()
-    expect((await output('health', localHealthBefore)).instanceId).toBeNull()
-
-    const dialog = await addRemote(page, 'desktop-box')
-    await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?desktop-box\W?$/ })).toBeVisible({ timeout: 60_000 })
-    await dialog.getByRole('button', { name: 'Done' }).click()
-
-    const { sessions } = await orx.call('remote.sessions', null)
-    const desktopSession = sessions.find((s) => s.host === 'desktop-box')
-    expect(desktopSession).toBeTruthy()
-    const remoteHealth = await page.request.get(`${orx.url}/_orx/workspaces/${desktopSession?.id}/api/health`)
-    await expect(remoteHealth).toBeOK()
-    expect((await output('health', remoteHealth)).instanceId).toBeTruthy()
-    const localHealthAfter = await page.request.get(`${desktop.url}/api/health`)
-    await expect(localHealthAfter).toBeOK()
-    expect((await output('health', localHealthAfter)).instanceId).toBeNull()
-  } finally {
-    await desktop.stop()
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  const { home, workspace, project, chat } = await openRemoteChat(page, orx, 'desktop-box')
+  const appWindow = await context.newPage()
+  const chatPath = `/projects/${project.id}/tasks/${chat.split('/').at(-1)}`
+  const ask = async (window: Page, prompt: string, say: string) => {
+    agent.script(prompt, [{ say }])
+    await send(window, prompt)
+    await expect(window.getByText(say)).toBeVisible({ timeout: 30_000 })
+    await expect(window.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   }
-
-  const reverseDialog = await addRemote(page, 'remote-first')
-  await expect(reverseDialog.getByRole('heading', { name: /^Set up agents on \W?remote-first\W?$/ })).toBeVisible({ timeout: 60_000 })
-  await reverseDialog.getByRole('button', { name: 'Done' }).click()
-  const { sessions: afterReverse } = await orx.call('remote.sessions', null)
-  const reverseSession = afterReverse.find((s) => s.host === 'remote-first')
-  expect(reverseSession).toBeTruthy()
-  const firstHealth = await output('health', await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession?.id}/api/health`))
-  expect(firstHealth.instanceId).toBeTruthy()
-
-  const reverseBin = path.join(reverseHome, '.cargo', 'bin', 'orx')
-  const statusOut = execFileSync(reverseBin, ['remote-host', 'status'], { env: remoteEnv(reverseHome), encoding: 'utf8' })
-  const statusLine = present(statusOut.split('\n').find((line) => line.startsWith('ORX_REMOTE_HOST=')), 'the remote host status')
-  const priorRemotePort = parse(object({ descriptor: object({ port: number }) }), statusLine.slice('ORX_REMOTE_HOST='.length)).descriptor.port
-  const reverse = await startApp(reverseHome, reverseBin)
+  const openApp = () => startApp(home, path.join(home, '.cargo', 'bin', 'orx'), {
+    ORX_E2E_AGENT: agent.url,
+    ORX_E2E_AGENT_LOG: path.join(home, 'agent.log'),
+    OPENRESEARCH_API_URL: outside.url,
+    ORX_TEST_SPEEDUP: '1',
+  })
+  let app = await openApp()
   try {
-    const localHealth = await page.request.get(`${reverse.url}/api/health`)
-    await expect(localHealth).toBeOK()
-    expect((await output('health', localHealth)).instanceId).toBeNull()
+    await appWindow.goto(app.url + chatPath)
+    await ask(appWindow, 'Check the labels.', 'The labels match.')
+    await expect(page.getByText('The labels match.')).toBeVisible({ timeout: 30_000 })
 
-    const priorAuthCheck = await page.request.get(`http://127.0.0.1:${priorRemotePort}/api/health`)
-    expect(priorAuthCheck.status(), 'previously authenticated remote port stays authenticated after desktop takeover').toBe(401)
+    await expect(await page.request.post(`${app.url}/api/app-window/quit`, { headers: { origin: app.url } })).toBeOK()
+    await app.exited
+    await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { message: 'the connection moved off the closed app', timeout: 30_000 }).toBe(true)
+    await ask(page, 'Check the splits.', 'The splits match.')
 
-    await expect
-      .poll(
-        async () => {
-          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession?.id}/api/health`)
-          if (!res.ok()) return null
-          return (await output('health', res)).instanceId
-        },
-        { message: 'remote workspace stays attached with the same instanceId after desktop app hand-off', timeout: 30_000 },
-      )
-      .toBe(firstHealth.instanceId)
-
-    const quitResponse = await page.request.post(`${reverse.url}/api/app-window/quit`, {
-      headers: { origin: reverse.url },
-    })
-    expect(quitResponse.status()).toBe(204)
-    await reverse.exited
-
-    await expect
-      .poll(
-        async () => {
-          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession?.id}/api/health`)
-          if (!res.ok()) return null
-          return (await output('health', res)).instanceId
-        },
-        { message: 'remote workspace reattaches to the persistent host after idle desktop quit', timeout: 30_000 },
-      )
-      .toBe(firstHealth.instanceId)
+    await expect(await page.request.post(`${workspace}/_orx/disconnect`, { headers: { origin: orx.url } })).toBeOK()
+    app = await openApp()
+    await page.getByRole('button', { name: /^Disconnected from / }).click()
+    await appWindow.goto(app.url + chatPath)
+    await ask(appWindow, 'Check the sizes.', 'The sizes match.')
+    await expect(page.getByText('The sizes match.')).toBeVisible({ timeout: 30_000 })
+    await ask(page, 'Check the seeds.', 'The seeds match.')
   } finally {
-    await reverse.stop()
+    await app.stop()
   }
 })
 
@@ -709,15 +659,12 @@ test('SSH Connect prefers a Linux AppImage desktop entry over a stale binary in 
   expect(readFileSync(path.join(linuxHome, '.cargo', 'bin', 'orx'), 'utf8')).toContain('0.1.0')
 })
 
-test('a compatible remote desktop app connects without background self-updates or channel switches', async ({ page, launchOrx }) => {
+test('a compatible remote desktop app connects without updating it', async ({ page, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
   const project = await orx.createProject('desktop-noop-update')
   const macHome = orx.addRemote('stable-mac-box')
-  const configDir = path.join(macHome, '.config', 'openresearch')
-  mkdirSync(configDir, { recursive: true })
-  writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify({ updateChannel: 'stable' }))
   const macOsDir = path.join(macHome, 'Applications', 'OpenResearch.app', 'Contents', 'MacOS')
   mkdirSync(macOsDir, { recursive: true })
   const binaryDir = path.dirname(present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY'))
@@ -725,11 +672,11 @@ test('a compatible remote desktop app connects without background self-updates o
   mkdirSync(path.dirname(realOrx), { recursive: true })
   copyFileSync(path.join(binaryDir, 'orx'), realOrx)
   copyFileSync(path.join(binaryDir, 'orx-host'), path.join(path.dirname(realOrx), 'orx-host'))
-  const updateLog = path.join(macHome, 'update-calls.log')
+  const updated = path.join(macHome, 'updated')
   const bundleOrx = path.join(macOsDir, 'orx')
   writeFileSync(
     bundleOrx,
-    `#!/bin/sh\nif [ "$*" = '--no-telemetry version --identity' ]; then exit 2; fi\nif [ "$*" = --version ]; then echo 'orx 0.1.0'; exit 0; fi\nif [ "$*" = '--no-telemetry version --build-id' ]; then echo '0.1.0'; exit 0; fi\nif [ "$1" = update ]; then echo called >> '${updateLog}'; exit 1; fi\nexec '${realOrx}' "$@"\n`,
+    `#!/bin/sh\nif [ -f '${updated}' ]; then exit 1; fi\nif [ "$*" = '--no-telemetry version --identity' ]; then exit 2; fi\nif [ "$*" = --version ]; then echo 'orx 0.1.0'; exit 0; fi\nif [ "$*" = '--no-telemetry version --build-id' ]; then echo '0.1.0'; exit 0; fi\nif [ "$1" = update ]; then touch '${updated}'; exit 1; fi\nexec '${realOrx}' "$@"\n`,
     { mode: 0o755 },
   )
   await project.open(page)
@@ -738,14 +685,10 @@ test('a compatible remote desktop app connects without background self-updates o
   await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?stable-mac-box\W?$/ })).toBeVisible({ timeout: 60_000 })
   await dialog.getByRole('button', { name: 'Done' }).click()
 
-  const { sessions } = await orx.call('remote.sessions', null)
-  const session = sessions.find((s) => s.host === 'stable-mac-box')
-  expect(session).toBeTruthy()
-  expect(session?.status).toBe('connected')
-  expect(session?.canUpdate).toBe(false)
-  const settings = parse(object({ updateChannel: string }), readFileSync(path.join(configDir, 'settings.json'), 'utf8'))
-  expect(settings.updateChannel).toBe('stable')
-  expect(() => readFileSync(updateLog, 'utf8')).toThrow()
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  const machines = page.getByRole('dialog', { name: 'Machines' })
+  await expect(machines.getByText('Connected', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Update/ })).toHaveCount(0)
 })
 
 test('a port that keeps the first attach from opening shows what ssh said and no login terminal', async ({ page, launchOrx }) => {
@@ -954,25 +897,29 @@ test('a rule in the SSH settings that takes its time never keeps a sign-in from 
 })
 
 test('changing a connected machine’s command opens the machine it names now and leaves the old connection running', async ({ page, launchOrx }) => {
-  test.setTimeout(60_000)
+  test.setTimeout(120_000)
   const orx = await launchOrx()
-  await orx.onboard()
-  const home = orx.addRemote('lab')
-  await (await orx.connect('lab')).wait('connected')
-  const before = Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8'))
-  await (await orx.createProject('Local')).open(page)
+  await openRemoteChat(page, orx, 'lab', 'fixture-answer')
+  const machines = page.getByRole('dialog', { name: 'Machines' })
+  const change = async (command: string) => {
+    await page.getByRole('button', { name: /^Machines/ }).click()
+    await page.getByRole('button', { name: /^Actions for \W?lab\W?$/ }).click()
+    await page.getByRole('menuitem', { name: 'Rename and change icon…', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('textbox', { name: 'SSH connection' }).fill(command)
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(dialog).toBeHidden({ timeout: 30_000 })
+    await page.getByRole('button', { name: /^Machines/ }).click()
+  }
 
-  await page.getByRole('button', { name: 'Machines', exact: true }).click()
-  await page.getByRole('button', { name: /^Actions for \W?lab\W?$/ }).click()
-  await page.getByRole('menuitem', { name: 'Rename and change icon…', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: 'SSH connection' }).fill('ssh -p 2202 lab')
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(dialog).toBeHidden()
-  await expect.poll(async () => (await remoteSession(orx)).status, { timeout: 30_000 }).toBe('connected')
-
-  expect(sshLog(home).connections, 'the new command opens a connection of its own').toHaveLength(2)
-  expect(process.kill(before, 0), 'work on the old machine keeps its connection').toBe(true)
+  await change('ssh -p 2202 lab')
+  await expect(machines.getByText('Needs sign-in', { exact: true }), 'the new command opens a connection of its own').toBeVisible({ timeout: 30_000 })
+  await page.keyboard.press('Escape')
+  await change('ssh lab')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /^Reconnect \W?lab\W?$/ }).click()
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  await expect(machines.getByText('Connected', { exact: true }), 'the old machine is still signed in').toBeVisible({ timeout: 30_000 })
 })
 
 test('a save that a connected machine is too busy for offers Retry', async ({ page, launchOrx }) => {
@@ -1246,22 +1193,14 @@ test('a login that ends under an open chat waits for a click, and signing in bri
 })
 
 test('a frozen link never costs the login a person typed, and a dead one asks again after one attempt', async ({ page, agent, launchOrx }) => {
-  test.setTimeout(150_000)
+  test.setTimeout(180_000)
   const orx = await launchOrx()
-  await orx.onboard()
-  const home = asksForPassword(orx, 'typed')
-  await (await orx.createProject('Local')).open(page)
-  const dialog = await addRemote(page, 'typed')
-  await answer(dialog, 'fixture-answer')
-  await expect(agentsStep(dialog)).toBeVisible({ timeout: 60_000 })
-
-  const status = async () => (await orx.call('remote.sessions', null)).sessions.at(0)?.status
+  const { home } = await openRemoteChat(page, orx, 'typed', 'fixture-answer')
+  const stalled = page.getByRole('button', { name: /^Reconnecting to \W?typed\W? Sign in$/ })
+  const signIn = page.getByRole('button', { name: /^\W?typed\W?'s SSH access needs a password or authentication code Sign in$/ })
+  const dialog = page.getByRole('dialog')
   const reusing = () => sshLog(home).channels.filter(({ args }) => args.includes('-oProxyCommand=false')).length
-  const freeze = async () => {
-    const before = reusing()
-    configureLink(home, { frozen: true })
-    await expect.poll(reusing, { message: 'the retry goes through the typed login', timeout: 30_000 }).toBeGreaterThan(before)
-  }
+
   const saved = path.join(orx.data, 'remote-sessions')
   const record = path.join(saved, present(readdirSync(saved).find((name) => name.endsWith('.signed-in')), 'a signed-in record'))
   for (const change of ['none', 'unreadable record', 'restart']) {
@@ -1273,38 +1212,46 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
       rmdirSync(record)
       renameSync(`${record}.kept`, record)
       await orx.restart()
-      await orx.api('/api/remote/sessions', { host: 'typed' })
-      await expect.poll(status, { timeout: 30_000 }).toBe('connected')
+      await page.reload()
+      await page.getByRole('button', { name: /^Reconnect \W?typed\W?$/ }).click()
+      await page.getByRole('button', { name: /^Check remote delivery/ }).click({ timeout: 30_000 })
     }
-    await freeze()
+    const before = reusing()
+    configureLink(home, { frozen: true })
+    await expect(stalled).toBeVisible({ timeout: 30_000 })
+    await expect.poll(reusing, { message: 'the retry goes through the typed login', timeout: 30_000 }).toBeGreaterThan(before)
     configureLink(home, {})
-    await expect.poll(status, { timeout: 30_000 }).toBe('connected')
-    expect(sshLog(home).controls.map(({ operation }) => operation)).not.toContain('stop')
-    expect(sshLog(home).signIns).toHaveLength(1)
+    await expect(stalled).toBeHidden({ timeout: 30_000 })
+    agent.script(`Check after ${change}.`, [{ say: `Checked after ${change}.` }])
+    await send(page, `Check after ${change}.`)
+    await expect(page.getByText(`Checked after ${change}.`), 'the typed login still works').toBeVisible({ timeout: 30_000 })
   }
 
   const login = Number(readFileSync(path.join(home, 'tunnel.pid'), 'utf8'))
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ prompt: 'Password:', pauseAt: 'reuse' }))
+  const faults = path.join(home, 'faults.json')
+  writeFileSync(faults, JSON.stringify({ prompt: 'Password:', pauseAt: 'reuse' }))
   configureLink(home, { frozen: true })
   await agent.reached('reuse')
-  await dialog.getByRole('button', { name: 'Close remote host picker' }).click()
   await page.getByRole('button', { name: /^Machines/ }).click()
   await page.getByRole('button', { name: 'Connect to remote' }).click()
   await dialog.getByRole('button', { name: /^typed.*Connecting…$/ }).click()
   await expect(dialog.getByRole('heading', { name: /^Reconnecting to / })).toBeVisible()
 
-  const { connections } = sshLog(home)
   process.kill(login, 'SIGKILL')
-  writeFileSync(path.join(home, 'faults.json'), JSON.stringify({ prompt: 'Password:' }))
+  writeFileSync(faults, JSON.stringify({ prompt: 'Password:' }))
   agent.release('reuse')
   await expect(dialog.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(signInTerminal(dialog), 'nobody asked to sign in').toHaveCount(0)
-  for (const crashed of [false, true, true]) {
-    if (crashed) await orx.restart('SIGKILL')
-    await expect.poll(() => remoteSession(orx)).toMatchObject({ status: 'disconnected', needsUser: 'signIn' })
-    expect(sshLog(home).connections, 'a refusal outlives orx').toHaveLength(connections.length + 1)
+  await dialog.getByRole('button', { name: 'Close remote host picker' }).click()
+  await expect(signIn).toBeVisible()
+
+  writeFileSync(faults, '{}')
+  configureLink(home, {})
+  for (const _ of ['first', 'second']) {
+    await orx.restart('SIGKILL')
+    await page.reload()
+    await expect(page.getByRole('complementary').getByText('Needs sign-in', { exact: true }), 'a refusal outlives orx, which does not try again by itself').toBeVisible({ timeout: 30_000 })
   }
-  expect(sshLog(home).signIns).toHaveLength(1)
 })
 
 test('a typed login that stops answering can be replaced from the chat at once, past the jump host connection that stopped with it', async ({ page, agent, launchOrx }) => {

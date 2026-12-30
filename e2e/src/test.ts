@@ -32,6 +32,13 @@ export const told = (state: ChatState, text: string) => ({
   steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
 })
 
+export async function showsSteerOnce(page: Page, text: string) {
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toHaveText(text)
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Steering…', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+}
+
 const RESIZE_NOTICE = 'ResizeObserver loop completed with undelivered notifications.'
 
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0

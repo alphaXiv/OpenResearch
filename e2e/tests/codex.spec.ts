@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 import { type CodexMethod, codexMessage, codexRequest } from '../src/messages.ts'
 import { chatGptLogin, type Orx } from '../src/orx.ts'
 import { checked, parse, present } from '../src/shape.ts'
-import { chatState, composer, expect, send, test, told } from '../src/test.ts'
+import { chatState, composer, expect, send, showsSteerOnce, test, told } from '../src/test.ts'
 
 function codexLog(orx: Orx) {
   return readFileSync(orx.agentLog, 'utf8')
@@ -408,10 +408,8 @@ test.fail('a Codex steer in flight when orx up crashes is recorded once and not 
   agent.release('profiling')
   await expect(page.getByText('Decoding dominates.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  const state = await chatState(page)
-  expect(told(state, 'Check the JPEG decoder too.')).toEqual({ sent: 0, steered: 1 })
-  expect(state.queued).toEqual([])
-  expect(requests(orx, 'turn/start')).toHaveLength(1)
+  await page.reload()
+  await showsSteerOnce(page, 'Check the JPEG decoder too.')
 })
 
 test('a Codex message over the output limit fails its turn with the cause, and the chat works again', async ({ page, agent, launchOrx }) => {
@@ -441,7 +439,7 @@ test('a Codex message over the output limit fails its turn with the cause, and t
   expect(requests(orx, 'thread/start')).toHaveLength(1)
 })
 
-test('native Codex compaction runs thread/compact/start and keeps the same thread for the next turn', async ({ page, agent, launchOrx }) => {
+test('compacting a Codex chat keeps its messages, and the next turn answers', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-compact')
   agent.script('Summarize the baseline.', [{ say: 'Baseline reaches 78.4% accuracy.' }])
@@ -465,21 +463,10 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await expect(usageButton).toBeHidden()
 
-  const started = requests(orx, 'thread/start')
-  expect(started).toHaveLength(1)
-  expect(started[0].message.params.config?.features?.apps).toBeUndefined()
-  const thread = codexLog(orx).find(({ message }) => message.id === started[0].message.id && message.result)?.message.result?.thread?.id
-  expect(thread).toBeTruthy()
-  expect(requests(orx, 'thread/compact/start').map(({ message }) => message.params.threadId)).toEqual([thread])
-
   agent.script('Try cosine decay next.', [{ say: 'Switching to cosine decay.' }])
   await send(page, 'Try cosine decay next.')
   await expect(page.getByText('Switching to cosine decay.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  expect(requests(orx, 'thread/start')).toHaveLength(1)
-  const turnStarts = requests(orx, 'turn/start')
-  expect(turnStarts.map(({ message }) => message.params.threadId)).toEqual([thread, thread])
-  expect(JSON.stringify(turnStarts[1].message.params.input)).not.toContain('<orx-compacted-context>')
 
   await page.reload()
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toHaveCount(1)

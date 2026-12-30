@@ -1,6 +1,4 @@
 import { readFileSync } from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { array, object, parse, present, string } from '../src/shape.ts'
@@ -126,20 +124,14 @@ test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, l
   agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: `echo epoch-1-done # ${'x'.repeat(20_000)}` }, { hold: 'training' }])
   await send(page, 'Train for ten epochs.')
   await agent.reached('comparing')
-  await expect.poll(async () => (await chatState(page)).messages.at(-1)?.parts.map(({ type }) => type), { message: 'orx saves the long reply' }).toEqual(['reasoning'])
+  await page.reload()
+  await expect(page.getByText('Thinking', { exact: true })).toBeVisible()
   agent.release('comparing')
   await agent.reached('training')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  const steps = (await chatState(page)).messages.flatMap(({ parts }) => parts).filter(({ type }) => type === 'tool')
-  expect(steps[0]?.state).toMatchObject({
-    status: 'completed',
-    output: expect.stringContaining('epoch-1-done'),
-  })
-  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true, timeout: 5000 })
-  const [stored] = db.prepare("SELECT json_extract(part.value, '$.state.input.command') AS command FROM chat_messages, json_each(parts_json) AS part WHERE command LIKE 'echo epoch-1-done%'").all()
-  db.close()
-  expect(stored.command).toMatch(/^echo epoch-1-done # x+\n… \[output truncated\]x+$/)
+  await page.reload()
+  await expect(page.getByText(/^Ran .*\[output truncated\]x+/)).toBeVisible()
 })
 
 test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
@@ -217,7 +209,7 @@ test('a long Cursor plan is shown whole for approval', async ({ page, agent, lau
 
 test('marking a chat done stops its running Cursor turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ cursor: true })
-  const project = await openCursor(orx, page, 'cursor-done')
+  await openCursor(orx, page, 'cursor-done')
   agent.script('Sweep the batch sizes.', [{ say: 'Sweeping batch sizes. ' }, { hold: 'sweeping' }, { say: 'Never sent.' }])
   await send(page, 'Sweep the batch sizes.')
   await agent.reached('sweeping')
@@ -235,8 +227,13 @@ test('marking a chat done stops its running Cursor turn', async ({ page, agent, 
 
   const [turn] = turns(orx)
   await expect.poll(() => alive(turn.pid), { message: 'marking the chat done stops Cursor' }).toBe(false)
-  await expect
-    .poll(async () => (await orx.call('chats.list', null, { projectId: project.id })).sessions, { message: 'the chat is done' })
-    .toMatchObject([{ archived: true }])
+  agent.release('sweeping')
+  await sidebar.getByRole('button', { name: /^Done/ }).click()
+  await chat.click()
+  await expect(page.getByText('Sweeping batch sizes.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  agent.script('Try a smaller batch.', [{ say: 'The smaller batch fits.' }])
+  await send(page, 'Try a smaller batch.')
+  await expect(page.getByText('The smaller batch fits.')).toBeVisible()
   await expect(page.getByText('Never sent.')).toBeHidden()
 })

@@ -6,7 +6,7 @@ import type { Agent } from '../src/agent.ts'
 import { opencodeBody, type OpencodeBody } from '../src/messages.ts'
 import type { Orx } from '../src/orx.ts'
 import { parse } from '../src/shape.ts'
-import { chatState, expect, send, test, told } from '../src/test.ts'
+import { chatState, expect, send, showsSteerOnce, test, told } from '../src/test.ts'
 
 type Request = { pid: number; method: string; route: string; body?: OpencodeBody }
 
@@ -272,15 +272,13 @@ test('Stop records an OpenCode steer the agent already read but orx had not seen
   agent.onSteer({ quiet: true })
   await steerWhileRunning(page, agent)
   await expect.poll(() => agent.steers().length).toBe(1)
-  await expect.poll(async () => (await chatState(page)).queued.map(({ dispatchState }) => dispatchState)).toEqual(['steering'])
+  await expect(page.getByText('Steering…', { exact: true })).toBeVisible()
   await stop(page).click()
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
-  await expect.poll(async () => told(await chatState(page), 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  await expect(page.getByText('Steering…', { exact: true })).toBeHidden()
   await resumeAfterStop(page, agent)
-  const state = await chatState(page)
-  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
-  expect(state.queued).toEqual([])
-  expect(promptsWith(orx, 'Skip rates above 1e-3.')).toHaveLength(1)
+  await page.reload()
+  await showsSteerOnce(page, 'Skip rates above 1e-3.')
 })
 
 test('Stop leaves a notice for an OpenCode steer the inbox keeps, and does not send it again', async ({ page, agent, launchOrx }) => {

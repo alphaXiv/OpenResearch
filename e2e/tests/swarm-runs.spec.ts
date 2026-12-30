@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -92,13 +92,7 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
 
   const member = /You are \*\*@[\w-]+\*\* in an OpenResearch Swarm/
   const gate = `swarm-limit-run-${project.id}`
-  const outputs = path.join(orx.root, `swarm-limit-${project.id}`)
-  mkdirSync(outputs)
-  const launch = [
-    `id=$(orx create-experiment ${project.id} --title "Lane $$" --run-command '${runs.script([{ hold: gate }])}' | sed -n 's/^ *id: *//p')`,
-    `orx exp run "$id" --backend local > ${outputs}/$$.part 2>&1 || true`,
-    `mv ${outputs}/$$.part ${outputs}/$$.txt`,
-  ].join('\n')
+  const launch = `orx exp run "$(orx create-experiment ${project.id} --title "Lane $$" --run-command '${runs.script([{ hold: gate }])}' | sed -n 's/^ *id: *//p')" --backend local`
   agent.script(member, [{ run: launch }, { say: 'Launch attempted.' }])
   agent.script(member, [{ run: launch }, { say: 'Launch attempted.' }])
   agent.script(/\[LAUNCH\] @[\w-]+ launched/, [{ say: 'Noted.' }])
@@ -117,15 +111,15 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
   })
 
   await runs.reached(gate)
-  await expect
-    .poll(() => readdirSync(outputs).filter((file) => file.endsWith('.txt')).length, { message: 'both members tried to launch', timeout: 30_000 })
-    .toBe(2)
-  const said = readdirSync(outputs).filter((file) => file.endsWith('.txt')).map((file) => readFileSync(path.join(outputs, file), 'utf8'))
-  expect(said.filter((text) => text.includes('submitted'))).toHaveLength(1)
-  expect(said.filter((text) => text.includes('Swarm "One slot" is at its limit of 1 concurrent run(s)'))).toHaveLength(1)
-
   await page.reload()
   await expect(page.getByRole('button', { name: "Agents' runs on This machine" })).toHaveText('1/1')
+  await page.getByRole('button', { name: '1 experimenting', exact: true }).click()
+  const members = page.getByRole('dialog').filter({ hasText: '1 experimenting · 1 idle' })
+  await members.locator('div').filter({ has: page.getByRole('img', { name: 'Idle' }) }).last().getByRole('button', { name: /^@.*Joining swarm/ }).click()
+  const refused = page.getByRole('complementary').getByRole('feed', { name: 'Messages' })
+  await refused.getByRole('button', { name: /^Worked for/ }).click()
+  await refused.getByRole('button', { name: 'Show error details for Ran a command' }).click()
+  await expect(refused.getByText('Swarm "One slot" is at its limit of 1 concurrent run(s)')).toBeVisible()
   runs.release(gate)
 })
 

@@ -291,7 +291,7 @@ test('streaming upload succeeds above the removed 30 MiB ceiling', async ({ page
   expect(statSync(path.join(attachments, added[0], 'large.bin')).size).toBe(size)
 })
 
-test('an old upload no chat uses is removed, and images sent before and during a reply stay', async ({ page, agent, launchOrx }) => {
+test('images sent before and during a reply still show once orx has cleaned up old uploads', async ({ context, page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await orx.onboard('', { harness: 'codex' })
   const project = await orx.createProject('attachment-cleanup')
@@ -315,17 +315,21 @@ test('an old upload no chat uses is removed, and images sent before and during a
   await expect(page.getByText('Both curves agree.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  const sent = listEntries(attachments)
-  expect(sent).toHaveLength(2)
-  const unused = '0123456789ab'
-  mkdirSync(path.join(attachments, unused))
-  writeFileSync(path.join(attachments, unused, 'unused.png'), 'unused')
+  const unused = path.join(attachments, '0123456789ab')
+  mkdirSync(unused)
+  writeFileSync(path.join(unused, 'unused.png'), 'unused')
   const twoDaysAgo = Date.now() / 1000 - 2 * 24 * 60 * 60
-  for (const id of [...sent, unused]) {
+  for (const id of readdirSync(attachments)) {
     for (const file of readdirSync(path.join(attachments, id))) utimesSync(path.join(attachments, id, file), twoDaysAgo, twoDaysAgo)
   }
-
   await orx.restart()
-  await expect.poll(() => listEntries(attachments).includes(unused), { timeout: 30_000 }).toBe(false)
-  expect(listEntries(attachments).sort()).toEqual(sent.sort())
+  await expect.poll(() => existsSync(unused), { message: 'orx cleans up old uploads', timeout: 30_000 }).toBe(false)
+
+  const fresh = await context.newPage()
+  const cleaner = await context.newCDPSession(fresh)
+  await cleaner.send('Network.clearBrowserCache')
+  await fresh.goto(page.url())
+  const images = fresh.getByRole('feed', { name: 'Messages' }).getByRole('img', { name: 'image.png' })
+  await expect(images).toHaveCount(2)
+  for (const image of await images.all()) await expect(image).toHaveJSProperty('naturalWidth', 320)
 })
