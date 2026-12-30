@@ -602,7 +602,7 @@ export function ChatPanel({
             sibling, the composer's own z-index: 4 capped them below it. */}
           {/* Hidden while a submitted revision is in flight so the outgoing
             card never sits there looking actionable; the revised card swaps
-            in when it arrives (pendingPrompts). The transcript status covers
+            in when it arrives (effect above). The transcript status covers
             the interim ("Waiting for your input…" for a beat until the old
             card's resolve broadcast lands, then Working…). */}
           {pendingPlan && !revisingPlan && (
