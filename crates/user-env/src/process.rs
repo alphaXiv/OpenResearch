@@ -11,6 +11,7 @@ use crate::shell_env;
 
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(resolve(program.as_ref()));
+    command.stdin(std::process::Stdio::null());
     if let Some(path) = shell_env::search_path() {
         command.env("PATH", path);
     }

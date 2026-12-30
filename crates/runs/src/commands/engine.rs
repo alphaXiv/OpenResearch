@@ -964,10 +964,10 @@ pub fn host_view(
     store: &Store,
     alias: &str,
     root: &str,
-    state: &remote::transport::HostState,
+    state: &ssh::transport::HostState,
 ) -> Result<HostView> {
-    use remote::transport::{HostClass, Status};
-    let class = remote::transport::host_class(store, alias)?;
+    use ssh::transport::{HostClass, Status};
+    let class = ssh::transport::host_class(store, alias)?;
     Ok(HostView {
         alias: alias.to_owned(),
         root: root.to_owned(),
@@ -1003,7 +1003,7 @@ impl Command for Hosts {
     async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<Vec<HostView>> {
         let api = cx.runs;
         let store = api.store();
-        Ok(remote::transport::host_roots(&store)?
+        Ok(ssh::transport::host_roots(&store)?
             .into_iter()
             .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
             .collect::<Result<_>>()?)
@@ -1023,13 +1023,13 @@ impl Command for RetryHost {
     type Cx = Cx;
 
     async fn handle(cx: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
-        use remote::transport::{HostClass, Status};
+        use ssh::transport::{HostClass, Status};
         let api = cx.runs.clone();
         let states = api.host_states(&alias);
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
         }
-        let key = remote::transport::host_class(&api.store(), &alias)? == Some(HostClass::Key);
+        let key = ssh::transport::host_class(&api.store(), &alias)? == Some(HostClass::Key);
         if states.iter().any(|(_, state)| {
             !matches!(state.status, Status::Live | Status::Connecting)
                 && (state.status == Status::NeedsAuth || !key)
@@ -1092,7 +1092,7 @@ impl Command for Cleanup {
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct CleanedUp(orx_host_proto::CleanupAck);
+pub struct CleanedUp(supervisor_shared::messages::CleanupAck);
 
 impl JsonSchema for CleanedUp {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -1143,7 +1143,7 @@ impl Command for Compute {
             }
         };
         let api = cx.runs.clone();
-        let prompt: Option<remote::transport::Prompt> = if let Some(endpoint) = args.prompt.take() {
+        let prompt: Option<ssh::transport::Prompt> = if let Some(endpoint) = args.prompt.take() {
             if action != ComputeAction::Connect
                 || endpoint.port == 0
                 || endpoint.token.len() < 32
@@ -1357,7 +1357,9 @@ pub async fn read_log(
     range: ByteRange,
     expected: Option<compute::backend::FileIdent>,
 ) -> ApiResult<std::result::Result<LogPage, Unavailable>> {
-    if range.end < range.start || range.end - range.start > orx_host_proto::MAX_PAGE_LEN {
+    if range.end < range.start
+        || range.end - range.start > supervisor_shared::messages::MAX_PAGE_LEN
+    {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             "Choose a log range of at most 1 MiB".into(),
@@ -1394,7 +1396,7 @@ pub async fn read_log(
     if !compute::handle::is_engine_row(&run)
         && (legacy_log.is_file() || legacy_log.with_extension("cursor.json").is_file())
     {
-        let snapshot = remote::ssh::service::logs::read_from(
+        let snapshot = ssh::service::logs::read_from(
             &api.data_dir,
             id,
             range.start,
@@ -1409,7 +1411,7 @@ pub async fn read_log(
         };
         if snapshot.offset != range.start || expected.as_ref().is_some_and(|e| *e != ident) {
             return Ok(Ok(LogPage::Reset {
-                info: Some(orx_host_proto::LogInfo {
+                info: Some(supervisor_shared::messages::LogInfo {
                     ident,
                     len: snapshot.size,
                 }),
@@ -1468,13 +1470,12 @@ pub async fn read_log(
             .is_some_and(|error| error.is_connect() || error.is_timeout())
     });
     let state = error
-        .downcast_ref::<remote::transport::Unavailable>()
+        .downcast_ref::<ssh::transport::Unavailable>()
         .map(|error| &error.state);
     if state.is_none() && !transport {
         return Err(bad_request(error));
     }
-    let contact = if state.is_some_and(|state| state.status == remote::transport::Status::NeedsAuth)
-    {
+    let contact = if state.is_some_and(|state| state.status == ssh::transport::Status::NeedsAuth) {
         "needs_auth"
     } else {
         "unreachable"

@@ -1,8 +1,21 @@
+import { useMutation } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
+import { useId } from "react";
+import type { HarnessId } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import type { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { Button } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
+
+export function useAgentRefresh(harness?: HarnessId, step?: string) {
+  const { queries: { refreshHarnesses, refreshHarness }, queryClient, workspaceKey } = useWorkspace();
+  const mutationKey = workspaceKey("refreshAgents", useId(), step);
+  const refresh = useMutation({ mutationKey, mutationFn: () => harness ? refreshHarness(harness) : refreshHarnesses(true, true) });
+  const start = () => {
+    if (queryClient.isMutating({ mutationKey }) === 0) refresh.mutate();
+  };
+  return { ...refresh, start };
+}
 
 export function RefreshAgents({ refresh, disabled, label = m.settings_page_refresh() }: {
   refresh: ReturnType<typeof useAgentRefresh>;

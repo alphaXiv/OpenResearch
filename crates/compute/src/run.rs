@@ -32,7 +32,7 @@ pub struct LaunchSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotifyCursor {
-    pub ident: orx_host_proto::FileIdent,
+    pub ident: supervisor_shared::messages::FileIdent,
     pub offset: u64,
     pub generation: u64,
 }

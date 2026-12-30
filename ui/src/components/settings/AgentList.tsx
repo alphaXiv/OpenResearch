@@ -4,12 +4,12 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatAcpCommand } from "@/utils/chat/acp";
 import { AcpAuthDialog } from "./AcpAuthDialog";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
-import { RefreshAgents } from "./RefreshAgents";
-import { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
 import type { SetupAction } from "@/utils/harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
 import { useQuery } from "@tanstack/react-query";
+import { mutUpdateUiState, mutSaveAcpHarness, mutRemoveLocalModel, mutRemoveAcpHarness } from "@/mutations/settings";
 import { Link2, Plus, SquareTerminal } from "lucide-react";
 import type { AcpDefinition, FoundProvider, AgentProfile, Harness, LocalModelConnection, OpenCodeProvider } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
@@ -23,11 +23,9 @@ import { showAlert } from "@/utils/showAlert";
 import { SettingsNote } from "./SettingsNote";
 import { KeyValueList, KeyValue } from "./KeyValueList";
 import { settingsCommandPath, RunnableNote, CommandRunTerminal } from "./RunnableNote";
-import { useAgentActions } from "@/hooks/useAgentActions";
-import { useAgentSwitches } from "@/hooks/useAgentSwitches";
 import { useCommandRun } from "@/hooks/useCommandRun";
 import { harnessSetupPath, sortHarnesses, canConfigureHarness, opencodeVersion } from "@/utils/harnesses";
-import { ModelCount, RecordRow, EndpointRow, type FreeModelsInstall, FreeModelsRow } from "./AgentRows";
+import { type RecordChanges, ModelCount, RecordRow, EndpointRow, type FreeModelsInstall, FreeModelsRow } from "./AgentRows";
 import { CODEX_KEY, RECOMMENDED_TILES, providerTile, providerRank, profileTile, keyKind } from "@/utils/agentProviders";
 import { errorText } from "@/utils/errorText";
 import { TileMark, ChoiceGrid } from "./AgentTiles";
@@ -72,15 +70,16 @@ export function AgentList({ remote, host, onboarding }: {
 
   const workspace = useWorkspace();
   const { showCustomDialog, showConfirmDialog } = workspace.dialogs;
-  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, listAcpHarnessesQuery, listAcpPresetsQuery } = workspace.queries;
-  const { queryClient } = workspace;
-  const actions = useAgentActions();
-  const { load } = actions;
+  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, listAcpPresetsQuery, refreshHarnesses, refreshHarness } = workspace.queries;
+  const { queryClient, api } = workspace;
 
-  const { data: harnesses = null, error: harnessesError } = useQuery(getHarnessesQuery());
+  const harnessesOptions = getHarnessesQuery();
+  const { data: harnesses = null, error: harnessesError } = useQuery(harnessesOptions);
   const refresh = useAgentRefresh();
-  const providers = useQuery(getOpenCodeProvidersQuery());
-  const endpoints = useQuery(getLocalModelsQuery());
+  const providersOptions = getOpenCodeProvidersQuery();
+  const providers = useQuery(providersOptions);
+  const endpointsOptions = getLocalModelsQuery();
+  const endpoints = useQuery(endpointsOptions);
   const [active, setActive] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const setupRun = useCommandRun();
@@ -88,9 +87,14 @@ export function AgentList({ remote, host, onboarding }: {
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
   const definitions = useQuery(listAcpHarnessesQuery());
   const presets = useQuery(listAcpPresetsQuery());
+  const { data: uiState } = useQuery(getUiStateQuery());
   const withAlert = async (action: () => Promise<unknown>) => {
     try { await action(); }
     catch (error) { showAlert(errorText(error), "error"); }
+  };
+
+  const load = (retryRejected = false) => {
+    void refreshHarnesses(true, retryRejected).catch(() => {});
   };
 
   const orderedHarnesses = sortHarnesses(harnesses ?? []);
@@ -146,7 +150,10 @@ export function AgentList({ remote, host, onboarding }: {
   };
   const openReplaceKey = (provider: OpenCodeProvider) => {
     const { tile, key } = providerTile(provider);
-    const save = (apiKey: string) => actions.replaceProviderKey(provider.id, apiKey);
+    const save = async (apiKey: string) => {
+      await api.replaceOpenCodeProviderKey(provider.id, apiKey);
+      void refreshHarness("opencode").catch(() => {});
+    };
     showCustomDialog({
       component: KeyDialog,
       props: { name: provider.name, icon: provider.icon ?? undefined, tile, method: key, save },
@@ -155,7 +162,7 @@ export function AgentList({ remote, host, onboarding }: {
     });
   };
   const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">, adding = false) => {
-    const save = (apiKey: string) => actions.setProfileKey(profile.id, apiKey);
+    const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
     showCustomDialog({
       component: KeyDialog,
       props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
@@ -164,13 +171,17 @@ export function AgentList({ remote, host, onboarding }: {
     });
   };
   const signInAgain = async (provider: OpenCodeProvider) => {
-    const start = () => actions.startProviderSignIn(provider);
+    const start = async () => {
+      const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
+      if (!method?.id) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
+      return api.startOpenCodeSignIn({ integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
+    };
     await withAlert(async () => {
       const first = await start();
       showCustomDialog({
         component: OpenCodeSignInDialog,
         props: { name: provider.name, first, start },
-        onConfirm: actions.refreshOpenCode,
+        onConfirm: () => { void refreshHarness("opencode").catch(() => {}); },
         onCancel: "disable",
       });
     });
@@ -189,14 +200,30 @@ export function AgentList({ remote, host, onboarding }: {
     onConfirm: (added) => onboarding?.onAdded(added),
     onCancel: "disable",
   });
+  const saver = (write: (changes: RecordChanges) => Promise<unknown>, queryKey: readonly unknown[]) => async (changes: RecordChanges) => {
+    await write(changes);
+    await queryClient.refetchQueries({ queryKey });
+  };
 
-  const switches = useAgentSwitches({
-    agents: pickerAgents((harnesses ?? []).map((h) => ({ ...h, off: false, offProviders: [] })), records, endpoints.data ?? []),
-    found,
-    onFreeModelsBack: () => load(),
-  });
-  const agentSwitch = (key: string, name: string) => switches.ready && (
-    <Switch type="button" checked={!switches.isOff(key)} aria-label={m.settings_agent_use({ name })} onClick={() => switches.switchAgent(key, switches.isOff(key))} />
+  const hidden = uiState?.hiddenAgents ?? [];
+  const legacyFound = hidden.includes("opencode") ? found.map((provider) => `opencode:${provider.id}`) : [];
+  const turnedOff = new Set([...hidden, ...legacyFound]);
+  const othersOn = (turningOff?: string) => {
+    const agents = pickerAgents((harnesses ?? []).map((h) => ({ ...h, off: false, offProviders: [] })), records, endpoints.data ?? []);
+    return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key));
+  };
+  const switchAgent = (key: string, on: boolean) => {
+    if (!uiState) return;
+    const current = [...hidden.filter((id) => id !== "opencode" || !key.startsWith("opencode:")), ...(key.startsWith("opencode:") ? legacyFound : [])];
+    const hiddenAgents = on ? current.filter((id) => id !== key) : [...new Set([...current, key])];
+
+    const freeModelsBack = !on && !othersOn(key) && !uiState.opencodeFreeModels;
+    const reload = freeModelsBack ? () => load() : () => void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
+    mutUpdateUiState.runWithOptions(workspace, { hiddenAgents, ...(freeModelsBack ? { opencodeFreeModels: true } : {}) }, { onSuccessData: reload });
+  };
+  const freeModelsLocked = !othersOn();
+  const agentSwitch = (key: string, name: string) => uiState && (
+    <Switch type="button" checked={!turnedOff.has(key)} aria-label={m.settings_agent_use({ name })} onClick={() => switchAgent(key, turnedOff.has(key))} />
   );
 
   const expandable = !onboarding;
@@ -206,6 +233,18 @@ export function AgentList({ remote, host, onboarding }: {
     controls: elementId(`agent-details-${id}`),
     onToggle: () => setActive((current) => current === id ? null : id),
   });
+  const saveLabel = (key: string, ownName: string, queryKey: readonly unknown[], definition?: AcpDefinition) => saver(async ({ name, icon, logo }) => {
+    if (definition && name !== undefined) {
+      const { id, ...fields } = definition;
+      await mutSaveAcpHarness.runAsHeadlessPromise(workspace, { ...fields, name }, id, {});
+    }
+    const label = {
+      ...(name !== undefined && !definition ? { name: name === ownName ? null : name } : {}),
+      ...(icon ? { icon } : {}),
+      ...(logo !== undefined ? { logo } : {}),
+    };
+    if (Object.keys(label).length) await api.updateAgent(key, label);
+  }, queryKey);
 
   const harnessRow = (h: Harness) => {
     const commands = setupCommands.data?.[h.id];
@@ -218,7 +257,7 @@ export function AgentList({ remote, host, onboarding }: {
     );
     if (h.profile) {
       const { profile } = h;
-      const remove = () => confirmRemove(profile.name, () => actions.removeProfile(profile.id));
+      const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
@@ -228,11 +267,11 @@ export function AgentList({ remote, host, onboarding }: {
           name={profile.name}
           detail={signedOut ? status.label : h.agentReady && h.models.length > 0 ? `${account} · ${available}` : account}
           warn={signedOut}
-          off={switches.isOff(profile.id)}
+          off={turnedOff.has(profile.id)}
           action={<>{signInButton}{agentSwitch(profile.id, profile.name)}</>}
           logo={profile.logo}
           onRemove={remove}
-          onSave={actions.saveProfile(profile.id)}
+          onSave={saver((changes) => api.updateAgent(profile.id, changes), harnessesOptions.queryKey)}
         >
           <KeyValueList className="text-sm">
             {h.account && <KeyValue label={m.settings_page_account()}>{h.account}</KeyValue>}
@@ -264,8 +303,8 @@ export function AgentList({ remote, host, onboarding }: {
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
     const showCodexKey = !remote && h.id === "codex" && Boolean(h.authEnvKey) && (h.authState === "needsLogin" || h.authMethod === "apiKey");
-    const remove = acp ? () => confirmRemove(name, () => actions.removeAcp(acp.id))
-      : keptInstall(h) ? () => confirmRemove(name, () => actions.removeInstall(h.id))
+    const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
+      : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
     return (
       <RecordRow
@@ -274,7 +313,7 @@ export function AgentList({ remote, host, onboarding }: {
         {...harnessMark(h)}
         name={name}
         detail={detail}
-        off={switchable && switches.isOff(h.id)}
+        off={switchable && turnedOff.has(h.id)}
         warn={Boolean(h.authCheckFailed) || (!h.agentReady && !h.catalogPending) || noModels}
         action={<>
           {signInButton}
@@ -288,7 +327,7 @@ export function AgentList({ remote, host, onboarding }: {
         </>}
         logo={h.label?.logo}
         onRemove={remove}
-        onSave={actions.saveLabel(h.id, ownName, acp)}
+        onSave={saveLabel(h.id, ownName, harnessesOptions.queryKey, acp)}
       >
         {((!remote && h.adapterMissing) || (h.id.startsWith("acp:") && !h.adapterMissing && !h.agentReady && !h.catalogPending) || acp) && (
           <div className="mb-3 flex items-center gap-2.5">
@@ -317,7 +356,7 @@ export function AgentList({ remote, host, onboarding }: {
               note={h.agentNote}
               disabled={remote}
               resolve={(command) => harnessSetupPath(h, commands, command) ?? settingsCommandPath(command)}
-              onRun={setupRun.start}
+              onRun={(command, path) => setupRun.start(command, path, h.id)}
             />
           </SettingsNote>
         )}
@@ -340,7 +379,7 @@ export function AgentList({ remote, host, onboarding }: {
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const missing = Boolean(opencode?.installed && !opencode.catalogPending && models.length === 0);
     const lineCount = agentModelLines("opencode", models).length;
-    const remove = () => confirmRemove(provider.name, () => actions.removeProvider(provider.id));
+    const remove = () => confirmRemove(provider.name, () => api.removeOpenCodeProvider(provider.id));
     const detail = !opencode?.installed ? m.settings_needs_opencode()
       : opencode.catalogPending ? m.common_checking()
         : lineCount > 0 ? modelsAvailable(lineCount)
@@ -352,7 +391,7 @@ export function AgentList({ remote, host, onboarding }: {
         {...providerMark(provider)}
         name={provider.name}
         detail={`${kind} · ${detail}`}
-        off={switches.isOff(`opencode:${provider.id}`)}
+        off={turnedOff.has(`opencode:${provider.id}`)}
         warn={missing}
         action={<>
           {installs && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
@@ -360,7 +399,7 @@ export function AgentList({ remote, host, onboarding }: {
         </>}
         logo={provider.logo ?? undefined}
         onRemove={remove}
-        onSave={actions.saveProvider(provider.id)}
+        onSave={saver((changes) => api.updateAgent(`opencode:${provider.id}`, changes), providersOptions.queryKey)}
       >
         <KeyValueList className="text-sm">
           {provider.keyEnding && <KeyValue label={m.onboarding_api_key()}>{m.settings_key_ending({ ending: provider.keyEnding })}</KeyValue>}
@@ -386,10 +425,10 @@ export function AgentList({ remote, host, onboarding }: {
       checking={opencode?.catalogPending ?? false}
       unknown={Boolean(harnessesError)}
       disabled={remote}
-      off={switches.isOff(`opencode:${connection.id}`)}
+      off={turnedOff.has(`opencode:${connection.id}`)}
       action={agentSwitch(`opencode:${connection.id}`, connection.name)}
-      onSave={actions.saveEndpoint(connection.id)}
-      onRemove={() => confirmRemove(connection.name, () => actions.removeEndpoint(connection.id))}
+      onSave={saver((changes) => api.updateAgent(`opencode:${connection.id}`, changes), endpointsOptions.queryKey)}
+      onRemove={() => confirmRemove(connection.name, () => mutRemoveLocalModel.runAsHeadlessPromise(workspace, connection.id, {}))}
     />
   );
 
@@ -406,7 +445,7 @@ export function AgentList({ remote, host, onboarding }: {
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
     const remove = provider.removable && !remote && !opencode?.catalogPending
-      ? () => confirmRemove(look.name, () => actions.removeFoundProvider(provider.id), m.settings_remove_found_description())
+      ? () => confirmRemove(look.name, () => api.removeFoundProvider(provider.id), m.settings_remove_found_description())
       : undefined;
     return (
       <RecordRow
@@ -416,12 +455,12 @@ export function AgentList({ remote, host, onboarding }: {
         brand={look.brand}
         name={look.name}
         detail={`${where} · ${count}`}
-        off={switches.isOff(key)}
+        off={turnedOff.has(key)}
         warn={false}
         action={agentSwitch(key, look.name)}
         logo={provider.label?.logo}
         onRemove={remove}
-        onSave={actions.saveLabel(key, look.name)}
+        onSave={saveLabel(key, look.name, harnessesOptions.queryKey)}
       >
         <KeyValueList className="text-sm">
           {provider.baseUrl && <KeyValue label={m.local_models_address()}>{provider.baseUrl}</KeyValue>}
@@ -456,7 +495,7 @@ export function AgentList({ remote, host, onboarding }: {
     <>
       <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.onboarding_installed()}</h3>
       {/* Shown as on while OpenCode installs: onboarding waits for it before a first chat that needs it. */}
-      <FreeModelsRow expandable={false} models={freeModels} locked={switches.freeModelsLocked} install={offersFreeModels || onboarding.freeModels.installing ? undefined : onboarding.freeModels} onChange={() => load()} />
+      <FreeModelsRow expandable={false} models={freeModels} locked={freeModelsLocked} install={offersFreeModels || onboarding.freeModels.installing ? undefined : onboarding.freeModels} onChange={() => load()} />
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}
@@ -474,7 +513,7 @@ export function AgentList({ remote, host, onboarding }: {
     <p className="text-sm text-subtext">{m.harness_none_added()}</p>
   ) : (
     <div className="mt-5">
-      {offersFreeModels && <FreeModelsRow models={freeModels} locked={switches.freeModelsLocked} onChange={() => load()} />}
+      {offersFreeModels && <FreeModelsRow models={freeModels} locked={freeModelsLocked} onChange={() => load()} />}
       {rows.map(harnessRow)}
       {records.filter((provider) => listed(provider.id)).map(providerRow)}
       {found.filter((provider) => listed(provider.id)).map(foundRow)}

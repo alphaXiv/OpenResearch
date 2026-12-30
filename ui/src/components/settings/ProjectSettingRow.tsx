@@ -4,13 +4,7 @@ import { m } from "@/paraglide/messages.js";
 import { Badge, Button } from "@/components/ui";
 import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
 
-export function ProjectSettingRow({
-  title,
-  own,
-  defaultValue,
-  onReset,
-  children,
-}: {
+export function ProjectSettingRow({ title, own, defaultValue, onReset, children }: {
   title: string;
   own: boolean;
   defaultValue: string;

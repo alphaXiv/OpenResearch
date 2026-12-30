@@ -40,15 +40,7 @@ const TARGET_CARD_DESCRIPTIONS: Record<ComputeTargetId, () => string> = {
 
 const QUICK_SETUP_TARGETS: ComputeTargetId[] = ["tinker", "hf", "modal", "ray", "k8s", "vercel"];
 
-function ComputeRow({
-  target,
-  name,
-  isDefault,
-  detail,
-  attention,
-  onOpen,
-  onOpenEnvironment,
-}: {
+function ComputeRow({ target, name, isDefault, detail, attention, onOpen, onOpenEnvironment }: {
   target: ComputeTargetSummary;
   name: string;
   isDefault: boolean;
@@ -102,17 +94,7 @@ function ComputeRow({
   );
 }
 
-function BackendDetailPage({
-  target,
-  isDefault,
-  onBack,
-  remote,
-}: {
-  target: ComputeTargetSummary;
-  isDefault: boolean;
-  onBack: () => void;
-  remote: boolean;
-}) {
+function BackendDetailPage({ target, isDefault, onBack, remote }: { target: ComputeTargetSummary; isDefault: boolean; onBack: () => void; remote: boolean }) {
   return (
     <>
       <button
@@ -269,12 +251,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
   );
 }
 
-export function ComputeTab({
-  project,
-  onViewHistory,
-  onOpenEnvironment,
-  remote,
-}: {
+export function ComputeTab({ project, onViewHistory, onOpenEnvironment, remote }: {
   project: Project | null;
   onViewHistory: () => void;
   onOpenEnvironment: () => void;

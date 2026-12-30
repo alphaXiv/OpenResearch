@@ -1,7 +1,8 @@
-import { useContext, useEffect, useEffectEvent, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
+import { mutRetryEngineHost } from "@/mutations/settings";
 import { worstPerAlias } from "@/queries/engineHosts";
 import { ChevronDown, Plus, Settings } from "lucide-react";
 import { timeAgo } from "@/api/api";
@@ -14,7 +15,8 @@ import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
 import { ConnectingBadge, NotCheckedBadge } from "./ConnectionBadge";
 import { Badge, Button, LoadingRow, Spinner } from "@/components/ui";
-import { useSshHostConnections } from "@/hooks/useSshHostConnections";
+import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
+import { errorText } from "@/utils/errorText";
 
 function EngineHostCell({ host }: { host: HostView }) {
   let badge = <Badge className="rounded-sm" variant="success">{m.settings_host_connected()}</Badge>;
@@ -76,34 +78,77 @@ export function SshSection() {
   const workspace = useWorkspace();
   const { useEngineHosts, getSshSettingsQuery } = workspace.queries;
   const { hostConnect } = workspace.requests;
+  const { testSshExecution } = workspace.api;
   const { dialogs } = workspace;
 
   const hostsOptions = getSshSettingsQuery();
   const hostsQuery = useQuery(hostsOptions);
   const hosts = hostsQuery.data?.hosts ?? (hostsQuery.isError ? [] : null);
+  const [tests, setTests] = useState<Partial<Record<string, SshPreflight>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<string, string | null>>>({});
+  const activeAttempt = useRef(0);
+  const [probing, setProbing] = useState(false);
   const [expandedHosts, setExpandedHosts] = useState<Record<string, boolean>>({});
-  const connections = useSshHostConnections(hosts);
-  const { tests, masterRunning, connectingHost, connectionFailed, busyHost, hostError, cancelConnect } = connections;
+  const [connectingHost, setConnectingHost] = useState<string | null>(null);
+  const [connectionFailed, setConnectionFailed] = useState(false);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const checkedHosts = hosts
+    ?.filter((host) => {
+      const test = tests[host.host] ?? host.lastTest;
+      return test?.reachable && test.toolsFound;
+    })
+    .map((host) => host.host) ?? [];
+  const [masterRunning, markMasterRunning] = useSshMasterStatuses(checkedHosts);
   const engineHosts = useEngineHosts();
   const engineByAlias = worstPerAlias(engineHosts ?? []);
+  const [busyHost, setBusyHost] = useState<string | null>(null);
+  const [hostError, setHostError] = useState<{ host: string; message: string } | null>(null);
 
   function connect(host: string) {
-    connections.connect(host);
+    activeAttempt.current += 1;
+    setProbing(false);
+    setConnectionFailed(false);
+    setConnectionAttempt((attempt) => attempt + 1);
+    setConnectingHost(host);
     setExpandedHosts((expanded) => ({ ...expanded, [host]: true }));
   }
 
-  const connectSentHost = useEffectEvent(connect);
   useEffect(() => {
     const take = () => {
       const host = hostConnect.take();
       if (!host) return;
-      connectSentHost(host);
+      connect(host);
       requestAnimationFrame(() => document.getElementById(elementId(`ssh-host-${host}`))?.scrollIntoView({ block: "center" }));
     };
     take();
     return hostConnect.onSent(take);
   }, [hostConnect, elementId]);
+
+  async function hostAction(host: string, action: () => Promise<void>) {
+    setBusyHost(host);
+    setHostError(null);
+    try {
+      await action();
+    } catch (error) {
+      setHostError({ host, message: errorText(error) });
+    } finally {
+      setBusyHost(null);
+    }
+  }
+
+  const retry = (host: string) => hostAction(host, async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, host, {}); });
+
+  const test = (host: string, reference: string | null) => hostAction(host, async () => {
+    const result = await testSshExecution(host, reference?.trim() || null);
+    setTests((tests) => ({ ...tests, [host]: result }));
+  });
+
+  function cancelConnect() {
+    activeAttempt.current += 1;
+    setProbing(false);
+    setConnectionFailed(false);
+    setConnectingHost(null);
+  }
 
   function toggle(host: string, open: boolean) {
     setExpandedHosts((expanded) => ({ ...expanded, [host]: !open }));
@@ -185,7 +230,7 @@ export function SshSection() {
                       )}
                     </div>
                     {keyAction ? (
-                      <Button size="small" type="button" className="justify-self-end" disabled={busyHost === h.host} onClick={() => void (keyAction === "retry" ? connections.retry(h.host) : connections.test(h.host, reference))}>
+                      <Button size="small" type="button" className="justify-self-end" disabled={busyHost === h.host} onClick={() => void (keyAction === "retry" ? retry(h.host) : test(h.host, reference))}>
                         {keyAction === "retry" ? m.app_retry() : m.settings_host_test()}
                       </Button>
                     ) : (
@@ -218,22 +263,69 @@ export function SshSection() {
                 {hostError?.host === h.host && <p role="alert" className="m-0 pb-3 text-sm text-accent-red">{hostError.message}</p>}
                 <SshExecutionSettings host={h} connecting={connecting && !connectionFailed} reference={reference}
                   onChange={(value) => {
+                    if (connecting) cancelConnect();
                     setDrafts((drafts) => ({ ...drafts, [h.host]: value }));
-                    connections.forgetTest(h.host);
+                    setTests((tests) => {
+                      const next = { ...tests };
+                      delete next[h.host];
+                      return next;
+                    });
                   }} />
                 {hasTerminal && (open || connecting) && (
                   <div className={`border-t border-t-border-variant py-3${open ? "" : " hidden"}`}>
                     {!connecting && connectionError && (
                       <SshTerminalTranscript host={h.host} transcript={connectionError} />
                     )}
-                    {connecting && !connections.probing && (
+                    {connecting && !probing && (
                       <SshConnectTerminal
-                        key={connections.connectionAttempt}
+                        key={connectionAttempt}
                         host={h.host}
                         backend="ssh"
                         active={open}
-                        onComplete={(complete) => { if (complete.backend === "ssh") connections.completeConnect(h.host, reference, complete.result); }}
-                        onError={(error) => connections.failConnect(h.host, reference, error)}
+                        onComplete={(complete) => {
+                          if (complete.backend !== "ssh") return;
+                          markMasterRunning(h.host);
+                          const attempt = activeAttempt.current;
+                          if (reference === null) {
+                            setTests((tests) => ({ ...tests, [h.host]: { ...complete.result, container: null } }));
+                            setConnectionFailed(false);
+                            setConnectingHost(null);
+                            return;
+                          }
+                          setProbing(true);
+                          void testSshExecution(h.host, reference.trim()).then((result) => {
+                            if (activeAttempt.current !== attempt) return;
+                            setTests((tests) => ({ ...tests, [h.host]: {
+                              ...result,
+                              container: result.container ?? { reference: reference.trim(), ready: false, error: result.error ?? null },
+                            } }));
+                          }).catch((error: unknown) => {
+                            if (activeAttempt.current !== attempt) return;
+                            setTests((tests) => ({ ...tests, [h.host]: {
+                              ...complete.result,
+                              container: { reference: reference.trim(), ready: false, error: errorText(error) },
+                            } }));
+                          }).finally(() => {
+                            if (activeAttempt.current !== attempt) return;
+                            setProbing(false);
+                            setConnectionFailed(false);
+                            setConnectingHost(null);
+                          });
+                        }}
+                        onError={(error) => {
+                          setConnectionFailed(true);
+                          setTests((tests) => ({
+                            ...tests,
+                            [h.host]: {
+                              container: reference === null ? null : { reference: reference.trim(), ready: false, error },
+                              reachable: false,
+                              toolsFound: false,
+                              missingTools: [],
+                              error,
+                              testedAt: Date.now(),
+                            },
+                          }));
+                        }}
                       />
                     )}
                   </div>

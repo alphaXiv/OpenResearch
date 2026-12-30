@@ -8,12 +8,12 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use remote::gateway::{
+use remote_app::gateway::{
     gateway_error, laptop_outdated, updates_itself, RemoteSession, RemoteSessionManager,
     RemoteSessionStatus, RemoteUiPreferences,
 };
-use remote::BoxFuture;
 use serde::Deserialize;
+use ssh::BoxFuture;
 
 use crate::commands::up::api_v2::EventClients;
 use crate::commands::up::event_socket;
@@ -26,7 +26,7 @@ pub(crate) struct Orx {
     pub(crate) event_clients: EventClients,
 }
 
-impl remote::gateway::Laptop for Orx {
+impl remote_app::gateway::Laptop for Orx {
     fn build_id(&self) -> &'static str {
         account::updates::current_build_id()
     }
@@ -61,7 +61,7 @@ impl remote::gateway::Laptop for Orx {
     }
 
     fn handing_off(&self) -> bool {
-        keep::handing_off()
+        keeper_client::handing_off()
     }
 
     fn alphaxiv_access(&self) -> BoxFuture<'static, Result<Option<serde_json::Value>>> {
@@ -197,7 +197,7 @@ async fn loopback_guard_inner(
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
             .map(|info| info.0.ip());
         if !peer.is_some_and(private_address) {
-            return secure_response(remote::gateway::gateway_error(
+            return secure_response(remote_app::gateway::gateway_error(
                 StatusCode::FORBIDDEN,
                 "This dashboard only serves its private network.".into(),
             ));
@@ -208,7 +208,7 @@ async fn loopback_guard_inner(
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
     let Some(host) = host.filter(|value| host_allowed(value, reach)) else {
-        return secure_response(remote::gateway::gateway_error(
+        return secure_response(remote_app::gateway::gateway_error(
             StatusCode::BAD_REQUEST,
             "Invalid Host header.".into(),
         ));
@@ -229,7 +229,7 @@ async fn loopback_guard_inner(
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.eq_ignore_ascii_case("cross-site"))
     {
-        return secure_response(remote::gateway::gateway_error(
+        return secure_response(remote_app::gateway::gateway_error(
             StatusCode::FORBIDDEN,
             "Cross-site requests are not allowed.".into(),
         ));
@@ -241,13 +241,13 @@ async fn loopback_guard_inner(
             .and_then(|value| value.to_str().ok());
         let expected = format!("http://{host}");
         let allowed_dev = allow_dev_origin
-            .then(remote::gateway::validated_dev_origin)
+            .then(remote_app::gateway::validated_dev_origin)
             .flatten();
         let valid = origin.is_none() && !websocket
             || origin
                 .is_some_and(|value| value == expected || allowed_dev.as_deref() == Some(value));
         if !valid {
-            return secure_response(remote::gateway::gateway_error(
+            return secure_response(remote_app::gateway::gateway_error(
                 StatusCode::FORBIDDEN,
                 "Invalid Origin header.".into(),
             ));

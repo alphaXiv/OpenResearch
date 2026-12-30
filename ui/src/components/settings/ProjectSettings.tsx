@@ -236,8 +236,7 @@ export function ProjectSettings({ project, onRemoved, onOpenAgents }: { project:
         </SettingsSection>
         <SettingsSection>
           <SettingsCard>
-            <SettingsRow>
-              <div className="text-base font-medium">{m.projects_home_delete_project_action()}</div>
+            <SettingsRow title={m.projects_home_delete_project_action()}>
               <Button type="button" variant="danger" ref={deleteRef} className="shrink-0" onClick={() => confirmDeleteProject(workspace, project, deleteRef, onRemoved)}>
                 {m.projects_home_delete_project_action()}
               </Button>

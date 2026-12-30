@@ -1,15 +1,13 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { useId, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { CircleCheck } from "lucide-react";
 import type { AcpDefinition, Harness, HarnessSetupCommands, OpenCodeAnswer, OpenCodeFormField, OpenCodeSignIn } from "@/api/api";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { m } from "@/paraglide/messages.js";
 import { AcpAuth } from "./AcpAuthDialog";
 import { DeviceCode, HarnessSetup, SignInSteps } from "./HarnessSetupDialog";
-import { useOpenCodeSignInStatus } from "@/hooks/useOpenCodeSignInStatus";
 import { renderNote } from "@/components/chat/agentNote";
-import { RefreshAgents } from "./RefreshAgents";
-import { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "@/components/ui";
 import { canConfigureHarness } from "@/utils/harnesses";
 import type { KeySignIn } from "@/utils/agentProviders";
@@ -57,6 +55,13 @@ export function MethodList({ methods, disabled }: { methods: { label: string; de
       </button>
     ))}
   </div>;
+}
+
+export function askedFields(fields: OpenCodeFormField[], answers: Partial<Record<string, OpenCodeAnswer>>) {
+  return fields.filter((field) => (field.when ?? []).every((rule) => {
+    const answer = answers[rule.key];
+    return answer !== undefined && (rule.op === "eq") === (answer === rule.value);
+  }));
 }
 
 export function SignInQuestions({ formId, fields, answers, disabled, onAnswer, onSubmit }: {
@@ -119,8 +124,43 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   onComplete: () => void;
   onRetry: () => void;
 }) {
+  const { getOpenCodeSignIn, sendOpenCodeSignInCode } = useWorkspace().api;
   const codeId = useId();
-  const { status, code, changeCode, sending, sent, send } = useOpenCodeSignInStatus(signIn, onComplete);
+  const [status, setStatus] = useState<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>({ status: "pending" });
+  const [code, setCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [misses, setMisses] = useState(0);
+  const completeRef = useRef(onComplete);
+  completeRef.current = onComplete;
+
+  useEffect(() => {
+    if (status.status !== "pending") return undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void getOpenCodeSignIn(signIn.attempt, controller.signal).then((next) => {
+        setMisses(0);
+        setStatus(next);
+        if (next.status === "complete") completeRef.current();
+      }, (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (misses < 4) setMisses(misses + 1);
+        else setStatus({ status: "failed", message: errorText(cause) });
+      });
+    }, 1500 * 2 ** misses);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [signIn.attempt, status, misses, getOpenCodeSignIn]);
+
+  const send = async () => {
+    if (!code.trim() || sending) return;
+    setSending(true);
+    try {
+      await sendOpenCodeSignInCode(signIn.attempt, code.trim());
+      setSent(true);
+    } catch (cause) {
+      setStatus({ status: "failed", message: errorText(cause) });
+    } finally { setSending(false); }
+  };
 
   const ended = status.status === "failed" || status.status === "expired";
   const deviceCode = signIn.mode === "auto" ? /\bcode:?\s+([A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+)\b/i.exec(signIn.instructions)?.[1] : undefined;
@@ -131,7 +171,7 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       <form className="grid gap-1.5" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <label htmlFor={codeId} className="text-sm text-subtext">{m.harness_setup_signin_code()}</label>
         <div className="flex gap-2">
-          <Input id={codeId} autoComplete="off" spellCheck={false} className="font-mono" value={code} disabled={disabled} onChange={(event) => changeCode(event.target.value)} />
+          <Input id={codeId} autoComplete="off" spellCheck={false} className="font-mono" value={code} disabled={disabled} onChange={(event) => { setCode(event.target.value); setSent(false); }} />
           <Button type="submit" disabled={!code.trim() || sending || sent || disabled}>{sending && <Spinner />}{m.chat_panel_send()}</Button>
         </div>
       </form>
