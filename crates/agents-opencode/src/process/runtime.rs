@@ -560,7 +560,6 @@ async fn prepare_database_waiting(
         return Ok(lease);
     }
     progress("Backing up and preparing the OpenCode database");
-    let imports_terminal_logins = lease.imports_terminal_logins();
     let (mut lease, backup) = tokio::task::spawn_blocking(move || {
         let backup = lease.prepare_migration()?;
         Ok::<_, anyhow::Error>((lease, backup))
@@ -589,7 +588,9 @@ async fn prepare_database_waiting(
         migrated?;
         stopped?;
         progress("Validating OpenCode conversation history");
-        lease.complete_migration()
+        let orx_owned =
+            lease.path() == system::paths::canonicalize(opencode_db(AgentHome::Isolated))?;
+        lease.complete_migration(orx_owned)
     }
     .await;
     if let Err(error) = result {
@@ -601,12 +602,6 @@ async fn prepare_database_waiting(
             ));
         }
         return Err(error);
-    }
-    let path = lease.path().to_path_buf();
-    if imports_terminal_logins
-        && path == system::paths::canonicalize(opencode_db(AgentHome::Isolated))?
-    {
-        tokio::task::spawn_blocking(move || super::database::delete_oauth_logins(&path)).await??;
     }
     copy_user_api_keys(&lease).await;
     Ok(lease)

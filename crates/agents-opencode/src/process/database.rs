@@ -243,11 +243,15 @@ pub fn has_oauth_login(path: &Path, integration: &str) -> Result<bool> {
     )?)
 }
 
-pub fn delete_oauth_logins(path: &Path) -> Result<()> {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?.execute(
-        "DELETE FROM credential WHERE json_extract(value, '$.type') = 'oauth'",
-        [],
-    )?;
+fn delete_oauth_logins(path: &Path) -> Result<()> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    if has_columns(&connection, "credential", &["value"])? {
+        connection.execute(
+            "DELETE FROM credential WHERE json_extract(value, '$.type') = 'oauth'",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -672,10 +676,6 @@ impl DatabaseLease {
         &self.path
     }
 
-    pub fn imports_terminal_logins(&self) -> bool {
-        matches!(self.state, DatabaseState::Empty | DatabaseState::V1)
-    }
-
     pub fn requires_migration(&self) -> bool {
         self.migration
     }
@@ -723,6 +723,9 @@ impl DatabaseLease {
                     .and_then(|path| path.file_name())
                     .map(PathBuf::from);
                 journal.source_state = DatabaseState::V1;
+            }
+            if journal.completed {
+                journal.source_state = self.state;
             }
             journal.expected_sessions.extend(expected_sessions);
             journal.completed = false;
@@ -772,7 +775,7 @@ impl DatabaseLease {
         Ok(backup)
     }
 
-    pub fn complete_migration(&mut self) -> Result<()> {
+    pub fn complete_migration(&mut self, delete_imported_logins: bool) -> Result<()> {
         if !self.migration {
             return Ok(());
         }
@@ -797,6 +800,14 @@ impl DatabaseLease {
                 write_journal(&self.path, &journal)?;
                 return Err(anyhow!(error));
             }
+        }
+        if delete_imported_logins
+            && matches!(
+                journal.source_state,
+                DatabaseState::Empty | DatabaseState::V1
+            )
+        {
+            delete_oauth_logins(&self.path)?;
         }
         journal.completed = true;
         journal.error = None;
