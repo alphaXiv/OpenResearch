@@ -52,7 +52,10 @@ export function chatGptLogin(name: string) {
 
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
-  for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name), constants.COPYFILE_FICLONE)
+  for (const name of ['orx', 'orx-host']) {
+    const file = path.join(path.dirname(from), name)
+    if (name === 'orx' || existsSync(file)) copyFileSync(file, path.join(to, name), constants.COPYFILE_FICLONE)
+  }
   return path.join(to, 'orx')
 }
 
