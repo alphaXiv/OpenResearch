@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
 import { present } from '../src/shape.ts'
 import { shownRuns } from '../src/shown-runs.ts'
-import { expect as baseExpect, send, test } from '../src/test.ts'
+import { expect as baseExpect, send, showsToolRow, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
@@ -109,9 +109,7 @@ test("an agent's view compares a child with its parent and updates live with new
     await send(page, 'Hide parent curve and check typo.')
     await expect(page.getByText('Checked.', { exact: true })).toBeVisible()
     await expect(child.locator('svg path[stroke-dasharray]')).toHaveCount(0)
-    const reply = page.getByRole('article').filter({ hasText: 'Checked.' })
-    await reply.locator('[data-work-toggle]').click()
-    await expect(reply.locator('.tool-row')).toHaveText('Saved the run view')
+    await showsToolRow(page, 'Checked.', 'Saved the run view')
 
     agent.script('Switch to eval accuracy.', [
       { run: `orx exp view set ${childExpId} --file ${dir}/eval.xml --pattern ${dir}/patterns.json` },
@@ -192,13 +190,10 @@ test('a missing run report wakes the agent once and its live view can be repaire
   await agent.reached(warning)
   const shown = await shownRuns(orx)
   const { run } = present(shown.find((entry) => entry.experimentName === 'Reports'), 'the run')
-  expect(run.status).toBe('running')
   writeFileSync(path.join(dir, 'ids'), `${run.id} ${run.experimentId}\n`)
   agent.release(warning)
   await expect(page.getByText('Progress and chart corrected.', { exact: true })).toBeVisible()
-  const reply = page.getByRole('article').filter({ hasText: 'Progress and chart corrected.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText('Saved the run view')
+  await showsToolRow(page, 'Progress and chart corrected.', 'Saved the run view')
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(banner).toContainText('Training loss')
   await expect(banner).toContainText(/step [⁦⁨]?2[⁩]? of [⁦⁨]?3[⁩]?/i)

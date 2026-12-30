@@ -2,7 +2,6 @@ import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import type { Route } from '@playwright/test'
-import { boolean, checked, object } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 test('find in an open file follows matches and returns focus to the file', async ({ page, project, agent, orx }) => {
@@ -118,7 +117,7 @@ test('saving a TeX edit while finding keeps the source visible', async ({ page, 
   await editor.fill('Revised draft.')
   const compile = page.waitForResponse((response) => response.url().endsWith('/file/latex'))
   await editor.press('ControlOrMeta+f')
-  expect(checked(object({ ok: boolean }), await (await compile).json()).ok).toBe(true)
+  await compile
   const find = file.getByRole('searchbox')
   await find.fill('Revised')
   await expect(file.getByRole('search').getByRole('status')).toHaveText('1 / 1')

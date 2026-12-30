@@ -3,9 +3,9 @@ import { calledMethod, onScreenMatchers } from './syntax.ts'
 
 const message =
   'An e2e test must take its result from the screen, not from the chat API, a server response, a log, a file or the database. Check what the user sees, reloading the page if it must have been saved.'
-const files = new Set(['existsSync', 'readFile', 'readFileSync', 'readdir', 'readdirSync', 'stat', 'statSync'])
-const internals = new Set(['chatState', 'sshLog', 'DatabaseSync', ...files])
-const internalMethods = new Set(['steers', ...files])
+const files = new Set(['existsSync', 'globSync', 'readFile', 'readFileSync', 'readdir', 'readdirSync', 'stat', 'statSync'])
+const internals = new Set(['chatState', 'DatabaseSync', 'shownRuns', 'sshLog', ...files])
+const internalMethods = new Set(['cli', 'steers', 'waitForResponse', ...files])
 const internalCalls = /(^|\.)(request\.(delete|fetch|get|patch|post|put)|api|call)$/
 
 type AnyNode = Parameters<Parameters<Rule['create']>[0]['sourceCode']['getScope']>[0]
@@ -42,20 +42,29 @@ export default {
     }
     const results = ({ body }: Callback) => (body.type === 'BlockStatement' ? children(body).flatMap(returned) : [body])
 
+    let entered = new Set<AnyNode>()
+    const startsAtLocal = (node: AnyNode): boolean => {
+      if (node.type === 'MemberExpression') return startsAtLocal(node.object)
+      if (node.type === 'CallExpression') return node.callee.type === 'MemberExpression' && startsAtLocal(node.callee)
+      return node.type === 'Identifier' && !!variable(node)?.defs.some(({ type }) => type !== 'ImportBinding')
+    }
+
     const readsInternals = (node: AnyNode, seen: Set<AnyNode>, given: Map<AnyNode, AnyNode> = new Map()): boolean => {
       if (node.type === 'NewExpression' && node.callee.type === 'Identifier' && internals.has(node.callee.name)) return true
       if (node.type === 'CallExpression') {
         const { callee } = node
         const method = calledMethod(node)?.name ?? ''
         if (method === 'ok') return false
-        if ((callee.type === 'Identifier' && internals.has(callee.name)) || internalMethods.has(method) || internalCalls.test(sourceCode.getText(callee))) return true
+        if ((callee.type === 'Identifier' && internals.has(callee.name)) || internalMethods.has(method) || internalCalls.test(sourceCode.getText(callee).replaceAll(/\s/g, ''))) return true
         const local = calledFunction(node)
         if (local) {
+          if (entered.has(node)) return false
+          entered.add(node)
           const args = new Map(given)
           for (const [index, parameter] of local.params.entries()) if (node.arguments[index]) args.set(parameter, node.arguments[index])
           return results(local).some((result) => readsInternals(result, seen, args))
         }
-        if (callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && variable(callee.object)?.defs.some(({ type }) => type !== 'ImportBinding')) return readsInternals(callee.object, seen, given)
+        if (callee.type === 'MemberExpression' && startsAtLocal(callee)) return [callee.object, ...node.arguments.filter(isFunction)].some((part) => readsInternals(part, seen, given))
       }
       if (node.type !== 'Identifier') return children(node).some((child) => readsInternals(child, seen, given))
       const found = variable(node)
@@ -73,8 +82,9 @@ export default {
         if (callee.type !== 'MemberExpression' || onScreenMatchers.has(calledMethod(node)?.name ?? '') || calledMethod(node)?.name === 'toBeOK') return
         let { object } = callee
         while (object.type === 'MemberExpression') object = object.object
-        if (object.type !== 'CallExpression' || object.callee.type !== 'Identifier' || object.callee.name !== 'expect') return
-        if (object.arguments.length && readsInternals(object.arguments[0], new Set())) context.report({ node: object, message })
+        if (object.type !== 'CallExpression' || !object.arguments.length || !/^expect(\.soft)?$/.test(sourceCode.getText(object.callee))) return
+        entered = new Set()
+        if (readsInternals(object.arguments[0], new Set())) context.report({ node: object, message })
       },
     }
   },

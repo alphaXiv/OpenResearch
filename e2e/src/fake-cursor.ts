@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { text } from 'node:stream/consumers'
-import { askTest, control } from './control.ts'
+import { askTest, control, fillIn } from './control.ts'
 import { oneShotReply, steps as stepList } from './messages.ts'
 
 const log = process.env.ORX_E2E_AGENT_LOG
@@ -59,7 +59,7 @@ async function turn(prompt: string) {
   let last = ''
   for (const step of steps) {
     if ('say' in step) {
-      const content = step.say.replace('{model}', model).replace('{earlier}', earlier)
+      const content = fillIn(step.say, { model, earlier })
       say(content)
       last += content
     } else if ('think' in step) {

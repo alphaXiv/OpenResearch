@@ -83,12 +83,11 @@ function shapeLink({ home }: Machine, shape: LinkShape) {
   renameSync(`${link}.tmp`, link)
 }
 
-function connections({ home }: Machine, name: 'event-streams' | 'health-checks' | 'stalled-requests') {
-  const marks = readFileSync(path.join(home, name), { encoding: 'utf8', flag: 'a+' })
+function stalledRequests({ home }: Machine) {
+  const marks = readFileSync(path.join(home, 'stalled-requests'), { encoding: 'utf8', flag: 'a+' })
   const opened = marks.split('+').length - 1
   return { opened, open: opened - (marks.split('-').length - 1) }
 }
-
 
 const answering = (orx: Orx, { host, prefix }: Machine) =>
   expect.poll(async () => (await fetch(`${orx.url}${prefix}/api/health`)).ok, { message: `${host} answers`, timeout: 30_000 }).toBe(true)
@@ -153,13 +152,11 @@ function watchWindow(page: Page) {
   })
   return {
     sockets,
-    frames: framesFor,
     loading: () => loading.size,
     waiting: () => toMachines.filter(({ waiting }) => waiting).length,
     toMachines,
     open: () => sockets.filter(({ closed, received }) => !closed && received.some(({ type }) => type === 'hello')).length,
     states: (machine: string) => framesFor(machine).flatMap(({ type }) => (type === 'ready' || type === 'down' ? [type] : [])),
-    heard: (machine: string, text: string) => framesFor(machine).some((frame) => frame.type === 'event' && JSON.stringify(frame.data).includes(text)),
     repairs: (prefix: string) => [...requests, ...toMachines.map(({ path }) => path)].filter((request) => request === `${prefix}/api/projects/demo_nanochat_v1/swarms`).length,
   }
 }
@@ -427,7 +424,7 @@ test('a window whose first three upgrades are refused returns to one socket with
   await expect(page.getByText('One. Two. Three.')).toHaveCount(1)
   await expect(page.getByText('Train across the move.', { exact: true })).toHaveCount(1)
   await answersWithin2s({ page, window })
-  expect(recovered(), 'each machine repairs once').toEqual(machines.map(() => 1))
+  await expect.poll(recovered, { message: 'each machine repairs once' }).toEqual(machines.map(() => 1))
   expect([proxy.openStreams(), proxy.openSockets(), sources.opened.length, sources.closed.length]).toEqual([0, 1, machines.length, machines.length])
 })
 
@@ -743,7 +740,7 @@ test('files that hang on a machine that still answers leave the browser room for
 
   shapeLink(hung, { stallRequest: 'plots' })
   await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
-  await expect.poll(() => connections(hung, 'stalled-requests').open, { message: 'every connection of the browser waits' }).toBe(6)
+  await expect.poll(() => stalledRequests(hung).open, { message: 'every connection of the browser waits' }).toBe(6)
   const answersWithin = (limit: number) => page.evaluate(async (limit) => {
     await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(limit) })
   }, limit)
@@ -784,10 +781,10 @@ test('files that hang on a machine that still answers leave the browser room for
 
   await test.step('and none holds a connection for good over a line that answers slowly', async () => {
     writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.slice(0, 10).map((name) => `<img src="${name}" width="100">`).join('')}`)
-    const { opened } = connections(hung, 'stalled-requests')
+    const { opened } = stalledRequests(hung)
     shapeLink(hung, { stallRequest: 'plots', latencyMs: 300 })
     await page.reload()
-    await expect.poll(() => connections(hung, 'stalled-requests').opened).toBe(opened + 6)
+    await expect.poll(() => stalledRequests(hung).opened).toBe(opened + 6)
     await answersWithin(12 * silence)
     shapeLink(hung, {})
     await expect.poll(async () => (await widths()).length, { message: 'every picture has ended' }).toBe(10)
@@ -1084,7 +1081,7 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
   await agent.reached(share)
   await elapsed(15_000 / SPEEDUP)
   agent.release(share)
-  expect((await started).status(), 'packing takes as long as it needs').toBe(200)
+  await started
   shapeLink(remote, { frozen: 'responses' })
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Lost the connection to OpenResearch')
   shapeLink(remote, {})

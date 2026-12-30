@@ -38,12 +38,7 @@ export function sshLog(home: string) {
   return {
     channels: events('channel', sshEvents.channel),
     connections: events('connection', sshEvents.any),
-    controls: events('control', sshEvents.control),
-    records: events('record', sshEvents.record).map((e) => e.line),
-    jumps: events('jump', sshEvents.jump),
     prompts: events('asked', sshEvents.any),
-    signIns: events('sign-in', sshEvents.any),
-    wrongAnswers: events('wrong-answer', sshEvents.any),
   }
 }
 

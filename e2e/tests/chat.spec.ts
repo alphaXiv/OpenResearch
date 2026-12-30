@@ -55,7 +55,7 @@ test('a send confirmed while another chat is open leaves an identical follow-up 
   await expect(page).toHaveURL(/\/tasks\/new$/)
   const confirmed = page.waitForResponse(check.url())
   await page.route(checks, (route) => route.continue())
-  expect(await (await confirmed).json()).toEqual({ accepted: true })
+  await confirmed
   await page.goBack()
   await expect(composer(page)).toHaveText('x')
   agent.script('Continue.', [{ say: 'Epoch two.' }])

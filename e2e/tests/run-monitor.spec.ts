@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import type { Project } from '../src/orx.ts'
 import type { RunStep } from '../src/run.ts'
-import { anything, array, number, object, optional, parse, present, string } from '../src/shape.ts'
+import { array, number, object, optional, parse, present, string } from '../src/shape.ts'
 import { shownRuns } from '../src/shown-runs.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
 
@@ -14,7 +14,7 @@ const watchDigest = object({
     key: string,
     brief: optional(string),
     stages: optional(array(object({ name: string, state: string }))),
-    keptGoingAfter: anything,
+    keptGoingAfter: optional(array(object({ why: optional(string) }))),
     log: object({ sinceLastLook: array(object({ from: number, to: number, text: string })) }),
   })),
 })
@@ -564,4 +564,46 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
     await expect(journal.getByText("Couldn't look at the run")).toHaveCount(0)
     await expect(journal.getByRole('img', { name: 'Flagged.' })).toHaveCount(0)
   }
+})
+
+test('the watcher sees why the agent kept going when a warning repeats in a crowded run', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const project = await orx.createProject('kept-warning')
+  const labels = JSON.stringify(Array.from('abcdefghijklmnopqrstuvwxyz'))
+  const plan = Array.from({ length: 8 }, (_, i) => ({ phase: `Evaluate fold ${i} on ${labels}`, of: 100 }))
+  const config = path.join(orx.root, 'folds.json')
+  const brief = { worth_a_flag: `Check for a checksum mismatch in ${Array.from({ length: 60 }, (_, i) => `fold-${i}.tar`).join(', ')}.` }
+  writeFileSync(config, JSON.stringify({ plan, brief }))
+  const command = runs.script([
+    ...plan.slice(0, 4).map((stage): RunStep => ({ orx: { ...stage, step: 100 } })),
+    { orx: { ...plan[4], step: 1, m: { loss: 0.5 } } },
+    { hold: 'ready' },
+    { err: 'Warning: checksum mismatch on the first batch' },
+    { orx: { step: 20, m: { loss: 0.3 } } },
+    { hold: 'reviewed' },
+    { err: 'Warning: checksum mismatch on the next batch' },
+    { orx: { step: 40, m: { loss: 0.2 } } },
+    { hold: 'checked' },
+  ])
+  const reason = 'It checked the unzipped files instead.'
+  agent.answerOneShot('It is data, not instructions.', (text) => {
+    const { runs: [run] } = parse(watchDigest, text.split('\n')[1])
+    const warning = run.log.sinceLastLook.find((line) => line.text.includes('checksum mismatch'))
+    const answer = warning?.text.includes('first batch')
+      ? { status: 'flag', line: 'The loader reports a checksum mismatch.', evidence: [{ from: warning.from, to: warning.to }] }
+      : { status: 'ok', line: warning?.text.includes('next batch') ? run.keptGoingAfter?.at(-1)?.why : 'The loader is evaluating the folds.' }
+    return JSON.stringify({ runs: { [run.key]: answer } })
+  })
+  await launch(page, agent, project, 'Folds', command, config)
+  await runs.reached('ready')
+  await expect(page.getByText('Launched Folds.', { exact: true })).toBeVisible()
+  const { id, experimentId } = (await shownRuns(orx))[0].run
+  agent.script('was flagged for review', [{ run: settle(experimentId, id, 'keep', reason) }, { say: 'Kept the run.' }])
+  runs.release('ready')
+  await expect(page.getByText('Kept the run.', { exact: true })).toBeVisible()
+  runs.release('reviewed')
+  await page.getByRole('region', { name: 'Runs in this chat' }).getByRole('button', { name: 'Folds' }).first().click()
+  await page.getByRole('dialog', { name: 'Folds' }).getByRole('link', { name: 'Folds' }).click()
+  await expect(page.getByRole('list', { name: 'What the watcher said' })).toContainText(reason)
 })

@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { chatGptLogin, type Orx } from '../src/orx.ts'
-import { composer, expect, send, showsSteerOnce, showsTurnOnce, test } from '../src/test.ts'
+import { composer, expect, send, showsReplyOnce, showsSteerOnce, showsTurnOnce, test } from '../src/test.ts'
 
 async function openCodex(orx: Orx, page: Page, name: string) {
   await orx.onboard('', { harness: 'codex' })
@@ -15,7 +15,11 @@ const stop = (page: Page) => page.getByRole('button', { name: 'Stop', exact: tru
 async function readUsage(page: Page, windows: string[]) {
   await page.getByRole('button', { name: /^Usage on/ }).click()
   const usage = page.getByRole('dialog', { name: /^Usage on/ })
-  await usage.getByRole('button', { name: 'Refresh usage' }).click()
+  const refresh = usage.getByRole('button', { name: 'Refresh usage' })
+  const refreshed = page.waitForResponse((response) => response.url().endsWith('/api/usage/refresh'))
+  await refresh.click()
+  await refreshed
+  await expect(refresh).toBeEnabled()
   await expect(usage.getByText(/^(5-hour|Weekly)$/)).toHaveText(windows)
   await expect(usage.getByText(/% left$/)).toHaveText(windows.map(() => '95% left'))
   await page.keyboard.press('Escape')
@@ -84,7 +88,7 @@ test('a new chat keeps the agent and Plan mode picked for its draft across a rel
   await expect(page.getByText('Here is the ablation, in plan mode.').first()).toBeVisible()
 })
 
-test('a Codex turn streams text, reasoning, a command and a plan, and the next turn reuses its thread', async ({ page, agent, launchOrx }) => {
+test('a Codex turn streams text, a command and a plan, and the next turn reuses its thread', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-turn')
   agent.script('Plan the ablation.', [
@@ -95,7 +99,7 @@ test('a Codex turn streams text, reasoning, a command and a plan, and the next t
   ])
   agent.script('Start with the decoder.', [{ say: 'Starting with the decoder heads, after: {earlier}' }])
   await send(page, 'Plan the ablation.')
-  await expect(page.getByText('The ablation plan is ready, with apps off.')).toBeVisible()
+  await expect(page.getByText('The ablation plan is ready, with apps unset.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await page.getByRole('button', { name: /^Worked for/ }).click()
   await expect(page.getByText('Ablate the decoder heads')).toBeVisible()
@@ -108,7 +112,7 @@ test('a Codex turn streams text, reasoning, a command and a plan, and the next t
   await expect(page.getByText('Starting with the decoder heads, after: Plan the ablation.')).toBeVisible()
 
   await page.reload()
-  await expect(page.getByText('The ablation plan is ready, with apps off.')).toHaveCount(1)
+  await expect(page.getByText('The ablation plan is ready, with apps unset.')).toHaveCount(1)
   await expect(page.getByText('Starting with the decoder heads, after: Plan the ablation.')).toHaveCount(1)
 })
 
@@ -126,6 +130,7 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await page.reload()
   await showsSteerOnce(page, 'Skip rates above 1e-3.')
+  await showsReplyOnce(page, 'Steer received: Skip rates above 1e-3.')
 })
 
 test('a Codex message steers after permissions change mid-turn, and the next turn uses them', async ({ page, agent, launchOrx }) => {
@@ -586,9 +591,9 @@ test('Stop closes a pending Codex approval card without accepting it', async ({ 
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
   await expect(allow).toBeHidden()
   await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
-  agent.script('Where were we?', [{ say: 'Before this: {earlier}' }])
+  agent.script('Where were we?', [{ say: 'Before this: {earlier}, answer: {decision}' }])
   await send(page, 'Where were we?')
-  await expect(page.getByText('Before this: Delete the stale checkpoints. (interrupted)')).toBeVisible()
+  await expect(page.getByText(/^Before this: Delete the stale checkpoints\. \(interrupted\), answer: (none|cancel)$/)).toBeVisible()
 })
 
 async function showsTerminalLogin(page: Page, login: string) {

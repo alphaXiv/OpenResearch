@@ -38,7 +38,8 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   with the test holding its stdin, so the browser page stands in for the window's.
 - **Script the agent before the prompt.** `agent.script(match, steps)` plays `steps` for the
   next prompt containing `match`: `say`, `think`, `run` (a shell command through orx's terminal),
-  `hold` and `exit`. A test fails if a script went unused or a prompt matched none.
+  `hold` and `exit`. A `say` can report what the agent was really given: `{model}`, `{mode}`,
+  `{earlier}` and more, listed where its fake calls `fillIn`. A test fails if a script went unused or a prompt matched none.
 - **Hold instead of timing.** `await agent.reached(name)` waits until the turn stops at
   `{ hold: name }`; `agent.release(name)` lets it go on. Local experiment runs use the same
   pattern via `runs.script(steps)`, `await runs.reached(name)` and `runs.release(name)` — never

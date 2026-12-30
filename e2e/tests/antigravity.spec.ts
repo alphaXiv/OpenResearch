@@ -2,11 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { expect, send, showsSteerOnce, test } from '../src/test.ts'
-
-async function showsReplyOnce(page: Page, reply: string) {
-  await expect.poll(async () => (await page.getByRole('feed', { name: 'Messages' }).innerText()).split(reply).length - 1).toBe(1)
-}
+import { expect, send, showsReplyOnce, showsSteerOnce, test } from '../src/test.ts'
 
 async function openAntigravity(orx: Orx, page: Page, name: string) {
   await orx.onboard('', { harness: 'antigravity' })
@@ -273,8 +269,8 @@ test('Stop keeps an Antigravity steer the agent has not answered next to a warni
   await expect(page.getByText('Resumed the sweep.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await page.reload()
-  await expect(page.getByText(/Steer received/)).toBeHidden()
   await showsSteerOnce(page, 'Skip rates above 1e-3.')
+  await expect(page.getByText(/Steer received/)).toBeHidden()
 })
 
 test('a long Antigravity plan is shown whole for approval', async ({ page, agent, launchOrx }) => {

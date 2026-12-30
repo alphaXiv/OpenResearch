@@ -2,13 +2,13 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { askTest, control } from './control.ts'
+import { askTest, control, fillIn } from './control.ts'
 import { codexLine, codexLogin, codexMessage, type CodexMessage, codexRequest, type CodexRequest, type Fault, requestFault, sessionStart, steerFault, type SteerFault, steps as stepList } from './messages.ts'
 import { checked, parse, present } from './shape.ts'
 
 type Item = { id: string; type: string; [key: string]: unknown }
-type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; sandbox: string; decision?: string; onCancel?: 'exit' }
-type Thread = { cwd: string; file: string; mode: string; apps: boolean; prompts: string[] }
+type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; sandbox: string; onCancel?: 'exit' }
+type Thread = { cwd: string; file: string; mode: string; apps: string; decision: string; prompts: string[] }
 
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: CodexMessage) => void>()
@@ -56,10 +56,12 @@ function openThread(id: string, cwd: string) {
     if (type === 'user_message') prompts.push(present(message, 'a prompt'))
     if (type === 'turn_aborted') prompts.push(`${prompts.pop()} (interrupted)`)
   }
-  const thread = { cwd, file, mode: 'default', apps: false, prompts }
+  const thread = { cwd, file, mode: 'default', apps: 'unset', decision: 'none', prompts }
   threads.set(id, thread)
   return thread
 }
+
+const openedThread = (id: string) => present(threads.get(id), 'an open thread')
 
 function remember({ file }: Thread, payload: object) {
   appendFileSync(file, `${JSON.stringify({ type: 'event_msg', payload })}\n`)
@@ -67,10 +69,9 @@ function remember({ file }: Thread, payload: object) {
 
 const lastLine = (text: string) => present(text.replace(/\s*<attached-files>.*<\/attached-files>/s, '').split('\n').at(-1), 'a message')
 
-function fill(turn: Turn, text: string) {
-  const { mode, apps, prompts } = present(threads.get(turn.threadId), 'an open thread')
-  const given: Record<string, string> = { login, mode, apps: apps ? 'on' : 'off', sandbox: turn.sandbox, decision: turn.decision ?? 'none', earlier: prompts.slice(0, -1).join(', ') || 'nothing' }
-  return text.replaceAll(/\{(\w+)\}/g, (all, name: string) => given[name] ?? all)
+function facts({ threadId, sandbox }: Turn) {
+  const { mode, apps, decision, prompts } = openedThread(threadId)
+  return { login, mode, apps, decision, sandbox, earlier: prompts.slice(0, -1).join(', ') || 'nothing' }
 }
 
 function stream(turn: Turn, type: 'agentMessage' | 'reasoning', text: string) {
@@ -102,7 +103,7 @@ async function approval(turn: Turn, line: string) {
   const answer = await ask('item/commandExecution/requestApproval', { threadId: turn.threadId, turnId: turn.id, itemId, command: line, reason: 'E2E approval' })
   notify('serverRequest/resolved', { threadId: turn.threadId, requestId })
   const accepted = answer.result?.decision === 'accept'
-  turn.decision = String(answer.result?.decision)
+  openedThread(turn.threadId).decision = String(answer.result?.decision)
   if (answer.result?.decision === 'cancel') {
     completed(turn, { id: itemId, type: 'commandExecution', command: line, status: 'declined', exitCode: 1, aggregatedOutput: '' })
     turn.abort.abort()
@@ -115,7 +116,7 @@ async function approval(turn: Turn, line: string) {
 function finish(turn: Turn, status: 'completed' | 'interrupted') {
   if (active === turn) active = undefined
   if (status === 'interrupted') {
-    const thread = present(threads.get(turn.threadId), 'an open thread')
+    const thread = openedThread(turn.threadId)
     thread.prompts.push(`${thread.prompts.pop()} (interrupted)`)
     remember(thread, { type: 'turn_aborted', turn_id: turn.id, reason: 'interrupted' })
   }
@@ -168,7 +169,7 @@ async function play(turn: Turn, text: string) {
         notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
         await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
       } else if ('denied' in step) notify('item/autoApprovalReview/completed', { threadId: turn.threadId, turnId: turn.id, review: { status: 'denied', rationale: step.denied } })
-      else if ('say' in step) stream(turn, 'agentMessage', fill(turn, step.say))
+      else if ('say' in step) stream(turn, 'agentMessage', fillIn(step.say, facts(turn)))
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
         const id = `plan-${nextId++}`
@@ -198,7 +199,7 @@ async function startTurn(request: CodexRequest<'turn/start'>) {
   const text = input.map((block) => block.text ?? '').join('\n')
   const turn: Turn = { id: `turn-${nextId++}`, threadId, items: [], abort: new AbortController(), sandbox: sandboxPolicy.type }
   turns.set(turn.id, turn)
-  const thread = present(threads.get(threadId), 'an open thread')
+  const thread = openedThread(threadId)
   const message = lastLine(text)
   thread.mode = collaborationMode?.mode ?? thread.mode
   thread.prompts.push(message)
@@ -293,7 +294,9 @@ async function handle(message: CodexMessage) {
       const dir = `${process.env.CODEX_HOME}/sessions`
       mkdirSync(dir, { recursive: true })
       writeFileSync(`${dir}/rollout-${id}.jsonl`, `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`)
-      openThread(id, cwd).apps = config?.features?.apps === true
+      const apps = config?.features?.apps
+      if (typeof apps === 'boolean') openThread(id, cwd).apps = apps ? 'on' : 'off'
+      else openThread(id, cwd)
       reply({ thread: { id }, model: model.model })
       return
     }

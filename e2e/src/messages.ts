@@ -93,7 +93,7 @@ export type ClaudeControl = Checked<typeof claudeControl>
 export const agentMessage = object({
   id: optional(id),
   method: optional(string),
-  params: nullish(object({ sessionId: nullish(string), cwd: nullish(string), mcpServers: nullish(array(object({}))), modelId: nullish(string) })),
+  params: nullish(object({ sessionId: nullish(string), cwd: nullish(string), mcpServers: nullish(array(object({}))), modelId: nullish(string), modeId: nullish(string) })),
   result: nullish(object({ exitCode: nullish(number), outcome: nullish(object({ outcome: string, optionId: nullish(string) })) })),
 })
 export const agentPrompt = object({ id, params: object({ sessionId: string, prompt: blocks }) })
@@ -105,9 +105,6 @@ export const opencodeBody = object({ id: nullish(string), text: nullish(string),
 export const sshEvents = {
   any: object({ event: string, pid: number }),
   channel: object({ pid: number, args: array(string), forward: optional(string), controlPath: optional(string) }),
-  control: object({ pid: number, operation: string }),
-  record: object({ pid: number, line: string }),
-  jump: object({ pid: number, seconds: nullish(number), controlPath: string }),
 }
 
 const headers = record(string)

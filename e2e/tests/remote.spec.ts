@@ -18,6 +18,7 @@ import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import { call, output } from '../src/api.ts'
+import { installScript } from '../src/fake-command.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import { remotePid, watchMachineRequests } from '../src/machines.ts'
 import { clientFrame, remoteSession as remoteSessionInfo } from '../src/messages.ts'
@@ -27,15 +28,28 @@ import { chatState, composer, expect, send, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
 
-async function addRemote(page: Page, host: string) {
+async function addRemote(page: Page, host: string, keepMatched = true) {
   await page.getByRole('button', { name: /^Machines/ }).click()
   await page.getByRole('button', { name: 'Connect to remote' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('combobox', { name: 'Host or ssh command' }).fill(host)
   await dialog.getByRole('button', { name: 'Continue' }).click()
-  await expect(dialog.getByRole('checkbox', { name: /Keep this machine on the same version as this computer/ })).toBeChecked()
+  const matched = dialog.getByRole('checkbox', { name: /Keep this machine on the same version as this computer/ })
+  await expect(matched).toBeChecked()
+  await matched.setChecked(keepMatched)
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
   return dialog
+}
+
+async function lostNotices(page: Page) {
+  return page.evaluateHandle(() => {
+    const seen: string[] = []
+    new MutationObserver(() => {
+      const [notice] = /Reconnecting to[^\n]*/.exec(document.body.textContent) ?? []
+      if (notice) seen.push(notice)
+    }).observe(document.body, { childList: true, subtree: true, characterData: true })
+    return seen
+  })
 }
 
 async function savedLocation(page: Page, workspace: string) {
@@ -207,7 +221,10 @@ test('a remote on this computer’s build connects, a newer one too, and one on 
   await expect(refused.getByRole('button', { name: 'Check again' }), 'a development build has no update to install, so the one action checks again').toBeVisible()
   for (const gone of ['Update', 'Disconnect', 'Close']) await expect(refused.getByRole('button', { name: gone, exact: true })).toBeHidden()
   await page.reload()
-  await refused.getByRole('button', { name: 'Check again' }).click()
+  const recheck = refused.getByRole('button', { name: 'Check again' })
+  await recheck.click()
+  await expect(refused.getByRole('heading', { name: /^Connecting to / })).toBeVisible()
+  await expect(recheck).toBeVisible({ timeout: 30_000 })
   await expect(refused.getByText(/'new-box' runs OpenResearch 99\.0\.0/), 'nothing was installed over the newer build').toBeVisible({ timeout: 30_000 })
 })
 
@@ -302,6 +319,7 @@ test('a machine stays connected and answers other chats while a big file goes up
   agent.script('How far along?', [{ say: 'Halfway there.' }])
   agent.script('Resume from this.', [{ say: 'Resumed.' }])
 
+  const lost = await lostNotices(page)
   configureLink(home, { uplink: 64 * 1024 })
   await composer(page).fill('Resume from this.')
   await page.locator('section').filter({ has: composer(page) }).locator('input[type=file]').setInputFiles({ name: 'checkpoint.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16 * 1024 * 1024) })
@@ -311,11 +329,10 @@ test('a machine stays connected and answers other chats while a big file goes up
   await expect(await page.request.post(`${other}/message`, { headers, data: { text: 'How far along?' }, timeout: 15_000 })).toBeOK()
   await expect.poll(async () => (await page.request.get(`${other}/messages`)).text()).toContain('Halfway there.')
   await expect(uploading).toBeVisible()
-  await expect(page.getByText(/Reconnecting to/)).toHaveCount(0)
 
   configureLink(home, {})
   await expect(page.getByText('Resumed.')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(/Reconnecting to/)).toHaveCount(0)
+  expect(await lost.jsonValue(), 'the page never showed the machine as lost').toEqual([])
   await page.getByRole('button', { name: /^Watch the run/ }).click()
   await expect(page.getByText('Halfway there.')).toBeVisible()
 })
@@ -351,6 +368,7 @@ for (const pauseAttach of [false, true]) {
     const before = probes(home)
     const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
     const errors = page.getByText(/Reconnecting to|Message not sent|Not confirmed/)
+    const lost = await lostNotices(page)
     process.kill(host, 'SIGSTOP')
     try {
       if (pauseAttach) process.kill(attach, 'SIGSTOP')
@@ -366,6 +384,7 @@ for (const pauseAttach of [false, true]) {
     await expect(page.getByText('Epoch complete.')).toBeVisible()
     await expect(sending).toBeHidden()
     await expect(errors).toHaveCount(0)
+    expect(await lost.jsonValue(), 'the page never showed the machine as lost').toEqual([])
     await page.reload()
     await expect(page.getByText('Epoch complete.')).toHaveCount(1, { timeout: 30_000 })
     await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(1)
@@ -412,7 +431,7 @@ test('a 404 from the delivery check leaves the message unconfirmed', async ({ pa
   const check = page.waitForResponse(checks)
   const prompt = 'Run another epoch.'
   await send(page, prompt)
-  expect((await check).status()).toBe(404)
+  await check
   await expect(page.getByRole('alert')).toContainText('Not confirmed')
   await expect(composer(page)).not.toContainText(prompt)
   await expect(page.getByRole('feed').getByText(prompt)).toHaveCount(0)
@@ -442,7 +461,7 @@ test('a lost side question survives a reload, and clears on reconnecting if it r
   const question = 'Which batch size?'
   await send(page, `/side ${question}`)
   const request = await first
-  expect(await (await check).json()).toEqual({ accepted: false })
+  await check
   const side = page.getByRole('complementary').filter({ has: page.getByRole('textbox', { name: 'Side chat title' }) })
   await expect(side.getByRole('alert')).toContainText('Not confirmed')
   await page.reload()
@@ -686,6 +705,31 @@ test('a compatible remote desktop app connects without updating it', async ({ pa
   const machines = page.getByRole('dialog', { name: 'Machines' })
   await expect(machines.getByText('Connected', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Update/ })).toHaveCount(0)
+
+  await page.keyboard.press('Escape')
+  await expect(await page.request.post(`${orx.url}/api/remote/sessions/${(await remoteSession(orx)).id}/disconnect`, { headers: { origin: orx.url } })).toBeOK()
+  await page.getByRole('button', { name: /^Reconnect \W?stable-mac-box\W?$/ }).click()
+  await page.getByRole('button', { name: /^Machines/ }).click()
+  await expect(machines.getByText('Connected', { exact: true }), 'an update would have broken the installed app').toBeVisible({ timeout: 60_000 })
+})
+
+test('a machine kept on this computer’s version updates by itself, and one that isn’t asks first', async ({ page, launchOrx }) => {
+  test.setTimeout(150_000)
+  const orx = await launchOrx({ env: { ORX_TEST_REMOTE_INSTALLER: 'https://releases.example/install.sh' } })
+  await orx.onboard()
+  const project = await orx.createProject('Local')
+  orx.addRemote('kept-box', { reports: '0.1.0', protocol: 1 })
+  orx.addRemote('own-box', { reports: '0.1.0', protocol: 1 })
+  installScript(path.join(orx.root, 'remotes', 'bin', 'curl'), `echo 'mv "$HOME/.real/orx" "$CARGO_HOME/bin/orx"' > "$6"`)
+  await project.open(page)
+
+  const asked = await addRemote(page, 'own-box', false)
+  await expect(asked.getByRole('heading', { name: 'Update OpenResearch?' })).toBeVisible({ timeout: 30_000 })
+  await asked.getByRole('button', { name: 'Close remote host picker' }).click()
+
+  const updated = await addRemote(page, 'kept-box')
+  await expect(updated.getByRole('heading', { name: /^Set up agents on \W?kept-box\W?$/ })).toBeVisible({ timeout: 60_000 })
+  await updated.getByRole('button', { name: 'Done' }).click()
 })
 
 test('a port that keeps the first attach from opening shows what ssh said and no login terminal', async ({ page, launchOrx }) => {
@@ -1179,6 +1223,11 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
   test.setTimeout(180_000)
   const orx = await launchOrx()
   const { home } = await openRemoteChat(page, orx, 'typed', 'fixture-answer')
+  orx.addRemote('open')
+  const other = await addRemote(page, 'open')
+  await expect(agentsStep(other)).toBeVisible({ timeout: 60_000 })
+  await other.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: /^Check remote delivery/ }).click()
   const stalled = page.getByRole('button', { name: /^Reconnecting to \W?typed\W? Sign in$/ })
   const signIn = page.getByRole('button', { name: /^\W?typed\W?'s SSH access needs a password or authentication code Sign in$/ })
   const dialog = page.getByRole('dialog')
@@ -1233,7 +1282,12 @@ test('a frozen link never costs the login a person typed, and a dead one asks ag
   for (const _ of ['first', 'second']) {
     await orx.restart('SIGKILL')
     await page.reload()
-    await expect(page.getByRole('complementary').getByText('Needs sign-in', { exact: true }), 'a refusal outlives orx, which does not try again by itself').toBeVisible({ timeout: 30_000 })
+    const refused = page.getByRole('complementary').getByText('Needs sign-in', { exact: true })
+    await expect(refused, 'a refusal outlives orx').toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: /^Reconnect \W?open\W?$/ }).click()
+    await expect(page.getByRole('button', { name: /^Reconnect \W?open\W?$/ })).toBeHidden({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: /^Reconnecting to \W?open/ })).toBeHidden({ timeout: 30_000 })
+    await expect(refused, 'it does not try again by itself, though signing in would now need no password').toBeVisible()
   }
 })
 

@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import type { Orx } from '../src/orx.ts'
-import { expect, send, showsSteerOnce, showsTurnOnce, test } from '../src/test.ts'
+import { expect, send, showsReplyOnce, showsSteerOnce, showsTurnOnce, test } from '../src/test.ts'
 
 async function openOpenCode(orx: Orx, page: Page, name: string) {
   await orx.onboard('', { harness: 'opencode' })
@@ -53,6 +53,7 @@ test('an OpenCode steer reaches the running turn once', async ({ page, agent, la
   await expect(stop(page)).toBeHidden()
   await page.reload()
   await showsSteerOnce(page, 'Skip rates above 1e-3.')
+  await showsReplyOnce(page, 'Steer received: Skip rates above 1e-3.')
 })
 
 for (const { title, fault } of [
@@ -288,7 +289,7 @@ test('Stop closes a pending OpenCode permission card without answering it', asyn
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
   await expect(allow).toBeHidden()
   await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
-  agent.script('Where were we?', [{ say: 'Before this: {earlier}' }])
+  agent.script('Where were we?', [{ say: 'Before this: {earlier}, answer: {decision}' }])
   await send(page, 'Where were we?')
-  await expect(page.getByText('Before this: Delete the stale checkpoints. (interrupted)')).toBeVisible()
+  await expect(page.getByText('Before this: Delete the stale checkpoints. (interrupted), answer: none')).toBeVisible()
 })

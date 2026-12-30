@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { TINY_WEBM_BASE64 } from '../src/machines.ts'
 import { present } from '../src/shape.ts'
-import { composer, expect, test } from '../src/test.ts'
+import { composer, expect, showsToolRow, test } from '../src/test.ts'
 
 async function pasteFile(page: Page, name: string, text: string) {
   await composer(page).evaluate((editor, [fileName, body]) => {
@@ -266,9 +266,7 @@ test('streaming upload succeeds above the removed 30 MiB ceiling', async ({ page
   await expect(chip).toContainText(/^large\.bin\s*32(\.0)? MiB$/)
   await composer(page).press('Enter')
   await expect(page.getByText('Got the 32 MiB file.')).toBeVisible()
-  const reply = page.getByRole('article').filter({ hasText: 'Got the 32 MiB file.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
+  await showsToolRow(page, 'Got the 32 MiB file.', /^Ran /)
 })
 
 test('images sent before and during a reply still show once orx has cleaned up old uploads', async ({ context, page, agent, launchOrx }) => {

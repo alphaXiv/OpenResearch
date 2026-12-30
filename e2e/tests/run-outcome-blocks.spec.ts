@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
 import { present } from '../src/shape.ts'
 import { shownRuns } from '../src/shown-runs.ts'
-import { expect as baseExpect, send, test } from '../src/test.ts'
+import { expect as baseExpect, send, showsToolRow, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
@@ -78,9 +78,7 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   await expect(citation).toContainText(textPattern)
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  const reply = page.getByRole('article').filter({ hasText: 'Evaluation results.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText('Checked the run view')
+  await showsToolRow(page, 'Evaluation results.', 'Checked the run view')
 
   for (const [kind, file, pattern] of [
     ['text', null, textPattern],

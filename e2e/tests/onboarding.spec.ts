@@ -1,7 +1,7 @@
 import { unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { FAKE_AGENT } from '../src/orx.ts'
-import { composer, expect, test } from '../src/test.ts'
+import { composer, expect, showsToolRow, test } from '../src/test.ts'
 
 test('a first run connects an agent, creates a project and streams its first reply', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ prewarm: true })
@@ -111,9 +111,7 @@ esac
   await composer(page).fill('List the project')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('Listed.')).toBeVisible()
-  const reply = page.getByRole('article').filter({ hasText: 'Listed.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
+  await showsToolRow(page, 'Listed.', /^Ran /)
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByRole('tab', { name: 'Agents' }).click()
   writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')

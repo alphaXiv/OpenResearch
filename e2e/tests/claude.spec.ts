@@ -4,7 +4,7 @@ import type { Page, Route } from '@playwright/test'
 import { output } from '../src/api.ts'
 import type { Orx } from '../src/orx.ts'
 import { array, parse, present, string } from '../src/shape.ts'
-import { composer, expect, send, showsSteerOnce, test } from '../src/test.ts'
+import { composer, expect, send, showsSteerOnce, showsTurnOnce, test } from '../src/test.ts'
 
 type Line = { pid: number; direction: string; body: string }
 
@@ -39,7 +39,7 @@ async function openClaude(orx: Orx, page: Page, name: string) {
   return project
 }
 
-test('a Claude turn thinks, runs a command and answers, and the next turn reuses the same process', async ({ page, agent, launchOrx }) => {
+test('a Claude turn runs a command and answers, and the next turn reuses the same process', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-turn')
   agent.script('Plan the ablation.', [{ think: 'Weighing which layers to ablate.' }, { run: 'echo ablation-ready' }, { say: 'The ablation plan is ready.' }])
@@ -388,12 +388,7 @@ test('a Claude steer unread when its process dies goes back to the queue and run
   const feed = page.getByRole('feed', { name: 'Messages' })
   await expect(feed.getByText(/claude exited mid-turn/)).toBeVisible()
   await expect(page.getByText('Skipping the high rates, message 1 to this Claude.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  await page.reload()
-  await expect(feed.getByText('Skip rates above 1e-3.', { exact: true })).toHaveCount(1)
-  await expect(page.getByText('Skipping the high rates, message 1 to this Claude.')).toHaveCount(1)
-  await expect(page.getByRole('note', { name: 'You, mid-task' })).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+  await showsTurnOnce(page, 'Skip rates above 1e-3.', 'Skipping the high rates, message 1 to this Claude.')
 })
 
 test('a Claude permission prompt reaches orx through its MCP bridge and is answered during the turn', async ({ page, agent, launchOrx }) => {
@@ -1088,12 +1083,7 @@ test('Stop sends a Claude steer the agent has not acknowledged back to the queue
   await resume.click()
   await expect(page.getByText('Resumed the sweep.')).toBeVisible()
   await expect(page.getByText('Skipping the high rates.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  await page.reload()
-  await expect(page.getByRole('feed').getByText('Skip rates above 1e-3.', { exact: true })).toHaveCount(1)
-  await expect(page.getByText('Skipping the high rates.')).toHaveCount(1)
-  await expect(page.getByRole('note', { name: 'You, mid-task' })).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+  await showsTurnOnce(page, 'Skip rates above 1e-3.', 'Skipping the high rates.')
   await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeHidden()
 })
 
@@ -1113,4 +1103,7 @@ test('Stop closes a pending Claude permission card without approving it', async 
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
   await expect(allow).toBeHidden()
   await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
+  agent.script('Was it approved?', [{ say: 'After: {earlier}, your answer: {answered}.' }])
+  await send(page, 'Was it approved?')
+  await expect(page.getByText('After: Delete the stale checkpoints., your answer: nothing.')).toBeVisible()
 })

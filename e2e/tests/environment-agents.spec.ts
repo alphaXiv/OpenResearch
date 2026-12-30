@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 const FAKE_OPENCODE = [
   'const http = require("node:http")',
@@ -97,9 +97,7 @@ test('Environment API keys do not alter Claude Code auth or leak into Claude whi
   ])
   await send(page, 'Check environment variables.')
   await expect(page.getByText('Checked.')).toBeVisible()
-  const reply = page.getByRole('article').filter({ hasText: 'Checked.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
+  await showsToolRow(page, 'Checked.', /^Ran /)
 })
 
 test('OpenCode ignores env-only providers and Environment adds a known key to OpenCode or Codex as an independent Research Agent', async ({ page, launchOrx }) => {

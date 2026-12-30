@@ -43,6 +43,16 @@ export async function showsTurnOnce(page: Page, text: string, reply: string) {
   await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
 }
 
+export async function showsReplyOnce(page: Page, reply: string) {
+  await expect.poll(async () => (await page.getByRole('feed', { name: 'Messages' }).innerText()).split(reply).length - 1).toBe(1)
+}
+
+export async function showsToolRow(page: Page, reply: string, text: string | RegExp) {
+  const article = page.getByRole('article').filter({ hasText: reply })
+  await article.locator('[data-work-toggle]').click()
+  await expect(article.locator('.tool-row')).toHaveText(text)
+}
+
 const RESIZE_NOTICE = 'ResizeObserver loop completed with undelivered notifications.'
 
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0

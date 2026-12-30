@@ -1,4 +1,4 @@
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent }) => {
   agent.script('Run a baseline.', [
@@ -35,9 +35,7 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
   })
 
   await test.step('the woken agent reads its run and log back with orx runs and orx logs', async () => {
-    const reply = page.getByRole('article').filter({ hasText: 'The baseline finished at loss 0.125.' })
-    await reply.locator('[data-work-toggle]').click()
-    await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
+    await showsToolRow(page, 'The baseline finished at loss 0.125.', /^Ran /)
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {

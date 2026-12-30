@@ -3,7 +3,7 @@ import { request } from 'node:http'
 import path from 'node:path'
 import { present } from '../src/shape.ts'
 import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 declare global {
   interface Window {
@@ -160,9 +160,7 @@ test('a card asking for variables carries over an update and its answer reaches 
   await expect(page.getByText('The run is logged.', { exact: true })).toBeVisible()
   await expect(card).toBeHidden()
   await expect(page.getByText(/^Saved .*E2E_API_KEY.* for this project$/)).toHaveCount(1)
-  const reply = page.getByRole('article').filter({ hasText: 'The run is logged.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
+  await showsToolRow(page, 'The run is logged.', /^Ran /)
 })
 
 test('Apply names a change still being made, then applies once it finishes', async ({ page, agent, launchOrx }) => {

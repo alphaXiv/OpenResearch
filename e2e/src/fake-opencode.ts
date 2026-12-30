@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
-import { askTest, control } from './control.ts'
+import { askTest, control, fillIn } from './control.ts'
 import { listen } from './listen.ts'
 import { type Fault, oneShotReply, opencodeBody, requestFault, steerFault, type SteerFault, steps as stepList } from './messages.ts'
 import { parse, present } from './shape.ts'
@@ -75,10 +75,7 @@ function say(chat: Session, text: string, messageId = id('msg')) {
   emit('session.step.ended', { sessionID, assistantMessageID: messageId }, true)
 }
 
-function fill({ prompts, decision }: Session, text: string) {
-  const given: Record<string, string> = { decision: decision ?? 'none', earlier: prompts.slice(0, -1).join(', ') || 'nothing' }
-  return text.replaceAll(/\{(\w+)\}/g, (all, name: string) => given[name] ?? all)
-}
+const facts = ({ prompts, decision }: Session) => ({ decision: decision ?? 'none', earlier: prompts.slice(0, -1).join(', ') || 'nothing' })
 
 function deliver(chat: Session, item: { id: string; text: string }, announce = true) {
   chat.inbox = chat.inbox.filter((waiting) => waiting.id !== item.id)
@@ -111,7 +108,7 @@ async function execute(chat: Session, first: { id: string; text: string }) {
   const steps = control ? await askTest(stepList, '/turn', { text: first.text }) : []
   try {
     for (const step of steps) {
-      if ('say' in step) say(chat, fill(chat, step.say))
+      if ('say' in step) say(chat, fillIn(step.say, facts(chat)))
       else if ('hold' in step) await hold(step.hold, abort.signal)
       else if ('permission' in step) await permission(chat, step.permission, abort.signal)
       else if ('nativeRetry' in step) {

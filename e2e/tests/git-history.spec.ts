@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 test('a chat says once when Git is too old to protect its history', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({
@@ -17,9 +17,7 @@ test('a chat says once when Git is too old to protect its history', async ({ pag
   await expect(warning).toContainText('Install Git 2.31 or newer')
   await expect(warning).toContainText('Git 2.25.1 is installed now.')
   await test.step('the agent rewrote the history', async () => {
-    const reply = page.getByRole('article').filter({ hasText: 'Started.' })
-    await reply.locator('[data-work-toggle]').click()
-    await expect(reply.locator('.tool-row')).toHaveText(/^Ran /)
+    await showsToolRow(page, 'Started.', /^Ran /)
   })
   await send(page, 'Carry on.')
   await expect(page.getByText('Carried on.', { exact: true })).toBeVisible()

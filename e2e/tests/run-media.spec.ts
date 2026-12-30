@@ -2,7 +2,7 @@ import { mkdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { present } from '../src/shape.ts'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 async function capture(page: Page, gallery: Locator, surface: string) {
   const shots = process.env.ORX_E2E_MEDIA_SHOTS
@@ -108,9 +108,7 @@ test('an authored media gallery follows workspace images on the run page and in 
   ])
   await send(page, 'Inspect the sample gallery.')
   await expect(page.getByText('Gallery checked.', { exact: true })).toBeVisible()
-  const reply = page.getByRole('article').filter({ hasText: 'Gallery checked.' })
-  await reply.locator('[data-work-toggle]').click()
-  await expect(reply.locator('.tool-row')).toHaveText('Checked the run view')
+  await showsToolRow(page, 'Gallery checked.', 'Checked the run view')
 
   await page.getByRole('button', { name: 'New tab' }).click()
   await page.getByRole('menuitem', { name: 'Progress' }).click()
