@@ -138,7 +138,7 @@ import { closeTab, openTab, type TabOpenIntent } from "@/utils/tabPreview";
 import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
 import { appHotkeys, tabJumpHotkeys } from "@/utils/hotkeys";
-import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, LoadingRow, MenuItem, Spinner, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { showAlert } from "@/utils/showAlert";
 import { TabBody } from "./TabBody";
@@ -2418,6 +2418,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                         openExperimentTab(experiment.id, "terminal", intent, runId);
                       }}
                     />
+                  ) : effectiveScope === "agent" && experiments.length > 0 && !sessionsQuery.data ? (
+                    sessionsQuery.isPending ? <LoadingRow className="p-6"><Spinner />{m.common_loading()}</LoadingRow> : (
+                      <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-subtext" role="alert">
+                        <p>{errorText(sessionsQuery.error)}</p><Button onClick={() => void sessionsQuery.refetch()}>{m.app_retry()}</Button>
+                      </div>
+                    )
                   ) : (
                     <ExperimentsTable
                       showLineage={showTableLineage && tableOrder === "lineage"}
