@@ -5,20 +5,20 @@ import { useId, useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { accountErrorMessage, OpenResearchAccount } from "./OpenResearchAccount";
 import { OpenResearchSshKey } from "./OpenResearchSshKey";
-import { skipToken, useQuery } from "@tanstack/react-query";
-import { mutSignOutOpenResearch, mutSaveVercelSetup, mutSaveTinkerKey, mutSaveModalToken, mutSaveHfNamespace, mutSaveHfToken } from "@/mutations/settings";
+import { useQuery } from "@tanstack/react-query";
+import { mutSignOutOpenResearch, mutSaveTinkerKey, mutSaveModalToken, mutSaveHfNamespace, mutSaveHfToken } from "@/mutations/settings";
 import { ExternalLink, Info, RefreshCw } from "lucide-react";
 import { type ComputeTargetSummary, type HfSettings, AlphaXivNotConnectedError } from "@/api/api";
 import type { TeamPlan } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { OptionPicker } from "@/components/chat/ModelPicker";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
 import { Badge, Button, ButtonLink, DialogActions, Input, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { SettingsNote } from "./SettingsNote";
 import { ComputeDiagnostic } from "./ComputeDiagnostic";
+import { useAction } from "@/hooks/useAction";
 import { useCommandRun } from "@/hooks/useCommandRun";
-import { errorText } from "@/utils/errorText";
+import { useVercelSetup } from "@/hooks/useVercelSetup";
 import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 
 const COMPUTE_DETAILS_CLASS_NAME = [
@@ -36,41 +36,23 @@ export function ModalSection() {
 
   const sQuery = useQuery(getModalSettingsQuery());
   const s = sQuery.data ?? null;
-  const [actionError, setError] = useState<string | null>(null);
+  const { busy, error: actionError, run } = useAction<"refresh" | "save">();
   const error = actionError ?? sQuery.error?.message ?? null;
   const [tokenId, setTokenId] = useState("");
   const [tokenSecret, setTokenSecret] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-  const loading = sQuery.isPending || refreshing;
-  const [saving, setSaving] = useState(false);
+  const loading = sQuery.isPending || busy === "refresh";
+  const saving = busy === "save";
 
-  async function refresh() {
-    if (loading || saving) return;
-    setRefreshing(true);
-    setError(null);
-    try {
-      await queryClient.query({ ...getModalSettingsQuery(), staleTime: 0 });
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setRefreshing(false);
-    }
-  }
+  const refresh = () => run("refresh", () => queryClient.query({ ...getModalSettingsQuery(), staleTime: 0 }));
 
-  async function submit(event: React.SubmitEvent) {
+  function submit(event: React.SubmitEvent) {
     event.preventDefault();
     if (!tokenId.trim() || !tokenSecret.trim() || loading || saving || s?.processEnv) return;
-    setSaving(true);
-    setError(null);
-    try {
+    void run("save", async () => {
       await mutSaveModalToken.runAsHeadlessPromise(workspace, tokenId.trim(), tokenSecret.trim(), {});
       setTokenId("");
       setTokenSecret("");
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   return (
@@ -90,7 +72,7 @@ export function ModalSection() {
         </dl>
       )}
       {s?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_modal_env_override()}</p>}
-      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={submit}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s?.tokenConfigured ? m.settings_modal_replace_id() : m.settings_modal_token_id()}
           <Input type="password" value={tokenId} onChange={(event) => setTokenId(event.target.value)}
@@ -118,8 +100,6 @@ export function ModalSection() {
   );
 }
 
-const VERCEL_NEW_PROJECT = "openresearch";
-
 const VERCEL_PLAN_LIMITS: Record<TeamPlan, () => string> = {
   hobby: m.settings_vercel_plan_hobby,
   pro: m.settings_vercel_plan_pro,
@@ -127,79 +107,15 @@ const VERCEL_PLAN_LIMITS: Record<TeamPlan, () => string> = {
 };
 
 export function VercelSection() {
-  const workspace = useWorkspace();
-  const { getVercelScopes } = workspace.api;
-  const { getVercelSettingsQuery } = workspace.queries;
   const formId = useId();
-
-  const sQuery = useQuery(getVercelSettingsQuery());
-  const s = sQuery.data ?? null;
-  const [token, setToken] = useState("");
-  const [pickedTeam, setPickedTeam] = useState<string | null>(null);
-  const [pickedProject, setPickedProject] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const typedToken = useDebouncedValue(token.trim(), 400);
-
-  const savedScopes = s?.scopes ?? null;
-  const lookup = typedToken || (pickedTeam && pickedTeam !== savedScopes?.teamId)
-    ? { token: typedToken || null, teamId: pickedTeam }
-    : null;
-  const lookupQuery = useQuery({
-    queryKey: workspace.workspaceKey("vercelScopes", lookup?.token, lookup?.teamId),
-    queryFn: lookup ? () => getVercelScopes(lookup.token, lookup.teamId) : skipToken,
-    retry: false,
-    gcTime: 0,
-  });
-  const scopes = lookup ? lookupQuery.data ?? null : savedScopes;
-  const lookupError = lookup ? lookupQuery.error?.message ?? null : s?.error ?? null;
-  const finding = lookup !== null && lookupQuery.isFetching;
-
-  const teamId = pickedTeam ?? scopes?.teamId ?? null;
-  const team = scopes?.teams.find((item) => item.id === teamId) ?? null;
-  const projects = scopes?.teamId === teamId ? scopes.projects : [];
-  const hasDefaultProject = projects.some((project) => project.name === VERCEL_NEW_PROJECT);
-  const savedProject = teamId === savedScopes?.teamId && projects.some((project) => project.id === s?.projectId)
-    ? s?.projectId ?? null
-    : null;
-  const projectId = pickedProject
-    ?? savedProject
-    ?? projects.find((project) => project.name === VERCEL_NEW_PROJECT)?.id
-    ?? "new";
-  const projectChoices = [
-    ...(hasDefaultProject ? [] : [{ id: "new", label: m.settings_vercel_new_project({ name: VERCEL_NEW_PROJECT }) }]),
-    ...projects.map((project) => ({ id: project.id, label: project.name })),
-  ];
-
+  const setup = useVercelSetup();
+  const { settings: s, scopes, teamId, finding, saving } = setup;
+  const team = scopes?.teams.find((item) => item.id === teamId);
   const locked = !!s?.processEnv;
-  const changed = !!typedToken || teamId !== savedScopes?.teamId || projectId !== s?.projectId;
-  const canSave = !locked && !saving && !finding && changed && !!scopes && !!teamId && (!!typedToken || !!s?.maskedToken);
-
-  async function submit(event: React.SubmitEvent) {
-    event.preventDefault();
-    if (!canSave || !teamId) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await mutSaveVercelSetup.runAsHeadlessPromise(workspace, {
-        token: typedToken || null,
-        teamId,
-        projectId: projectId === "new" ? null : projectId,
-        newProject: projectId === "new" ? VERCEL_NEW_PROJECT : null,
-      }, {});
-      setToken("");
-      setPickedTeam(null);
-      setPickedProject(null);
-    } catch (err) {
-      setSaveError(errorText(err));
-    } finally {
-      setSaving(false);
-    }
-  }
 
   if (!s) {
-    return sQuery.error
-      ? <div className="error">{sQuery.error.message}</div>
+    return setup.loadError
+      ? <div className="error">{setup.loadError}</div>
       : <LoadingRow><Spinner /> {m.settings_page_checking_vercel()}</LoadingRow>;
   }
 
@@ -219,17 +135,13 @@ export function VercelSection() {
       </dl>
       {locked && <SettingsNote>{m.settings_vercel_env_override()}</SettingsNote>}
       {!locked && s.oidc && <SettingsNote>{m.settings_vercel_replaces_oidc()}</SettingsNote>}
-      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void setup.save(); }}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s.maskedToken ? m.settings_replace_token() : m.settings_vercel_access_token()}
           <Input
             type="password"
-            value={token}
-            onChange={(event) => {
-              setToken(event.target.value);
-              setPickedTeam(null);
-              setPickedProject(null);
-            }}
+            value={setup.token}
+            onChange={(event) => setup.changeToken(event.target.value)}
             placeholder={s.maskedToken ?? undefined}
             autoComplete="new-password"
             disabled={locked}
@@ -240,8 +152,8 @@ export function VercelSection() {
         </a>
         {finding && !scopes ? (
           <LoadingRow><Spinner /> {m.settings_vercel_finding_teams()}</LoadingRow>
-        ) : lookupError ? (
-          <p className="m-0 text-sm text-accent-red break-words">{lookupError}</p>
+        ) : setup.lookupError ? (
+          <p className="m-0 text-sm text-accent-red break-words">{setup.lookupError}</p>
         ) : scopes && (
           <>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
@@ -253,30 +165,27 @@ export function VercelSection() {
                 floating
                 dropDown
                 disabled={locked || saving}
-                onSelect={(id) => {
-                  setPickedTeam(id);
-                  setPickedProject(null);
-                }}
+                onSelect={setup.pickTeam}
               />
               {team?.plan && <span className="font-normal">{VERCEL_PLAN_LIMITS[team.plan]()}</span>}
             </label>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
               {m.settings_vercel_project()}
               <OptionPicker
-                choices={projectChoices}
-                value={projectId}
+                choices={setup.projectChoices}
+                value={setup.projectId}
                 variant="field"
                 floating
                 dropDown
                 disabled={locked || saving || finding}
-                onSelect={setPickedProject}
+                onSelect={setup.pickProject}
               />
             </label>
           </>
         )}
-        {saveError && <p className="m-0 text-sm text-accent-red break-words">{saveError}</p>}
+        {setup.saveError && <p className="m-0 text-sm text-accent-red break-words">{setup.saveError}</p>}
         <DialogActions className="flex justify-end gap-2">
-          <Button variant="primary" type="submit" form={formId} disabled={!canSave}>
+          <Button variant="primary" type="submit" form={formId} disabled={!setup.canSave}>
             {saving ? m.common_saving() : m.common_save()}
           </Button>
         </DialogActions>
@@ -419,41 +328,23 @@ export function TinkerSection({ target }: { target: ComputeTargetSummary }) {
   const { queryClient } = workspace;
 
   const [apiKey, setApiKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [actionError, setError] = useState<string | null>(null);
+  const { busy, error: actionError, run } = useAction<"refresh" | "save">();
 
   const settingsQuery = useQuery(getTinkerSettingsQuery());
   const settings = settingsQuery.data ?? null;
   const error = actionError ?? settingsQuery.error?.message ?? null;
-  const [refreshing, setRefreshing] = useState(false);
-  const checking = settingsQuery.isPending || refreshing;
+  const checking = settingsQuery.isPending || busy === "refresh";
+  const saving = busy === "save";
 
-  async function refresh() {
-    if (checking || saving) return;
-    setRefreshing(true);
-    setError(null);
-    try {
-      await queryClient.query({ ...getTinkerSettingsQuery(), staleTime: 0 });
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setRefreshing(false);
-    }
-  }
+  const refresh = () => run("refresh", () => queryClient.query({ ...getTinkerSettingsQuery(), staleTime: 0 }));
 
-  async function submit(e: React.SubmitEvent) {
+  function submit(e: React.SubmitEvent) {
     e.preventDefault();
     if (!apiKey.trim() || saving || checking) return;
-    setSaving(true);
-    setError(null);
-    try {
+    void run("save", async () => {
       await mutSaveTinkerKey.runAsHeadlessPromise(workspace, apiKey.trim(), {});
       setApiKey("");
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   return (
@@ -475,7 +366,7 @@ export function TinkerSection({ target }: { target: ComputeTargetSummary }) {
         </p>
       )}
       {settings?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_tinker_env_override()}</p>}
-      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={submit}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {target.configured || (settings !== null && settings.validationStatus !== "missing") ? m.settings_replace_key() : m.onboarding_api_key()}
           <Input
@@ -537,53 +428,23 @@ export function HfSection({ remote }: { remote: boolean }) {
   const settings = settingsQuery.data ?? null;
   const loadError = settings ? null : settingsQuery.error?.message ?? null;
   const [token, setToken] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [namespaceSaving, setNamespaceSaving] = useState(false);
+  const { busy, error, run } = useAction<"save" | "refresh" | "namespace">();
   const namespaceLabelId = useId();
   const login = useCommandRun();
-  const busy = saving || refreshing || namespaceSaving;
+  const locked = busy !== null || (!settings && !loadError);
 
-  async function chooseNamespace(id: string) {
-    if (!settings?.username || busy) return;
-    setNamespaceSaving(true);
-    setError(null);
-    try {
-      await mutSaveHfNamespace.runAsHeadlessPromise(workspace, id === settings.username ? null : id, {});
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setNamespaceSaving(false);
-    }
-  }
+  const chooseNamespace = (id: string) =>
+    run("namespace", () => mutSaveHfNamespace.runAsHeadlessPromise(workspace, id === settings?.username ? null : id, {}));
 
-  async function refresh() {
-    if (busy || (!settings && !loadError)) return;
-    setRefreshing(true);
-    setError(null);
-    try {
-      await queryClient.query({ ...getHfSettingsQuery(), staleTime: 0 });
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setRefreshing(false);
-    }
-  }
+  const refresh = () => run("refresh", () => queryClient.query({ ...getHfSettingsQuery(), staleTime: 0 }));
 
-  async function submit(e: React.SubmitEvent) {
+  function submit(e: React.SubmitEvent) {
     e.preventDefault();
-    if (!token.trim() || busy || (!settings && !loadError)) return;
-    setSaving(true);
-    setError(null);
-    try {
+    if (!token.trim() || locked) return;
+    void run("save", async () => {
       await mutSaveHfToken.runAsHeadlessPromise(workspace, token.trim(), {});
       setToken("");
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   const personalNamespace = settings?.namespaceError && settings.namespaceSource === "syncedEnv" ? settings.username : null;
@@ -625,7 +486,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                     variant="field"
                     floating
                     dropDown
-                    disabled={settings.namespaceSource === "env" || busy}
+                    disabled={settings.namespaceSource === "env" || locked}
                     onSelect={(id) => void chooseNamespace(id)}
                   />
                 </dd>
@@ -647,7 +508,7 @@ export function HfSection({ remote }: { remote: boolean }) {
             <Button
               type="button"
               className="mt-2 self-start"
-              disabled={busy}
+              disabled={locked}
               onClick={() => void chooseNamespace(personalNamespace)}
             >
               {m.settings_hf_namespace_use_personal({ name: ltr(personalNamespace) })}
@@ -676,7 +537,7 @@ export function HfSection({ remote }: { remote: boolean }) {
           <CommandRunTerminal run={login.run} onComplete={() => void settingsQuery.refetch()} onClose={login.clear} />
         </>
       )}
-      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={submit}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {settings?.configured ? m.settings_replace_token() : m.settings_new_token()}
           <Input
@@ -689,11 +550,11 @@ export function HfSection({ remote }: { remote: boolean }) {
         </label>
         {error && <div className="error">{error}</div>}
         <DialogActions className="flex justify-end gap-2">
-          <Button type="button" disabled={busy || (!settings && !loadError)} onClick={() => void refresh()}>
-            <RefreshCw size={14} /> {refreshing ? m.common_checking() : m.settings_check_again()}
+          <Button type="button" disabled={locked} onClick={() => void refresh()}>
+            <RefreshCw size={14} /> {busy === "refresh" ? m.common_checking() : m.settings_check_again()}
           </Button>
-          <Button variant="primary" type="submit" form={formId} disabled={!token.trim() || busy || (!settings && !loadError)}>
-            {saving ? m.settings_validating() : m.common_save()}
+          <Button variant="primary" type="submit" form={formId} disabled={!token.trim() || locked}>
+            {busy === "save" ? m.settings_validating() : m.common_save()}
           </Button>
         </DialogActions>
       </form>

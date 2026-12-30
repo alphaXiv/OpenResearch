@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useAction } from "@/hooks/useAction";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
@@ -39,8 +40,7 @@ export function UpdatesTab() {
 
   const { status, error: loadError } = useUpdateStatus();
   const runtime = useRuntime();
-  const [busy, setBusy] = useState<"apply" | "cli" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction<"apply" | "cli">();
   const channelGroupRef = useRef<HTMLDivElement>(null);
   const restart = useRestartApp(status);
   const locked = busy !== null || restart.restarting;
@@ -56,18 +56,6 @@ export function UpdatesTab() {
       </LoadingRow>
     );
   }
-
-  const run = async (which: "apply" | "cli", action: () => Promise<unknown>) => {
-    setBusy(which);
-    setError(null);
-    try {
-      await action();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const showError = (e: unknown) => setError(errorText(e));
 
@@ -216,9 +204,9 @@ function BugReportsRow() {
 }
 
 function InstallCliRow({ busy, disabled, run }: {
-  busy: "apply" | "cli" | null;
+  busy: string | null;
   disabled: boolean;
-  run: (which: "cli", action: () => Promise<unknown>) => Promise<void>;
+  run: (name: "cli", action: () => Promise<unknown>) => Promise<void>;
 }) {
   const workspace = useWorkspace();
 

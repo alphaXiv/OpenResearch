@@ -7,7 +7,8 @@ import { m } from "@/paraglide/messages.js";
 import { AcpAuth } from "./AcpAuthDialog";
 import { DeviceCode, HarnessSetup, SignInSteps } from "./HarnessSetupDialog";
 import { renderNote } from "@/components/chat/agentNote";
-import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
+import { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import { RefreshAgents } from "./RefreshAgents";
 import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "@/components/ui";
 import { canConfigureHarness } from "@/utils/harnesses";
 import type { KeySignIn } from "@/utils/agentProviders";
@@ -55,13 +56,6 @@ export function MethodList({ methods, disabled }: { methods: { label: string; de
       </button>
     ))}
   </div>;
-}
-
-export function askedFields(fields: OpenCodeFormField[], answers: Partial<Record<string, OpenCodeAnswer>>) {
-  return fields.filter((field) => (field.when ?? []).every((rule) => {
-    const answer = answers[rule.key];
-    return answer !== undefined && (rule.op === "eq") === (answer === rule.value);
-  }));
 }
 
 export function SignInQuestions({ formId, fields, answers, disabled, onAnswer, onSubmit }: {

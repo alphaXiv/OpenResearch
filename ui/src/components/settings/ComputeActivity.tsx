@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react";
-import { useWorkspace } from "@/hooks/useWorkspace";
-import { useQuery } from "@tanstack/react-query";
+import { useRunInstances } from "@/hooks/useRunInstances";
 import { runActive, runDisplay } from "@/utils/runs/runDisplay";
 import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
 import { fmtDuration, fmtNumber, timeAgo, type Run } from "@/api/api";
@@ -68,20 +66,7 @@ function InstancesTable({ instances, emptyLabel }: { instances: Run[]; emptyLabe
 }
 
 export function ComputeActivity({ projectId, onViewHistory }: { projectId?: string; onViewHistory: () => void }) {
-  const { listRunsQuery } = useWorkspace().queries;
-
-  const query = useQuery({ ...listRunsQuery(projectId ?? ""), enabled: Boolean(projectId), subscribed: Boolean(projectId) });
-  const instances = projectId ? query.data ?? (query.error ? [] : null) : [];
-  const error = query.error?.message;
-  const refreshing = query.isFetching;
-
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const load = () => { if (projectId) void query.refetch(); };
+  const { instances, error, refreshing, load } = useRunInstances(projectId);
 
   const byRecent = (a: Run, b: Run) => b.createdAt - a.createdAt;
   const running = instances?.filter((i) => runActive(i.status)).sort(byRecent);
@@ -116,20 +101,7 @@ export function ComputeActivity({ projectId, onViewHistory }: { projectId?: stri
 }
 
 export function InstanceHistory({ projectId, onBack }: { projectId?: string; onBack: () => void }) {
-  const { listRunsQuery } = useWorkspace().queries;
-
-  const query = useQuery({ ...listRunsQuery(projectId ?? ""), enabled: Boolean(projectId), subscribed: Boolean(projectId) });
-  const instances = projectId ? query.data ?? (query.error ? [] : null) : [];
-  const error = query.error?.message;
-  const refreshing = query.isFetching;
-  const [, setTick] = useState(0);
-
-  useEffect(() => {
-    const timer = setInterval(() => setTick((tick) => tick + 1), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const load = () => { if (projectId) void query.refetch(); };
+  const { instances, error, refreshing, load } = useRunInstances(projectId);
 
   return (
     <>
