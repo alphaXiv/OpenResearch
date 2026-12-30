@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { askTest, control } from './control.ts'
-import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
+import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, requestFault, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
 import { checked, object, parse, string } from './shape.ts'
 
 type Id = number | string
@@ -191,6 +191,17 @@ async function start(request: AgentMessage) {
   send({ id: request.id, result: { sessionId, models, ...(modes && { modes }) } })
 }
 
+async function restore(message: AgentMessage) {
+  if (!control) {
+    send({ id: message.id, result: {} })
+    return
+  }
+  const fault = await askTest(requestFault, '/fault', { method: 'session/load' })
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  if (fault.error) send({ id: message.id, error: fault.error })
+  else send({ id: message.id, result: {} })
+}
+
 function handle(message: AgentMessage) {
   if (message.method === undefined) {
     reverse.get(String(message.id))?.(message)
@@ -207,6 +218,7 @@ function handle(message: AgentMessage) {
     case 'session/new':
       return void start(message)
     case 'session/load':
+      return void restore(message)
     case 'session/set_model':
     case 'session/set_mode':
       send({ id: message.id, result: {} })

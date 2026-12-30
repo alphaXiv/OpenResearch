@@ -382,7 +382,15 @@ pub(super) async fn compact(
         .native_session_id
         .clone()
         .ok_or_else(|| anyhow!("This Antigravity chat has no saved conversation to compact"))?;
-    let result = compact_native(&input, events, &native_id).await;
+    let result =
+        match tokio::time::timeout(input.timeout, compact_native(&input, events, &native_id)).await
+        {
+            Ok(result) => result,
+            Err(_) => Err(anyhow!(
+                "Antigravity did not finish compacting within {}s",
+                input.timeout.as_secs()
+            )),
+        };
     if result.is_err() {
         host().stop(&input.session_id).await;
     }
@@ -436,20 +444,12 @@ async fn compact_native(
     let _ = std::fs::remove_file(stop_error_path(&ctx.session_id));
     let mut events = client.begin_turn();
     let _idle = Idle(&client);
-    let result = tokio::time::timeout(
-        ctx.timeout,
-        client.request(
+    let result = client
+        .request(
             "session/prompt",
             json!({"sessionId": native_id, "prompt": [{"type": "text", "text": "/compact"}]}),
-        ),
-    )
-    .await
-    .map_err(|_| {
-        anyhow!(
-            "Antigravity did not finish compacting within {}s",
-            ctx.timeout.as_secs()
         )
-    })??;
+        .await?;
     let mut answer = String::new();
     while let Ok(event) = events.try_recv() {
         if let Event::Update(update) = event {
