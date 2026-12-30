@@ -104,7 +104,6 @@ impl CommitSource {
         let command = self.command(format);
         let mut git = system::process::tokio_command(&command[0])
             .args(&command[1..])
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)

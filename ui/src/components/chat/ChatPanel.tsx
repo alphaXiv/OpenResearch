@@ -15,7 +15,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
 } from "react";
-import { useTitleReveals } from "@/utils/chat/titleReveals";
+import { useFollowOpenChat } from "@/hooks/useFollowOpenChat";
+import { useTitleReveals } from "@/hooks/useTitleReveals";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
@@ -24,8 +25,8 @@ import { chatSearchRanges } from "@/utils/chat/chatSearch";
 import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";
 import { LibraryPicker } from "./LibraryPicker";
 import { PendingProjectMove, showCreateProject } from "@/components/projects/NoProject";
-import { mutCreateScratchProject, mutUpdateProject } from "@/queries/projects";
-import { mutSetChatLitSources, mutClearUsageLimit } from "@/queries/settings";
+import { mutCreateScratchProject, mutUpdateProject } from "@/mutations/projects";
+import { mutSetChatLitSources, mutClearUsageLimit } from "@/mutations/settings";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
@@ -33,6 +34,7 @@ import { delegateStatus, delegatesOf, parentChat, type DelegateRow } from "@/uti
 import { taskLocation } from "@/utils/workspaceState";
 import { useShell } from "@/components/sidebar/Shell";
 import { markLiveUpdate } from "@/queries/live";
+import { syncChatSessions } from "@/queries/chat";
 import {
   mutCancelQueuedMessage,
   mutCompactChatSession,
@@ -53,8 +55,7 @@ import {
   mutSteerQueuedMessage,
   mutStopResearch,
   mutEditQueuedMessage,
-  syncChatSessions,
-} from "@/queries/chat";
+} from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "@/utils/chat/modelSelection";
@@ -77,7 +78,7 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { isImeKey } from "@/utils/imeKey";
 import { copyToClipboard } from "@/utils/clipboard";
 import { readClipboardImage } from "@/utils/chat/clipboardImage";
-import { autoDir, fmtClock, ltr } from "@/utils/i18n";
+import { autoDir, fmtClock, ltr, pluralMessage } from "@/utils/i18n";
 import {
   ArrowDown,
   ArrowLeft,
@@ -156,7 +157,7 @@ import {
   type ComposerStash,
 } from "@/utils/chat/composerStash";
 import type { OpenTranscriptTarget } from "./ActivityLabel";
-import { pluralMessage } from "./ResearchCards";
+import { showAlert } from "@/utils/showAlert";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import { ChatImageScope } from "@/components/files/Md";
 import { SteerUserBubble } from "./MessageAttachments";
@@ -205,7 +206,7 @@ import { ResumeDialog } from "./ResumeDialog";
 import { bashCommand, withoutBashPrefix } from "@/utils/chat/bashCommand";
 import { loadReadDemoSessions } from "@/utils/chat/demoSessionState";
 import type { TabOpenIntent } from "@/utils/tabPreview";
-import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { EnvRequestDock } from "./EnvRequestCard";
 import { PaperTitle } from "@/components/projects/PaperTitle";
@@ -379,7 +380,7 @@ function ChatTitleField({ title, label, revealing, onRename, onDone }: {
           event.currentTarget.blur();
           onDone();
         }}
-        className={`col-start-1 row-start-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-ellipsis text-text outline-none [font:inherit] transition-colors duration-120 ease-standard placeholder:text-muted hover:border-border focus:border-focus-border focus:bg-background ${revealing ? "title-reveal" : ""}`}
+        className={`col-start-1 row-start-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-ellipsis text-text outline-none [font:inherit] transition-colors duration-120 ease-standard placeholder:text-muted hover:border-border focus:border-focus-border focus:bg-background ${revealing ? "motion-safe:animate-[title-reveal_700ms_cubic-bezier(0.4,0,0.2,1)_backwards]" : ""}`}
       />
     </span>
   );
@@ -553,7 +554,6 @@ export function ChatPanel({
   const agentSwitch = useMutate(mutPatchChatSession);
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
-  const { listen } = useWorkspace().events;
 
   const navigate = useNavigate();
   const { data: sidebarProjects = [] } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
@@ -672,7 +672,7 @@ export function ChatPanel({
   const activeLeafRef = useRef<string | null>(null);
   const preparingSend = useRef(false);
   const [launch, setLaunch] = useState<{ projectId: string; sessionId: string | null; reached?: boolean; left?: boolean; message: ChatMessage } | null>(null);
-  const titleReveals = useTitleReveals(listen);
+  const titleReveals = useTitleReveals();
   // Tombstones: a turn finishing in the same instant as a delete can emit its
   // final chat.session upsert *after* chat.session.deleted; ignoring upserts
   // for known-deleted ids keeps the ghost row from coming back.
@@ -1435,17 +1435,7 @@ export function ChatPanel({
     };
   }, [projectId, workspace]);
 
-  useEffect(() => listen({
-    "chat.session"({ session }) {
-      if (session.id === composerScopeRef.current.activeId && session.projectId !== projectId) {
-        onActiveSessionChangeRef.current(session.id, { projectId: session.projectId, replace: true });
-      }
-    },
-    "chat.session.deleted"({ sessionId }) {
-      const open = composerScopeRef.current;
-      if (sessionId === open.activeId && open.mainView === "chat") onActiveSessionChangeRef.current(null, { replace: true });
-    },
-  }), [projectId, listen]);
+  useFollowOpenChat(projectId, composerScopeRef, onActiveSessionChangeRef);
 
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
@@ -2693,7 +2683,8 @@ export function ChatPanel({
   useHotkey(appHotkeys["chat.find"], openFind, { enabled: mainView === "chat" && !contentInert && (embedded ? searchRegion === "right" : searchRegion !== "right"), requireReset: true, ignoreInputs: false, capture: true, conflictBehavior: "allow" });
   useHotkey("Mod+Shift+Enter", newTask, { enabled: !embedded, requireReset: true, conflictBehavior: "allow" });
 
-  const headerClass = `chat-header flex items-center gap-2 py-0 px-4 bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
+  const inHeadingRow = !shell.railDocked && !embedded;
+  const headerClass = `chat-header flex items-center gap-2 py-0 ps-4 pe-[var(--toolbar-space,1rem)] ${embedded ? "" : "max-md:ps-2 max-md:pe-[var(--toolbar-space,0.5rem)]"} ${inHeadingRow ? "wide-chat:mx-[calc((100%-var(--chat-header-width))/2)] wide-chat:w-(--chat-header-width) wide-chat:max-w-none" : ""} bg-background shrink-0 h-12 mac-titlebar:h-titlebar relative z-4 w-full max-w-readable my-0 mx-auto [&::after]:content-[''] [&::after]:absolute [&::after]:top-full [&::after]:start-0 [&::after]:end-0 [&::after]:h-6 [&::after]:bg-[linear-gradient(to_bottom,_var(--base),_transparent)] [&::after]:pointer-events-none`;
   const railReopen = !shell.railDocked && !embedded && (
     <SidebarToggle open={false} onClick={shell.showRail} className="ms-2.5 max-md:ms-1 mac-titlebar:invisible mac-titlebar:ms-titlebar-inset" />
   );
@@ -2713,7 +2704,7 @@ export function ChatPanel({
           {mainView === "project" && !shell.railDocked && <div className="mac-titlebar-spacer flex h-12 mac-titlebar:h-titlebar shrink-0 items-center">{railClosedControls}</div>}
           {mainView !== "project" && <SettingsHeader active={mainView} onSelect={onSelectMainView} onPreload={preloadSettingsTab} leading={railReopen} />}
           {/* Keyed per view so no tab inherits the chat thread's or another tab's scroll offset. */}
-          <div key={mainView} className="settings-view-scroll flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+          <div key={mainView} className="settings-view-scroll flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] max-md:[scrollbar-gutter:auto]">
             {contentError ? <div role="alert" className="p-6 text-subtext">{contentError}<Button onClick={onRetryContent}>{m.app_retry()}</Button></div>
               : contentLoading ? <LoadingRow className="p-6"><Spinner />{m.chat_panel_loading_conversation()}</LoadingRow> : children}
           </div>
@@ -2724,10 +2715,10 @@ export function ChatPanel({
 
   return (
     <>
-      <section inert={contentInert} data-side-chat={embedded || undefined} className="chat-pane relative flex-1 min-w-0 flex flex-col bg-background min-h-0">
+      <section inert={contentInert} data-side-chat={embedded || undefined} className="chat-pane relative flex-1 min-w-0 flex flex-col bg-background min-h-0 has-[>.workspace-tools]:[--toolbar-space:3.5rem] has-[>.workspace-tools[data-paired]]:[--toolbar-space:6.5rem]">
         {/* Header — session title on the left, end-pane view switchers on the
           right, fading into the chat below (sessions live in the rail). */}
-        <div className={shell.railDocked || embedded ? "contents" : "chat-heading-row grid shrink-0 grid-cols-[4.875rem_minmax(0,1fr)_4.875rem] mac-titlebar:grid-cols-titlebar-chat items-center"}>
+        <div className={inHeadingRow ? "grid shrink-0 grid-cols-[4.875rem_minmax(0,1fr)_4.875rem] max-md:grid-cols-[5.75rem_minmax(0,1fr)_0] md:mac-titlebar:grid-cols-titlebar-chat items-center wide-chat:@container" : "contents"}>
           {railClosedControls}
           <div className={headerClass}>
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -2831,12 +2822,12 @@ export function ChatPanel({
             </div>
           </div>
         ) : !threadMounted && (activeSession?.sideParentSessionId || sideParentSessionId) ? (
-          <div className="chat-empty min-h-0 flex flex-1 flex-col items-center justify-center-safe gap-3 overflow-y-auto px-8 before:h-5 before:shrink-0 after:h-5 after:shrink-0 text-center text-subtext">
+          <div className="chat-empty min-h-0 flex flex-1 flex-col items-center justify-center-safe gap-3 overflow-y-auto px-8 max-md:px-4 max-md:py-5 before:h-5 before:shrink-0 after:h-5 after:shrink-0 text-center text-subtext">
             <MessagesSquare size={22} />
             <p className="m-0 text-balance">{m.side_chat_empty()}</p>
           </div>
         ) : !threadMounted ? (
-          <div className="chat-empty min-h-0 flex-1 flex flex-col items-center justify-center-safe overflow-y-auto text-text px-8 before:h-8 before:shrink-0 after:h-8 after:shrink-0 text-center [&_h2]:m-0 [&_h2]:text-5xl [&_h2]:font-medium [&_h2]:tracking-tight [&_h2]:text-text">
+          <div className="chat-empty min-h-0 flex-1 flex flex-col items-center justify-center-safe overflow-y-auto text-text px-8 max-md:px-4 max-md:py-5 before:h-8 before:shrink-0 after:h-8 after:shrink-0 text-center [&_h2]:m-0 [&_h2]:text-5xl max-md:[&_h2]:text-mobile-title [&_h2]:font-medium [&_h2]:tracking-tight [&_h2]:text-text">
             <div className="chat-empty-mark w-10.5 h-10.5 mb-5.5 [&_svg]:block [&_svg]:w-full [&_svg]:h-full">
               <BrandMark />
             </div>
@@ -2910,7 +2901,7 @@ export function ChatPanel({
           </div>
         ) : (
           <div
-            className="chat-thread flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+            className="chat-thread flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] max-md:[scrollbar-gutter:auto]"
             ref={threadRef}
             tabIndex={0}
             role="region"
@@ -3824,7 +3815,7 @@ export function ChatPanel({
                 </div>
               </div>
             </div>
-            <div className="composer-actions @container flex min-w-0 items-center gap-1 px-1.5 py-1">
+            <div className="@container flex max-md:flex-wrap min-w-0 items-center gap-1 px-1.5 py-1">
               {composerLeading && (
                 <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
                   {composerLeading}

@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{mpsc, watch};
 
 use super::{apply_resize, close_socket, send_terminal_error, Server, DEFAULT_PTY_SIZE};
-use keep::{
+use keeper_client::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
 use store::Store;
@@ -224,7 +224,7 @@ impl Terminals {
         .await;
     }
 
-    pub(super) async fn adopt(&self, entries: Vec<keep::Entry>) {
+    pub(super) async fn adopt(&self, entries: Vec<keeper_client::Entry>) {
         for entry in entries {
             let Record::Known(Owner::Terminal { terminal_id, state }) = entry.owner else {
                 continue;
@@ -240,12 +240,12 @@ impl Terminals {
                         .map_or_else(|| json!({ "type": "gone" }), exit_message);
                     self.ended.lock().unwrap().insert(terminal_id, message);
                 }
-                if let Err(error) = keep::remove(&entry.id) {
+                if let Err(error) = keeper_client::remove(&entry.id) {
                     eprintln!("orx up: {error:#}");
                 }
                 continue;
             }
-            let kept = match keep::attach(&entry.id).await {
+            let kept = match keeper_client::attach(&entry.id).await {
                 Ok(kept) => kept,
                 Err(error) => {
                     eprintln!("orx up: could not reattach terminal {terminal_id}: {error:#}");
@@ -286,7 +286,7 @@ impl Terminals {
     }
 
     pub(super) async fn shutdown(&self) {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             self.release();
             return;
         }
@@ -342,7 +342,7 @@ async fn spawn(
         terminal_id: id.to_string(),
         state: serde_json::to_value(state)?,
     };
-    let kept = keep::spawn(Keep {
+    let kept = keeper_client::spawn(Keep {
         command: &command,
         io: Io::Pty { cols, rows },
         retain: Retain::Tail {
@@ -573,12 +573,16 @@ async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
         let Some(handle) = terminal.upgrade().map(|terminal| terminal.handle.clone()) else {
             return;
         };
-        match output.chunk().await {
-            Some((offset, bytes)) => match terminal.upgrade() {
-                Some(terminal) => terminal.output(offset, bytes).await,
-                None => return,
+        tokio::select! {
+            biased;
+            chunk = output.chunk() => match chunk {
+                Some((offset, bytes)) => match terminal.upgrade() {
+                    Some(terminal) => terminal.output(offset, bytes).await,
+                    None => return,
+                },
+                None => break handle.wait().await,
             },
-            None => break handle.wait().await,
+            exit = handle.wait() => break exit,
         }
     };
     if let Some(terminal) = terminal.upgrade() {

@@ -3,9 +3,9 @@ use std::future::Future;
 
 use axum::body::Body;
 use futures::{SinkExt as _, StreamExt as _, TryStreamExt as _};
-use remote::events::frames::{ClientFrame, ServerFrame};
-use remote::events::relay::relay;
-use remote::gateway::RemoteSession;
+use remote_app::events::frames::{ClientFrame, ServerFrame};
+use remote_app::events::relay::relay;
+use remote_app::gateway::RemoteSession;
 use system::clock::paced;
 use tokio::sync::mpsc::error::SendError;
 use tokio::task::JoinHandle;
@@ -43,7 +43,7 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
         state.runs.event_client(),
         ws,
         std::future::pending(),
-        workspaces,
+        Some(workspaces),
         move |id, machine, frames| {
             let state = state.clone();
             tokio::spawn(async move {
@@ -69,7 +69,6 @@ pub(super) async fn events(State(state): State<Server>, ws: WebSocketUpgrade) ->
 pub(crate) fn gateway_events(
     clients: &EventClients,
     session: Arc<RemoteSession>,
-    workspace: Router,
     ws: WebSocketUpgrade,
 ) -> Response {
     let open = session.clone();
@@ -78,7 +77,7 @@ pub(crate) fn gateway_events(
         clients.admit(),
         ws,
         closed,
-        workspace,
+        None,
         move |id, machine, frames| {
             let session = session.clone();
             tokio::spawn(async move {
@@ -96,7 +95,7 @@ fn upgrade(
     client: Result<EventClient>,
     ws: WebSocketUpgrade,
     closed: impl Future<Output = ()> + Send + 'static,
-    workspaces: Router,
+    workspaces: Option<Router>,
     subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed> + Send + Sync + 'static,
 ) -> Response {
     let Ok(client) = client else {
@@ -116,7 +115,7 @@ fn upgrade(
 
 async fn serve(
     socket: WebSocket,
-    workspaces: Router,
+    workspaces: Option<Router>,
     subscribe: impl Fn(u64, String, Frames) -> JoinHandle<Relayed>,
 ) {
     let (mut sink, mut messages) = socket.split();
@@ -160,8 +159,8 @@ async fn serve(
             };
             match serde_json::from_str(&text) {
                 Ok(ClientFrame::Hello) => {
-                    let hello = ServerFrame::Hello { requests: true };
-                    if frames.send(hello).await.is_err() {
+                    let requests = workspaces.is_some();
+                    if frames.send(ServerFrame::Hello { requests }).await.is_err() {
                         return;
                     }
                 }
@@ -182,10 +181,13 @@ async fn serve(
                     keep,
                     upload,
                 }) => {
+                    let Some(workspaces) = &workspaces else {
+                        continue;
+                    };
                     let mut request = axum::http::Request::builder()
                         .method(method.as_str())
                         .uri(path)
-                        .extension(remote::gateway::OverSocket);
+                        .extension(remote_app::gateway::OverSocket);
                     for (name, value) in headers {
                         request = request.header(name, value);
                     }

@@ -32,7 +32,8 @@ import { MachineIcon, RemoteIcon } from "@/components/settings/RemoteIcon";
 import { useUpdateStatus } from "./UpdateBanner";
 
 import { disconnectMachine, forgetMachine } from "@/components/settings/RemoteStopDialog";
-import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { cn } from "@/components/ui/cn";
 import { MachineGlance, RunningMenuSection, showFleetDialog, UsageLine } from "@/components/settings/MachineViews";
 import { usageBlocked, useActiveRuns, useAgentMachines, useMachineSample, type AgentMachine } from "@/utils/usage";
@@ -347,7 +348,7 @@ export function WorkspaceConnection({ runtime, inline = false }: { runtime: Runt
   return (
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-        <div className={inline ? "flex shrink-0" : "workspace-connection-corner fixed bottom-0 start-0 z-30"}>
+        <div className={inline ? "flex shrink-0" : "fixed bottom-0 start-0 z-30"}>
           <Menu.Portal container={portalContainer}>
             <Menu.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="z-110">
               <Menu.Popup

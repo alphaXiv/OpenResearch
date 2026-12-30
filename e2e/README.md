@@ -38,7 +38,8 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   with the test holding its stdin, so the browser page stands in for the window's.
 - **Script the agent before the prompt.** `agent.script(match, steps)` plays `steps` for the
   next prompt containing `match`: `say`, `think`, `run` (a shell command through orx's terminal),
-  `hold` and `exit`. A test fails if a script went unused or a prompt matched none.
+  `hold` and `exit`. A `say` can report what the agent was really given: `{model}`, `{mode}`,
+  `{earlier}` and more, listed where its fake calls `fillIn`. A test fails if a script went unused or a prompt matched none.
 - **Hold instead of timing.** `await agent.reached(name)` waits until the turn stops at
   `{ hold: name }`; `agent.release(name)` lets it go on. Local experiment runs use the same
   pattern via `runs.script(steps)`, `await runs.reached(name)` and `runs.release(name)` — never
@@ -64,6 +65,9 @@ read one store. Its journeys about browser connections also run in WebKit, with
 `no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline
 payload strings), no `mkfifo`, no `route.fulfill`, no ad-hoc `.shots` / `ORX_E2E_SHOTS` captures,
 no `toPass` retries, no `networkidle`, no `force: true`, no serial mode, no unconditional skip.
+It also rejects a test that never checks something shown on screen, and an `expect` on the chat API, a
+server response, a log, a file or the database: reload the page, or have the fake agent say what it was
+given. `expect.poll` may still read those to wait for a moment the screen does not show.
 `run.ts` checks e2e for these before it runs the tests.
 Wait for state; when the product itself waits on a timer, give that one assertion a timeout and
 say which timer.
@@ -88,11 +92,14 @@ No test has an older build read runs this one stored, so three rules rest on rev
   its absence for a run that never started.
 - Local runs on Windows and process identity on macOS keep their formats too.
 
-## Why not the desktop window
+## The desktop window
 
 The desktop app is a webview over this same dashboard and server, so the browser covers all but
-the window itself: the native menu, zoom, window controls and link routing. Of the three
-webviews only Windows' can be driven without changing the app: WebView2 reads
-`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`, and Playwright attaches
-with `chromium.connectOverCDP`. WKWebView on macOS has no WebDriver for third-party apps, and
-WebKitGTK on Linux needs the app to opt into automation before `WebKitWebDriver` can attach.
+the window itself: the native menu, zoom, window controls, system dialogs and link routing. Only
+what a user can see nowhere else belongs in `desktop.spec.ts`, which runs in CI's `windows` job
+and skips on other systems. `src/desktop.ts` reads and presses system dialogs through UI Automation.
+Playwright attaches to WebView2 with `chromium.connectOverCDP`, on the port that CI sets in the
+registry (`Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`), since WebView2
+ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` when the app runs as an administrator.
+WKWebView on macOS has no WebDriver for third-party apps, and WebKitGTK on Linux needs the app to
+opt into automation before `WebKitWebDriver` can attach.

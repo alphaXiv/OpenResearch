@@ -117,7 +117,6 @@ fn exists(path: &Path) -> bool {
 fn hidden(program: &Path) -> Command {
     let mut command = system::process::command(program);
     command
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     command

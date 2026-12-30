@@ -1,16 +1,19 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { askTest, control } from './control.ts'
-import { codexMessage, type CodexMessage, codexRequest, type CodexRequest, type Fault, requestFault, sessionStart, steerFault, type SteerFault, steps as stepList } from './messages.ts'
-import { checked, parse } from './shape.ts'
+import { askTest, control, fillIn } from './control.ts'
+import { codexLine, codexLogin, codexMessage, type CodexMessage, codexRequest, type CodexRequest, type Fault, requestFault, sessionStart, steerFault, type SteerFault, steps as stepList } from './messages.ts'
+import { checked, parse, present } from './shape.ts'
 
 type Item = { id: string; type: string; [key: string]: unknown }
-type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; onCancel?: 'exit' }
+type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; sandbox: string; onCancel?: 'exit' }
+type Thread = { cwd: string; file: string; mode: string; apps: string; decision: string; prompts: string[] }
 
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: CodexMessage) => void>()
-const folders = new Map<string, string>()
+const threads = new Map<string, Thread>()
+const login = signedInAs(`${process.env.CODEX_HOME}/auth.json`)
 const turns = new Map<string, Turn>()
 let nextId = 0
 let active: Turn | undefined
@@ -39,6 +42,38 @@ function completed(turn: Turn, item: Item) {
   notify('item/completed', { threadId: turn.threadId, turnId: turn.id, item })
 }
 
+function signedInAs(file: string) {
+  if (!existsSync(file)) return 'nobody'
+  const { OPENAI_API_KEY: key, tokens } = parse(codexLogin, readFileSync(file, 'utf8'))
+  return key ?? parse(codexLogin, Buffer.from(present(tokens?.id_token?.split('.')[1], 'the sign-in claims'), 'base64url').toString()).email ?? 'nobody'
+}
+
+function openThread(id: string, cwd: string) {
+  const file = `${process.env.CODEX_HOME}/sessions/rollout-${id}.jsonl`
+  const prompts: string[] = []
+  for (const line of existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []) {
+    const { type, message } = parse(codexLine, line).payload
+    if (type === 'user_message') prompts.push(present(message, 'a prompt'))
+    if (type === 'turn_aborted') prompts.push(`${prompts.pop()} (interrupted)`)
+  }
+  const thread = { cwd, file, mode: 'default', apps: 'unset', decision: 'none', prompts }
+  threads.set(id, thread)
+  return thread
+}
+
+const openedThread = (id: string) => present(threads.get(id), 'an open thread')
+
+function remember({ file }: Thread, payload: object) {
+  appendFileSync(file, `${JSON.stringify({ type: 'event_msg', payload })}\n`)
+}
+
+const lastLine = (text: string) => present(text.replace(/\s*<attached-files>.*<\/attached-files>/s, '').split('\n').at(-1), 'a message')
+
+function facts({ threadId, sandbox }: Turn) {
+  const { mode, apps, decision, prompts } = openedThread(threadId)
+  return { login, mode, apps, decision, sandbox, earlier: prompts.slice(0, -1).join(', ') || 'nothing' }
+}
+
 function stream(turn: Turn, type: 'agentMessage' | 'reasoning', text: string) {
   const id = `${type}-${nextId++}`
   started(turn, type === 'agentMessage' ? { id, type, text: '' } : { id, type, summary: [], content: [] })
@@ -50,7 +85,7 @@ function stream(turn: Turn, type: 'agentMessage' | 'reasoning', text: string) {
 async function command(turn: Turn, line: string) {
   const id = `command-${nextId++}`
   started(turn, { id, type: 'commandExecution', command: line, status: 'inProgress' })
-  const child = spawn('/bin/sh', ['-c', line], { cwd: folders.get(turn.threadId), stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn('/bin/sh', ['-c', line], { cwd: threads.get(turn.threadId)?.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', (chunk) => {
     output += chunk
@@ -68,6 +103,7 @@ async function approval(turn: Turn, line: string) {
   const answer = await ask('item/commandExecution/requestApproval', { threadId: turn.threadId, turnId: turn.id, itemId, command: line, reason: 'E2E approval' })
   notify('serverRequest/resolved', { threadId: turn.threadId, requestId })
   const accepted = answer.result?.decision === 'accept'
+  openedThread(turn.threadId).decision = String(answer.result?.decision)
   if (answer.result?.decision === 'cancel') {
     completed(turn, { id: itemId, type: 'commandExecution', command: line, status: 'declined', exitCode: 1, aggregatedOutput: '' })
     turn.abort.abort()
@@ -79,6 +115,11 @@ async function approval(turn: Turn, line: string) {
 
 function finish(turn: Turn, status: 'completed' | 'interrupted') {
   if (active === turn) active = undefined
+  if (status === 'interrupted') {
+    const thread = openedThread(turn.threadId)
+    thread.prompts.push(`${thread.prompts.pop()} (interrupted)`)
+    remember(thread, { type: 'turn_aborted', turn_id: turn.id, reason: 'interrupted' })
+  }
   notify('thread/tokenUsage/updated', {
     threadId: turn.threadId,
     turnId: turn.id,
@@ -128,7 +169,7 @@ async function play(turn: Turn, text: string) {
         notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
         await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
       } else if ('denied' in step) notify('item/autoApprovalReview/completed', { threadId: turn.threadId, turnId: turn.id, review: { status: 'denied', rationale: step.denied } })
-      else if ('say' in step) stream(turn, 'agentMessage', step.say)
+      else if ('say' in step) stream(turn, 'agentMessage', fillIn(step.say, facts(turn)))
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
         const id = `plan-${nextId++}`
@@ -154,10 +195,15 @@ async function play(turn: Turn, text: string) {
 async function startTurn(request: CodexRequest<'turn/start'>) {
   const fault = await faultFor('turn/start')
   if (fault.error) { send({ id: request.id, error: fault.error }); return }
-  const { threadId, input } = request.params
+  const { threadId, input, sandboxPolicy, collaborationMode } = request.params
   const text = input.map((block) => block.text ?? '').join('\n')
-  const turn: Turn = { id: `turn-${nextId++}`, threadId, items: [], abort: new AbortController() }
+  const turn: Turn = { id: `turn-${nextId++}`, threadId, items: [], abort: new AbortController(), sandbox: sandboxPolicy.type }
   turns.set(turn.id, turn)
+  const thread = openedThread(threadId)
+  const message = lastLine(text)
+  thread.mode = collaborationMode?.mode ?? thread.mode
+  thread.prompts.push(message)
+  remember(thread, { type: 'user_message', message })
   active = turn
   send({ id: request.id, result: { turn: { id: turn.id, status: 'inProgress', items: [] } } })
   notify('turn/started', { threadId, turn: { id: turn.id, status: 'inProgress', items: [] } })
@@ -174,7 +220,8 @@ async function steer(request: CodexRequest<'turn/steer'>) {
     return
   }
   send({ id: request.id, result: { turnId: turn.id } })
-  stream(turn, 'agentMessage', `Steer received: ${text.split('\n').at(-1)}`)
+  const files = (text.match(/\S*\/chat-attachments\/[^\s"')\]]+/g) ?? []).filter((file) => existsSync(file)).map((file) => path.basename(file))
+  stream(turn, 'agentMessage', [`Steer received: ${lastLine(text)}`, ...files.map((file) => `Opened ${file}.`)].join(' '))
 }
 
 async function faultFor(method: string): Promise<Fault> {
@@ -242,19 +289,22 @@ async function handle(message: CodexMessage) {
       reply({ config: { model_provider: null, openai_base_url: null } })
       return
     case 'thread/start': {
-      const { cwd } = checked(codexRequest('thread/start'), message).params
+      const { cwd, config } = checked(codexRequest('thread/start'), message).params
       const id = `thread-${crypto.randomUUID()}`
       const dir = `${process.env.CODEX_HOME}/sessions`
       mkdirSync(dir, { recursive: true })
       writeFileSync(`${dir}/rollout-${id}.jsonl`, `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`)
-      folders.set(id, cwd)
+      const apps = config?.features?.apps
+      if (typeof apps === 'boolean') openThread(id, cwd).apps = apps ? 'on' : 'off'
+      else openThread(id, cwd)
       reply({ thread: { id }, model: model.model })
       return
     }
     case 'thread/resume': {
-      const { threadId, cwd } = checked(codexRequest('thread/resume'), message).params
-      folders.set(threadId, cwd)
-      const { padding } = await faultFor('thread/resume')
+      const { threadId, cwd, excludeTurns } = checked(codexRequest('thread/resume'), message).params
+      const thread = threads.get(threadId) ?? openThread(threadId, cwd)
+      thread.cwd = cwd
+      const { padding = excludeTurns ? 0 : 65 << 20 } = await faultFor('thread/resume')
       const result = { thread: { id: threadId }, model: model.model }
       if (padding) process.stdout.write(`${JSON.stringify({ id: message.id, result, padding: 'x'.repeat(padding) })}\n`)
       else reply(result)

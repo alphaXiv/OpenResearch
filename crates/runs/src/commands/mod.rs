@@ -905,13 +905,13 @@ impl Command for SshServiceActiveRuns {
     const AGENT: Agent = Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = remote::ssh::service::ActiveRuns;
+    type Output = ssh::service::ActiveRuns;
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
+    async fn handle(_: Cx, (): (), (): ()) -> Answer<ssh::service::ActiveRuns> {
         blocking_api(|| {
-            Ok(remote::ssh::service::active_runs(crate::count_active_runs(
+            Ok(ssh::service::active_runs(crate::count_active_runs(
                 &Store::open()?,
                 compute::jobs::localbox::orphaned_job_is_running,
             )?))
@@ -1014,7 +1014,7 @@ impl Command for RunLogs {
             .ok_or_else(|| not_found("run"))?;
         let complete = is_terminal_status(&run.status)
             && !RunsDb(&store).collection_pending(&id, crate::db::CollectionKind::Log)?;
-        let snapshot = remote::ssh::service::logs::read(
+        let snapshot = ssh::service::logs::read(
             &run.id,
             q.cursor.unwrap_or(0),
             256 * 1024,

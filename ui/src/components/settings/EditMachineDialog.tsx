@@ -8,14 +8,15 @@ import { defaultLocalName } from "@/utils/localMachine";
 import { useMachines } from "@/hooks/useMachines";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { mutUpdateRemoteHost, mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateRemoteHost, mutUpdateUiState } from "@/mutations/settings";
 import { usable } from "@/components/layout/RemoteRuntime";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { MachineIconButton } from "./RemoteIcon";
 import { machineStatus } from "./MachineStatus";
 import { showRemoteHostDialog, sshAddress } from "./RemoteHostDialog";
-import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, showAlert } from "@/components/ui";
+import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export function showEditMachineDialog(
   dialogs: ReturnType<typeof createDialogs>,

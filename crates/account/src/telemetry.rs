@@ -191,7 +191,6 @@ fn spotlight_download_pages() -> Option<String> {
             "kMDItemWhereFroms",
             r#"kMDItemWhereFroms == "*openresearch.sh/download?*"c"#,
         ])
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

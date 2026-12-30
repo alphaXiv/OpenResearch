@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { timeAgo, fmtNumber, type Run } from "@/api/api";
 import { runDisplay } from "@/utils/runs/runDisplay";
-import { statusLabel } from "./StatusBadge";
+import { statusLabel } from "@/utils/runs/runText";
 import { getLocale } from "@/paraglide/runtime.js";
 import { m } from "@/paraglide/messages.js";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";

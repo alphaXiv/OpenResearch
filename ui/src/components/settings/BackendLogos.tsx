@@ -2,34 +2,7 @@ import { Laptop, Server } from "lucide-react";
 import { backendDetail, backendKind, type Run } from "@/api/api";
 import slurmLogo from "@/assets/slurm-logo.svg";
 import thinkingMachinesLogo from "@/assets/thinking-machines.png";
-import { m } from "@/paraglide/messages.js";
-
-export function backendName(kind: string): string {
-  switch (kind) {
-    case "modal_job":
-      return "Modal";
-    case "vercel_job":
-      return "Vercel Sandbox";
-    case "hf_job":
-      return "Hugging Face";
-    case "k8s_job":
-      return "Kubernetes";
-    case "ssh_job":
-      return "SSH";
-    case "slurm_job":
-      return "Slurm";
-    case "ray_job":
-      return "Ray";
-    case "openresearch_job":
-      return "OpenResearch";
-    case "local_job":
-      return m.compute_target_local();
-    case "tinker_job":
-      return "Tinker";
-    default:
-      return kind || "—";
-  }
-}
+import { backendName } from "@/utils/computeTargets";
 
 function HuggingFaceLogo({ size = 16 }: { size?: number }) {
   return (
@@ -115,7 +88,7 @@ function OpenResearchLogo({ size = 16 }: { size?: number }) {
 function TinkerLogo({ size = 16 }: { size?: number }) {
   return (
     <img
-      className="tinker-logo block flex-none object-contain"
+      className="block flex-none object-contain [clip-path:inset(34%_9%)] in-data-[theme=dark]:invert"
       src={thinkingMachinesLogo}
       width={size}
       height={size}

@@ -1,5 +1,6 @@
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useMachines } from "@/hooks/useMachines";
+import { useReportLocale } from "@/hooks/useReportLocale";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { WorkspaceConnection } from "./WorkspaceConnection";
@@ -19,14 +20,15 @@ import { WifiOff } from "lucide-react";
 import type { RuntimeInfo } from "@/api/api";
 import type { RemoteInstallPathsInfo, RemoteSessionInfo, RemoteSessionStatus } from "@/api/api.gen";
 import { autoDir, ltr } from "@/utils/i18n";
-import { setLocale, useLocale } from "@/utils/locale";
+import { setLocale } from "@/utils/locale";
 import { m } from "@/paraglide/messages.js";
-import { mutCreateScratchProject } from "@/queries/projects";
-import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost } from "@/queries/settings";
+import { mutCreateScratchProject } from "@/mutations/projects";
+import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost } from "@/mutations/settings";
 import { isLocale } from "@/paraglide/runtime.js";
 import { setThemePreference } from "@/utils/theme";
 import { taskLocation } from "@/utils/workspaceState";
-import { Button, DialogActions, Input, showAlert, Spinner } from "@/components/ui";
+import { Button, DialogActions, Input, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 import { useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -603,10 +605,9 @@ function RemoteOverlay({ children }: { children: ReactNode }) {
 export function RuntimeRoot() {
   const machines = useMachines();
   const workspace = useWorkspace();
-  const { getRuntimeQuery, reportLocaleQuery } = workspace.queries;
+  const { getRuntimeQuery } = workspace.queries;
   const { replaceWorkspace } = workspace;
 
-  const locale = useLocale();
   const launchPlaceholder = useLocation({ select: (location) => location.pathname === "/remote-launch" });
   const everConnected = useRef(false);
   const preferencesApplied = useRef(false);
@@ -621,11 +622,8 @@ export function RuntimeRoot() {
   });
   const runtime = runtimeQuery.data ?? null;
   const error = runtimeQuery.error?.message ?? null;
-  useQuery({
-    ...reportLocaleQuery(locale),
-    enabled: !launchPlaceholder && (runtime?.kind === "local" ||
-      (runtime?.kind === "ssh" && usable(runtime.session.status))),
-  });
+  useReportLocale(!launchPlaceholder && (runtime?.kind === "local" ||
+    (runtime?.kind === "ssh" && usable(runtime.session.status))));
   useEffect(() => {
     if (launchPlaceholder) return;
     const next = runtimeQuery.data;

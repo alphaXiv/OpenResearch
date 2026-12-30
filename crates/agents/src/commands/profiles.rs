@@ -211,7 +211,6 @@ impl Command for DeleteAgentProfile {
                 agents_shared::prepare_env(&mut command);
                 command
                     .envs(env)
-                    .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .kill_on_drop(true);

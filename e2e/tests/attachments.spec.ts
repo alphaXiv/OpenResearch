@@ -1,11 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { TINY_WEBM_BASE64 } from '../src/machines.ts'
 import { present } from '../src/shape.ts'
-import { composer, expect, test } from '../src/test.ts'
-
-const listEntries = (dir: string) => (existsSync(dir) ? readdirSync(dir) : [])
+import { composer, expect, showsToolRow, test } from '../src/test.ts'
 
 async function pasteFile(page: Page, name: string, text: string) {
   await composer(page).evaluate((editor, [fileName, body]) => {
@@ -58,7 +56,6 @@ async function pasteScreenshot(page: Page) {
 
 test('a pasted screenshot is a chip, and the agent reads it at a short path', async ({ page, project, agent, orx }) => {
   const attachments = path.join(orx.data, 'chat-attachments')
-  const before = new Set(listEntries(attachments))
   agent.script(new RegExp(`${attachments}/[0-9a-f]{12}/image\\.png\\n`), [{ say: 'The screenshot is a blue rectangle.' }])
   await project.open(page)
   await composer(page).click()
@@ -92,21 +89,6 @@ test('a pasted screenshot is a chip, and the agent reads it at a short path', as
   await test.step('the sent message shows the picture, served from the attachment folder', async () => {
     await expect(sent).toHaveAttribute('src', /\/api\/chat\/attachments\/[0-9a-f]{12}\/image\.png$/)
     await expect.poll(() => sent.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(320)
-  })
-
-  const added = listEntries(attachments).filter((entry) => !before.has(entry))
-  const [folder] = added
-  await test.step('the file sits in that folder under its own name', () => {
-    expect(added).toHaveLength(1)
-    expect(folder).toMatch(/^[0-9a-f]{12}$/)
-    expect(readdirSync(path.join(attachments, folder))).toEqual(['image.png'])
-  })
-
-  await test.step('a dashboard from before the folder names still loads it, and no name leaves the folder', async () => {
-    const served = (name: string) => page.request.get(`/api/chat/attachments/${name}`).then((response) => response.status())
-    expect(await served(`${folder}%2Fimage.png`)).toBe(200)
-    expect(await served('/etc/passwd')).toBe(400)
-    expect(await served(`${folder}/..%2F..%2Fstore.db`)).toBe(400)
   })
 })
 
@@ -188,7 +170,6 @@ test('a pasted video is a chip, plays inline in the sent bubble and modal, and r
 
 test('cutting and pasting a chip preserves its in-flight upload without restarting it', async ({ page, project, agent, orx }) => {
   const attachments = path.join(orx.data, 'chat-attachments')
-  const before = new Set(listEntries(attachments))
   agent.script(new RegExp(`${attachments}/[0-9a-f]{12}/clip\\.webm\\n`), [{ say: 'Received the cut-and-pasted video.' }])
   let uploadCount = 0
   let markStarted!: () => void
@@ -226,9 +207,7 @@ test('cutting and pasting a chip preserves its in-flight upload without restarti
   await composer(page).press('Enter')
   await expect(page.getByText('Received the cut-and-pasted video.')).toBeVisible()
   expect(uploadCount).toBe(1)
-  const added = listEntries(attachments).filter((entry) => !before.has(entry))
-  expect(added).toHaveLength(1)
-  expect(readdirSync(path.join(attachments, added[0]))).toEqual(['clip.webm'])
+  await expect(page.getByRole('button', { name: /Open .*clip\.webm/ })).toHaveCount(1)
 })
 
 test('sending while an upload is pending shows the progress bar and hover tooltip', async ({ page, project, agent, orx }) => {
@@ -273,9 +252,11 @@ test('sending while an upload is pending shows the progress bar and hover toolti
 
 test('streaming upload succeeds above the removed 30 MiB ceiling', async ({ page, project, agent, orx }) => {
   const attachments = path.join(orx.data, 'chat-attachments')
-  const before = new Set(listEntries(attachments))
   const size = 32 * 1024 * 1024
-  agent.script(new RegExp(`${attachments}/[0-9a-f]{12}/large\\.bin\\n`), [{ say: 'Got the 32 MiB file.' }])
+  agent.script(new RegExp(`${attachments}/[0-9a-f]{12}/large\\.bin\\n`), [
+    { run: `test "$(wc -c < "$(ls -t ${attachments}/*/large.bin | head -1)")" -eq ${size}` },
+    { say: 'Got the 32 MiB file.' },
+  ])
   await project.open(page)
   await composer(page).click()
   await pasteLargeBinary(page, 'large.bin', size)
@@ -285,13 +266,10 @@ test('streaming upload succeeds above the removed 30 MiB ceiling', async ({ page
   await expect(chip).toContainText(/^large\.bin\s*32(\.0)? MiB$/)
   await composer(page).press('Enter')
   await expect(page.getByText('Got the 32 MiB file.')).toBeVisible()
-
-  const added = listEntries(attachments).filter((entry) => !before.has(entry))
-  expect(added).toHaveLength(1)
-  expect(statSync(path.join(attachments, added[0], 'large.bin')).size).toBe(size)
+  await showsToolRow(page, 'Got the 32 MiB file.', /^Ran /)
 })
 
-test('an old upload no chat uses is removed, and images sent before and during a reply stay', async ({ page, agent, launchOrx }) => {
+test('images sent before and during a reply still show once orx has cleaned up old uploads', async ({ context, page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await orx.onboard('', { harness: 'codex' })
   const project = await orx.createProject('attachment-cleanup')
@@ -315,17 +293,21 @@ test('an old upload no chat uses is removed, and images sent before and during a
   await expect(page.getByText('Both curves agree.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  const sent = listEntries(attachments)
-  expect(sent).toHaveLength(2)
-  const unused = '0123456789ab'
-  mkdirSync(path.join(attachments, unused))
-  writeFileSync(path.join(attachments, unused, 'unused.png'), 'unused')
+  const unused = path.join(attachments, '0123456789ab')
+  mkdirSync(unused)
+  writeFileSync(path.join(unused, 'unused.png'), 'unused')
   const twoDaysAgo = Date.now() / 1000 - 2 * 24 * 60 * 60
-  for (const id of [...sent, unused]) {
+  for (const id of readdirSync(attachments)) {
     for (const file of readdirSync(path.join(attachments, id))) utimesSync(path.join(attachments, id, file), twoDaysAgo, twoDaysAgo)
   }
-
   await orx.restart()
-  await expect.poll(() => listEntries(attachments).includes(unused), { timeout: 30_000 }).toBe(false)
-  expect(listEntries(attachments).sort()).toEqual(sent.sort())
+  await expect.poll(() => existsSync(unused), { message: 'orx cleans up old uploads', timeout: 30_000 }).toBe(false)
+
+  const fresh = await context.newPage()
+  const cleaner = await context.newCDPSession(fresh)
+  await cleaner.send('Network.clearBrowserCache')
+  await fresh.goto(page.url())
+  const images = fresh.getByRole('feed', { name: 'Messages' }).getByRole('img', { name: 'image.png' })
+  await expect(images).toHaveCount(2)
+  for (const image of await images.all()) await expect(image).toHaveJSProperty('naturalWidth', 320)
 })

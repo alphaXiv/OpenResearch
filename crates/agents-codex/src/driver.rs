@@ -11,7 +11,6 @@ use agents_contract::Report;
 use agents_contract::{commit_due, PendingSteer, Record, SteerFate, Write};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1094,7 +1093,6 @@ async fn shared_git_dir(workspace: &Path) -> Option<PathBuf> {
     let out = Command::from(system::git::command())
         .args(["rev-parse", "--git-common-dir"])
         .current_dir(workspace)
-        .stdin(Stdio::null())
         .output()
         .await
         .ok()?;

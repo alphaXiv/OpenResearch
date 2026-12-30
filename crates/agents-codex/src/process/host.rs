@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use keep::{self, KeptHandle, KeptStdin, KeptStdout};
+use keeper_client::{self, KeptHandle, KeptStdin, KeptStdout};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -365,7 +365,7 @@ impl CodexClient {
     }
 
     async fn end_detached(&self, interrupt: bool) {
-        if keep::handing_off() || self.terminated.swap(true, Ordering::AcqRel) {
+        if keeper_client::handing_off() || self.terminated.swap(true, Ordering::AcqRel) {
             return;
         }
         let input_closed = self.stdin.try_lock().map(|mut stdin| stdin.take()).is_ok();
@@ -374,7 +374,7 @@ impl CodexClient {
             .end_agent(input_closed && !interrupt, TERMINATION_TIMEOUT)
             .await
             .is_none()
-            && !keep::handing_off()
+            && !keeper_client::handing_off()
         {
             eprintln!("orx up: timed out reaping codex app-server");
         }
@@ -413,7 +413,7 @@ impl CodexClient {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         self.child.set_owner(
-            &keep::Owner::Agent {
+            &keeper_client::Owner::Agent {
                 harness: crate::process::native::SPEC.id.to_string(),
                 session_id: self.session_id.clone(),
                 state: serde_json::to_value(&state)?,
@@ -647,7 +647,12 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     let mut deferred_usage: Vec<(u64, String, Value)> = Vec::new();
     loop {
         deferred_usage.retain(|(offset, _, _)| *offset > client.checkpoint_offset());
-        let (line, offset) = match lines.next_line().await {
+        let next = tokio::select! {
+            biased;
+            line = lines.next_line() => line,
+            _ = client.child.wait() => break,
+        };
+        let (line, offset) = match next {
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(error) => {
@@ -743,7 +748,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     })
                 };
                 if !routed {
-                    if keep::handing_off() {
+                    if keeper_client::handing_off() {
                         continue;
                     }
                     match kind {
@@ -824,7 +829,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 };
                 drop(turn);
                 if let Some(TurnEvent::Notification { method, params }) = unsent {
-                    if keep::handing_off() {
+                    if keeper_client::handing_off() {
                         continue;
                     }
                     let usage: Vec<UsageEvent> = deferred_usage
@@ -951,13 +956,13 @@ async fn spawn_client(
         next_id: 1,
         ..Default::default()
     };
-    let mut child = keep::spawn(keep::Keep {
+    let mut child = keeper_client::spawn(keeper_client::Keep {
         command: cmd.as_std(),
-        io: keep::Io::Pipes {
+        io: keeper_client::Io::Pipes {
             stderr: Some(system::paths::data_dir().join("agent-codex.log")),
         },
-        retain: keep::LOSSLESS,
-        owner: keep::Owner::Agent {
+        retain: keeper_client::LOSSLESS,
+        owner: keeper_client::Owner::Agent {
             harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.into(),
             state: serde_json::to_value(&state)?,
@@ -974,7 +979,7 @@ async fn spawn_client(
 }
 
 fn client_from_kept(
-    mut child: keep::Kept,
+    mut child: keeper_client::Kept,
     session_id: &str,
     state: ClientState,
     events: Arc<dyn SessionHost>,
@@ -1111,7 +1116,7 @@ impl CodexHost {
                 adoption.session_id
             ));
         }
-        let mut child = keep::attach(&adoption.keep_id).await?;
+        let mut child = keeper_client::attach(&adoption.keep_id).await?;
         let stdout = child
             .take_stdout()
             .ok_or_else(|| anyhow!("Codex keeper has no stdout"))?;
@@ -1473,7 +1478,7 @@ impl CodexHost {
     }
 
     pub async fn shutdown(&self) {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return;
         }
         let clients = self.inner.lock().await.drain().collect::<Vec<_>>();

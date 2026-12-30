@@ -1,6 +1,8 @@
 import { defineConfig } from "oxlint";
 
 // alphaxiv.org's rules, minus its local JS-plugin rules, overrides and app-specific import bans.
+const componentValues = { group: ["**/components/**"], allowTypeImports: true };
+
 export default defineConfig({
   $schema: "./node_modules/oxlint/configuration_schema.json",
   options: { typeAware: true },
@@ -146,10 +148,26 @@ export default defineConfig({
       },
     },
     {
+      files: ["ui/src/components/**"],
+      rules: { "no-restricted-properties": ["error", { property: "listen" }] },
+    },
+    {
+      files: ["ui/src/{api,hooks,mutations,queries,utils}/**"],
+      rules: { "no-restricted-imports": ["error", { patterns: [componentValues] }] },
+    },
+    {
+      files: ["ui/src/queries/**"],
+      rules: {
+        "no-restricted-imports": ["error", { patterns: [componentValues, { group: ["**/mutations/**", "@clo/react-mutation"] }] }],
+        "no-restricted-properties": ["error", { object: "ws", property: "api" }],
+      },
+    },
+    {
       files: ["e2e/**"],
       rules: {
         "orx/no-ad-hoc-screenshots": "error",
         "orx/no-forced-actions": "error",
+        "orx/no-internal-checks": "error",
         "orx/no-mkfifo": "error",
         "orx/no-mocked-responses": "error",
         "orx/no-networkidle": "error",
@@ -157,6 +175,7 @@ export default defineConfig({
         "orx/no-sleep": "error",
         "orx/no-to-pass": "error",
         "orx/no-unconditional-skip": "error",
+        "orx/require-on-screen-check": "error",
       },
     },
   ],

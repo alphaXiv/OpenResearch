@@ -425,7 +425,6 @@ pub async fn run() {
 async fn load_keychain_ssh_keys() {
     let loaded = system::process::tokio_command("/usr/bin/ssh-add")
         .arg("--apple-load-keychain")
-        .stdin(std::process::Stdio::null())
         .output()
         .await;
     match loaded {
@@ -513,10 +512,7 @@ pub(crate) async fn hydrate_shell_env() {
     let template = "%s\\0".repeat(system::shell_env::IMPORTED.len());
     let script = format!(r#"/bin/sh -c 'printf "{marker}{template}{marker}" {reads}'"#);
     let mut probe = system::process::tokio_command(&shell);
-    probe
-        .args(["-ilc".to_string(), script])
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
+    probe.args(["-ilc".to_string(), script]).kill_on_drop(true);
     system::shell_env::restore_host_gui_env(probe.as_std_mut());
     let mut answer = tokio::spawn(tokio::time::timeout(
         std::time::Duration::from_secs(60),
