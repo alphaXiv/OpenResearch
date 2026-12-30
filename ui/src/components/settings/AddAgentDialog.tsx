@@ -2,7 +2,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutUpdateUiState } from "@/mutations/settings";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, ChevronDown, CircleCheck, CreditCard, KeyRound, Laptop, Link2, Plus, Search, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, CreditCard, KeyRound, Laptop, Link2, Plus, Search, TriangleAlert } from "lucide-react";
 import {
   harnessModelLabel,
   tidyModelName,
@@ -164,6 +164,8 @@ const MORE_PROVIDERS = [
     methods: [{ kind: "key", id: "thinkingmachines", platform: "Tinker", keyUrl: "https://tinker-console.thinkingmachines.ai/keys" }],
   } satisfies AgentTile,
 ];
+const LAB_AGENTS: Record<string, string> = { "Grok Build": "grok", "Kimi Code": "kimi", "DeepSeek Harness": "deepseek", "MiniMax Code": "minimax", ZCode: "glm" };
+export const NAMED_LABS = ["grok", "deepseek", "kimi"].flatMap((id) => LABS.find((tile) => tile.id === id) ?? []);
 const PROVIDER_TILES = [OPENCODE_GO, ...LABS, OPENROUTER, ...MORE_PROVIDERS];
 export const RECOMMENDED_TILES = [CLAUDE, CODEX, OPENCODE];
 const PROVIDER_MARKS: Record<string, AgentTile["mark"]> = {
@@ -489,7 +491,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   const opened = useRef(false);
   const openTile = useRef(() => {});
   openTile.current = () => {
-    const start = opening && [...RECOMMENDED_TILES, endpointTile].find((candidate) => candidate.id === opening);
+    const start = opening && (openingScope === "providers" ? [...LABS, localTile, endpointTile] : [...RECOMMENDED_TILES, endpointTile]).find((candidate) => candidate.id === opening);
     const shown = start && offered(start);
     if (opened.current || !shown) return;
     opened.current = true;
@@ -825,7 +827,8 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
     primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method && methodHarness) {
     const ready = signedIn || (methodHarness.agentReady && !methodHarness.authCheckFailed);
-    body = ready
+    const lab = LABS.find((candidate) => candidate.id === LAB_AGENTS[tile.name]);
+    const agentSignIn = ready
       ? <SignedIn />
       : <AgentSignIn
           key={methodHarness.id}
@@ -838,6 +841,19 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
           onReady={() => { setSignedIn(true); setStep("name"); }}
           onEdit={(definition) => { cancel(); onEditAcp(definition); }}
         />;
+    body = <>
+      {agentSignIn}
+      {lab && (
+        <button type="button" disabled={disabled} onClick={() => { setScope("providers"); pick(lab); }} className="mt-5 flex w-full items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-start text-sm text-text outline-none hover:bg-background focus-visible:outline-2 focus-visible:outline-focus">
+          <HarnessLogo harness="opencode" size={20} />
+          <span className="grid flex-1">
+            <span className="font-medium">{m.add_agent_only_models({ lab: lab.name })}</span>
+            <span className="text-xs text-subtext">{m.add_agent_only_models_detail({ agent: tile.name })}</span>
+          </span>
+          <ArrowRight size={16} className="shrink-0 text-subtext" aria-hidden="true" />
+        </button>
+      )}
+    </>;
     const keyForm = !ready && !remote && methodHarness.id.startsWith("acp:") && methodHarness.installed && !methodHarness.adapterMissing && Boolean(methodHarness.authEnvKey);
     primary = keyForm
       ? <Button type="submit" form={formId} variant="primary" disabled={disabled}>{m.onboarding_continue()}</Button>

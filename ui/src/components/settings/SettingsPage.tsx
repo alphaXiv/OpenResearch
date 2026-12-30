@@ -34,7 +34,7 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
-import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, envVarProvider, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent, type AddScope } from "./AddAgentDialog";
+import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, NAMED_LABS, envVarProvider, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent, type AddScope } from "./AddAgentDialog";
 import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "@/utils/harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
@@ -100,6 +100,8 @@ import {
   Sun,
   Trash2,
   X,
+  Laptop,
+  Link2,
 } from "lucide-react";
 
 import {
@@ -876,13 +878,22 @@ export function AgentList({ remote, host, onboarding }: {
           <p className={cn("m-0 text-sm", brokenOpenCode ? "text-accent-amber" : "text-subtext")}>{brokenOpenCode ? harnessStatus(brokenOpenCode).label : m.settings_opencode_description()}</p>
         </div>
         {opencodeInstalls && !onboarding && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
-        <Button size="small" onClick={() => openAdd(undefined, "providers")} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.settings_add_provider()}</Button>
+        {!onboarding && <Button size="small" onClick={() => openAdd(undefined, "providers")} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.settings_add_provider()}</Button>}
       </div>
       <div className="px-2 pb-2 [&>*]:mb-2 [&>*:last-child]:mb-0">
         {freeModelsRow}
         {records.filter((provider) => listed(provider.id)).map(providerRow)}
         {found.filter((provider) => listed(provider.id)).map(foundRow)}
         {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
+        {onboarding && <div className="px-1 pt-2 pb-1">
+          <h4 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.onboarding_opencode_models()}</h4>
+          <ChoiceGrid columns={3} choices={[
+            ...NAMED_LABS.map((tile) => ({ key: tile.id, name: tile.name, mark: <TileMark tile={tile} size={20} />, select: () => openAdd(tile.id, "providers") })),
+            { key: "local", name: m.local_models_guide_name(), mark: <Laptop size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd("local", "providers") },
+            { key: "endpoint", name: m.local_models_custom_endpoint(), mark: <Link2 size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd("endpoint", "providers") },
+            { key: "more", name: m.add_provider_more(), mark: <Plus size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd(undefined, "providers") },
+          ]} />
+        </div>}
       </div>
     </section>
   );
