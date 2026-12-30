@@ -47,4 +47,10 @@ jobs:
         timeout-minutes: 6
         env:
           ORX_E2E_BINARY: ${{ github.workspace }}/target/debug/orx.exe
-        run: pnpm --dir e2e exec playwright test desktop.spec.ts --repeat-each=5 --workers=1
+        run: pnpm --dir e2e exec playwright test tests/desktop.spec.ts --repeat-each=50 --workers=1
+      - name: Before the fix
+        if: always()
+        timeout-minutes: 6
+        env:
+          ORX_E2E_BINARY: ${{ github.workspace }}/target/debug/orx.exe
+        run: pnpm --dir e2e exec playwright test desktop-old.spec.ts --repeat-each=50 --workers=1

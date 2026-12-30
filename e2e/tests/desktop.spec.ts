@@ -26,8 +26,12 @@ test('the Windows app says why it cannot open a database, and Restart opens it o
     const debugging = `http://127.0.0.1:${DEBUG_PORT}`
     await expect.poll(() => fetch(`${debugging}/json/version`).then((response) => response.ok, () => false), { timeout: 30_000 }).toBe(true)
     const browser = await chromium.connectOverCDP(debugging)
-    const page = browser.contexts().flatMap((context) => context.pages())[0]
-    await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: 30_000 })
+    try {
+      const page = browser.contexts().flatMap((context) => context.pages())[0]
+      await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible({ timeout: 30_000 })
+    } finally {
+      await browser.close()
+    }
   } finally {
     spawnSync('taskkill', ['/T', '/F', '/PID', String(app.pid)])
   }
