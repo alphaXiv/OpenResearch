@@ -1,12 +1,13 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import type { Orx, Project } from '../src/orx.ts'
 import type { RunStep } from '../src/run.ts'
 import { anything, array, checked, either, nothing, nullish, number, object, optional, parse, present, string } from '../src/shape.ts'
 import { shownRuns } from '../src/shown-runs.ts'
-import { expect as baseExpect, send, test } from '../src/test.ts'
+import { chatState, expect as baseExpect, send, test } from '../src/test.ts'
 
 const runMonitor = object({
   viewFrom: object({ markup: string }),
@@ -250,6 +251,49 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
     agent.release(hold)
     await expect(page.getByText('Training finished.', { exact: true })).toBeVisible()
   })
+})
+
+test('a retried run notice keeps the current effort and steers after the latest reply', async ({ page, agent, runs, launchOrx }) => {
+  test.slow()
+  const orx = await launchOrx({ codex: true })
+  await orx.onboard('', { harness: 'codex' })
+  const project = await orx.createProject('notice-retry')
+  const command = runs.script([{ hold: 'finish' }, { out: 'Done.' }])
+  await launch(page, agent, project, 'Trial', command)
+  await runs.reached('finish')
+  await expect(page.getByText('Launched Trial.', { exact: true })).toBeVisible()
+  const id = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'a chat in the address')
+  const effort = page.getByRole('button', { name: /^Effort:/ })
+  await expect(effort).toContainText('High')
+  for (let i = 0; i < 2; i++) agent.fault('turn/start', { error: { code: -32602, message: 'Notice rejected.' } })
+  runs.release('finish')
+
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { timeout: 5000 })
+  try {
+    await expect.poll(() => db.prepare('SELECT 1 FROM run_notices WHERE chat_session_id = ? AND next_delivery_at IS NOT NULL').all(id)).toHaveLength(1)
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    await effort.click()
+    await page.getByRole('menuitemradio', { name: /^Max/ }).click()
+    agent.script('Check the baseline.', [{ say: 'The baseline is ready.' }, { hold: 'baseline' }])
+    agent.script('finished with status **done**', [{ say: 'Reading the trial results.' }, { hold: 'results' }, { say: 'The trial finished.' }])
+    await send(page, 'Check the baseline.')
+    await agent.reached('baseline')
+    db.prepare('UPDATE run_notices SET next_delivery_at = 0 WHERE chat_session_id = ?').run(id)
+    agent.release('baseline')
+    await agent.reached('results')
+    await send(page, 'Compare both scores.')
+    await expect(page.getByText('Steer received: Compare both scores.')).toBeVisible()
+    agent.release('results')
+    await expect(page.getByText('The trial finished.', { exact: true })).toBeVisible()
+    await expect(effort).toContainText('Max')
+    const state = await chatState(page)
+    const baseline = state.messages.find((message) => message.parts.some((part) => part.text === 'The baseline is ready.'))
+    const reply = state.messages.find((message) => message.id === state.activeLeafId)
+    expect(reply?.parentId).toBe(present(baseline, 'the latest manual reply').id)
+    expect(reply?.parts.filter((part) => part.type === 'steer').map((part) => part.text)).toEqual(['Compare both scores.'])
+  } finally {
+    db.close()
+  }
 })
 
 test('a result waiting to be sent after a stopped flag wake never holds a quit', async ({ page, agent, runs, launchOrx }) => {

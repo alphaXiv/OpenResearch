@@ -412,6 +412,28 @@ pub(crate) struct MessageWrites<'a> {
 }
 
 impl MessageWrites<'_> {
+    fn clear_recovery(&mut self, message_id: &str) -> Result<()> {
+        if let Some(stored) = Turns::message(self.store, message_id)? {
+            let mut assistant = stored_to_wire(&stored);
+            let failure = assistant
+                .parts
+                .iter()
+                .find(|part| part.id == "turn-recovery")
+                .and_then(|part| part.state.as_ref()?.error.clone());
+            assistant.parts.retain(|part| {
+                let repeats_failure = failure.is_some()
+                    && matches!(part.tool.as_deref(), Some("error" | "api_error"))
+                    && part
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| state.status == "error" && state.error == failure);
+                !matches!(part.id.as_str(), "turn-recovery" | "turn-retry") && !repeats_failure
+            });
+            self.save(&stored.session_id, assistant)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn save(
         &mut self,
         session_id: &str,
@@ -787,14 +809,22 @@ impl Turns {
     pub fn retry_message(
         &self,
         store: &Store,
-        turn: &StoredChatTurn,
+        turn: &mut StoredChatTurn,
         started_at: i64,
         settings: &serde_json::Value,
+        append: bool,
     ) -> Result<WireMessage> {
         use schema::{chat_messages as m, chat_turns};
         self.write_messages(store, |messages| {
+            if append {
+                messages.clear_recovery(&turn.assistant_message_id)?;
+                turn.assistant_message_id = format!("msg_{}", uuid::Uuid::new_v4());
+                turn.created_at = started_at;
+            }
             diesel::update(chat_turns::table.find(&turn.id))
                 .set((
+                    chat_turns::assistant_message_id.eq(&turn.assistant_message_id),
+                    chat_turns::created_at.eq(turn.created_at),
                     chat_turns::settings_json.eq(settings),
                     chat_turns::updated_at.eq(now_ms()),
                 ))
@@ -853,24 +883,7 @@ impl Turns {
                 return Ok(false);
             };
 
-            if let Some(stored) = Self::message(store, &message_id)? {
-                let mut assistant = stored_to_wire(&stored);
-                let failure = assistant
-                    .parts
-                    .iter()
-                    .find(|part| part.id == "turn-recovery")
-                    .and_then(|part| part.state.as_ref()?.error.clone());
-                assistant.parts.retain(|part| {
-                    let repeats_failure = failure.is_some()
-                        && matches!(part.tool.as_deref(), Some("error" | "api_error"))
-                        && part
-                            .state
-                            .as_ref()
-                            .is_some_and(|state| state.status == "error" && state.error == failure);
-                    !matches!(part.id.as_str(), "turn-recovery" | "turn-retry") && !repeats_failure
-                });
-                messages.save(&stored.session_id, assistant)?;
-            }
+            messages.clear_recovery(&message_id)?;
             Ok(true)
         })
     }
