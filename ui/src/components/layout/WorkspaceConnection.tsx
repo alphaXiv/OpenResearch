@@ -348,7 +348,7 @@ export function WorkspaceConnection({ runtime, inline = false }: { runtime: Runt
   return (
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-        <div className={inline ? "flex shrink-0" : "workspace-connection-corner fixed bottom-0 start-0 z-30"}>
+        <div className={inline ? "flex shrink-0" : "fixed bottom-0 start-0 z-30"}>
           <Menu.Portal container={portalContainer}>
             <Menu.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="z-110">
               <Menu.Popup

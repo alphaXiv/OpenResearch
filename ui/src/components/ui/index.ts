@@ -1,8 +1,10 @@
 export { Badge } from "./Badge";
 export type { BadgeVariant } from "./Badge";
 export { Button, ButtonLink } from "./Button";
+export { Collapse } from "./Collapse";
 export { Dialog, DialogActions, DialogActionsSlot, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./Dialog";
 export { IconButton, IconButtonLink } from "./IconButton";
+export { InlineLink } from "./InlineLink";
 export { Input, Textarea } from "./Input";
 export type { InputProps } from "./Input";
 export { MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem } from "./MenuItem";

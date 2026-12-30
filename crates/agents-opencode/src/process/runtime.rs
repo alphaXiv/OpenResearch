@@ -11,7 +11,7 @@ use tokio::process::{Child, Command};
 use super::database::DatabaseLease;
 use crate::process::native::{agent_log_path, not_found, opencode_candidates, opencode_db};
 use agents_shared::agent_home::AgentHome;
-use keep::{self, KeptHandle};
+use keeper_client::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
 pub static IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
@@ -469,19 +469,19 @@ pub async fn start_server(
 pub async fn start_kept_server(
     binary: &ResolvedBinary,
     mut cmd: Command,
-    owner: &keep::Owner,
+    owner: &keeper_client::Owner,
 ) -> Result<(KeptHandle, AgentEndpoint, String)> {
     if let Some(parent) = agent_log_path().parent() {
         std::fs::create_dir_all(parent)?;
     }
     let password = serve_command(&mut cmd);
     binary.check_unchanged()?;
-    let mut kept = keep::spawn(keep::Keep {
+    let mut kept = keeper_client::spawn(keeper_client::Keep {
         command: cmd.as_std(),
-        io: keep::Io::Pipes {
+        io: keeper_client::Io::Pipes {
             stderr: Some(agent_log_path()),
         },
-        retain: keep::Retain::Tail { bytes: 64 << 10 },
+        retain: keeper_client::Retain::Tail { bytes: 64 << 10 },
         owner: owner.to_value(),
     })
     .await
@@ -495,7 +495,7 @@ pub async fn start_kept_server(
         Ok(lines.next_line().await?.map(|(line, _)| line))
     };
     let ready = await_ready(&password, first_line, || {
-        Ok(keeper.try_wait().as_ref().map(keep::describe_exit))
+        Ok(keeper.try_wait().as_ref().map(keeper_client::describe_exit))
     })
     .await;
     match ready {
@@ -510,7 +510,7 @@ pub async fn start_kept_server(
 }
 
 pub async fn stop_kept(keeper: &KeptHandle) -> Result<()> {
-    if keeper.stop(TERMINATION_TIMEOUT).await.is_none() && !keep::handing_off() {
+    if keeper.stop(TERMINATION_TIMEOUT).await.is_none() && !keeper_client::handing_off() {
         return Err(anyhow!(
             "OpenCode (pid {}) did not stop within {}s",
             keeper.pid(),

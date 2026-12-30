@@ -147,7 +147,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures",
- "keep",
+ "keeper-client",
  "reqwest",
  "schemars 1.2.2",
  "semver",
@@ -171,7 +171,7 @@ dependencies = [
  "agents-shared",
  "anyhow",
  "async-trait",
- "keep",
+ "keeper-client",
  "reqwest",
  "serde",
  "serde_json",
@@ -188,7 +188,7 @@ dependencies = [
  "agents-shared",
  "async-trait",
  "futures",
- "keep",
+ "keeper-client",
  "libc",
  "reqwest",
  "semver",
@@ -208,7 +208,7 @@ dependencies = [
  "agents-shared",
  "async-trait",
  "futures",
- "keep",
+ "keeper-client",
  "reqwest",
  "rusqlite",
  "schemars 1.2.2",
@@ -226,7 +226,7 @@ version = "0.3.0"
 dependencies = [
  "async-trait",
  "diesel",
- "keep",
+ "keeper-client",
  "schemars 1.2.2",
  "serde",
  "serde_json",
@@ -242,7 +242,7 @@ dependencies = [
  "agents-contract",
  "agents-shared",
  "async-trait",
- "keep",
+ "keeper-client",
  "reqwest",
  "serde",
  "serde_json",
@@ -262,7 +262,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures",
- "keep",
+ "keeper-client",
  "libc",
  "reqwest",
  "rusqlite",
@@ -288,7 +288,7 @@ dependencies = [
  "base64 0.22.1",
  "fd-lock",
  "futures",
- "keep",
+ "keeper-client",
  "libc",
  "reqwest",
  "same-file",
@@ -786,10 +786,9 @@ dependencies = [
  "compute",
  "diesel",
  "futures",
- "keep",
+ "keeper-client",
  "projects",
  "regex",
- "remote",
  "runs",
  "schemars 1.2.2",
  "serde",
@@ -894,12 +893,7 @@ dependencies = [
  "fd-lock",
  "futures",
  "glob",
- "host-binary",
  "libc",
- "orx-host",
- "orx-host-proto",
- "orx-signals",
- "orx-usage",
  "remote",
  "reqwest",
  "schemars 1.2.2",
@@ -907,6 +901,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "supervisor-binary",
+ "supervisor-shared",
  "system",
  "tokio",
  "toml 0.8.2",
@@ -2175,16 +2171,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "host-binary"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "sha2",
- "system",
- "uuid",
-]
-
-[[package]]
 name = "html5ever"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2635,14 +2621,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "keep"
+name = "keeper"
+version = "0.3.0"
+dependencies = [
+ "libc",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "keeper-client"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "host-binary",
- "orx-keep",
+ "keeper",
  "serde",
  "serde_json",
+ "supervisor-binary",
  "system",
  "tokio",
  "uuid",
@@ -3213,17 +3210,14 @@ dependencies = [
  "hmac",
  "hyper",
  "hyper-util",
- "keep",
+ "keeper",
+ "keeper-client",
  "libc",
  "muda",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
- "orx-host",
- "orx-host-proto",
- "orx-keep",
- "orx-signals",
  "png",
  "portable-pty",
  "projects",
@@ -3243,6 +3237,7 @@ dependencies = [
  "sha2",
  "store",
  "store-sql",
+ "supervisor-shared",
  "system",
  "tao",
  "tempfile",
@@ -3279,67 +3274,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c26d27bb1aeab65138e4bf7666045169d1717febcc9ff870166be8348b223d0"
 dependencies = [
  "paste",
-]
-
-[[package]]
-name = "orx-host"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "cc",
- "fd-lock",
- "libc",
- "orx-host-proto",
- "orx-keep",
- "orx-signals",
- "orx-usage",
- "serde",
- "serde_json",
- "sha2",
- "ureq",
- "uuid",
-]
-
-[[package]]
-name = "orx-host-proto"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "orx-usage",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "orx-keep"
-version = "0.3.0"
-dependencies = [
- "libc",
- "portable-pty",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "orx-signals"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "regex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "orx-usage"
-version = "0.1.0"
-dependencies = [
- "libc",
- "schemars 1.2.2",
- "serde",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3934,11 +3868,9 @@ dependencies = [
  "diesel",
  "fd-lock",
  "futures",
- "host-binary",
  "hyper",
  "hyper-util",
  "libc",
- "orx-host-proto",
  "reqwest",
  "rusqlite",
  "rustix",
@@ -3949,6 +3881,8 @@ dependencies = [
  "sha2",
  "shell-words",
  "store",
+ "supervisor-binary",
+ "supervisor-shared",
  "system",
  "tokio",
  "tower",
@@ -4077,9 +4011,6 @@ dependencies = [
  "futures",
  "libc",
  "once_cell",
- "orx-host-proto",
- "orx-signals",
- "orx-usage",
  "projects",
  "regex",
  "remote",
@@ -4091,6 +4022,7 @@ dependencies = [
  "sha2",
  "store",
  "store-sql",
+ "supervisor-shared",
  "system",
  "tokio",
  "turns",
@@ -4731,6 +4663,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "supervisor"
+version = "0.3.0"
+dependencies = [
+ "keeper",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "supervisor-shared",
+ "ureq",
+]
+
+[[package]]
+name = "supervisor-binary"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "sha2",
+ "system",
+ "uuid",
+]
+
+[[package]]
+name = "supervisor-shared"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "fd-lock",
+ "libc",
+ "regex",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5276,7 +5248,7 @@ dependencies = [
  "diesel",
  "fd-lock",
  "futures",
- "keep",
+ "keeper-client",
  "projects",
  "schemars 1.2.2",
  "serde",

@@ -11,7 +11,7 @@ import type { Flag } from "@/api/runMonitorTypes";
 import { clockText } from "@/utils/runs/monitor/words";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { Button } from "@/components/ui";
+import { Button, InlineLink } from "@/components/ui";
 import { confirmStop } from "@/utils/runs/confirmStop";
 
 export function Issue({ model, flag, agent, onOpenRun }: {
@@ -60,7 +60,7 @@ export function Issue({ model, flag, agent, onOpenRun }: {
           <pre id={evidenceId} dir="ltr" className="m-0 overflow-x-auto px-2.5 pt-2 pb-1.5 font-mono text-xs leading-relaxed text-text">{evidence.lines.join("\n")}</pre>
           <div className="px-2.5 pb-1.5 text-xs text-ink-subtext">
             {onOpenRun
-              ? <button className="tool-target" {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpenRun(model.run.id, intent, { at: evidence.byteFrom, ident: evidence.ident }))}>{where}</button>
+              ? <InlineLink {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpenRun(model.run.id, intent, { at: evidence.byteFrom, ident: evidence.ident }))}>{where}</InlineLink>
               : where}
           </div>
         </div>
