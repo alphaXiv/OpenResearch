@@ -82,7 +82,7 @@ export const mutUpdateProject = mutations.define({
 
 export const mutDeleteProject = mutations.define({
   id: "projects/delete",
-  mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean) => 
+  mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean) =>
     ws.call("projects.delete", { id: projectId }, { deleteArtifacts }).then((r) => {
       ws.invalidation.removeProject(projectId);
       return r.artifactsError ?? undefined;
