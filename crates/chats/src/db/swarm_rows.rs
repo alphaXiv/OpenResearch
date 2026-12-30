@@ -186,6 +186,9 @@ pub struct StoredSwarmMember {
     pub model: String,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub reasoning_level: Option<String>,
+    #[diesel(skip_insertion, sql_type = diesel::sql_types::Nullable<Text>)]
+    #[serde(default)]
+    pub service_tier: Option<String>,
     pub status_line: String,
     pub last_read_post_id: i64,
     pub last_woken_post_id: i64,
@@ -219,6 +222,8 @@ pub(super) fn swarm_member_rows() -> _ {
         chat_sessions::profile_id.nullable();
     let reasoning_level: diesel::helper_types::Nullable<chat_sessions::reasoning_level> =
         chat_sessions::reasoning_level.nullable();
+    let service_tier: diesel::helper_types::Nullable<chat_sessions::service_tier> =
+        chat_sessions::service_tier.nullable();
     joined.select((
         swarm_members::id,
         swarm_members::swarm_id,
@@ -232,6 +237,7 @@ pub(super) fn swarm_member_rows() -> _ {
         model,
         diesel::dsl::case_when(session_id.is_null(), swarm_members::reasoning_level)
             .otherwise(reasoning_level),
+        service_tier,
         swarm_members::status_line,
         swarm_members::last_read_post_id,
         swarm_members::last_woken_post_id,

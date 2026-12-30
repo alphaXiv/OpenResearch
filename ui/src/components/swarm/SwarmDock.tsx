@@ -271,6 +271,7 @@ export function SwarmDock({
                       harness: member.harness,
                       profile: member.profileId,
                       model: member.model,
+                      serviceTier: member.serviceTier,
                       permissionMode: null,
                       reasoningLevel: member.reasoningLevel,
                     };
@@ -298,11 +299,13 @@ export function SwarmDock({
                         </button>
                         <ModelPicker
                           value={selection}
+                          allowServiceTier={member.serviceTier !== undefined}
                           onSelect={(agent) => {
                             const sameModel = agent.harness === member.harness
                               && (agent.profile ?? null) === member.profileId
                               && agent.model === member.model;
                             if (!sameModel) void switchAgent(member, { ...agent, reasoningLevel: null });
+                            else if (agent.serviceTier !== member.serviceTier) void switchAgent(member, agent);
                           }}
                           reasoningChoices={thinkingChoicesFor(harnesses, selection)}
                           defaultReasoningId={defaultSwarmThinking(member.model)}

@@ -575,6 +575,7 @@ pub async fn start_swarm(
             profile_id: agent.profile_id.clone(),
             model: agent.model.clone(),
             reasoning_level: reasoning,
+            service_tier: None,
             status_line: "Joining swarm".to_string(),
             last_read_post_id: 0,
             last_woken_post_id: 0,
@@ -2011,14 +2012,29 @@ pub async fn switch_member_agent(
         agent.reasoning_level = default_swarm_effort(&model);
     }
 
+    let same_provider = agent.harness == member.harness && agent.profile == member.profile_id;
+    let same_model_and_effort =
+        same_provider && model == member.model && agent.reasoning_level == member.reasoning_level;
+    if same_model_and_effort && agent.service_tier.is_some() {
+        if agent.service_tier != member.service_tier {
+            ChatsDb(&store)
+                .set_chat_session_service_tier(&member.session_id, agent.service_tier.as_deref())?;
+            let session = store
+                .get_chat_session(&member.session_id)?
+                .ok_or_else(|| anyhow!("@{}'s chat no longer exists.", member.name))?;
+            chat.emit_session(Some(session)).await;
+            emit_swarm_updated(chat, &swarm);
+        }
+        return Ok(false);
+    }
+
     let mut replaced = false;
     for row in ChatsDb(&store).list_queued_chat_messages_for_session(&member.session_id)? {
         if row.client_turn_id.starts_with(SWITCH_TURN_PREFIX) {
             replaced |= chat.cancel_queued(&member.session_id, &row.id)?;
         }
     }
-    let same_provider = agent.harness == member.harness && agent.profile == member.profile_id;
-    if same_provider && model == member.model && agent.reasoning_level == member.reasoning_level {
+    if same_model_and_effort {
         if replaced {
             emit_swarm_updated(chat, &swarm);
         }
@@ -2073,7 +2089,10 @@ pub async fn switch_member_agent(
         ChatsDb(&store).set_chat_session_recovery_settings(
             &session.id,
             Some(&model),
-            session.service_tier.as_deref(),
+            agent
+                .service_tier
+                .as_deref()
+                .or(session.service_tier.as_deref()),
             session.permission_mode.as_deref(),
             None,
             agent.reasoning_level.as_deref(),

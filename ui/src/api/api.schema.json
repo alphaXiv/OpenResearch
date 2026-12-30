@@ -20733,6 +20733,13 @@
             "null"
           ]
         },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "statusLine": {
           "type": "string"
         },
