@@ -6,6 +6,8 @@ import type { WorkspaceClient } from "@/api/client";
 import { promptsChanged, LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
 import { streamsSidebarRows } from "./invalidation";
 import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
+import { errorText } from "@/utils/errorText";
+import { showAlert } from "@/utils/showAlert";
 import type { Workspace } from "@/hooks/useWorkspace";
 import { CancelledError, InfiniteQueryObserver, QueryObserver, infiniteQueryOptions, noop, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
@@ -421,17 +423,19 @@ export async function syncChatSessions({ queryClient, isCurrentScope, events, qu
   // flight is absent from the response but also absent here, so it can
   // never be mistaken for deleted.
   const before = queryClient.getQueryData(options.queryKey) ?? [];
-  try {
-    const rows = await queryClient.query({ ...options, ...(force ? { staleTime: 0 } : {}) });
-    if (!isCurrentScope(options.queryKey) || !queryClient.getQueryCache().find(options)?.isActive()) return;
-    const ids = new Set(rows.map((row) => row.id));
-    for (const { id } of before) {
-      if (ids.has(id) || deletedSessionIds.has(id)) continue;
-      const session = await queryClient.query({ ...queries.getChatSessionQuery(projectId, id), staleTime: 0 });
-      if (!isCurrentScope(options.queryKey)) return;
-      if (session === null && !deletedSessionIds.has(id)) events.emit("chat.session.deleted", { sessionId: id });
-    }
-  } catch {}
+  const rows = await queryClient.query({ ...options, ...(force ? { staleTime: 0 } : {}) }).catch(() => null);
+  if (!rows || !isCurrentScope(options.queryKey) || !queryClient.getQueryCache().find(options)?.isActive()) return;
+  const ids = new Set(rows.map((row) => row.id));
+  let failure: unknown;
+  for (const { id } of before) {
+    if (ids.has(id) || deletedSessionIds.has(id)) continue;
+    const session = await queryClient.query({ ...queries.getChatSessionQuery(projectId, id), staleTime: 0 }).catch((error: unknown) => {
+      if (!(error instanceof CancelledError)) failure ??= error;
+    });
+    if (!isCurrentScope(options.queryKey)) return;
+    if (session === null && !deletedSessionIds.has(id)) events.emit("chat.session.deleted", { sessionId: id });
+  }
+  if (failure) showAlert(errorText(failure), "error", { id: "chat-deletion-check" });
 }
 
 export function chatLiveUpdates(ws: Workspace): LiveEventHandlers {

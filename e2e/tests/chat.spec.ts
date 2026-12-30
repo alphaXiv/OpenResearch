@@ -1,5 +1,5 @@
 import { present } from '../src/shape.ts'
-import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
+import { chatState, composer, expect, listenThrough, openChatRow, send, test, told } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -584,6 +584,37 @@ test('a search result opens a newer side chat despite a stale project chat list'
   await expect(side).toHaveCount(0)
   await expect(reader.getByText('Compare both models.')).toBeVisible()
   await expect(page.getByText('Report the weighted average.')).toBeHidden()
+})
+
+test('a failed check on one deleted side chat is shown and still lets another deleted one close', async ({ page, project, agent, orx }) => {
+  const events = await listenThrough(page)
+  agent.script('Plan the study.', [{ say: 'Three runs cover it.' }])
+  await project.open(page)
+  await send(page, 'Plan the study.')
+  await expect(page.getByText('Three runs cover it.')).toBeVisible()
+  for (const [question, answer] of [['Which seeds?', 'Use seeds one to three.'], ['Which metric?', 'Report the median.']]) {
+    agent.script(question, [{ say: answer }])
+    await send(page, `/side ${question}`)
+    await expect(page.getByText(answer)).toBeVisible()
+    await page.getByRole('button', { name: 'Close panel' }).click()
+  }
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
+  const tabs = page.getByTitle(/^Close tab/)
+  await expect(tabs).toHaveCount(3)
+
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  const sideChats = sessions.filter((session) => session.sideParentSessionId).map(({ id }) => id)
+  expect(sideChats).toHaveLength(2)
+  events.deaf = true
+  for (const id of sideChats) await orx.call('chats.delete', { id })
+  await page.route(new RegExp(`/api/chat/sessions/(${sideChats.join('|')})$`), (route) => route.abort('connectionfailed'), { times: 1 })
+  events.deaf = false
+  await present(events.sockets.at(-1), 'the live connection').close()
+
+  await expect(page.getByText("Lost the connection to OpenResearch. Check that it's still running, then try again.")).toBeVisible()
+  await expect(tabs).toHaveCount(2)
+  await expect(page.getByText('Three runs cover it.')).toBeVisible()
 })
 
 test('the chat header finds existing side chats once the first one is sent', async ({ page, project, agent }) => {

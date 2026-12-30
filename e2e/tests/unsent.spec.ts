@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
-import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import { present } from '../src/shape.ts'
-import { chatState, composer, expect, send, test, told } from '../src/test.ts'
+import { chatState, composer, expect, listenThrough, send, test, told } from '../src/test.ts'
 
 const MESSAGE = '**/api/chat/sessions/*/message'
 const CHECK = '**/api/chat/sessions/*/submissions/*'
@@ -433,17 +433,6 @@ test('a second message sent while the first is still uploading keeps the model p
   await page.getByRole('button', { name: 'Put back Check seed 4.' }).click()
   await expect(modelPicker(page)).toHaveAccessibleName(/Sonnet 4.6/)
 })
-
-async function listenThrough(page: Page) {
-  const events = { deaf: false, sockets: [] as WebSocketRoute[] }
-  await page.routeWebSocket('**/api/events/ws', (socket) => {
-    socket.connectToServer().onMessage((message) => {
-      if (!events.deaf) socket.send(message)
-    })
-    events.sockets.push(socket)
-  })
-  return events
-}
 
 test('a message stays in its chat while its file uploads and another window sends', async ({ page, context, project, agent }) => {
   const events = await listenThrough(page)
