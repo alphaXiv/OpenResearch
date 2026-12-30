@@ -51,7 +51,8 @@ import {
 } from "@/utils/chat/composerStash";
 import { PAPER_LINK, splitMentionPath } from "@/utils/chat/fileMentions";
 import { isImeKey } from "@/utils/imeKey";
-import { livePreview, pointerSelection, revealChanged, revealedSpan } from "@/utils/files/markdownLivePreview";
+import { pointerSelection, revealChanged, revealedSpan } from "@/utils/files/livePreview/state";
+import { livePreview } from "@/utils/files/livePreview/extensions";
 import { m } from "@/paraglide/messages.js";
 import { useWorkspace, WorkspaceContext, type Workspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";

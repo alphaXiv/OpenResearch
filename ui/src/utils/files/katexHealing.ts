@@ -163,6 +163,10 @@ export function renderKatex(value: string, displayMode: boolean): string {
   return katex.renderToString(value, { displayMode, throwOnError: false });
 }
 
+export function renderHealedKatex(latex: string, element: HTMLElement, displayMode: boolean): void {
+  katex.render(healKatexSource(latex, displayMode, "escape") ?? latex, element, { throwOnError: false, displayMode });
+}
+
 function mathTarget(element: HastNode): { source: HastNode; displayMode: boolean } | null {
   if (element.tagName === "pre") {
     const code = element.children?.[0];
