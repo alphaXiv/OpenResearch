@@ -118,8 +118,6 @@ import {
   DEMO_SEEDED_LEAF_IDS,
   harnessModelLabel,
   reasoningFor,
-  RejectedResponseError,
-  UnconfirmedSendError,
   type FirstActionSurface,
   type ChatMessage,
   type ChatPart,
@@ -131,6 +129,7 @@ import {
   type NativeChat,
   type SkillInfo,
 } from "@/api/api";
+import { RejectedResponseError, UnconfirmedSendError } from "@/api/apiErrors";
 import type { AttachmentRef, RemoteSessionInfo, SearchHit, StarterPrompt, RespondReq } from "@/api/api.gen";
 import { getLocale } from "@/paraglide/runtime.js";
 import { activePath } from "@/utils/chat/transcriptTree";

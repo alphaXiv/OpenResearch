@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
-import { FILE_PREVIEW_BYTES } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/files";
 import type { ArtifactEntry } from "@/api/api.gen";
 import { useFileBuffer } from "@/hooks/useFileBuffer";
 import { useFileDiskSync } from "@/hooks/useFileDiskSync";
