@@ -407,6 +407,22 @@ jobs:
         run: cargo clippy --manifest-path packaging/windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build app launcher
         run: cargo build --manifest-path packaging/windows/launcher/Cargo.toml --locked
+      - name: Install Node dependencies and build the UI
+        run: |
+          npm install --global pnpm@12.16.1
+          pnpm --dir e2e install --frozen-lockfile
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui exec vite build
+      - name: Build orx
+        run: cargo build --locked -p openresearch-cli --bin orx
+      - name: Let Playwright attach to the app's window
+        run: |
+          $arguments = New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $arguments | New-ItemProperty -Name orx.exe -Value '--remote-debugging-port=9333'
+      - name: Desktop app test
+        env:
+          ORX_E2E_BINARY: ${{ github.workspace }}/target/debug/orx.exe
+        run: pnpm --dir e2e exec playwright test desktop.spec.ts
 
   check:
     name: CI passed
