@@ -2,9 +2,9 @@ import { syntaxTree } from "@codemirror/language";
 import { StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { decorateNodes, overlapsAny, throughLineBreak, type PreviewBuild, type TextRange } from "./livePreviewNodes";
-import { livePreviewConfig, revealChanged, revealedLines, revealedSpan } from "./livePreviewState";
-import { KatexWidget, softBreakWidget } from "./livePreviewWidgets";
+import { decorateNodes, overlapsAny, throughLineBreak, type PreviewBuild, type TextRange } from "./nodes";
+import { livePreviewConfig, revealChanged, revealedLines, revealedSpan } from "./state";
+import { KatexWidget, softBreakWidget } from "./widgets";
 import { findMathTokens, type MathToken } from "./mathTokens";
 
 function inCode(tree: Tree, pos: number): boolean {

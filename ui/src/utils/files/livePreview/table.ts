@@ -2,9 +2,9 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { EditorState, Line } from "@codemirror/state";
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { renderHealedKatex } from "./katexHealing";
-import { createLinkElement } from "./livePreviewLink";
-import { DELIMITED, livePreviewConfig } from "./livePreviewState";
+import { renderHealedKatex } from "../katexHealing";
+import { createLinkElement } from "./link";
+import { DELIMITED, livePreviewConfig } from "./state";
 import { findMathTokens, isEscaped } from "./mathTokens";
 
 interface TableCellData {

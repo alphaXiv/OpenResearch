@@ -10,7 +10,7 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import type { ImageCandidate } from "./markdownTarget";
+import type { ImageCandidate } from "../markdownTarget";
 
 export type LivePreviewSlot =
   | { kind: "image"; src: string; image: ImageCandidate; alt: string }

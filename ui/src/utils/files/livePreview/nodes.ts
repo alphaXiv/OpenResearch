@@ -1,9 +1,9 @@
 import type { EditorState, Range } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { linkAttributes } from "./livePreviewLink";
-import { DELIMITED, revealedLines, revealedSpan, type LivePreviewConfig } from "./livePreviewState";
-import { parseTableData, TableWidget } from "./livePreviewTable";
+import { linkAttributes } from "./link";
+import { DELIMITED, revealedLines, revealedSpan, type LivePreviewConfig } from "./state";
+import { parseTableData, TableWidget } from "./table";
 import {
   bulletWidget,
   CodeBlockWidget,
@@ -12,8 +12,8 @@ import {
   ImageWidget,
   NetworkImageLinkWidget,
   TaskCheckboxWidget,
-} from "./livePreviewWidgets";
-import { isFileHref, isNetworkImage, splitLineSuffix } from "./markdownTarget";
+} from "./widgets";
+import { isFileHref, isNetworkImage, splitLineSuffix } from "../markdownTarget";
 import type { MathToken } from "./mathTokens";
 
 export interface TextRange {

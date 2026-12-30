@@ -5,7 +5,7 @@ import { EditorSelection, Prec, type EditorState, type Extension } from "@codemi
 import { EditorView, keymap } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { tags as t } from "@lezer/highlight";
-import { decorationField } from "./livePreviewDecorations";
+import { decorationField } from "./decorations";
 import {
   editorFocused,
   livePreviewConfig,
@@ -13,7 +13,7 @@ import {
   revealedLines,
   setEditorFocused,
   type DocumentLivePreviewOptions,
-} from "./livePreviewState";
+} from "./state";
 
 function stepIntoBlock(view: EditorView, forward: boolean): boolean {
   const { state } = view;

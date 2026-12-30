@@ -1,8 +1,8 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
-import { renderHealedKatex } from "./katexHealing";
-import { createLinkElement } from "./livePreviewLink";
-import { livePreviewConfig, type LivePreviewSlots } from "./livePreviewState";
-import type { ImageCandidate } from "./markdownTarget";
+import { renderHealedKatex } from "../katexHealing";
+import { createLinkElement } from "./link";
+import { livePreviewConfig, type LivePreviewSlots } from "./state";
+import type { ImageCandidate } from "../markdownTarget";
 
 export class KatexWidget extends WidgetType {
   readonly latex: string;
