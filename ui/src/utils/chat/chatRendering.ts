@@ -400,3 +400,7 @@ export function isUsageLimitPart(part: ChatPart): boolean {
   if (part.state?.input?.errorKind === "claude_usage_limit") return true;
   return part.type === "text" && Boolean(part.text && isClaudeQuotaNotice(part.text));
 }
+
+export function isSignInFailure(part: ChatPart) {
+  return part.state?.input?.cause === "sign_in";
+}

@@ -51,6 +51,9 @@ export function selectionHarness(harnesses: Harness[], selection: Pick<AgentSele
   return selection ? harnesses.find((h) => h.id === selection.harness && (h.profile?.id ?? null) === (selection.profile ?? null)) : undefined;
 }
 
+type Agent = { harness: string; profile?: string | null };
+export const sameAgent = (a: Agent, b: Agent) => a.harness === b.harness && (a.profile ?? null) === (b.profile ?? null);
+
 export function harnessKey(h: Harness): string {
   return h.profile?.id ?? h.id;
 }
