@@ -66,8 +66,7 @@ fi
 
 # `server ARGS...` runs this image's orx with ARGS: the desktop window starts its server
 # this way, in a mount of its own that outlives the window's, and the server restarts
-# into an update the same way. Every window ever shipped starts it so (FROZEN.md in
-# src/commands/app).
+# into an update the same way. Every window ever shipped starts it so.
 if [ "${1-}" = server ]; then
   shift
   exec "$APPDIR/usr/bin/orx" "$@"

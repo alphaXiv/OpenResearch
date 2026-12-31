@@ -428,7 +428,7 @@ jobs:
       - name: Desktop app test
         env:
           ORX_E2E_BINARY: ${{ github.workspace }}/target/debug/orx.exe
-        run: pnpm --dir e2e exec playwright test desktop.spec.ts
+        run: node e2e/download.ts && pnpm --dir e2e exec playwright test desktop.spec.ts --workers=1
 
   check:
     name: CI passed

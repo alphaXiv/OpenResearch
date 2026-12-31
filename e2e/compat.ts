@@ -14,7 +14,7 @@ const format = object({
 const E2E = import.meta.dirname
 const ROOT = path.dirname(E2E)
 export const formats: Checked<typeof format>[] = parse(array(format), readFileSync(path.join(E2E, 'older_supported_formats.json'), 'utf8'))
-export const releaseBinary = (version: string) => path.join(E2E, '.out', 'release', version, 'orx')
+export const releaseBinary = (version: string) => path.join(E2E, '.out', 'release', version, process.platform === 'win32' ? 'orx.exe' : 'orx')
 export const version = present(/^version = "(.+)"$/m.exec(readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8')), 'a version in Cargo.toml')[1]
 const released = /^\d+\.\d+\.\d+$/
 const newer = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }) > 0
@@ -37,7 +37,7 @@ if (mayHaveShipped && process.env.ORX_E2E_UNPINNED_RELEASE) written.release = { 
 export function changed(place: string, shape: string[]) {
   const row = `"shape": { …, ${JSON.stringify(place)}: ${JSON.stringify(shape)} }`
   if (!written.release && !mayHaveShipped) return `Runs on ${place} are stored differently now. ${version} never wrote the last row of e2e/older_supported_formats.json, so update it: ${row}`
-  const release = Object.keys(written.release?.sha256 ?? {}).length ? '' : ` and "release" to ${version} with the SHA-256 of its four CLI archives`
+  const release = Object.keys(written.release?.sha256 ?? {}).length ? '' : ` and "release" to ${version} with the SHA-256 of its CLI archives`
   return `Runs on ${place} are stored differently now, and ${version} left runs in the old form. Keep reading them. In e2e/older_supported_formats.json, set "until": "${version}"${release} on the last row and list the code that reads the old form, then add a row: { "protects": …, "until": "current", "tests": ["upgrade.spec.ts"], "code": [], ${row} }`
 }
 
