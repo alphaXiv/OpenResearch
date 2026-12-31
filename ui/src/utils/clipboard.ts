@@ -1,5 +1,5 @@
 import { m } from "@/paraglide/messages.js";
-import { showAlert } from "@/components/ui/Toast";
+import { showAlert } from "./showAlert";
 
 export async function writeClipboard(text: string) {
   try {

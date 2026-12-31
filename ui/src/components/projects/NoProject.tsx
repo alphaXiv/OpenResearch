@@ -6,11 +6,12 @@ import type { ChatSession, Project } from "@/api/api";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import { mutMoveChatToProject } from "@/queries/projects";
+import { mutMoveChatToProject } from "@/mutations/projects";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
-import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip, showAlert } from "@/components/ui";
+import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export const projectLabel = (project: Pick<Project, "name" | "unnamed">) => project.unnamed ? m.projects_home_new_project() : project.name;
 

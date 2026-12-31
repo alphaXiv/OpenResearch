@@ -8,7 +8,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { cn } from "@/components/ui/cn";
 import { MenuItem, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, openContextMenuFromKeyboard } from "@/components/ui/MenuItem";
-import { showAlert } from "@/components/ui/Toast";
+import { showAlert } from "@/utils/showAlert";
 import type { ChartData } from "@/utils/runs/series";
 
 function Choices<T extends string | number>({

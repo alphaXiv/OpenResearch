@@ -12,7 +12,7 @@ pub(in crate::commands::up) struct Server {
     pub(in crate::commands::up) events: UiEvents,
     pub(in crate::commands::up) lifecycle: Arc<Lifecycle>,
     pub(in crate::commands::up) terminals: Arc<terminals::Terminals>,
-    pub(in crate::commands::up) remote_sessions: remote::gateway::RemoteSessionManager,
+    pub(in crate::commands::up) remote_sessions: remote_app::gateway::RemoteSessionManager,
     pub(in crate::commands::up) remote_auth: Option<RemoteAuth>,
     pub(in crate::commands::up) trackio: Arc<crate::local::trackio::LocalServer>,
     pub(in crate::commands::up) uploads: uploads::Waiting,

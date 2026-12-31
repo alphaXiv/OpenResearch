@@ -1,7 +1,7 @@
 import { useContext, useRef, useState, type RefObject } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
-import { mutDeleteProject } from "@/queries/projects";
+import { mutDeleteProject } from "@/mutations/projects";
 import type { DialogContentProps } from "@/components/ui/dialogs";
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
 
@@ -12,7 +12,8 @@ import type { Project } from "@/api/api";
 import { ProjectIconTile } from "./ProjectIcon";
 import { m } from "@/paraglide/messages.js";
 import { openShareProject } from "./ShareProjectDialog";
-import { Button, DialogContent, DialogTitle, Spinner, IconButton, MenuItem, Tooltip, showAlert } from "@/components/ui";
+import { Button, DialogContent, DialogTitle, Spinner, IconButton, MenuItem, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 function deleteExplanation(project: Project) {
   const synced = project.githubEnabled && (project.githubUrl || (project.githubOwner && project.githubRepo));

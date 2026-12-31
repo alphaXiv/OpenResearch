@@ -33,11 +33,7 @@ fn launch(url: &str, activation_token: Option<&str>) -> Option<Child> {
             cmd.env("XDG_ACTIVATION_TOKEN", token)
                 .env("DESKTOP_STARTUP_ID", token);
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()
+        cmd.stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
     })
 }
 
