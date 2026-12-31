@@ -66,7 +66,8 @@ fn fallback_markdown_kind(full: bool, primary_found: bool) -> Option<&'static st
 }
 
 async fn run_openalex(raw: &str, full: bool) -> Result<()> {
-    match fetch_openalex_work(raw).await? {
+    let id = extract_doi(raw).unwrap_or_else(|| raw.to_string());
+    match fetch_openalex_work(&id).await? {
         Some(w) => {
             print_openalex(&w, full);
             Ok(())
