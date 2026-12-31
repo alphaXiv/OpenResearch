@@ -2,7 +2,7 @@ import { copyFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
-import { type Orx, updateReady } from '../src/orx.ts'
+import { type Orx, updateApplied, updateReady } from '../src/orx.ts'
 import { present } from '../src/shape.ts'
 import { send, test as base } from '../src/test.ts'
 import {
@@ -213,7 +213,6 @@ for (const { release, shape } of formats) {
     await expect(updating).toBeVisible()
     await page.unroute('**/assets/*.js')
     await page.reload()
-    await expect(updating).toBeHidden()
-    await expect(page.getByRole('button', { name: 'New Chat' })).toBeVisible()
+    await updateApplied(page, version)
   })
 }

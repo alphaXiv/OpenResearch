@@ -7,6 +7,7 @@ import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
+import { version } from '../compat.ts'
 import type { Agent } from './agent.ts'
 import type { Commands, RemoteSessionInfo } from '../../ui/src/api/api.gen.ts'
 import { call as callCommand, type Command } from './api.ts'
@@ -61,6 +62,14 @@ function copyBuild(from: string, to: string) {
 
 export const updateReady = (config: string) =>
   writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+
+export async function updateApplied(page: Page, from: string) {
+  await expect(page.getByRole('alertdialog', { name: 'Updating OpenResearch' })).toBeHidden({ timeout: 60_000 })
+  const unchanged = page.getByRole('alertdialog', { name: 'Update not installed' })
+  if (from === version) await unchanged.getByRole('button', { name: 'Close' }).click()
+  await expect(unchanged).toBeHidden()
+  await page.getByRole('button', { name: 'New Chat' }).click()
+}
 
 async function callApi(url: string, route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<unknown> {
   const response = await fetch(`${url}${route}`, {

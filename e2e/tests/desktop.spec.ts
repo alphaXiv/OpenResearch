@@ -6,7 +6,7 @@ import { chromium, expect, type Page, test as base } from '@playwright/test'
 import { formats, releaseBinary } from '../compat.ts'
 import { startAgentScripts } from '../src/agent.ts'
 import { closeWindow, DEBUG_PORT, dialogText, killServerIn, pressInDialog } from '../src/desktop.ts'
-import { onboard, ORX, updateReady } from '../src/orx.ts'
+import { onboard, ORX, updateApplied, updateReady } from '../src/orx.ts'
 import { present } from '../src/shape.ts'
 
 type App = { exited: () => boolean; pid: number; page: () => Promise<Page> }
@@ -74,19 +74,19 @@ for (const { release } of formats) {
     copyFileSync(ORX, binary)
 
     await apply.click()
-    const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
-    await expect(updating).toBeVisible()
-    await expect(updating).toBeHidden({ timeout: 60_000 })
+    await expect(page.getByRole('alertdialog', { name: 'Updating OpenResearch' })).toBeVisible()
+    await updateApplied(page, version)
 
     killServerIn(path.dirname(binary))
     const stopped = page.getByRole('alertdialog', { name: 'OpenResearch stopped' })
     await expect(stopped).toBeVisible({ timeout: 30_000 })
+    const restarted = page.waitForEvent('domcontentloaded', { timeout: 30_000 })
     await stopped.getByRole('button', { name: 'Restart', exact: true }).click()
-    await expect(stopped).toBeHidden()
-    await expect(page.getByRole('button', { name: 'New Chat' })).toBeVisible({ timeout: 30_000 })
+    await restarted
+    await page.getByRole('button', { name: 'New Chat' }).click()
 
     closeWindow(app.pid)
-    await expect.poll(app.exited, { timeout: 30_000 }).toBe(true)
+    await expect.poll(app.exited, { message: 'the window exits with its server, before the 16 seconds it waits for one that does not quit', timeout: 12_000 }).toBe(true)
     await agent.close()
   })
 }
