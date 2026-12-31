@@ -135,15 +135,13 @@ export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns" | "spend"> & {
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
 import type { WorkspaceClient } from "./client";
-import { createRequests } from "./requests";
+import type { Requests } from "./requests";
 import { createChatApi } from "./chat";
 import { createFilesApi } from "./files";
-import { createOverleafApi } from "./overleaf";
 import { createProjectsApi } from "./projects";
 import { createRunsApi } from "./runs";
 import { createSwarmsApi } from "./swarms";
 import { createAgentsApi } from "./agents";
-import { createComputeApi } from "./compute";
 import { createRemoteApi } from "./remote";
 import { createSettingsApi } from "./settings";
 import type { WorkspaceInvalidation } from "@/queries/invalidation";
@@ -644,18 +642,16 @@ export type OperationProgress = Pick<Commands["operations.get"]["output"], "phas
 
 export function createApi(
   client: WorkspaceClient,
+  requests: Requests,
   invalidation: WorkspaceInvalidation,
 ) {
-  const requests = createRequests(client, invalidation);
   return {
-    ...createChatApi(client, requests, invalidation),
+    ...createChatApi(client, requests),
     ...createFilesApi(client, requests),
-    ...createOverleafApi(client, requests),
     ...createProjectsApi(client, requests, invalidation),
     ...createRunsApi(client, requests),
     ...createSwarmsApi(requests),
     ...createAgentsApi(requests),
-    ...createComputeApi(requests),
     ...createRemoteApi(client, requests, invalidation),
     ...createSettingsApi(requests),
   };

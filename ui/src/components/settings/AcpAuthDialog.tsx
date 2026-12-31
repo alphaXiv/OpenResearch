@@ -62,7 +62,7 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
     setError(null);
     try {
       if (save && harness.authEnvKey) {
-        await workspace.api.saveAcpKey(harness.id, value.trim());
+        await workspace.call("harnesses.acp.saveKey", { id: harness.id }, { apiKey: value.trim() });
         setValue("");
       }
       const current = (await refreshHarnesses(true, true)).find((item) => item.id === harness.id);

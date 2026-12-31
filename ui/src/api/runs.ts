@@ -27,27 +27,13 @@ export function createRunsApi(client: WorkspaceClient, { read, json, writeJson, 
   const runImageUrl = (runId: string, path: string, version: string) =>
     url(`${routePath("runs.media", { id: runId })}?path=${encodeURIComponent(path)}&v=${encodeURIComponent(version)}`);
 
-  const listExperiments = (projectId: string, signal?: AbortSignal) =>
-    call("experiments.list", { id: projectId }, null, signal).then((r) => r.experiments);
-
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
     call("chats.experiments", { id: sessionId }, null, signal).then((r) => r.experiments.map((row): SessionExperiment => ({
       ...row, currentRun: row.currentRun && toRun(row.currentRun),
     })));
 
-  const deleteExperiment = (id: string) =>
-    call("experiments.delete", { id }, null);
-  const setExperimentArchived = (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) =>
-    call("experiments.archive", { id }, { direction, archived });
-
   const listRuns = (projectId: string, signal?: AbortSignal) =>
     call("runs.byProject", { id: projectId }, {}, signal).then((r): Run[] => r.runs.map(toRun));
-
-  const cancelRun = (runId: string) =>
-    call("runs.cancel", { id: runId }, null).then(() => undefined);
-
-  const cleanupRun = (runId: string) =>
-    call("runs.cleanup", { id: runId }, null).then(() => undefined);
 
   const abandonRun = (runId: string) => call("runs.abandon", { id: runId }, null).then((run): Run => toRun(run));
 
@@ -62,19 +48,6 @@ export function createRunsApi(client: WorkspaceClient, { read, json, writeJson, 
     }
     return json(response, "runs.log");
   }
-
-  const getRunDiff = (runId: string, signal?: AbortSignal) => call("runs.diff", { id: runId }, null, signal);
-
-  const getExperimentDiff = (experimentId: string, signal?: AbortSignal) =>
-    call("experiments.diff", { id: experimentId }, null, signal);
-
-  const getTrackioRuns = (projectId: string, signal?: AbortSignal) =>
-    call("trackio.projectRuns", { id: projectId }, null, signal);
-
-  const getTrackioRunMetrics = (projectId: string, runId: string, signal?: AbortSignal) =>
-    call("trackio.runMetrics", { id: projectId, run: runId }, null, signal);
-
-  const trackioPreflight = () => call("trackio.preflight", null, null);
 
   const listChatActiveRuns = (signal?: AbortSignal) =>
     call("chats.activeRuns", null, null, signal).then((runs) => runs.map(withRun));
@@ -118,35 +91,17 @@ export function createRunsApi(client: WorkspaceClient, { read, json, writeJson, 
       return { flag, run: toRun(run) };
     });
 
-  const lookNow = (runId: string) =>
-    call("runs.look", { id: runId }, null);
-
-  const dismissShownRun = (sessionId: string, runId: string) =>
-    call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);
-
   return {
     trackioRunUrl,
     runImageUrl,
-    listExperiments,
     getSessionExperiments,
-    deleteExperiment,
-    setExperimentArchived,
     listRuns,
-    cancelRun,
-    cleanupRun,
     abandonRun,
     fetchLogPage,
-    getRunDiff,
-    getExperimentDiff,
-    getTrackioRuns,
-    getTrackioRunMetrics,
-    trackioPreflight,
     listChatActiveRuns,
     listChatShownRuns,
     getRunMonitor,
     editRunChart,
-    dismissShownRun,
-    lookNow,
     chooseRunFlag,
   };
 }

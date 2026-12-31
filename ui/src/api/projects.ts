@@ -1,6 +1,6 @@
 import { routePath } from "./apiPath";
-import type { Commands, CreateProjectReq, HarnessId, OperationAnswer, OperationResult } from "./api.gen";
-import type { AgentSelection, CreateProjectResult, OnboardingSelection, OperationProgress, ProjectIcon, ProjectSettingsEdit, ShareChoice, SharedSource } from "./api";
+import type { Commands, CreateProjectReq, OperationAnswer, OperationResult } from "./api.gen";
+import type { CreateProjectResult, OnboardingSelection, OperationProgress, ProjectIcon, ShareChoice, SharedSource } from "./api";
 import { ConnectionLostError, type WorkspaceClient } from "./client";
 import type { Requests } from "./requests";
 import type { WorkspaceInvalidation } from "@/queries/invalidation";
@@ -8,14 +8,11 @@ import type { ProjectWorkspace } from "@/utils/workspaceState";
 import { toProject, toProjectWorkspace } from "./wire";
 import { m } from "@/paraglide/messages.js";
 
-export function createProjectsApi(client: WorkspaceClient, { refuse, json, write, writeJson, request, call }: Requests, { invalidateProject, invalidateProjects, removeProject }: WorkspaceInvalidation) {
+export function createProjectsApi(client: WorkspaceClient, { refuse, json, write, writeJson, request, call }: Requests, { invalidateProject, invalidateProjects }: WorkspaceInvalidation) {
   const { workspaceScope, isCurrentScope } = client;
 
   const listProjects = (signal?: AbortSignal) =>
     call("projects.list", null, null, signal).then((r) => r.projects.map(toProject));
-
-  const listProjectActivity = (signal?: AbortSignal) =>
-    call("projects.activity", null, null, signal).then((r) => r.activity);
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
     call("projects.uiState.get", { id: projectId }, null, signal).then((saved) => saved && toProjectWorkspace(saved));
@@ -33,73 +30,14 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
       },
     }));
 
-  const getProjectPathStatus = (path = "", signal?: AbortSignal) =>
-    call("projectPath.status", null, { path: path || null }, signal);
-
-  const installGit = () => call("git.install", null, null);
-
-  const pickProjectFolder = () =>
-    call("projectPath.pick", null, null).then((result) => result.path ?? null);
-
   const createProject = (body: CreateProjectReq) =>
     call("projects.create", null, body).then((r): CreateProjectResult => ({ ...r, project: toProject(r.project) }));
-
-  const searchPapers = (q: string, signal?: AbortSignal) =>
-    call("papers.search", null, { q }, signal).then((r) => r.papers);
-
-  const githubAccount = (signal?: AbortSignal) => call("github.account", null, null, signal);
-  const githubOrganizations = (signal?: AbortSignal) => call("github.organizations", null, null, signal);
-
-  const githubProjectRepoPreview = (name: string, signal?: AbortSignal) =>
-    call("github.projectRepoPreview", null, { name }, signal);
-
-  const repoAccess = (owner: string, repo: string, signal?: AbortSignal) =>
-    call("github.repoAccess", null, { owner, repo }, signal);
-
-  const resolvePaper = (id: string, signal?: AbortSignal) =>
-    call("papers.resolve", null, { id }, signal).then((r) => r.paper);
 
   const createScratchProject = () =>
     call("projects.createScratch", null, null).then((r) => toProject(r.project));
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
     call("projects.update", { id: projectId }, body).then((r) => toProject(r.project));
-
-  const prewarmStarterPrompts = (body: {
-    name: string;
-    paperId?: string;
-    path?: string;
-    locale: string;
-    starterAgent?: Pick<AgentSelection, "harness" | "model" | "profile">;
-  }) => call("projects.prewarmStarterPrompts", null, body);
-
-  const getProjectStarterPrompts = (
-    projectId: string,
-    harness: HarnessId,
-    model: string | null,
-    locale: string,
-    profile: string | null,
-    signal?: AbortSignal,
-  ) =>
-    call("projects.starterPrompts", { id: projectId }, { harness, model: model || null, profile: profile || null, locale }, signal);
-
-  const deleteProject = (projectId: string, deleteArtifacts = false) =>
-    call("projects.delete", { id: projectId }, { deleteArtifacts }).then((r) => {
-      removeProject(projectId);
-      return r.artifactsError ?? undefined;
-    });
-
-  const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
-    call("projects.settings", { id: projectId }, null, signal);
-
-  const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
-    call("projects.updateSettings", { id: projectId }, edit);
-
-  const getProjectGitStatus = (projectId: string, signal?: AbortSignal) =>
-    call("projects.git", { id: projectId }, null, signal);
-
-  const initializeProjectGit = (projectId: string) =>
-    call("projects.initGit", { id: projectId }, null);
 
   const enableProjectGithub = (projectId: string, organization?: string) =>
     call("projects.github.enable", { id: projectId }, organization ? { organization } : {}).then((r) => ({ ...r, project: toProject(r.project) }));
@@ -124,9 +62,6 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
       return { file: await res.blob(), fileName, skipped };
     });
   }
-
-  const getProjectLink = (projectId: string, signal?: AbortSignal) =>
-    call("projects.link", { id: projectId }, null, signal);
 
   async function followOperation(started: OperationAnswer, invalidate: (scope: ReturnType<typeof workspaceScope>) => void, onProgress?: (progress: OperationProgress) => void): Promise<OperationResult> {
     if (!("operationId" in started)) return started;
@@ -162,9 +97,6 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
     return result;
   };
 
-  const getPublicProject = (slug: string, signal?: AbortSignal) =>
-    call("sharedProjects.get", { slug }, null, signal);
-
   const importSharedProject = async (path: string, source: SharedSource, onProgress?: (progress: OperationProgress) => void) => {
     const url = `${routePath("projects.import", null)}?path=${encodeURIComponent(path)}&background=true`;
     const start = () => {
@@ -181,41 +113,18 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
     return { ...result, project: toProject(result.project) };
   };
 
-  const closeProjectTerminal = (projectId: string, terminalId: string) =>
-    call("projects.terminals.close", { id: projectId, terminal_id: terminalId }, null);
-
   return {
     listProjects,
-    listProjectActivity,
     getProjectUiState,
     saveProjectUiState,
     completeOnboarding,
-    getProjectPathStatus,
-    installGit,
-    pickProjectFolder,
     createProject,
-    searchPapers,
-    githubAccount,
-    githubOrganizations,
-    githubProjectRepoPreview,
-    repoAccess,
-    resolvePaper,
     updateProject,
     createScratchProject,
-    prewarmStarterPrompts,
-    getProjectStarterPrompts,
-    deleteProject,
-    getProjectSettings,
-    updateProjectSettings,
-    getProjectGitStatus,
-    initializeProjectGit,
     enableProjectGithub,
     disableProjectGithub,
     shareProject,
-    getProjectLink,
     publishProject,
-    getPublicProject,
     importSharedProject,
-    closeProjectTerminal,
   };
 }

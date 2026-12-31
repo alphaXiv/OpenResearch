@@ -296,7 +296,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
 }) {
   const workspace = useWorkspace();
   const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, refreshHarness } = workspace.queries;
-  const { workspaceKey, api } = workspace;
+  const { workspaceKey, call } = workspace;
   const { showCustomDialog } = workspace.dialogs;
 
   const seedTile = fromEnv ? providerTile({ id: fromEnv.provider, name: fromEnv.provider }).tile : null;
@@ -304,7 +304,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
 
   const harnessQuery = useQuery(getHarnessesQuery());
   const definitions = useQuery(listAcpHarnessesQuery());
-  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: api.listAcpPresets });
+  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: () => call("harnesses.acp.presets", null, null) });
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
   const providers = useQuery(getOpenCodeProvidersQuery());
   const endpoints = useQuery(getLocalModelsQuery());
@@ -344,7 +344,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const opencodeReady = opencodeMajor(opencode) >= 2;
   const integrations = useQuery({
     queryKey: workspaceKey("getOpenCodeIntegrations", opencode?.version),
-    queryFn: ({ signal }) => api.getOpenCodeIntegrations(signal),
+    queryFn: ({ signal }) => call("opencode.integrations", null, null, signal),
     enabled: opencodeReady && (expanded || method?.kind === "opencode" || method?.kind === "oauth"),
     staleTime: 60_000,
   });
@@ -428,14 +428,14 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const addProfile = async (harness: "claude-code" | "codex", fallbackName: string) => {
     const agentName = harnesses.find((h) => h.id === harness && !h.profile)?.name ?? fallbackName;
     const profileName = freeName(agentName, takenNames());
-    const { id } = await api.createAgentProfile({ harness, name: profileName });
+    const { id } = await call("agentProfiles.create", null, { harness, name: profileName });
     setSaved({ kind: "profile", id, name: profileName });
     setName(profileName);
     return id;
   };
   const createProfile = (signIn: Extract<SignIn, { kind: "profile" }>, from: AgentTile) => run(async () => { await addProfile(signIn.harness, from.name); });
   const startOAuth = (signIn: OAuthSignIn, from: AgentTile, answer?: Record<string, OpenCodeAnswer>) => run(async () => {
-    const known = integrations.data ?? await api.getOpenCodeIntegrations();
+    const known = integrations.data ?? await call("opencode.integrations", null, null);
     const target = known.find((item) => item.id === signIn.integration);
     const found = target?.methods.find((item) => item.type === "oauth" && (!signIn.method || item.id === signIn.method));
     const methodId = signIn.method ?? (found?.type === "oauth" ? found.id : undefined);
@@ -447,7 +447,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       return;
     }
     const recordName = freeName(from.name, takenNames(signIn.integration));
-    setOauth({ ...await api.startOpenCodeSignIn({ integration: signIn.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
+    setOauth({ ...await call("opencode.signIn.start", null, { integration: signIn.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
     setName(recordName);
   });
   const begin = (signIn: SignIn | null, from: AgentTile, canSignIn = opencodeReady) => {
@@ -500,10 +500,10 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   };
   useLayoutEffect(() => { chooseOnlyWay.current(); }, [method, ways.length]);
   const discard = async () => {
-    if (oauth && !signedIn) await api.cancelOpenCodeSignIn(oauth.attempt).catch(() => {});
-    if (saved?.kind === "profile") await api.removeAgentProfile(saved.id);
-    if (saved?.kind === "provider" && !saved.replaced) await api.removeOpenCodeProvider(saved.id);
-    if (saved?.kind === "endpoint" && !saved.replaced) await api.removeLocalModel(saved.id, saved.model);
+    if (oauth && !signedIn) await call("opencode.signIn.cancel", { attempt: oauth.attempt }, null).catch(() => {});
+    if (saved?.kind === "profile") await call("agentProfiles.delete", { id: saved.id }, null);
+    if (saved?.kind === "provider" && !saved.replaced) await call("opencode.providers.remove", { id: saved.id }, null);
+    if (saved?.kind === "endpoint" && !saved.replaced) await call("localModels.remove", { id: saved.id }, { model: saved.model });
     setSaved(null);
     setOauth(null);
     setIcon(null);
@@ -533,19 +533,19 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
 
   const saveKey = (signIn: KeySignIn) => run(async () => {
     if (!signIn.harness && saved?.kind === "profile") {
-      await api.removeAgentProfile(saved.id);
+      await call("agentProfiles.delete", { id: saved.id }, null);
       setSaved(null);
     }
     const envSource = fromEnv && { envKey: fromEnv.envKey, projectId: fromEnv.projectId };
     if (signIn.harness) {
       const id = saved?.kind === "profile" ? saved.id : await addProfile(signIn.harness, tile?.name ?? signIn.platform);
-      await (envSource ? api.setAgentProfileKeyFromEnv(id, envSource) : api.setAgentProfileKey(id, key.trim()));
-    } else if (saved?.kind === "provider") await api.replaceOpenCodeProviderKey(saved.id, key.trim());
+      await (envSource ? call("agentProfiles.setKeyFromEnv", { id }, envSource) : call("agentProfiles.setKey", { id }, { apiKey: key.trim() }));
+    } else if (saved?.kind === "provider") await call("opencode.providers.replaceKey", { id: saved.id }, { apiKey: key.trim() });
     else {
       const recordName = freeName(tile?.name ?? signIn.platform, takenNames());
       const { id } = await (envSource
-        ? api.addOpenCodeProviderFromEnv({ provider: signIn.id, ...envSource, name: recordName })
-        : api.addOpenCodeProvider({ provider: signIn.id, apiKey: key.trim(), name: recordName }));
+        ? call("opencode.providers.addFromEnv", null, { provider: signIn.id, ...envSource, name: recordName })
+        : call("opencode.providers.add", null, { provider: signIn.id, apiKey: key.trim(), name: recordName }));
       setSaved({ kind: "provider", id, name: recordName });
       setName(recordName);
     }
@@ -556,11 +556,11 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const connectEndpoint = () => run(async () => {
     const { request } = endpoint;
     if (!request) return;
-    const { model, created } = await api.connectLocalModel(request);
+    const { model, created } = await call("localModels.connect", null, request);
     const id = model.slice(0, model.indexOf("/"));
     const previous = saved?.kind === "endpoint" ? saved : null;
     const same = previous?.id === id && previous.model === request.model;
-    if (previous && !same && !previous.replaced) await api.removeLocalModel(previous.id, previous.model);
+    if (previous && !same && !previous.replaced) await call("localModels.remove", { id: previous.id }, { model: previous.model });
     const connectionName = endpoints.data?.find((connection) => connection.id === id)?.name ?? request.name;
     const recordName = previous?.id === id ? name : freeName(connectionName, takenNames(id));
     setSaved({ kind: "endpoint", id, model: request.model, name: connectionName, replaced: previous && same ? previous.replaced : !created });
@@ -572,7 +572,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     const trimmed = name.trim();
     if (saved && (trimmed !== saved.name || icon || pinnedLogo)) {
       const changes = { ...(trimmed !== saved.name ? { name: trimmed } : {}), ...(icon ? { icon } : {}), ...(pinnedLogo ? { logo: pinnedLogo } : {}) };
-      await api.updateAgent(saved.kind === "profile" ? saved.id : saved.kind === "own" ? methodHarness?.id ?? "" : `opencode:${saved.id}`, changes);
+      await call("agents.edit", { key: saved.kind === "profile" ? saved.id : saved.kind === "own" ? methodHarness?.id ?? "" : `opencode:${saved.id}` }, changes);
     }
     const hiddenAgents = uiState.data?.hiddenAgents ?? [];
     const turnedOn = method?.kind === "agent" || method?.kind === "native" || saved?.kind === "own" ? methodHarness?.id : undefined;
@@ -1124,7 +1124,7 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   onComplete: () => void;
   onRetry: () => void;
 }) {
-  const { getOpenCodeSignIn, sendOpenCodeSignInCode } = useWorkspace().api;
+  const { call } = useWorkspace();
   const codeId = useId();
   const [status, setStatus] = useState<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>({ status: "pending" });
   const [code, setCode] = useState("");
@@ -1138,7 +1138,7 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
     if (status.status !== "pending") return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void getOpenCodeSignIn(signIn.attempt, controller.signal).then((next) => {
+      void call("opencode.signIn.status", { attempt: signIn.attempt }, null, controller.signal).then((next) => {
         setMisses(0);
         setStatus(next);
         if (next.status === "complete") completeRef.current();
@@ -1149,13 +1149,13 @@ function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       });
     }, 1500 * 2 ** misses);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [signIn.attempt, status, misses, getOpenCodeSignIn]);
+  }, [signIn.attempt, status, misses, call]);
 
   const send = async () => {
     if (!code.trim() || sending) return;
     setSending(true);
     try {
-      await sendOpenCodeSignInCode(signIn.attempt, code.trim());
+      await call("opencode.signIn.code", { attempt: signIn.attempt }, { code: code.trim() });
       setSent(true);
     } catch (cause) {
       setStatus({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
@@ -1194,7 +1194,7 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
   first: OpenCodeSignIn;
   start: () => Promise<OpenCodeSignIn>;
 }) {
-  const { cancelOpenCodeSignIn } = useWorkspace().api;
+  const { call } = useWorkspace();
   const [signIn, setSignIn] = useState(first);
   const [error, setError] = useState<string | null>(null);
   return <DialogContent className="w-140 p-5 text-text">
@@ -1208,7 +1208,7 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
     />
     {error && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{error}</p>}
     <div className="mt-5 flex justify-end">
-      <Button onClick={() => { void cancelOpenCodeSignIn(signIn.attempt).catch(() => {}); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
+      <Button onClick={() => { void call("opencode.signIn.cancel", { attempt: signIn.attempt }, null).catch(() => {}); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
     </div>
   </DialogContent>;
 }

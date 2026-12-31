@@ -5,26 +5,9 @@ import type { WorkspaceClient } from "./client";
 import type { Requests } from "./requests";
 import type { WorkspaceInvalidation } from "@/queries/invalidation";
 
-export function createRemoteApi({ request: fetch }: WorkspaceClient, { read, json, writeJson, call }: Requests, { invalidateRemote }: WorkspaceInvalidation) {
-  const listRemoteHosts = (signal?: AbortSignal) =>
-    call("remote.hosts", null, null, signal).then((r) => r.hosts);
-
-  const addRemoteHost = (command: string, keepMatched: boolean) =>
-    call("remote.addHost", null, { command, keepMatched }).then((r) => r.host);
-
-  const updateRemoteHost = (host: string, command: string) => call("remote.updateHost", { host }, { command });
-
-  const removeRemoteHost = (host: string) => call("remote.removeHost", { host }, null);
+export function createRemoteApi({ request: fetch }: WorkspaceClient, { read, json, writeJson }: Requests, { invalidateRemote }: WorkspaceInvalidation) {
 
   const getRuntime = (signal?: AbortSignal) => fetch(routePath("_orx.runtime", null), { signal }).then((r) => json(r, "_orx.runtime"));
-
-  const listRemoteSessions = (signal?: AbortSignal) =>
-    call("remote.sessions", null, null, signal).then((r) => r.sessions);
-
-  const createRemoteSession = (
-    host: string,
-    uiPreferences: { theme: string | null; locale: string | null },
-  ) => call("remote.createSession", null, { host, uiPreferences });
 
   const changeRemote = <K extends "_orx.install" | "_orx.reconnect" | "_orx.update" | "_orx.disconnect" | "_orx.start-host">(route: K, body?: unknown) =>
     writeJson("POST", routePath(route, null), body, invalidateRemote).then((r) => json(r, route));
@@ -54,13 +37,7 @@ export function createRemoteApi({ request: fetch }: WorkspaceClient, { read, jso
     }, invalidateRemote).then(read);
 
   return {
-    listRemoteHosts,
-    addRemoteHost,
-    updateRemoteHost,
-    removeRemoteHost,
     getRuntime,
-    listRemoteSessions,
-    createRemoteSession,
     installRemoteSession,
     reconnectCurrentRemote,
     updateCurrentRemote,

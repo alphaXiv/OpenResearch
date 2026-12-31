@@ -418,7 +418,7 @@ export function AgentList({ remote, host, onboarding }: {
   const workspace = useWorkspace();
   const { showCustomDialog, showConfirmDialog } = workspace.dialogs;
   const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, refreshHarnesses, refreshHarness } = workspace.queries;
-  const { workspaceKey, queryClient, api } = workspace;
+  const { workspaceKey, queryClient, api, call } = workspace;
 
   const harnessesOptions = getHarnessesQuery();
   const { data: harnesses = null, error: harnessesError } = useQuery(harnessesOptions);
@@ -433,7 +433,7 @@ export function AgentList({ remote, host, onboarding }: {
   const signIn = useAgentSignIn();
   const setupCommands = useQuery(getHarnessSetupCommandsQuery());
   const definitions = useQuery(listAcpHarnessesQuery());
-  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: api.listAcpPresets });
+  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: () => call("harnesses.acp.presets", null, null) });
   const { data: uiState } = useQuery(getUiStateQuery());
   const withAlert = async (action: () => Promise<unknown>) => {
     try { await action(); }
@@ -498,7 +498,7 @@ export function AgentList({ remote, host, onboarding }: {
   const openReplaceKey = (provider: OpenCodeProvider) => {
     const { tile, key } = providerTile(provider);
     const save = async (apiKey: string) => {
-      await api.replaceOpenCodeProviderKey(provider.id, apiKey);
+      await call("opencode.providers.replaceKey", { id: provider.id }, { apiKey });
       void refreshHarness("opencode").catch(() => {});
     };
     showCustomDialog({
@@ -509,7 +509,7 @@ export function AgentList({ remote, host, onboarding }: {
     });
   };
   const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">, adding = false) => {
-    const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
+    const save = async (apiKey: string) => { await call("agentProfiles.setKey", { id: profile.id }, { apiKey }); };
     showCustomDialog({
       component: KeyDialog,
       props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
@@ -519,9 +519,9 @@ export function AgentList({ remote, host, onboarding }: {
   };
   const signInAgain = async (provider: OpenCodeProvider) => {
     const start = async () => {
-      const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
+      const method = (await call("opencode.integrations", null, null)).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
       if (!method?.id) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
-      return api.startOpenCodeSignIn({ integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
+      return call("opencode.signIn.start", null, { integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
     };
     await withAlert(async () => {
       const first = await start();
@@ -590,7 +590,7 @@ export function AgentList({ remote, host, onboarding }: {
       ...(icon ? { icon } : {}),
       ...(logo !== undefined ? { logo } : {}),
     };
-    if (Object.keys(label).length) await api.updateAgent(key, label);
+    if (Object.keys(label).length) await call("agents.edit", { key }, label);
   }, queryKey);
 
   const harnessRow = (h: Harness) => {
@@ -604,7 +604,7 @@ export function AgentList({ remote, host, onboarding }: {
     );
     if (h.profile) {
       const { profile } = h;
-      const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
+      const remove = () => confirmRemove(profile.name, () => call("agentProfiles.delete", { id: profile.id }, null));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
@@ -618,7 +618,7 @@ export function AgentList({ remote, host, onboarding }: {
           action={<>{signInButton}{agentSwitch(profile.id, profile.name)}</>}
           logo={profile.logo}
           onRemove={remove}
-          onSave={saver((changes) => api.updateAgent(profile.id, changes), harnessesOptions.queryKey)}
+          onSave={saver((changes) => call("agents.edit", { key: profile.id }, changes), harnessesOptions.queryKey)}
         >
           <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
             {h.account && <><span className="k">{m.settings_page_account()}</span><span className="v">{h.account}</span></>}
@@ -747,7 +747,7 @@ export function AgentList({ remote, host, onboarding }: {
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const missing = Boolean(opencode?.installed && !opencode.catalogPending && models.length === 0);
     const lineCount = agentModelLines("opencode", models).length;
-    const remove = () => confirmRemove(provider.name, () => api.removeOpenCodeProvider(provider.id));
+    const remove = () => confirmRemove(provider.name, () => call("opencode.providers.remove", { id: provider.id }, null));
     const detail = !opencode?.installed ? m.settings_needs_opencode()
       : opencode.catalogPending ? m.common_checking()
         : lineCount > 0 ? modelsAvailable(lineCount)
@@ -767,7 +767,7 @@ export function AgentList({ remote, host, onboarding }: {
         </>}
         logo={provider.logo ?? undefined}
         onRemove={remove}
-        onSave={saver((changes) => api.updateAgent(`opencode:${provider.id}`, changes), providersOptions.queryKey)}
+        onSave={saver((changes) => call("agents.edit", { key: `opencode:${provider.id}` }, changes), providersOptions.queryKey)}
       >
         <div className={cn(KV_CLASS_NAME, "[&_.v]:text-sm")}>
           {provider.keyEnding && <><span className="k">{m.onboarding_api_key()}</span><span className="v">{m.settings_key_ending({ ending: provider.keyEnding })}</span></>}
@@ -800,7 +800,7 @@ export function AgentList({ remote, host, onboarding }: {
       disabled={remote}
       off={turnedOff.has(`opencode:${connection.id}`)}
       action={agentSwitch(`opencode:${connection.id}`, connection.name)}
-      onSave={saver((changes) => api.updateAgent(`opencode:${connection.id}`, changes), endpointsOptions.queryKey)}
+      onSave={saver((changes) => call("agents.edit", { key: `opencode:${connection.id}` }, changes), endpointsOptions.queryKey)}
       onRemove={() => confirmRemove(connection.name, () => mutRemoveLocalModel.runAsHeadlessPromise(workspace, connection.id, {}))}
     />
   );
@@ -818,7 +818,7 @@ export function AgentList({ remote, host, onboarding }: {
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
     const remove = provider.removable && !remote && !opencode?.catalogPending
-      ? () => confirmRemove(look.name, () => api.removeFoundProvider(provider.id), m.settings_remove_found_description())
+      ? () => confirmRemove(look.name, () => call("opencode.foundProviders.remove", { id: provider.id }, null), m.settings_remove_found_description())
       : undefined;
     return (
       <RecordRow
@@ -1071,11 +1071,11 @@ function EndpointRow({ connection, harnessReady, availableModels, checking, unkn
   onSave: (changes: RecordChanges) => Promise<void>;
   onRemove: () => void;
 }) {
-  const { checkLocalModel } = useWorkspace().api;
+  const { call } = useWorkspace();
   const { refreshHarnesses } = useWorkspace().queries;
 
   const probe = useMutation({ mutationFn: async () => {
-    try { await checkLocalModel(connection.id); }
+    try { await call("localModels.check", { id: connection.id }, null); }
     finally { await refreshHarnesses(true); }
   } });
   const modelIds = Object.keys(connection.models);
@@ -1521,7 +1521,7 @@ const VERCEL_PLAN_LIMITS: Record<TeamPlan, () => string> = {
 
 function VercelSection() {
   const workspace = useWorkspace();
-  const { getVercelScopes } = workspace.api;
+  const { call } = workspace;
   const { getVercelSettingsQuery } = workspace.queries;
   const formId = useId();
 
@@ -1540,7 +1540,7 @@ function VercelSection() {
     : null;
   const lookupQuery = useQuery({
     queryKey: workspace.workspaceKey("vercelScopes", lookup?.token, lookup?.teamId),
-    queryFn: lookup ? () => getVercelScopes(lookup.token, lookup.teamId) : skipToken,
+    queryFn: lookup ? () => call("settings.vercelScopes", null, { token: lookup.token, teamId: lookup.teamId }) : skipToken,
     retry: false,
     gcTime: 0,
   });
@@ -1756,7 +1756,7 @@ function SshSection() {
   const workspace = useWorkspace();
   const { useEngineHosts, getSshSettingsQuery } = workspace.queries;
   const { hostConnect } = workspace.requests;
-  const { testSshExecution } = workspace.api;
+  const { call } = workspace;
   const { dialogs } = workspace;
 
   const hostsOptions = getSshSettingsQuery();
@@ -1817,7 +1817,7 @@ function SshSection() {
   const retry = (host: string) => hostAction(host, async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, host, {}); });
 
   const test = (host: string, reference: string | null) => hostAction(host, async () => {
-    const result = await testSshExecution(host, reference?.trim() || null);
+    const result = await call("settings.sshPreflight", null, { host, container: reference?.trim() || null });
     setTests((tests) => ({ ...tests, [host]: result }));
   });
 
@@ -1971,7 +1971,7 @@ function SshSection() {
                             return;
                           }
                           setProbing(true);
-                          void testSshExecution(h.host, reference.trim()).then((result) => {
+                          void call("settings.sshPreflight", null, { host: h.host, container: reference.trim() }).then((result) => {
                             if (activeAttempt.current !== attempt) return;
                             setTests((tests) => ({ ...tests, [h.host]: {
                               ...result,
@@ -2374,7 +2374,7 @@ function SlurmSection() {
 function RaySection() {
   const formId = useId();
   const workspace = useWorkspace();
-  const { rayPreflight } = workspace.api;
+  const { call } = workspace;
 
   const settingsQuery = useQuery(workspace.queries.getRaySettingsQuery());
   const settings = settingsQuery.data ?? null;
@@ -2414,7 +2414,7 @@ function RaySection() {
   async function runPreflight() {
     setTest("testing");
     try {
-      setTest(await rayPreflight(address.trim() || undefined));
+      setTest(await call("settings.rayPreflight", null, { address: address.trim() || null }));
     } catch (err) {
       setTest({
         reachable: false,
@@ -3972,14 +3972,14 @@ function EnvVarsSection({ project, remote }: { project: Project | null; remote: 
 }
 
 function TrackioCheck({ space }: { space: boolean }) {
-  const { trackioPreflight } = useWorkspace().api;
+  const { call } = useWorkspace();
 
   const [test, setTest] = useState<"testing" | TrackioPreflight | null>(null);
 
   async function runPreflight() {
     setTest("testing");
     try {
-      setTest(await trackioPreflight());
+      setTest(await call("trackio.preflight", null, null));
     } catch (err) {
       setTest({ reachable: false, version: null, writeAccess: null, spaceStage: null, error: err instanceof Error ? err.message : String(err) });
     }
@@ -4948,7 +4948,7 @@ function StorageTab() {
   const workspace = useWorkspace();
   const { showConfirmDialog } = workspace.dialogs;
   const { getDataDirQuery, dataDirMoveQuery } = workspace.queries;
-  const { validateDataDir } = workspace.api;
+  const { call } = workspace;
 
   const settingsOptions = getDataDirQuery();
   const settingsQuery = useQuery(settingsOptions);
@@ -4981,7 +4981,7 @@ function StorageTab() {
     setError(null);
     setValidation(null);
     try {
-      setValidation(await validateDataDir(trimmed));
+      setValidation(await call("settings.dataDir.validate", null, { path: trimmed }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -5485,7 +5485,7 @@ function ProjectSettings({ project, onRemoved, onOpenAgents }: { project: Projec
     });
   };
   const reveal = () => {
-    void workspace.api.revealFileInManager(project.id, ".").catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));
+    void workspace.call("files.reveal", { id: project.id }, { path: "." }).catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));
   };
 
   return (
