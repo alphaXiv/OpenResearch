@@ -219,16 +219,21 @@ export function AgentList({ remote, host, onboarding }: {
     return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key)
       && (agent.harness.id !== "opencode" || (!opencodeOff && turningOff !== OPENCODE_OFF)));
   };
-  const switchAgent = (key: string, on: boolean) => {
-    if (!uiState) return;
-    const current = [...hidden.filter((id) => id !== "opencode" || !key.startsWith("opencode:")), ...(key.startsWith("opencode:") ? legacyFound : [])];
-    const switched = on ? current.filter((id) => id !== key) : [...new Set([...current, key])];
-    const lastOff = !on && !othersOn(key);
-    const hiddenAgents = lastOff ? switched.filter((id) => id !== OPENCODE_OFF) : switched;
-    const freeModelsBack = lastOff && !uiState.opencodeFreeModels;
+  const saveHidden = (hiddenKeys: string[], bringBackOpenCode: boolean) => {
+    const hiddenAgents = bringBackOpenCode ? hiddenKeys.filter((id) => id !== OPENCODE_OFF) : hiddenKeys;
+    const freeModelsBack = bringBackOpenCode && !uiState?.opencodeFreeModels;
     const reload = freeModelsBack ? () => load() : () => void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
     mutUpdateUiState.runWithOptions(workspace, { hiddenAgents, ...(freeModelsBack ? { opencodeFreeModels: true } : {}) }, { onSuccessData: reload });
   };
+  const switchAgent = (key: string, on: boolean) => {
+    if (!uiState) return;
+    const current = [...hidden.filter((id) => id !== "opencode" || !key.startsWith("opencode:")), ...(key.startsWith("opencode:") ? legacyFound : [])];
+    saveHidden(on ? current.filter((id) => id !== key) : [...new Set([...current, key])], !on && !othersOn(key));
+  };
+  const confirmRemoveAgent = (key: string, name: string, action: () => Promise<unknown>) => confirmRemove(name, async () => {
+    await action();
+    if (opencodeOff && !othersOn(key)) saveHidden(hidden, true);
+  });
   const freeModelsLocked = !othersOn();
   const opencodeLocked = !opencodeOff && !othersOn(OPENCODE_OFF);
   const agentSwitch = (key: string, name: string) => uiState && (
@@ -266,7 +271,7 @@ export function AgentList({ remote, host, onboarding }: {
     );
     if (h.profile) {
       const { profile } = h;
-      const remove = () => confirmRemove(profile.name, () => call("agentProfiles.delete", { id: profile.id }, null));
+      const remove = () => confirmRemoveAgent(profile.id, profile.name, () => call("agentProfiles.delete", { id: profile.id }, null));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
@@ -312,8 +317,8 @@ export function AgentList({ remote, host, onboarding }: {
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
     const showCodexKey = !remote && h.id === "codex" && Boolean(h.authEnvKey) && (h.authState === "needsLogin" || h.authMethod === "apiKey");
-    const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
-      : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
+    const remove = acp ? () => confirmRemoveAgent(h.id, name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
+      : keptInstall(h) ? () => confirmRemoveAgent(h.id, name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
     return (
       <RecordRow
