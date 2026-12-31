@@ -18,7 +18,7 @@ import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { RunDiffStat } from "./RunDiffStat";
 import { EscapeScope } from "@/components/ui/EscapeScope";
-import { Button } from "@/components/ui";
+import { Button, InlineLink } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { Phases } from "@/components/runs/blocks/Phases";
 import { Lead } from "./Lead";
@@ -106,9 +106,9 @@ export function RunStatus({ model, label, descriptionId, onOpenRunPage, expanded
               className="w-96 max-w-[calc(100vw-1.5rem)] max-h-(--available-height) overflow-y-auto rounded-lg border border-border bg-background px-4 py-3.5 text-text shadow-menu outline-none"
             >
               <Popover.Title className="m-0 text-sm font-medium">
-                {onOpenRunPage ? <Button variant="ghost" role="link" className="tool-target min-h-6 w-full justify-start gap-1 whitespace-normal p-0 text-start text-sm font-medium"
+                {onOpenRunPage ? <InlineLink role="link" className="h-8 w-full rounded-md hover:bg-button-hover active:bg-button-active"
                   {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => { close(); onOpenRunPage(model.run, intent); })}
-                >{autoDir(model.name)}<ArrowUpRight size={13} className="shrink-0" aria-hidden="true" /></Button> : autoDir(model.name)}
+                >{autoDir(model.name)}<ArrowUpRight size={13} className="shrink-0" aria-hidden="true" /></InlineLink> : autoDir(model.name)}
               </Popover.Title>
               {kind && <Popover.Description className="m-0 mt-2.5 flex min-w-0 items-center gap-2 text-xs">
                 <BackendLogo kind={kind} size={14} />

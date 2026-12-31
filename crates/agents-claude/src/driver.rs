@@ -111,7 +111,12 @@ struct Progress {
     steers: Vec<SteerMessage>,
 }
 
-fn checkpoint(ctx: &mut Turn<'_>, keeper: &keep::KeptHandle, applied: u64, progress: &Progress) {
+fn checkpoint(
+    ctx: &mut Turn<'_>,
+    keeper: &keeper_client::KeptHandle,
+    applied: u64,
+    progress: &Progress,
+) {
     if let Err(error) = ctx.save(keeper, applied, progress) {
         eprintln!("orx up: could not save turn {}: {error:#}", ctx.turn_id);
     }

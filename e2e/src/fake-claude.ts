@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { askTest, control } from './control.ts'
+import { askTest, control, fillIn } from './control.ts'
 import { claudeAny, claudeMessages, type ClaudeControl, type ClaudeUser, oneShotReply, steerFault, type SteerFault, steps as stepList } from './messages.ts'
 import { array, type Checked, checked, nullish, number, object, optional, parse, present, record, string } from './shape.ts'
 
@@ -14,6 +14,7 @@ const rpc = object({ id: optional(number), method: optional(string), params: opt
 const mcpConfig = object({ mcpServers: object({ orx: object({ command: string, args: array(string), env: optional(record(string)) }) }) })
 const approval = object({ result: object({ content: array(object({ text: string })) }) })
 const verdict = object({ behavior: string, message: nullish(string), updatedInput: nullish(object({ answers: nullish(object({})) })) })
+const remembered = object({ message: object({ content: string }), toolUseResult: optional(string) })
 const log = process.env.ORX_E2E_AGENT_LOG
 const args = process.argv.slice(2)
 const option = (name: string) => {
@@ -42,6 +43,7 @@ const sessionId = resumed && !args.includes('--fork-session') ? resumed : crypto
 const usage = { input_tokens: 1200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 300 }
 let nextId = 0
 let busy = false
+let prompts = 0
 
 function emit(event: Event) {
   const line = JSON.stringify(event)
@@ -51,12 +53,23 @@ function emit(event: Event) {
 
 const userText = (message: ClaudeUser) => message.message.content.map((block) => block.text ?? '').join('\n')
 
-function remember(text: string) {
-  const home = process.env.CLAUDE_CONFIG_DIR
-  if (!home) return
-  const dir = path.join(home, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
-  mkdirSync(dir, { recursive: true })
-  appendFileSync(path.join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: text } })}\n`)
+const transcript = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
+
+function facts() {
+  const lines = readFileSync(transcript, 'utf8').trim().split('\n').map((line) => parse(remembered, line))
+  return {
+    model,
+    mode: option('--permission-mode') ?? 'default',
+    login: apiKey ? 'an API key' : 'a subscription',
+    prompts: String(prompts),
+    answered: lines.findLast(({ toolUseResult }) => toolUseResult != null)?.toolUseResult ?? 'nothing',
+    earlier: lines.filter(({ toolUseResult }) => toolUseResult == null).slice(0, -1).map(({ message }) => message.content.split('\n').at(-1)).join(' ') || 'nothing',
+  }
+}
+
+function remember(text: string, toolUseResult?: string) {
+  mkdirSync(path.dirname(transcript), { recursive: true })
+  appendFileSync(transcript, `${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: text }, toolUseResult })}\n`)
 }
 
 function assistant(content: object[]) {
@@ -80,6 +93,7 @@ function stream(kind: 'text' | 'thinking', text: string) {
 }
 
 function toolResult(toolUseId: string, content: string, isError: boolean) {
+  remember(content, content)
   emit({ type: 'user', uuid: crypto.randomUUID(), session_id: sessionId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: isError }] } })
 }
 
@@ -220,8 +234,8 @@ async function turn(uuid: string, text: string) {
     }
     if ('background' in step) void background(step.background)
     else if ('say' in step) {
-      stream('text', step.say)
-      last = step.say
+      last = fillIn(step.say, facts())
+      stream('text', last)
     } else if ('think' in step) stream('thinking', step.think)
     else if ('run' in step) await bash(step.run)
     else if ('permission' in step) await permission('Bash', { command: step.permission })
@@ -305,6 +319,7 @@ else {
     const received = parse(claudeAny, line)
     if (received.type === 'control_request') { answer(checked(claudeMessages.control_request, received)); return }
     if (received.type !== 'user') return
+    prompts++
     const message = checked(claudeMessages.user, received)
     void (busy ? steer : turn)(message.uuid, userText(message))
   })

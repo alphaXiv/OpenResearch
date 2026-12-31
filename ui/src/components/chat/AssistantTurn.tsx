@@ -17,6 +17,7 @@ import { FigureReveal, SourceStrip, type ShelfPaper } from "./ResearchCards";
 import { discoveredPapers, linkedPapers, paperKey, type CitedPaper, type PaperMeta } from "@/utils/chat/researchActivity";
 import { Md } from "@/components/files/Md";
 import type { TabOpenIntent } from "@/utils/tabPreview";
+import { Collapse } from "@/components/ui";
 import { Boundary } from "@/components/ui/Boundary";
 import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import {
@@ -285,25 +286,23 @@ function WorkFold({
           <ChevronRight size={16} className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
         </button>
       )}
-      <div className={`tool-group-disclosure ${expanded ? "open" : ""}`} aria-hidden={!expanded} inert={!expanded}>
-        <div className="tool-group-disclosure-inner">
-          <div className="turn-work-content flex flex-col gap-4 pt-4">
-            {hasOpened && turns.map((turn, turnIndex) => (
-              <div key={`${turn.id}-${turnIndex}`}>{renderParts(turn.parts, { ...options, predictTextTail: false, pendingTailToolId: turn.id === messageId ? options.pendingTailToolId : null })}</div>
-            ))}
-            {hasOpened && projectId && figures.length > 0 && (
-              <FigureReveal
-                figures={figures}
-                src={(path) => artifactUrl(projectId, path)}
-                onOpen={options.onOpenFile && openFigure}
-                expansionState={options.expansionState}
-                expansionKey={`figures:${foldKey}`}
-              />
-            )}
-            {hasOpened && foldAnswer && <div>{answerBlock}{footer}</div>}
-          </div>
+      <Collapse open={expanded}>
+        <div className="turn-work-content flex flex-col gap-4 pt-4">
+          {hasOpened && turns.map((turn, turnIndex) => (
+            <div key={`${turn.id}-${turnIndex}`}>{renderParts(turn.parts, { ...options, predictTextTail: false, pendingTailToolId: turn.id === messageId ? options.pendingTailToolId : null })}</div>
+          ))}
+          {hasOpened && projectId && figures.length > 0 && (
+            <FigureReveal
+              figures={figures}
+              src={(path) => artifactUrl(projectId, path)}
+              onOpen={options.onOpenFile && openFigure}
+              expansionState={options.expansionState}
+              expansionKey={`figures:${foldKey}`}
+            />
+          )}
+          {hasOpened && foldAnswer && <div>{answerBlock}{footer}</div>}
         </div>
-      </div>
+      </Collapse>
     </div>
   );
 }

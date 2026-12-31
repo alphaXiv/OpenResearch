@@ -282,10 +282,7 @@ fn run_command(command: Command, label: &str) -> Result<Run> {
 }
 
 fn run_with_timeout(mut command: Command, label: &str, timeout: Duration) -> Result<Run> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

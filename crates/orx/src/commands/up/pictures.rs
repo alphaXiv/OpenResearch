@@ -45,10 +45,10 @@ pub(super) async fn keep(
     };
 
     let direct = request.uri().to_string();
-    let machine = remote::gateway::machine_key(&session.info.read().await.host);
+    let machine = remote_app::gateway::machine_key(&session.info.read().await.host);
     let asked = direct.trim_start_matches(&format!("/_orx/workspaces/{id}"));
     let name = format!("{:x}", Sha256::digest(asked));
-    let folder = remote::gateway::pictures().join(&machine);
+    let folder = remote_app::gateway::pictures().join(&machine);
     let path = folder.join(&name);
     let address = |content: &str| {
         Response::new(Body::from(format!(
@@ -129,7 +129,7 @@ pub(super) async fn picture(
         return Err(not_found("picture"));
     }
     let found = blocking(move || {
-        let path = remote::gateway::pictures().join(machine).join(name);
+        let path = remote_app::gateway::pictures().join(machine).join(name);
         let Ok((head, mut file)) = read(&path) else {
             return Ok(None);
         };
@@ -229,7 +229,7 @@ fn save(path: &std::path::Path, head: &Head, bytes: &[u8]) -> Result<()> {
     system::paths::atomic_write_with_mode(path, &file, Some(0o600))?;
 
     let mut files = Vec::new();
-    for folder in std::fs::read_dir(remote::gateway::pictures())?.flatten() {
+    for folder in std::fs::read_dir(remote_app::gateway::pictures())?.flatten() {
         if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }

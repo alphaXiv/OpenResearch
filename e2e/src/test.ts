@@ -27,10 +27,31 @@ export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.
   return output('chats.messages', response)
 }
 
-export const told = (state: ChatState, text: string) => ({
-  sent: state.messages.filter(({ role, parts }) => role === 'user' && parts.some((part) => part.text?.includes(text))).length,
-  steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
-})
+export async function showsSteerOnce(page: Page, text: string) {
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toHaveText(text)
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Steering…', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+}
+
+export async function showsTurnOnce(page: Page, text: string, reply: string) {
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.reload()
+  await expect(page.getByText(reply, { exact: true })).toHaveCount(1)
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+}
+
+export async function showsReplyOnce(page: Page, reply: string) {
+  await expect.poll(async () => (await page.getByRole('feed', { name: 'Messages' }).innerText()).split(reply).length - 1).toBe(1)
+}
+
+export async function showsToolRow(page: Page, reply: string, text: string | RegExp) {
+  const article = page.getByRole('article').filter({ hasText: reply })
+  await article.locator('[data-work-toggle]').click()
+  await expect(article.locator('.tool-row')).toHaveText(text)
+}
 
 const RESIZE_NOTICE = 'ResizeObserver loop completed with undelivered notifications.'
 

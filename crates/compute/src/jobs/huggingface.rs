@@ -541,7 +541,7 @@ pub async fn job_usage(
     token: &str,
     namespace: &str,
     job_id: &str,
-) -> Result<Option<orx_usage::MachineUsage>> {
+) -> Result<Option<supervisor_shared::usage::MachineUsage>> {
     #[derive(Deserialize)]
     struct Sample {
         cpu_usage_pct: f64,
@@ -598,7 +598,7 @@ pub async fn job_usage(
             (used as f64 / total as f64 * 1000.0).round() / 10.0
         }
     };
-    Ok(Some(orx_usage::MachineUsage {
+    Ok(Some(supervisor_shared::usage::MachineUsage {
         sampled_at: system::now_ms(),
         cpu_percent: sample.cpu_usage_pct.clamp(0.0, 100.0),
         cpu_cores: sample.cpu_millicores.map_or(1, |millicores| {
@@ -611,7 +611,7 @@ pub async fn job_usage(
             .gpus
             .into_values()
             .enumerate()
-            .map(|(index, gpu)| orx_usage::GpuUsage {
+            .map(|(index, gpu)| supervisor_shared::usage::GpuUsage {
                 index: index as u32,
                 name: String::new(),
                 uuid: None,
@@ -625,7 +625,7 @@ pub async fn job_usage(
                 processes: None,
             })
             .collect(),
-        ..orx_usage::MachineUsage::default()
+        ..supervisor_shared::usage::MachineUsage::default()
     }))
 }
 

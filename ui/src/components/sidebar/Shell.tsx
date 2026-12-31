@@ -270,7 +270,7 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
 
   return (
     <ShellContext value={layout}>
-      <div ref={rootRef} className="app relative flex h-full flex-col">
+      <div ref={rootRef} className="app relative flex h-full flex-col max-md:pt-[env(safe-area-inset-top)]">
         {sidebarShown && <div className="titlebar-sidebar-toggle absolute start-titlebar-toggle top-0 z-10 hidden h-[calc(44px/min(1,var(--desktop-page-zoom,1)))] items-center mac-titlebar:flex">
           <SidebarToggle open={railVisible} onClick={toggleSidebar} />
         </div>}
@@ -1326,7 +1326,7 @@ function Sidebar({
   };
 
   const rail = (
-    <aside style={mobile ? undefined : { width }} className="session-rail relative shrink-0 flex flex-col bg-background min-h-0 [&_.rail-body]:flex-1 [&_.rail-body]:min-h-0 [&_.rail-body]:pt-0 [&_.rail-body]:pb-0 [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 border-e border-e-border overflow-visible">
+    <aside style={mobile ? undefined : { width }} className={`session-rail [--border:var(--material-border)] [--border-variant:var(--material-border-variant)] ${mobile ? "size-full" : ""} relative shrink-0 flex flex-col bg-background min-h-0 [&_.rail-body]:flex-1 [&_.rail-body]:min-h-0 [&_.rail-body]:pt-0 [&_.rail-body]:pb-0 [&_.rail-body]:ps-1 [&_.rail-body]:pe-1 border-e border-e-border overflow-visible`}>
       {!mobile && <div
         className="rail-resizer absolute -end-1 top-0 bottom-0 w-1.5 z-30 cursor-col-resize [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover"
         onPointerDown={onResize}
@@ -1452,7 +1452,7 @@ function Sidebar({
     <Dialog.Root open={visible} onOpenChange={(open) => { if (!open) onCloseMobile(); }}>
       <Dialog.Portal container={portalContainer}>
         <Dialog.Backdrop className="fixed inset-0 z-70 bg-modal-backdrop" />
-        <Dialog.Popup aria-modal="true" aria-label={m.chat_panel_show_sidebar()} className="mobile-rail-dialog fixed inset-y-0 start-0 z-80 outline-none">{rail}</Dialog.Popup>
+        <Dialog.Popup aria-modal="true" aria-label={m.chat_panel_show_sidebar()} className="mobile-rail-dialog fixed inset-y-0 start-0 z-80 w-[min(20rem,calc(100vw-2.5rem))] bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] outline-none">{rail}</Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
   ) : visible ? rail : null;

@@ -97,7 +97,6 @@ pub fn parse_auth_status(exit_code: Option<i32>, stdout: &[u8], sequence: u64) -
 pub(crate) async fn probe_auth_at(bin: &Path, sequence: u64, home: Option<&Path>) -> AuthProbe {
     let mut cmd = probe_command(bin, home);
     cmd.args(["auth", "status", "--json"])
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     match agents_shared::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {

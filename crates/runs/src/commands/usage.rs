@@ -1,17 +1,16 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use api::{blocking_api, ApiError, Command, Method};
 use compute::handle::{handle_of, Handle};
 use futures::future::join_all;
-use orx_host_proto::{Request, Response};
-use orx_usage::{GpuProcess, GpuUsage, MachineUsage, Sampler};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use supervisor_shared::messages::{Request, Response};
+use supervisor_shared::usage::{GpuProcess, GpuUsage, MachineUsage, Sampler};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use system::usage::Cost;
@@ -654,7 +653,7 @@ fn plan(runs: &Runs) -> Result<(Vec<Plan>, Vec<LiveRun>)> {
     entry(&mut plans, "local", String::new());
     let slurm = compute::jobs::slurm::load_settings()?.and_then(|slurm| slurm.host);
     for host in runs.live_hosts() {
-        if !remote::transport::managed(&host) && slurm.as_ref() != Some(&host) {
+        if !ssh::transport::managed(&host) && slurm.as_ref() != Some(&host) {
             entry(&mut plans, "ssh", host);
         }
     }
@@ -1017,13 +1016,13 @@ async fn kubernetes_places(run: &LiveRun) -> Vec<Place> {
                     "--",
                     "sh",
                     "-c",
-                    orx_usage::PROBE,
+                    supervisor_shared::usage::PROBE,
                 ],
             )
             .await;
             let mut place = Place::on(node, &run.target);
             match probe {
-                Ok(out) => place.usage = Some(orx_usage::parse_probe(&out)),
+                Ok(out) => place.usage = Some(supervisor_shared::usage::parse_probe(&out)),
                 Err(error) => {
                     place.gap = Some(format!("Couldn't read usage inside pod {pod}: {error}"))
                 }
@@ -1480,7 +1479,6 @@ async fn kubectl(context: Option<&str>, args: &[&str]) -> std::result::Result<St
     }
     cmd.arg("--request-timeout=10s")
         .args(args)
-        .stdin(Stdio::null())
         .kill_on_drop(true);
     let out = tokio::time::timeout(KUBECTL_TIMEOUT, cmd.output())
         .await

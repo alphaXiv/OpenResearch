@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, Semaphore};
 
-use keep::{Kept, KeptHandle};
+use keeper_client::{Kept, KeptHandle};
 use system::error::Result;
 
 const REPLIES_TO_READ_A_STEER: u8 = 2;
@@ -260,7 +260,7 @@ pub(super) fn connect(
             while let Some(line) = messages.next_line().await? {
                 let mut value: Value = serde_json::from_str(&line)?;
                 if value["method"] == "$/cancel_request" {
-                    if keep::handing_off() {
+                    if keeper_client::handing_off() {
                         continue;
                     }
                     if let Some(id) = value.pointer_mut("/params/requestId") {
@@ -535,7 +535,7 @@ pub(super) fn connect(
 /// The agent's next JSON-RPC message and the offset after it. The SDK answers every line that
 /// is not JSON with a parse error, and some agents exit on it, so other lines are set aside.
 async fn next_message(
-    lines: &mut keep::KeptLines,
+    lines: &mut keeper_client::KeptLines,
     discarded: &Mutex<String>,
 ) -> Result<Option<(Value, u64)>> {
     while let Some((mut line, offset)) = lines.next_line().await? {
