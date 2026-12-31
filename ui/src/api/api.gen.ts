@@ -522,7 +522,7 @@ export type OnboardingCompletion = { project: ProjectView; selection: DemoSelect
 
 export type OpenCodeError = { error: string; code: UnlistedCode } | ApiError;
 
-export type OpenCodeFormField = { key: string; type: string; title?: string; description?: string; placeholder?: string; required?: boolean; default?: string | number | boolean; options?: { value: string; label: string; description?: string }[]; when?: { key: string; op: "eq" | "neq"; value: string | number | boolean }[] };
+export type OpenCodeFormField = { key: string; type: string; title?: string; description?: string; placeholder?: string; required?: boolean; hidden?: boolean; default?: string | number | boolean; options?: { value: string; label: string; description?: string }[]; when?: { key: string; op: "eq" | "neq"; value: string | number | boolean }[] };
 
 export type OpenCodeSignInCode = { code: string };
 

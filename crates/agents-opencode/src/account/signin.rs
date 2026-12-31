@@ -257,6 +257,7 @@ impl schemars::JsonSchema for FormField {
                 "description": { "type": "string" },
                 "placeholder": { "type": "string" },
                 "required": { "type": "boolean" },
+                "hidden": { "type": "boolean" },
                 "default": answer,
                 "options": {
                     "type": "array",

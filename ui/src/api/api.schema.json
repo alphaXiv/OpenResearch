@@ -13587,6 +13587,9 @@
         "required": {
           "type": "boolean"
         },
+        "hidden": {
+          "type": "boolean"
+        },
         "default": {
           "type": [
             "string",

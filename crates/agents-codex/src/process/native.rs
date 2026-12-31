@@ -18,7 +18,7 @@ const CODEX_SKILLS_DIR: &str = ".agents/skills";
 pub(crate) static SPEC: AgentSpec = {
     let mut spec = AgentSpec::base(
         Harness::Codex,
-        "OpenAI Codex",
+        "Codex",
         codex_options,
         CODEX_SKILLS_DIR,
         &["visualize:visualize"],

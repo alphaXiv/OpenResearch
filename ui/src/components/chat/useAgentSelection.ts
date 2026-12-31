@@ -10,7 +10,7 @@ import { m } from "@/paraglide/messages.js";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
 import { isTurnStatusPart, isUsageLimitPart } from "@/utils/chat/chatRendering";
 import type { ComposerSettings } from "@/utils/chat/composerStash";
-import { defaultSelection, deriveComposerSelection, keepsUnlistedModel, sameAgent, selectionHarness } from "@/utils/chat/modelSelection";
+import { defaultSelection, deriveComposerSelection, keepsUnlistedModel, sameAgent, selectionHarness, skipTurnedOffAgent } from "@/utils/chat/modelSelection";
 import { latestTurnIndex } from "@/utils/chat/turns";
 
 const EMPTY_HARNESSES: Harness[] = [];
@@ -91,7 +91,7 @@ export function useAgentSelection(
       reasoningLevel: sessionOverride.reasoningLevel ?? openSession.reasoningLevel,
       ...waitingTarget,
     }
-    : savedSelection && { ...savedSelection, ...sessionOverride });
+    : savedSelection && skipTurnedOffAgent(harnesses, { ...savedSelection, ...sessionOverride }));
   const nativeSession = pendingAgent ? null : openSession;
   const activeHarness = sessionAcpHarness(nativeSession, selectionHarness(harnesses, rawSelection));
   const acpOptions = nativeOptions(nativeSession?.nativeConfiguration, { model: m.model_picker_model(), mode: m.model_picker_mode() });

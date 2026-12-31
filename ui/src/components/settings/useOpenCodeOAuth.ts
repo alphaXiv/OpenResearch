@@ -31,13 +31,14 @@ export function useOpenCodeOAuth(record: ReturnType<typeof useNewAgentRecord>, i
     const methodId = method.method ?? (found?.type === "oauth" ? found.id : undefined);
     if (!methodId) throw new Error(m.add_agent_oauth_unavailable({ name: from.name }));
     const form = found?.type === "oauth" ? found.form : undefined;
-    if (form?.length && !answer) {
-      setAnswers(Object.fromEntries(form.flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]])));
+    const defaults = Object.fromEntries((form ?? []).flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]]));
+    if (form?.some((field) => !field.hidden) && !answer) {
+      setAnswers(defaults);
       setQuestions({ method, from, fields: form });
       return;
     }
     const recordName = record.freeName(from.name, method.integration);
-    setSignIn({ ...await call("opencode.signIn.start", null, { integration: method.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
+    setSignIn({ ...await call("opencode.signIn.start", null, { integration: method.integration, method: methodId, name: recordName, ...(form?.length ? { answer: answer ?? defaults } : {}) }), replaced: Boolean(target?.connected) });
     record.setName(recordName);
   });
 
@@ -46,7 +47,7 @@ export function useOpenCodeOAuth(record: ReturnType<typeof useNewAgentRecord>, i
     setSignIn,
     start,
     questions: questions && {
-      fields,
+      fields: fields.filter((field) => !field.hidden),
       answers,
       complete: !fields.some((field) => field.required && !(field.key in answered)),
       answer: (key: string, value: OpenCodeAnswer) => setAnswers((current) => ({ ...current, [key]: value })),
