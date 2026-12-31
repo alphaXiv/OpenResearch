@@ -45,10 +45,10 @@ impl SessionIo {
         if let Some(sender) = events.as_ref() {
             return sender.send(event).is_ok();
         }
-        if matches!(event, Event::Update(_) | Event::TerminalOutput { .. }) {
-            if let Some(replay) = self.replay.lock().unwrap().as_mut() {
-                replay.push(event);
-            }
+        if matches!(event, Event::Update(_) | Event::TerminalOutput { .. })
+            && let Some(replay) = self.replay.lock().unwrap().as_mut()
+        {
+            replay.push(event);
         }
         false
     }

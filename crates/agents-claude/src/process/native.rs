@@ -270,14 +270,13 @@ pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
         .iter()
         .map(|name| (*name, "off"))
         .collect();
-    if cfg!(debug_assertions) {
-        if let Ok(checkout) =
+    if cfg!(debug_assertions)
+        && let Ok(checkout) =
             system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        {
-            let checkout = checkout.to_string_lossy();
-            settings["claudeMdExcludes"] =
-                serde_json::json!([format!("{checkout}/*"), format!("{checkout}/.claude/**")]);
-        }
+    {
+        let checkout = checkout.to_string_lossy();
+        settings["claudeMdExcludes"] =
+            serde_json::json!([format!("{checkout}/*"), format!("{checkout}/.claude/**")]);
     }
     Ok(settings.to_string())
 }

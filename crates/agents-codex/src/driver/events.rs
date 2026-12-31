@@ -40,18 +40,17 @@ pub(super) fn apply_notification(
             ctx.sink.report(Report::PlanLimitsChanged);
         }
         "thread/tokenUsage/updated" => {
-            if let Some(last) = params.pointer("/tokenUsage/last") {
-                if let Some(used_tokens) =
+            if let Some(last) = params.pointer("/tokenUsage/last")
+                && let Some(used_tokens) =
                     codex_native_usage(last).total().filter(|total| *total > 0)
-                {
-                    ctx.sink.report(Report::Context(ContextUsage {
-                        used_tokens,
-                        context_window: params
-                            .pointer("/tokenUsage/modelContextWindow")
-                            .and_then(Value::as_u64),
-                        ..Default::default()
-                    }));
-                }
+            {
+                ctx.sink.report(Report::Context(ContextUsage {
+                    used_tokens,
+                    context_window: params
+                        .pointer("/tokenUsage/modelContextWindow")
+                        .and_then(Value::as_u64),
+                    ..Default::default()
+                }));
             }
         }
         "item/started" | "item/completed" => {
@@ -96,11 +95,11 @@ pub(super) fn apply_notification(
                     None,
                 ));
             }
-            if let Some(part) = ctx.sink.parts().iter_mut().find(|p| p.id == item_id) {
-                if let Some(state) = part.state.as_mut() {
-                    let output = state.output.get_or_insert_with(String::new);
-                    output.push_str(delta);
-                }
+            if let Some(part) = ctx.sink.parts().iter_mut().find(|p| p.id == item_id)
+                && let Some(state) = part.state.as_mut()
+            {
+                let output = state.output.get_or_insert_with(String::new);
+                output.push_str(delta);
             }
         }
         "error" => {
@@ -252,8 +251,8 @@ pub(super) fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
             // renamed, not new content (OR-181) — adopt the authoritative text in
             // place. An empty part carries no evidence of which item it is.
             if !id_exists && renamable_text_kind(item) {
-                if let Some(question) = part.prompt.as_ref() {
-                    if let Some(previous) = parts.iter().find(|prior| {
+                if let Some(question) = part.prompt.as_ref()
+                    && let Some(previous) = parts.iter().find(|prior| {
                         !claimed.contains(&prior.id)
                             && prior.prompt.as_ref().is_some_and(|prompt| {
                                 prompt.native_id.is_none()
@@ -264,10 +263,10 @@ pub(super) fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
                                         .map(|option| &option.label)
                                         .eq(question.options.iter().map(|option| &option.label))
                             })
-                    }) {
-                        claimed.push(previous.id.clone());
-                        continue;
-                    }
+                    })
+                {
+                    claimed.push(previous.id.clone());
+                    continue;
                 }
                 let incoming = part.text.as_deref().unwrap_or("");
                 let renamed = parts.iter().position(|prior| {
@@ -300,10 +299,10 @@ fn renamable_text_kind(item: &Value) -> bool {
 pub(super) fn settle_interrupted_parts(parts: &mut [WirePart]) {
     for part in parts {
         settle_interrupted_parts(&mut part.children);
-        if let Some(state) = part.state.as_mut() {
-            if state.status == "running" {
-                state.status = "interrupted".into();
-            }
+        if let Some(state) = part.state.as_mut()
+            && state.status == "running"
+        {
+            state.status = "interrupted".into();
         }
     }
 }

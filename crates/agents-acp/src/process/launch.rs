@@ -197,12 +197,11 @@ impl StderrLog {
 
 impl Drop for StderrLog {
     fn drop(&mut self) {
-        if self.temporary {
-            if let Err(error) = std::fs::remove_file(&self.path) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    eprintln!("orx up: could not remove {}: {error}", self.path.display());
-                }
-            }
+        if self.temporary
+            && let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("orx up: could not remove {}: {error}", self.path.display());
         }
     }
 }
@@ -348,12 +347,12 @@ pub(super) async fn connect(
                                 events.notify(SessionNote::SessionChanged { busy });
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
-                            if !delivered && update["sessionUpdate"] == "session_info_update" {
-                                if let (Some(title), Some(events)) =
+                            if !delivered
+                                && update["sessionUpdate"] == "session_info_update"
+                                && let (Some(title), Some(events)) =
                                     (update["title"].as_str(), &events)
-                                {
-                                    events.notify(SessionNote::Title { title, busy: false });
-                                }
+                            {
+                                events.notify(SessionNote::Title { title, busy: false });
                             }
                         }
                         Ok(())
@@ -488,12 +487,11 @@ pub(super) async fn connect(
                         id: id.clone(),
                         request: request.params,
                     }) && !keeper_client::handing_off()
+                        && let Some(pending) = requests.permissions.lock().unwrap().remove(&id)
                     {
-                        if let Some(pending) = requests.permissions.lock().unwrap().remove(&id) {
-                            let _ = pending
-                                .responder
-                                .respond(json!({"outcome": {"outcome": "cancelled"}}));
-                        }
+                        let _ = pending
+                            .responder
+                            .respond(json!({"outcome": {"outcome": "cancelled"}}));
                     }
                     request_wire.processed();
                     Ok(())

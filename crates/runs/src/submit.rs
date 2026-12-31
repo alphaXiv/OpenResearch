@@ -163,10 +163,10 @@ impl Engine {
                 }
                 continue;
             };
-            if let Some(submitter) = &fence.submitter {
-                if !process::ensure_gone(submitter).await {
-                    return self.unknown(run_id, "The previous submitter could not be stopped.");
-                }
+            if let Some(submitter) = &fence.submitter
+                && !process::ensure_gone(submitter).await
+            {
+                return self.unknown(run_id, "The previous submitter could not be stopped.");
             }
             let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
             let recovery_fence = StoreFence {
@@ -435,21 +435,20 @@ where
         .open(dir.join(&experiment.id))?;
     let mut lock = fd_lock::RwLock::new(file);
     let _guard = lock.write()?;
-    if !args.force {
-        if let Some(run) = RunsDb(&store)
+    if !args.force
+        && let Some(run) = RunsDb(&store)
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
             .find(|run| !crate::db::is_terminal_status(&run.status))
-        {
-            return Err(anyhow!(
-                "Run {} is already in flight for this experiment ({}). Wait for it with \
+    {
+        return Err(anyhow!(
+            "Run {} is already in flight for this experiment ({}). Wait for it with \
                  `orx exp wait {exp}`; cancel it with `orx exp cancel {exp}` only if it \
                  should stop, or pass --force to launch anyway.",
-                run.id,
-                run.status,
-                exp = experiment.id
-            ));
-        }
+            run.id,
+            run.status,
+            exp = experiment.id
+        ));
     }
     let settings = RunsDb(&store).experiment_monitor_settings(&experiment.id)?;
     let has_time_limit = launch.options["timeout_seconds"]
@@ -467,16 +466,16 @@ where
         telemetry_report: report,
     })
     .await?;
-    if project.github_enabled() {
-        if let Err(error) = projects::git::Repo::open(&project.repo_path).publish(
+    if project.github_enabled()
+        && let Err(error) = projects::git::Repo::open(&project.repo_path).publish(
             &branch,
             &project.github_owner,
             &project.github_repo,
-        ) {
-            eprintln!(
+        )
+    {
+        eprintln!(
                 "GitHub sync could not start; compute is already running from the local commit: {error}"
             );
-        }
     }
     Ok(run_id)
 }

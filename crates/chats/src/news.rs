@@ -352,10 +352,10 @@ async fn deliver_claimed_news(
             item.settle(&store, chat.leases(), token, told)?;
         }
     }
-    if let Err(error) = submitted {
-        if !chat.turns.state().occupied(session_id).await.is_some() {
-            eprintln!("orx up: news for {session_id}: {error}");
-        }
+    if let Err(error) = submitted
+        && !chat.turns.state().occupied(session_id).await.is_some()
+    {
+        eprintln!("orx up: news for {session_id}: {error}");
     }
     Ok(())
 }

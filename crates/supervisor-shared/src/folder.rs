@@ -122,53 +122,53 @@ pub fn cleanup(dir: &Path) -> io::Result<CleanupAck> {
         return Ok(CleanupAck::NothingLingering);
     }
     let identity: ProcessIdentity = read_json(&dir.join("wrapper.json"))?;
-    if identity.node == processes::node()? && !processes::alive(&identity)? {
-        if let Some(_ownership) = lock(&dir.join("wrapper.lock"))? {
-            let proof = if identity.boot_id != processes::boot_id()? {
-                ProcessOutcome {
-                    processes: Vec::new(),
-                    outcome: CancelOutcome::Verified,
+    if identity.node == processes::node()?
+        && !processes::alive(&identity)?
+        && let Some(_ownership) = lock(&dir.join("wrapper.lock"))?
+    {
+        let proof = if identity.boot_id != processes::boot_id()? {
+            ProcessOutcome {
+                processes: Vec::new(),
+                outcome: CancelOutcome::Verified,
+            }
+        } else {
+            let tag = fs::read_to_string(dir.join("started"))?;
+            if tag.trim().is_empty() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "empty run tag"));
+            }
+            let scan = |known: &[Survivor]| -> io::Result<processes::Scan> {
+                let mut scan = processes::scan(Some(&identity), tag.trim(), false, THOROUGH_RETRY)?;
+                scan.include(known)?;
+                scan.complete = scan.unreadable.is_empty()
+                    && !dir.join("cancel.sh").try_exists()?
+                    && !tags_hidden();
+                Ok(scan)
+            };
+            let before = scan(&proof.processes)?;
+            let known: Vec<_> = before
+                .processes
+                .iter()
+                .map(processes::Process::survivor)
+                .collect();
+            for process in &before.processes {
+                if let Err(error) = processes::signal(process, libc::SIGKILL)
+                    && !missing_process(&error)
+                {
+                    return Err(error);
                 }
-            } else {
-                let tag = fs::read_to_string(dir.join("started"))?;
-                if tag.trim().is_empty() {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "empty run tag"));
-                }
-                let scan = |known: &[Survivor]| -> io::Result<processes::Scan> {
-                    let mut scan =
-                        processes::scan(Some(&identity), tag.trim(), false, THOROUGH_RETRY)?;
-                    scan.include(known)?;
-                    scan.complete = scan.unreadable.is_empty()
-                        && !dir.join("cancel.sh").try_exists()?
-                        && !tags_hidden();
-                    Ok(scan)
-                };
-                let before = scan(&proof.processes)?;
-                let known: Vec<_> = before
+            }
+            let after = scan(&known)?;
+            ProcessOutcome {
+                outcome: after.outcome(true),
+                processes: after
                     .processes
                     .iter()
                     .map(processes::Process::survivor)
-                    .collect();
-                for process in &before.processes {
-                    if let Err(error) = processes::signal(process, libc::SIGKILL) {
-                        if !missing_process(&error) {
-                            return Err(error);
-                        }
-                    }
-                }
-                let after = scan(&known)?;
-                ProcessOutcome {
-                    outcome: after.outcome(true),
-                    processes: after
-                        .processes
-                        .iter()
-                        .map(processes::Process::survivor)
-                        .collect(),
-                }
-            };
-            publish(&dir.join("cleanup.json"), &proof)?;
-            return Ok(CleanupAck::Accepted);
-        }
+                    .collect(),
+            }
+        };
+        publish(&dir.join("cleanup.json"), &proof)?;
+        return Ok(CleanupAck::Accepted);
     }
     request(dir, "cleanup.req")?;
     Ok(CleanupAck::Accepted)
@@ -189,24 +189,25 @@ pub fn request(dir: &Path, name: &str) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
-    if let Ok(identity) = read_json::<ProcessIdentity>(&dir.join("wrapper.json")) {
-        if identity.node == processes::node()? && processes::alive(&identity)? {
-            match processes::process(identity.pid) {
-                Ok(process) if process.starttime == identity.starttime => {
-                    match processes::signal(&process, libc::SIGUSR1) {
-                        Ok(()) => return Ok(true),
-                        Err(error)
-                            if error.raw_os_error() == Some(libc::ESRCH)
-                                || error.kind() == io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(error),
-                    }
+    if let Ok(identity) = read_json::<ProcessIdentity>(&dir.join("wrapper.json"))
+        && identity.node == processes::node()?
+        && processes::alive(&identity)?
+    {
+        match processes::process(identity.pid) {
+            Ok(process) if process.starttime == identity.starttime => {
+                match processes::signal(&process, libc::SIGUSR1) {
+                    Ok(()) => return Ok(true),
+                    Err(error)
+                        if error.raw_os_error() == Some(libc::ESRCH)
+                            || error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
                 }
-                Ok(_) => {}
-                Err(error)
-                    if error.raw_os_error() == Some(libc::ESRCH)
-                        || error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
             }
+            Ok(_) => {}
+            Err(error)
+                if error.raw_os_error() == Some(libc::ESRCH)
+                    || error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     Ok(false)
@@ -251,12 +252,12 @@ pub fn state(dir: &Path) -> io::Result<RunState> {
     };
     match receipt {
         Ok(Some(receipt)) => {
-            if receipt.reason == ExitReason::Cancelled && matches!(alive, Ok(false)) {
-                if let Ok(identity) = &identity {
-                    if identity.node == processes::node()? {
-                        cleanup(dir)?;
-                    }
-                }
+            if receipt.reason == ExitReason::Cancelled
+                && matches!(alive, Ok(false))
+                && let Ok(identity) = &identity
+                && identity.node == processes::node()?
+            {
+                cleanup(dir)?;
             }
             return Ok(RunState::Exited { receipt });
         }
@@ -272,42 +273,40 @@ pub fn state(dir: &Path) -> io::Result<RunState> {
     }
     if dir.join("started").try_exists()? {
         let untagged = tags_hidden();
-        if let Ok(identity) = identity {
-            if identity.node == processes::node()? {
-                if identity.boot_id != processes::boot_id()? {
-                    return Ok(RunState::Lost {
-                        reason: "host rebooted".into(),
-                    });
-                }
-                if !dir.join("cancel.sh").try_exists()? {
-                    let tag = fs::read_to_string(dir.join("started"))?;
-                    if !tag.trim().is_empty() {
-                        let mut scan =
-                            processes::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
-                        let grace_over = match fs::metadata(dir.join("cancel.req")) {
-                            Ok(request) => {
-                                request.modified()?.elapsed().unwrap_or_default() >= TERM_GRACE
-                            }
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                            Err(error) => return Err(error),
-                        };
-                        if grace_over && !scan.processes.is_empty() {
-                            for process in &scan.processes {
-                                match processes::signal(process, libc::SIGKILL) {
-                                    Err(error) if !missing_process(&error) => return Err(error),
-                                    _ => {}
-                                }
-                            }
-                            scan =
-                                processes::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
+        if let Ok(identity) = identity
+            && identity.node == processes::node()?
+        {
+            if identity.boot_id != processes::boot_id()? {
+                return Ok(RunState::Lost {
+                    reason: "host rebooted".into(),
+                });
+            }
+            if !dir.join("cancel.sh").try_exists()? {
+                let tag = fs::read_to_string(dir.join("started"))?;
+                if !tag.trim().is_empty() {
+                    let mut scan =
+                        processes::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
+                    let grace_over = match fs::metadata(dir.join("cancel.req")) {
+                        Ok(request) => {
+                            request.modified()?.elapsed().unwrap_or_default() >= TERM_GRACE
                         }
-                        if scan.processes.is_empty() && scan.unreadable.is_empty() && !untagged {
-                            return Ok(RunState::Lost {
-                                reason:
-                                    "its supervisor died; no run process remains that orx can see"
-                                        .into(),
-                            });
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                        Err(error) => return Err(error),
+                    };
+                    if grace_over && !scan.processes.is_empty() {
+                        for process in &scan.processes {
+                            match processes::signal(process, libc::SIGKILL) {
+                                Err(error) if !missing_process(&error) => return Err(error),
+                                _ => {}
+                            }
                         }
+                        scan = processes::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
+                    }
+                    if scan.processes.is_empty() && scan.unreadable.is_empty() && !untagged {
+                        return Ok(RunState::Lost {
+                            reason: "its supervisor died; no run process remains that orx can see"
+                                .into(),
+                        });
                     }
                 }
             }
@@ -349,10 +348,11 @@ pub fn cancel(dir: &Path) -> io::Result<CancelAck> {
     }
     if !dir.join("started").try_exists()? {
         let _gate = start_gate(dir)?;
-        if let Some(_ownership) = lock(&dir.join("wrapper.lock"))? {
-            if !dir.join("started").try_exists()? && receipt(dir)?.is_none() {
-                publish(&dir.join("exit.json"), &cancelled_before_start())?;
-            }
+        if let Some(_ownership) = lock(&dir.join("wrapper.lock"))?
+            && !dir.join("started").try_exists()?
+            && receipt(dir)?.is_none()
+        {
+            publish(&dir.join("exit.json"), &cancelled_before_start())?;
         }
         return Ok(CancelAck::Accepted);
     }
@@ -360,14 +360,14 @@ pub fn cancel(dir: &Path) -> io::Result<CancelAck> {
     if identity.node != processes::node()? || identity.boot_id != processes::boot_id()? {
         return Ok(CancelAck::Accepted);
     }
-    if let Ok(tag) = fs::read_to_string(dir.join("started")) {
-        if !tag.trim().is_empty() {
-            let mut scan = processes::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
-            let known = latest_proof(dir)?.map_or_else(Vec::new, |proof| proof.processes);
-            scan.include(&known)?;
-            for process in &scan.processes {
-                let _ = processes::signal(process, libc::SIGTERM);
-            }
+    if let Ok(tag) = fs::read_to_string(dir.join("started"))
+        && !tag.trim().is_empty()
+    {
+        let mut scan = processes::scan(Some(&identity), tag.trim(), false, QUICK_RETRY)?;
+        let known = latest_proof(dir)?.map_or_else(Vec::new, |proof| proof.processes);
+        scan.include(&known)?;
+        for process in &scan.processes {
+            let _ = processes::signal(process, libc::SIGTERM);
         }
     }
     Ok(CancelAck::WrapperGone)

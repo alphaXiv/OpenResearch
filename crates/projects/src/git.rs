@@ -673,30 +673,29 @@ fn initialize(path: &Path, state: RepositoryState) -> Result<()> {
 
     if let Err(error) = result {
         let mut cleanup_errors = Vec::new();
-        if let Some((exclude_path, backup)) = &git_exclude_backup {
-            if let Err(restore_error) = restore_file(exclude_path, backup) {
-                cleanup_errors.push(format!(
-                    "failed to restore {}: {restore_error}",
-                    exclude_path.display()
-                ));
-            }
+        if let Some((exclude_path, backup)) = &git_exclude_backup
+            && let Err(restore_error) = restore_file(exclude_path, backup)
+        {
+            cleanup_errors.push(format!(
+                "failed to restore {}: {restore_error}",
+                exclude_path.display()
+            ));
         }
-        if let Some(backup) = &snapshot.gitignore_backup {
-            if let Err(restore_error) = restore_file(&root.join(".gitignore"), backup) {
-                cleanup_errors.push(format!(
+        if let Some(backup) = &snapshot.gitignore_backup
+            && let Err(restore_error) = restore_file(&root.join(".gitignore"), backup)
+        {
+            cleanup_errors.push(format!(
                     "failed to restore .gitignore, which may still contain OpenResearch exclusions: {restore_error}"
                 ));
-            }
         }
-        if let Some(git_dir) = created_git_dir {
-            if let Err(cleanup_error) = std::fs::remove_dir_all(&git_dir) {
-                if cleanup_error.kind() != std::io::ErrorKind::NotFound {
-                    cleanup_errors.push(format!(
-                        "failed to remove the incomplete repository at {}: {cleanup_error}",
-                        git_dir.display()
-                    ));
-                }
-            }
+        if let Some(git_dir) = created_git_dir
+            && let Err(cleanup_error) = std::fs::remove_dir_all(&git_dir)
+            && cleanup_error.kind() != std::io::ErrorKind::NotFound
+        {
+            cleanup_errors.push(format!(
+                "failed to remove the incomplete repository at {}: {cleanup_error}",
+                git_dir.display()
+            ));
         }
         if !cleanup_errors.is_empty() {
             return Err(anyhow!(
@@ -1637,10 +1636,10 @@ impl Repo {
         }
         for prefix in ["refs/heads/", "refs/remotes/origin/"] {
             let full = format!("{prefix}{name}");
-            if let Ok(sha) = git(Some(repo), &["rev-parse", "--verify", "--quiet", &full]) {
-                if !sha.is_empty() {
-                    return Ok(Some(sha));
-                }
+            if let Ok(sha) = git(Some(repo), &["rev-parse", "--verify", "--quiet", &full])
+                && !sha.is_empty()
+            {
+                return Ok(Some(sha));
             }
         }
         Ok(None)

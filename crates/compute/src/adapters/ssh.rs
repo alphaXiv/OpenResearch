@@ -510,15 +510,16 @@ pub(super) fn observations(run: String, summary: &Summary) -> Vec<(String, Obser
         },
         std::vec::Vec::is_empty,
     );
-    if let (Some(processes), RunState::Exited { receipt }) = (processes, &summary.state) {
-        if receipt.reason == ExitReason::Exited && !processes.is_empty() {
-            result.push((
-                run.clone(),
-                Observation::Lingering {
-                    pids: processes.iter().map(|process| process.pid).collect(),
-                },
-            ));
-        }
+    if let (Some(processes), RunState::Exited { receipt }) = (processes, &summary.state)
+        && receipt.reason == ExitReason::Exited
+        && !processes.is_empty()
+    {
+        result.push((
+            run.clone(),
+            Observation::Lingering {
+                pids: processes.iter().map(|process| process.pid).collect(),
+            },
+        ));
     }
     if let Some(len) = summary.log_len {
         result.push((run.clone(), Observation::Log { len }));

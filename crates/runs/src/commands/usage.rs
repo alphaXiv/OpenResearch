@@ -365,10 +365,10 @@ static THIS_COMPUTER: Mutex<ThisComputer> = Mutex::new(ThisComputer {
 
 fn this_computer() -> MachineUsage {
     let mut latest = THIS_COMPUTER.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((at, usage)) = &latest.sample {
-        if at.elapsed() < THIS_COMPUTER_TTL {
-            return usage.clone();
-        }
+    if let Some((at, usage)) = &latest.sample
+        && at.elapsed() < THIS_COMPUTER_TTL
+    {
+        return usage.clone();
     }
     let usage = latest.sampler.sample();
     latest.sample = Some((Instant::now(), usage.clone()));
@@ -1038,10 +1038,11 @@ async fn slurm(runs: &Runs, plan: &Plan) -> Option<Target> {
     let mut target = Target::new(plan);
     let mut jobs: HashMap<&str, &str> = HashMap::new();
     for run in &plan.runs {
-        if let Some(Handle::Slurm { job: Some(job), .. }) = &run.handle {
-            if !job.is_empty() && job.chars().all(|c| c.is_ascii_digit() || c == '_') {
-                jobs.insert(job.as_str(), run.id.as_str());
-            }
+        if let Some(Handle::Slurm { job: Some(job), .. }) = &run.handle
+            && !job.is_empty()
+            && job.chars().all(|c| c.is_ascii_digit() || c == '_')
+        {
+            jobs.insert(job.as_str(), run.id.as_str());
         }
     }
     let ids = jobs.keys().copied().collect::<Vec<_>>().join(",");
@@ -1402,10 +1403,10 @@ fn parse_dcgm(text: &str, runs_by_pod: &HashMap<(&str, &str), &str>) -> Vec<GpuU
             power_limit_watts: None,
             processes: None,
         });
-        if let (Some(namespace), Some(pod)) = (labels.get("namespace"), labels.get("pod")) {
-            if !pod.is_empty() {
-                pods.insert(index, (namespace.clone(), pod.clone()));
-            }
+        if let (Some(namespace), Some(pod)) = (labels.get("namespace"), labels.get("pod"))
+            && !pod.is_empty()
+        {
+            pods.insert(index, (namespace.clone(), pod.clone()));
         }
         match name {
             "DCGM_FI_DEV_GPU_UTIL" => gpu.utilization = Some(value),
@@ -1420,10 +1421,10 @@ fn parse_dcgm(text: &str, runs_by_pod: &HashMap<(&str, &str), &str>) -> Vec<GpuU
         }
     }
     for gpu in gpus.values_mut() {
-        if gpu.memory_total_bytes.is_none() {
-            if let (Some(used), Some(free)) = (gpu.memory_used_bytes, free_mib.get(&gpu.index)) {
-                gpu.memory_total_bytes = Some(used + (free * MIB) as u64);
-            }
+        if gpu.memory_total_bytes.is_none()
+            && let (Some(used), Some(free)) = (gpu.memory_used_bytes, free_mib.get(&gpu.index))
+        {
+            gpu.memory_total_bytes = Some(used + (free * MIB) as u64);
         }
     }
     if !pods.is_empty() {

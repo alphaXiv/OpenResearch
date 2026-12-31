@@ -153,24 +153,22 @@ pub(super) async fn merge_projection(
             && message
                 .pointer("/time/completed")
                 .is_some_and(|value| !value.is_null())
-        {
-            if let Some(error) = message
+            && let Some(error) = message
                 .get("error")
                 .filter(|error| !error.is_null() && !is_interrupted_step(error))
-            {
-                let message = error_text(error);
-                ctx.sink.report(Report::NativeRetryExhausted);
-                if let Some(wait) = error_retry_after_ms(error) {
-                    let mut resets = ctx.sink.view().usage_resets.clone();
-                    resets.model = Some(system::now_ms().saturating_add(wait));
-                    ctx.sink.report(Report::UsageResets(resets));
-                }
-                ctx.sink.report(Report::Failed {
-                    kind: "opencode_terminal",
-                    message: message.clone(),
-                });
-                return Err(anyhow!("OpenCode V2: {message}"));
+        {
+            let message = error_text(error);
+            ctx.sink.report(Report::NativeRetryExhausted);
+            if let Some(wait) = error_retry_after_ms(error) {
+                let mut resets = ctx.sink.view().usage_resets.clone();
+                resets.model = Some(system::now_ms().saturating_add(wait));
+                ctx.sink.report(Report::UsageResets(resets));
             }
+            ctx.sink.report(Report::Failed {
+                kind: "opencode_terminal",
+                message: message.clone(),
+            });
+            return Err(anyhow!("OpenCode V2: {message}"));
         }
         answered |= message
             .pointer("/time/completed")

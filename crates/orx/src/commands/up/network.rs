@@ -43,10 +43,10 @@ impl command::Command for GetPublicNetwork {
         static CACHE: LazyLock<Mutex<Option<(Instant, PublicNetwork)>>> =
             LazyLock::new(|| Mutex::new(None));
         let mut cache = CACHE.lock().await;
-        if let Some((at, network)) = cache.as_ref() {
-            if at.elapsed() < Duration::from_secs(300) {
-                return Ok(network.clone());
-            }
+        if let Some((at, network)) = cache.as_ref()
+            && at.elapsed() < Duration::from_secs(300)
+        {
+            return Ok(network.clone());
         }
 
         let lookup = system::net::remote_client()

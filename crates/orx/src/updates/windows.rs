@@ -87,7 +87,8 @@ pub(super) fn await_replaced_parent() -> bool {
     else {
         return false;
     };
-    std::env::remove_var(RELAUNCH_WAIT_PID_ENV);
+    // SAFETY: changing the environment is always safe on Windows.
+    unsafe { std::env::remove_var(RELAUNCH_WAIT_PID_ENV) };
     // SAFETY: plain syscalls; the handle is closed on every path out.
     unsafe {
         let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);

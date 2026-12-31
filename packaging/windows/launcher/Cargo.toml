@@ -1,7 +1,7 @@
 [package]
 name = "openresearch-launcher"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "OpenResearch.exe: starts the orx.exe beside it as the Windows desktop app"
 license = "MIT"
 publish = false

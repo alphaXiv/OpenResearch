@@ -125,12 +125,11 @@ impl command::Command for CompleteOnboarding {
             .transpose()?;
         let profile_for_event = profile.clone();
         let completion = tokio::task::spawn_blocking(move || -> Result<_> {
-            if let Some(profile) = profile {
-                if let Err(error) =
+            if let Some(profile) = profile
+                && let Err(error) =
                     system::settings::update(|settings| settings.set_profile(profile))
-                {
-                    eprintln!("orx up: could not save the research profile: {error:#}");
-                }
+            {
+                eprintln!("orx up: could not save the research profile: {error:#}");
             }
             let completion = local::demo::complete_onboarding(selection)?;
             let store = Store::open()?;

@@ -412,10 +412,8 @@ pub fn is_broken_spawn_io(error: &std::io::Error) -> bool {
 
 pub async fn probe_bin(bin: &Path, copy: Option<&ManagedCopy>) -> BinProbe {
     let managed = copy.is_some_and(|copy| version_of(copy, bin).is_some());
-    if !managed {
-        if let Some(version) = path_version(bin).or_else(|| pe_version(bin)) {
-            return BinProbe::Answered(Some(version));
-        }
+    if !managed && let Some(version) = path_version(bin).or_else(|| pe_version(bin)) {
+        return BinProbe::Answered(Some(version));
     }
     let mut cmd = system::process::tokio_command(bin);
     cmd.arg("--version");

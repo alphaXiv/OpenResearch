@@ -99,11 +99,9 @@ async fn codex_exec_one_shot(
         let mut usage = None;
         let finished = tokio::time::timeout_at(deadline, async {
             while let Ok(Some(line)) = lines.next_line().await {
-                if tool_free {
-                    if let Some(refusal) = exec_line_tool(&line) {
-                        let _ = child.kill().await;
-                        return Err(anyhow!("{refusal}"));
-                    }
+                if tool_free && let Some(refusal) = exec_line_tool(&line) {
+                    let _ = child.kill().await;
+                    return Err(anyhow!("{refusal}"));
                 }
                 if let Some(text) = exec_line_agent_message(&line) {
                     last = Some(text);

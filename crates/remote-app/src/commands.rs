@@ -242,12 +242,11 @@ async fn update_remote_host(
                                 .any(|entry| {
                                     entry.get("host").and_then(Value::as_str) == Some(&existing)
                                 });
-                        if !known {
-                            if let Err(error) =
+                        if !known
+                            && let Err(error) =
                                 system::secrets::save(&existing, &Default::default())
-                            {
-                                eprintln!("orx up: {error:#}");
-                            }
+                        {
+                            eprintln!("orx up: {error:#}");
                         }
                     }
                     Ok((block.host, changed))

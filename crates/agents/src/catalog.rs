@@ -253,10 +253,12 @@ impl CatalogState {
             self.entry_seq.insert(key.clone(), seq);
         }
         let mut merged = merge(self.entries.get(&key), info);
-        if let Some(&rejected_state) = self.rejected_profiles.get(&key) {
-            if merged.installed && !merged.install_broken && !merged.needs_config_repair {
-                apply_profile_rejection(&mut merged, rejected_state);
-            }
+        if let Some(&rejected_state) = self.rejected_profiles.get(&key)
+            && merged.installed
+            && !merged.install_broken
+            && !merged.needs_config_repair
+        {
+            apply_profile_rejection(&mut merged, rejected_state);
         }
         let base = key.1.is_none().then(|| builtin(&key.0)).flatten();
         if let Some(model) = base.and_then(Account::model_override) {

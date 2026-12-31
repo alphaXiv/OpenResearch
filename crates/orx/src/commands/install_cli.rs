@@ -32,15 +32,15 @@ pub fn install(force: bool) -> Result<Installed> {
         });
     }
 
-    if let Some(existing) = other_orx_on_path(&link) {
-        if !force {
-            return Err(anyhow!(
-                "orx is already on your PATH at {}.\nLinking the app's binary would leave two \
+    if let Some(existing) = other_orx_on_path(&link)
+        && !force
+    {
+        return Err(anyhow!(
+            "orx is already on your PATH at {}.\nLinking the app's binary would leave two \
                  copies competing, on possibly different versions.\nRe-run with --force to give \
                  the app's copy precedence anyway.",
-                existing.display()
-            ));
-        }
+            existing.display()
+        ));
     }
 
     match std::fs::symlink_metadata(&link) {

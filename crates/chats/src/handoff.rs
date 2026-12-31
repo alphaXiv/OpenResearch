@@ -372,20 +372,20 @@ pub fn context(
     for queued in ChatsDb(store).list_queued_chat_messages_for_session(&session.id)? {
         let _ = writeln!(state, "Queued message: {}", queued.id);
     }
-    if let Some(prompt) = delegation::pending_prompt(store, &session.id)? {
-        if let Some(message) = path.iter().find(|message| {
+    if let Some(prompt) = delegation::pending_prompt(store, &session.id)?
+        && let Some(message) = path.iter().find(|message| {
             stored_to_wire(message)
                 .parts
                 .iter()
                 .any(|part| part.id == prompt.id)
-        }) {
-            let _ = writeln!(
-                state,
-                "Unresolved {}: read {}",
-                prompt.kind(),
-                delegation::message_ref(&message.id)
-            );
-        }
+        })
+    {
+        let _ = writeln!(
+            state,
+            "Unresolved {}: read {}",
+            prompt.kind(),
+            delegation::message_ref(&message.id)
+        );
     }
     if let Some(goal) = &session.goal {
         let _ = writeln!(state, "Goal: {goal}");

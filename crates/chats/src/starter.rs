@@ -198,10 +198,10 @@ async fn generate_uncached(
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
     let harness = agents::agent(&agent.harness)?;
-    if let Some(paper_id) = paper_id {
-        if let Some(text) = paper_text(paper_id).await {
-            push(&mut brief, "Paper overview", &head(&text, PAPER_CHARS));
-        }
+    if let Some(paper_id) = paper_id
+        && let Some(text) = paper_text(paper_id).await
+    {
+        push(&mut brief, "Paper overview", &head(&text, PAPER_CHARS));
     }
     let prompt = match kind {
         Kind::Project => generation_prompt(&brief, locale),
@@ -457,10 +457,9 @@ fn brief_parts(
     if let Some(readme) = files
         .iter()
         .find(|f| f.to_ascii_lowercase().starts_with("readme"))
+        && let Some(text) = read_head(&repo.join(readme))
     {
-        if let Some(text) = read_head(&repo.join(readme)) {
-            push(&mut out, readme, &head(&text, README_CHARS));
-        }
+        push(&mut out, readme, &head(&text, README_CHARS));
     }
     let manifests: Vec<&str> = SETUP_FILES
         .iter()
@@ -506,10 +505,10 @@ async fn researcher_profile() -> system::settings::ResearchProfile {
             account::alphaxiv::research_profile(),
         )
         .await;
-        if let Ok(Ok(profile)) = fetched {
-            if !profile.research_areas.is_empty() || profile.background.is_some() {
-                return profile;
-            }
+        if let Ok(Ok(profile)) = fetched
+            && (!profile.research_areas.is_empty() || profile.background.is_some())
+        {
+            return profile;
         }
     }
     match tokio::task::spawn_blocking(|| system::settings::read().map(|s| s.profile())).await {
@@ -583,10 +582,10 @@ async fn paper_text(paper_id: &str) -> Option<String> {
     }
     let fetch = async {
         for kind in ["overview", "abs"] {
-            if let Ok(Some(text)) = account::papers::fetch_paper_markdown(kind, paper_id).await {
-                if !text.trim().is_empty() {
-                    return Some(text);
-                }
+            if let Ok(Some(text)) = account::papers::fetch_paper_markdown(kind, paper_id).await
+                && !text.trim().is_empty()
+            {
+                return Some(text);
             }
         }
         None

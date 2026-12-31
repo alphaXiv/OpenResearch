@@ -6,10 +6,10 @@ use agents_shared::Turn;
 
 pub(super) fn normalize_input(input: &Value) -> Value {
     let mut input = input.clone();
-    if let Some(obj) = input.as_object_mut() {
-        if let Some(fp) = obj.get("file_path").cloned() {
-            obj.entry("filePath").or_insert(fp);
-        }
+    if let Some(obj) = input.as_object_mut()
+        && let Some(fp) = obj.get("file_path").cloned()
+    {
+        obj.entry("filePath").or_insert(fp);
     }
     input
 }

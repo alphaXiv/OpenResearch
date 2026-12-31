@@ -741,12 +741,11 @@ fn with_checkpoint(
     std::fs::create_dir_all(&directory)?;
     let path = std::fs::canonicalize(directory)?.join(format!("{run}.json"));
     let lock = collection_lock(&path)?;
-    if let Ok(_guard) = lock.try_lock() {
-        if let Ok(Some(mut snapshot)) = load(&path) {
-            if change(&mut snapshot) {
-                publish(&path, &snapshot)?;
-            }
-        }
+    if let Ok(_guard) = lock.try_lock()
+        && let Ok(Some(mut snapshot)) = load(&path)
+        && change(&mut snapshot)
+    {
+        publish(&path, &snapshot)?;
     }
     Ok(())
 }

@@ -260,10 +260,10 @@ pub(super) fn read(
     for run in runs {
         let answer = given.and_then(|given| given.get(run.key));
         let mut answer = answer.cloned();
-        if let Some(answer) = answer.as_mut() {
-            if let Some(line) = answer.get("line").and_then(Value::as_str) {
-                answer["line"] = Value::from(line.replace(&format!("{{{}:", run.key), "{"));
-            }
+        if let Some(answer) = answer.as_mut()
+            && let Some(line) = answer.get("line").and_then(Value::as_str)
+        {
+            answer["line"] = Value::from(line.replace(&format!("{{{}:", run.key), "{"));
         }
         let flagged = answer
             .as_ref()
@@ -760,10 +760,10 @@ fn check_line(
         return Ok((template.to_owned(), None));
     }
 
-    if shown == limit + 1 {
-        if let Some(shortened) = template.strip_suffix(['.', '。', '۔', '।']) {
-            return Ok((shortened.to_owned(), None));
-        }
+    if shown == limit + 1
+        && let Some(shortened) = template.strip_suffix(['.', '。', '۔', '।'])
+    {
+        return Ok((shortened.to_owned(), None));
     }
 
     static TRAILING_COMPARISON: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();

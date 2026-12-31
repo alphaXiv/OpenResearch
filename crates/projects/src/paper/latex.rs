@@ -442,23 +442,24 @@ pub fn compile(source: &Path) -> Result<Compilation> {
         if run.timed_out {
             break;
         }
-        if pass == 0 && driver == Driver::Direct {
-            if let Some(tool) = bibliography_tool(&scratch.0, &stem) {
-                match run_bibliography(tool, &scratch.0, dir, &stem) {
-                    Ok(run) => {
-                        log.push_str(&run.log);
-                        if !run.ok {
-                            clean = false;
-                            warnings.push(format!("{tool} failed — citations will not resolve."));
-                        }
-                    }
-                    Err(e) => {
+        if pass == 0
+            && driver == Driver::Direct
+            && let Some(tool) = bibliography_tool(&scratch.0, &stem)
+        {
+            match run_bibliography(tool, &scratch.0, dir, &stem) {
+                Ok(run) => {
+                    log.push_str(&run.log);
+                    if !run.ok {
                         clean = false;
-                        warnings.push(format!("{e} — citations will not resolve."));
+                        warnings.push(format!("{tool} failed — citations will not resolve."));
                     }
                 }
-                passes = BIBLIOGRAPHY_PASSES;
+                Err(e) => {
+                    clean = false;
+                    warnings.push(format!("{e} — citations will not resolve."));
+                }
             }
+            passes = BIBLIOGRAPHY_PASSES;
         }
         pass += 1;
     }

@@ -234,15 +234,14 @@ pub fn plan(value: &Value, strict: bool) -> Result<Vec<Stage>, String> {
         let fields = stage
             .as_object()
             .ok_or_else(|| format!("stage {n} is not an object like {{\"phase\": \"train\"}}"))?;
-        if strict {
-            if let Some(key) = fields
+        if strict
+            && let Some(key) = fields
                 .keys()
                 .find(|key| !matches!(key.as_str(), "phase" | "of" | "unit"))
-            {
-                return Err(format!(
-                    "stage {n} has an unknown key \"{key}\"; a stage takes phase, of and unit"
-                ));
-            }
+        {
+            return Err(format!(
+                "stage {n} has an unknown key \"{key}\"; a stage takes phase, of and unit"
+            ));
         }
         let phase = fields
             .get("phase")

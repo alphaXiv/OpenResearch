@@ -215,10 +215,10 @@ impl Chats {
             model.map(str::to_owned),
         );
         let mut rejections = self.usage_rejections.lock().unwrap();
-        if let (Some(started), Some(rejected)) = (started, rejections.get(&key)) {
-            if *rejected >= started {
-                return Ok(());
-            }
+        if let (Some(started), Some(rejected)) = (started, rejections.get(&key))
+            && *rejected >= started
+        {
+            return Ok(());
         }
         let lifted =
             ChatsDb(&Store::open()?).clear_usage_limit(harness, profile, model, reset_at)?;

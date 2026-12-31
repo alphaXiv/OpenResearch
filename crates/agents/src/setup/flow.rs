@@ -511,11 +511,11 @@ async fn managed_setup(
     let copy = managed::installed(harness);
     log.install_step(InstallStep::ReleaseLookup);
     let release = managed::latest(harness).await;
-    if let (Some((_, version)), Ok(release)) = (&user, &release) {
-        if *version >= release.version {
-            log.record("command_completed", "command", None, Some(0), None);
-            return Ok(None);
-        }
+    if let (Some((_, version)), Ok(release)) = (&user, &release)
+        && *version >= release.version
+    {
+        log.record("command_completed", "command", None, Some(0), None);
+        return Ok(None);
     }
     if let (Action::Update, Some((bin, _))) = (
         request.action,
@@ -547,13 +547,12 @@ async fn managed_setup(
         Ok(release) => release,
         Err(error) => return Ok(Some(install_failure(MANAGED_LOOKUP, error))),
     };
-    if let Some((bin, version)) = &copy {
-        if super::current_copy(version, &release)
-            && managed::verify(harness, bin, version).await.is_ok()
-        {
-            log.record("command_completed", "command", None, Some(0), None);
-            return Ok(None);
-        }
+    if let Some((bin, version)) = &copy
+        && super::current_copy(version, &release)
+        && managed::verify(harness, bin, version).await.is_ok()
+    {
+        log.record("command_completed", "command", None, Some(0), None);
+        return Ok(None);
     }
     log.install_step(InstallStep::ManagedCopy);
     match install_with_progress(terminal, id, &release).await {

@@ -81,10 +81,10 @@ fn stored_run_context(
     if let Some(commit) = run.commit_sha.as_ref().filter(|sha| !sha.is_empty()) {
         env.push((COMMIT_ENV.to_string(), commit.clone()));
     }
-    if needs_trackio_project {
-        if let Some(project) = ::projects::get_local_project(&store, &run.project_id)? {
-            env.push((compute::trackio::PROJECT.to_string(), project.slug));
-        }
+    if needs_trackio_project
+        && let Some(project) = ::projects::get_local_project(&store, &run.project_id)?
+    {
+        env.push((compute::trackio::PROJECT.to_string(), project.slug));
     }
     Ok(env)
 }

@@ -35,11 +35,10 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => false,
         Err(error) => return Err(lock_error(error)),
     };
-    if !free {
-        if let Some(pid) = stop_idle_server().await? {
-            let deadline = Instant::now() + Duration::from_secs(60);
-            loop {
-                match lifecycle_lock.try_write() {
+    if !free && let Some(pid) = stop_idle_server().await? {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match lifecycle_lock.try_write() {
                     Ok(_) => break,
                     Err(error) if error.kind() != io::ErrorKind::WouldBlock => {
                         return Err(lock_error(error))
@@ -51,8 +50,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
                     }
                     Err(_) => {}
                 }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
     let _lifecycle_guard = lifecycle_lock.try_write().map_err(lock_error)?;
@@ -202,19 +200,18 @@ impl DeleteTargets {
             .then(std::env::current_exe)
             .transpose()?
             .map(|path| system::paths::canonicalize(&path).unwrap_or(path));
-        if let Some(executable) = &executable {
-            if let Ok(crate::updates::InstallChannel::AppBundle(root)) =
+        if let Some(executable) = &executable
+            && let Ok(crate::updates::InstallChannel::AppBundle(root)) =
                 crate::updates::detect_channel(executable)
-            {
-                return Err(anyhow!(
-                    "This `orx` is the OpenResearch app's binary ({}).\n\
+        {
+            return Err(anyhow!(
+                "This `orx` is the OpenResearch app's binary ({}).\n\
                      Deleting it would break the app, so `orx delete` won't.\n\
                      To remove the app, drag {} to the Trash. `orx delete database` \
                      still works.",
-                    executable.display(),
-                    root.display()
-                ));
-            }
+                executable.display(),
+                root.display()
+            ));
         }
         let receipt = match &executable {
             Some(executable) => match crate::updates::load_receipt() {

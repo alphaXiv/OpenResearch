@@ -224,13 +224,12 @@ fn stage(
             ChatSelection::Only(ids) => ids.contains(&session.id),
         })
         .collect::<Vec<_>>();
-    if let ChatSelection::Only(ids) = &options.chats {
-        if let Some(missing) = ids
+    if let ChatSelection::Only(ids) = &options.chats
+        && let Some(missing) = ids
             .iter()
             .find(|id| !chats.iter().any(|chat| &chat.id == *id))
-        {
-            return Err(anyhow!("Chat {missing} is not a chat in {}.", project.name));
-        }
+    {
+        return Err(anyhow!("Chat {missing} is not a chat in {}.", project.name));
     }
     for chat in &chats {
         let messages = chats::Chats::messages(store, &chat.id)?

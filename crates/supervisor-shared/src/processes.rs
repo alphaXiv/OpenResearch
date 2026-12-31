@@ -282,13 +282,13 @@ pub fn scan(
     subreaper: bool,
     retry_for: Duration,
 ) -> io::Result<Scan> {
-    if let Some(wrapper) = wrapper {
-        if wrapper.node != node()? || wrapper.boot_id != boot_id()? {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "wrapper belongs to another node or boot",
-            ));
-        }
+    if let Some(wrapper) = wrapper
+        && (wrapper.node != node()? || wrapper.boot_id != boot_id()?)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "wrapper belongs to another node or boot",
+        ));
     }
     let born_after = wrapper.map(|wrapper| wrapper.starttime);
     Ok(ProcessTable::read(born_after, retry_for)?.select(wrapper, tag, subreaper))

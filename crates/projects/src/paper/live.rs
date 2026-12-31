@@ -909,10 +909,10 @@ impl<'a> Connection<'a> {
                         doc.disk = None;
                         doc.disk_text = None;
                         doc.dirty = true;
-                        if let Some(Ok((existing, ..))) = read_disk(&self.config.dir, path) {
-                            if existing != doc.text {
-                                doc.held = Some(Hold::Conflict);
-                            }
+                        if let Some(Ok((existing, ..))) = read_disk(&self.config.dir, path)
+                            && existing != doc.text
+                        {
+                            doc.held = Some(Hold::Conflict);
                         }
                     }
                 }

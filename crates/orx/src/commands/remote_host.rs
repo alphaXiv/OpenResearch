@@ -469,14 +469,13 @@ async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<(
                         " (also could not restore the remote host descriptor: {error})"
                     ));
                 }
-                if let Some(nonce) = protocol_pin_nonce.as_deref() {
-                    if let Err(cleanup_error) =
+                if let Some(nonce) = protocol_pin_nonce.as_deref()
+                    && let Err(cleanup_error) =
                         crate::updates::clear_required_protocol_pin_for_nonce(nonce)
-                    {
-                        message.push_str(&format!(
-                            " (also could not clear the required update protocol pin: {cleanup_error})"
-                        ));
-                    }
+                {
+                    message.push_str(&format!(
+                        " (also could not clear the required update protocol pin: {cleanup_error})"
+                    ));
                 }
                 write_response(reader.get_mut(), &ControlResponse::Error { error: message })
                     .await?;
@@ -1014,7 +1013,9 @@ async fn restart(
 pub(crate) fn instance_id() -> String {
     let instance =
         std::env::var("ORX_REMOTE_INSTANCE").unwrap_or_else(|_| uuid::Uuid::new_v4().to_string());
-    std::env::remove_var("ORX_REMOTE_INSTANCE");
+    // SAFETY: Rust code reads the environment only through std, which locks it. This does not
+    // cover a C library reading it on another thread at the same moment.
+    unsafe { std::env::remove_var("ORX_REMOTE_INSTANCE") };
     instance
 }
 
@@ -1130,12 +1131,11 @@ fn server_lock_is_held(data_dir: &Path) -> Result<bool> {
 
 fn lock_is_held(path: &Path) -> Result<bool> {
     let lock = open_lock(path)?;
-    let result = match lock.try_read() {
+    match lock.try_read() {
         Ok(_) => Ok(false),
         Err(error) if is_lock_conflict(&error) => Ok(true),
         Err(error) => Err(lock_error(path, error)),
-    };
-    result
+    }
 }
 
 #[cfg(unix)]
@@ -1235,7 +1235,8 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
     let Some(pipe) = std::env::var_os("ORX_SERVER_READY_PIPE") else {
         return Ok(());
     };
-    std::env::remove_var("ORX_SERVER_READY_PIPE");
+    // SAFETY: `main` calls this before it starts any thread.
+    unsafe { std::env::remove_var("ORX_SERVER_READY_PIPE") };
     #[cfg(unix)]
     let file = {
         let pipe: usize = pipe.to_string_lossy().parse()?;
@@ -1362,10 +1363,10 @@ fn spawn_detached_host(
         use std::os::unix::process::CommandExt as _;
         let ready_fd = readiness.as_ref().map(|(_, writer)| writer.as_raw_fd());
         command.pre_exec(move || {
-            if let Some(fd) = ready_fd {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
+            if let Some(fd) = ready_fd
+                && libc::fcntl(fd, libc::F_SETFD, 0) == -1
+            {
+                return Err(std::io::Error::last_os_error());
             }
             if libc::setsid() == -1 {
                 Err(std::io::Error::last_os_error())

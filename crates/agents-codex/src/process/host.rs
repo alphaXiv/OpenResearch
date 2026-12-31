@@ -381,12 +381,12 @@ impl CodexClient {
     }
 
     async fn write_line(&self, msg: &Value) -> Result<()> {
-        if msg.get("method").is_none() {
-            if let Some(id) = msg.get("id") {
-                let mut state = self.durable.lock().unwrap();
-                state.outbox.insert(id.to_string(), msg.clone());
-                self.save_owner(&state)?;
-            }
+        if msg.get("method").is_none()
+            && let Some(id) = msg.get("id")
+        {
+            let mut state = self.durable.lock().unwrap();
+            state.outbox.insert(id.to_string(), msg.clone());
+            self.save_owner(&state)?;
         }
         let mut stdin = self.stdin.lock().await;
         let stdin = stdin
@@ -678,14 +678,12 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                         request.response_at = Some(offset);
                         request.method == "turn/start"
                     });
-                    if starting {
-                        if let Ok(value) = &result {
-                            state.active_turn = value
-                                .pointer("/turn/id")
-                                .and_then(Value::as_str)
-                                .map(str::to_string);
-                            *client.active_turn.lock().unwrap() = state.active_turn.clone();
-                        }
+                    if starting && let Ok(value) = &result {
+                        state.active_turn = value
+                            .pointer("/turn/id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        *client.active_turn.lock().unwrap() = state.active_turn.clone();
                     }
                     if let Err(error) = client.save_owner(&state) {
                         eprintln!("codex request state: {error:#}");
@@ -694,13 +692,11 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 }
                 if let Some(tx) = client.pending.lock().unwrap().remove(&id) {
                     let _ = tx.send(result);
-                } else if starting {
-                    if let Some(tx) = client.turn.lock().unwrap().as_ref() {
-                        let _ = tx.send(TurnEvent::At {
-                            offset,
-                            event: Box::new(TurnEvent::StartResult(result)),
-                        });
-                    }
+                } else if starting && let Some(tx) = client.turn.lock().unwrap().as_ref() {
+                    let _ = tx.send(TurnEvent::At {
+                        offset,
+                        event: Box::new(TurnEvent::StartResult(result)),
+                    });
                 }
             }
             Line::Request { id, method, params } => {
@@ -768,22 +764,22 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 if params.get("threadId").is_some() {
                     client.touch();
                 }
-                if method == "serverRequest/resolved" {
-                    if let Some(request_id) = params.get("requestId") {
-                        let mut state = client.durable.lock().unwrap();
-                        state.inbound.remove(&request_id.to_string());
-                        state.outbox.remove(&request_id.to_string());
-                        state.answered.insert(request_id.to_string());
-                        if let Err(error) = client.save_owner(&state) {
-                            eprintln!("codex resolved request state: {error:#}");
-                            break;
-                        }
-                        client
-                            .unanswered
-                            .lock()
-                            .unwrap()
-                            .remove(&request_id.to_string());
+                if method == "serverRequest/resolved"
+                    && let Some(request_id) = params.get("requestId")
+                {
+                    let mut state = client.durable.lock().unwrap();
+                    state.inbound.remove(&request_id.to_string());
+                    state.outbox.remove(&request_id.to_string());
+                    state.answered.insert(request_id.to_string());
+                    if let Err(error) = client.save_owner(&state) {
+                        eprintln!("codex resolved request state: {error:#}");
+                        break;
                     }
+                    client
+                        .unanswered
+                        .lock()
+                        .unwrap()
+                        .remove(&request_id.to_string());
                 }
                 if method == "model/rerouted" {
                     capture_reroute(client.events.as_ref(), &client.turn_models, &params);

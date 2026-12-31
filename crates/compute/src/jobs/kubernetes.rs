@@ -613,16 +613,16 @@ fn prepare_docs(
                 if kind.is_empty() { "resource" } else { kind }
             ));
         }
-        if let Some(ns) = doc["metadata"]["namespace"].as_str() {
-            if ns != namespace {
-                return Err(anyhow!(
-                    "{} sets namespace '{}' but runs go to the configured namespace '{}' — \
+        if let Some(ns) = doc["metadata"]["namespace"].as_str()
+            && ns != namespace
+        {
+            return Err(anyhow!(
+                "{} sets namespace '{}' but runs go to the configured namespace '{}' — \
                      drop metadata.namespace from the manifest.",
-                    resource_handle(doc),
-                    ns,
-                    namespace
-                ));
-            }
+                resource_handle(doc),
+                ns,
+                namespace
+            ));
         }
     }
 

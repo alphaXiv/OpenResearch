@@ -119,10 +119,10 @@ async fn codex_rpc(
             id: u64,
         ) -> std::result::Result<Value, Unanswered> {
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                    if v.get("id").and_then(Value::as_u64) == Some(id) {
-                        return Ok(v);
-                    }
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && v.get("id").and_then(Value::as_u64) == Some(id)
+                {
+                    return Ok(v);
                 }
             }
             Err(Unanswered::Closed)
@@ -742,10 +742,11 @@ pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, cached_home, dirs)) = &*cache {
-        if *cached_home == home && at.elapsed() < Duration::from_secs(60) {
-            return dirs.clone();
-        }
+    if let Some((at, cached_home, dirs)) = &*cache
+        && *cached_home == home
+        && at.elapsed() < Duration::from_secs(60)
+    {
+        return dirs.clone();
     }
     let worker_home = home.clone();
     let dirs = std::thread::spawn(move || {

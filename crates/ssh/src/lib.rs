@@ -362,11 +362,11 @@ pub struct InteractiveConnection {
 impl InteractiveConnection {
     pub async fn remember_sign_in(&self, target: &SshTarget) -> Result<()> {
         #[cfg(unix)]
-        if let Some(master) = &self.opens_master {
-            if let Some(pid) = master_pid(target, master).await? {
-                std::fs::create_dir_all(system::paths::remote_sessions_dir())?;
-                std::fs::write(sign_in_marker(master), pid)?;
-            }
+        if let Some(master) = &self.opens_master
+            && let Some(pid) = master_pid(target, master).await?
+        {
+            std::fs::create_dir_all(system::paths::remote_sessions_dir())?;
+            std::fs::write(sign_in_marker(master), pid)?;
         }
         #[cfg(not(unix))]
         let _ = target;

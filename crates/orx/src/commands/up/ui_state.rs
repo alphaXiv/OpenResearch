@@ -67,20 +67,15 @@ impl command::Command for GetUiState {
     ) -> std::result::Result<crate::workspace_state::UiState, ApiError> {
         let state = cx.state;
         let mut preferences = account::ui_state(&Store::open()?)?;
-        if let Some(selection) = preferences.preferred_agent.as_mut() {
-            if selection
+        if let Some(selection) = preferences.preferred_agent.as_mut()
+            && selection
                 .model
                 .as_deref()
                 .is_none_or(|model| !agents::concrete_model(model))
-            {
-                if let Some(catalog) = state.harnesses.cached_payload() {
-                    selection.model = agents::catalog_default(
-                        &catalog,
-                        &selection.harness,
-                        selection.profile.as_deref(),
-                    );
-                }
-            }
+            && let Some(catalog) = state.harnesses.cached_payload()
+        {
+            selection.model =
+                agents::catalog_default(&catalog, &selection.harness, selection.profile.as_deref());
         }
         Ok(crate::workspace_state::UiState::new(preferences)?)
     }

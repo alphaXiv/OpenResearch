@@ -840,13 +840,12 @@ fn values(schema: &Value) -> Option<Vec<Value>> {
 
 impl Schemas<'_> {
     fn compare(&mut self, old: &Value, new: &Value, at: &str, direction: Direction) -> Vec<String> {
-        if let (Some(before), Some(after)) = (reference(old), reference(new)) {
-            if !self
+        if let (Some(before), Some(after)) = (reference(old), reference(new))
+            && !self
                 .seen
                 .insert((direction, before.to_owned(), after.to_owned()))
-            {
-                return Vec::new();
-            }
+        {
+            return Vec::new();
         }
         let old = resolve(old, self.old);
         let new = resolve(new, self.new);
@@ -913,15 +912,11 @@ impl Schemas<'_> {
             _ => {}
         }
         for (part, suffix) in [("items", "[]"), ("additionalProperties", "{}")] {
-            if let (Some(before), Some(after)) = (old.get(part), new.get(part)) {
-                if before.is_object() && after.is_object() {
-                    problems.extend(self.compare(
-                        before,
-                        after,
-                        &format!("{at}{suffix}"),
-                        direction,
-                    ));
-                }
+            if let (Some(before), Some(after)) = (old.get(part), new.get(part))
+                && before.is_object()
+                && after.is_object()
+            {
+                problems.extend(self.compare(before, after, &format!("{at}{suffix}"), direction));
             }
         }
         if let (Some(before), Some(after)) = (

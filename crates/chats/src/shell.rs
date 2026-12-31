@@ -398,10 +398,10 @@ impl Chats {
                 let _ = std::fs::remove_file(folder.join(name));
             }
         }
-        if output_files.is_empty() {
-            if let Ok(folder) = &folder {
-                let _ = std::fs::remove_dir(folder);
-            }
+        if output_files.is_empty()
+            && let Ok(folder) = &folder
+        {
+            let _ = std::fs::remove_dir(folder);
         }
 
         let status = if exit_code == Some(0) {

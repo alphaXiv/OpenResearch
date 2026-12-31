@@ -82,16 +82,16 @@ pub async fn local_keys() -> Vec<LocalKey> {
         }
     };
 
-    if let Some(dir) = system::paths::home_dir().map(|h| h.join(".ssh")) {
-        if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("pub") {
-                    continue;
-                }
-                if let Ok(body) = tokio::fs::read_to_string(&path).await {
-                    add(&body, Some(path));
-                }
+    if let Some(dir) = system::paths::home_dir().map(|h| h.join(".ssh"))
+        && let Ok(mut entries) = tokio::fs::read_dir(&dir).await
+    {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("pub") {
+                continue;
+            }
+            if let Ok(body) = tokio::fs::read_to_string(&path).await {
+                add(&body, Some(path));
             }
         }
     }

@@ -471,13 +471,13 @@ pub fn transcript(
         format!("Chat `{session_id}` has no messages yet.")
     } else {
         let mut text = recent.join("\n\n");
-        if end > selected.len() {
-            if let Some(oldest) = selected.last() {
-                text.push_str(&format!(
-                    "\n\nOlder messages: `read {{\"before\":\"{}\",\"limit\":{limit}}}`.",
-                    message_ref(&oldest.id)
-                ));
-            }
+        if end > selected.len()
+            && let Some(oldest) = selected.last()
+        {
+            text.push_str(&format!(
+                "\n\nOlder messages: `read {{\"before\":\"{}\",\"limit\":{limit}}}`.",
+                message_ref(&oldest.id)
+            ));
         }
         text
     })

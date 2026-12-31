@@ -190,8 +190,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
                         crate::commands::remote_host::TakeoverOutcome::HandedOff {
                             instance_id,
                         } => {
-                            std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
-                            std::env::set_var(TOOK_OVER_REMOTE_HOST_ENV, "1");
+                            // SAFETY: Rust code reads the environment only through std, which locks
+                            // it. This does not cover a C library reading it on another thread at
+                            // the same moment.
+                            unsafe {
+                                std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
+                                std::env::set_var(TOOK_OVER_REMOTE_HOST_ENV, "1");
+                            }
                             took_over_remote_port = Some(server.port);
                             prebound_listener = Some(bound);
                         }
@@ -278,14 +283,19 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if backend_lock.is_some() {
         updates::clear_required_protocol_pin_from_env();
     } else {
-        std::env::remove_var(updates::PROTOCOL_PIN_NONCE_ENV);
+        // SAFETY: Rust code reads the environment only through std, which locks it. This does not
+        // cover a C library reading it on another thread at the same moment.
+        unsafe { std::env::remove_var(updates::PROTOCOL_PIN_NONCE_ENV) };
     }
     let inherited = Lineage::inherited()?;
     let continues = inherited.is_some() || std::env::var_os("ORX_REMOTE_INSTANCE").is_some();
-    if persistent_host && !continues {
-        if let Err(error) = account::alphaxiv::forget_forwarded() {
-            eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
-        }
+    if persistent_host
+        && !continues
+        && let Err(error) = account::alphaxiv::forget_forwarded()
+    {
+        eprintln!(
+            "orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}"
+        );
     }
     #[cfg(unix)]
     let recorded_remote_port = crate::commands::remote_host::recorded_remote_port(&data_dir);
@@ -821,10 +831,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     #[cfg(unix)]
-    if hand_off_to_persistent {
-        if let Err(error) = crate::commands::remote_host::mark_restarting(&data_dir) {
-            eprintln!("orx up: could not mark remote host hand-off: {error:#}");
-        }
+    if hand_off_to_persistent
+        && let Err(error) = crate::commands::remote_host::mark_restarting(&data_dir)
+    {
+        eprintln!("orx up: could not mark remote host hand-off: {error:#}");
     }
     state.turns.stop_admitting();
     drop(stop_monitoring);
@@ -855,36 +865,30 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Some(server) = control_server {
         server.shutdown().await;
     }
-    if hand_off {
-        if let Err(error) =
+    if hand_off
+        && let Err(error) =
             crate::commands::remote_host::ServerDescriptor::announce_relaunch(&data_dir, None)
-        {
-            eprintln!("orx up: the CLI will not wait out this restart: {error:#}");
-        }
+    {
+        eprintln!("orx up: the CLI will not wait out this restart: {error:#}");
     }
-    if hand_off || restarting {
-        if let Err(error) =
+    if (hand_off || restarting)
+        && let Err(error) =
             crate::commands::remote_host::ServerDescriptor::withdraw(&data_dir, &instance)
-        {
-            eprintln!(
-                "orx up: could not withdraw the server descriptor before hand-off: {error:#}"
-            );
-        }
+    {
+        eprintln!("orx up: could not withdraw the server descriptor before hand-off: {error:#}");
     }
     state.lifecycle.dashboard_locks.lock().unwrap().clear();
     served.map_err(|error| anyhow!("orx up: server error: {error}"))?;
     if hand_off && !restarting {
         #[cfg(unix)]
-        if hand_off_to_persistent {
-            if let Some(instance) = host_instance_id.as_deref() {
-                if let Err(error) =
-                    crate::commands::remote_host::spawn_persistent_hand_off(&data_dir, instance)
-                {
-                    eprintln!(
-                        "orx up: could not hand off attached remotes to a persistent host: {error:#}"
-                    );
-                }
-            }
+        if hand_off_to_persistent
+            && let Some(instance) = host_instance_id.as_deref()
+            && let Err(error) =
+                crate::commands::remote_host::spawn_persistent_hand_off(&data_dir, instance)
+        {
+            eprintln!(
+                "orx up: could not hand off attached remotes to a persistent host: {error:#}"
+            );
         }
     }
     if restarting {
@@ -963,34 +967,36 @@ pub async fn run(args: UpArgs) -> Result<()> {
             drop(backend_lock);
         }
         if let Some(nonce) = restart_protocol_pin_nonce.as_deref() {
-            std::env::set_var(updates::PROTOCOL_PIN_NONCE_ENV, nonce);
+            // SAFETY: Rust code reads the environment only through std, which locks it. This does
+            // not cover a C library reading it on another thread at the same moment.
+            unsafe { std::env::set_var(updates::PROTOCOL_PIN_NONCE_ENV, nonce) };
         }
         #[cfg(unix)]
         if let Some(instance) = remote_instance_id.as_deref() {
             let error = crate::commands::remote_host::relaunch(instance, actual_port);
-            if let Some(nonce) = restart_protocol_pin_nonce.as_deref() {
-                if let Err(cleanup_error) = updates::clear_required_protocol_pin_for_nonce(nonce) {
-                    eprintln!(
-                        "orx up: could not clear required update protocol pin: {cleanup_error:#}"
-                    );
-                }
+            if let Some(nonce) = restart_protocol_pin_nonce.as_deref()
+                && let Err(cleanup_error) = updates::clear_required_protocol_pin_for_nonce(nonce)
+            {
+                eprintln!(
+                    "orx up: could not clear required update protocol pin: {cleanup_error:#}"
+                );
             }
             return Err(anyhow!("Could not restart the remote host: {error}"));
         }
         if let Some(instance) = host_instance_id.as_deref() {
-            std::env::set_var("ORX_REMOTE_INSTANCE", instance);
+            // SAFETY: Rust code reads the environment only through std, which locks it. This does
+            // not cover a C library reading it on another thread at the same moment.
+            unsafe { std::env::set_var("ORX_REMOTE_INSTANCE", instance) };
         }
         eprintln!("orx up: restarting");
         #[cfg(unix)]
         let err = updates::relaunch_with(restart_binary);
         #[cfg(not(unix))]
         let err = updates::relaunch();
-        if let Some(nonce) = restart_protocol_pin_nonce.as_deref() {
-            if let Err(cleanup_error) = updates::clear_required_protocol_pin_for_nonce(nonce) {
-                eprintln!(
-                    "orx up: could not clear required update protocol pin: {cleanup_error:#}"
-                );
-            }
+        if let Some(nonce) = restart_protocol_pin_nonce.as_deref()
+            && let Err(cleanup_error) = updates::clear_required_protocol_pin_for_nonce(nonce)
+        {
+            eprintln!("orx up: could not clear required update protocol pin: {cleanup_error:#}");
         }
         return Err(anyhow!("orx up: could not restart: {err}"));
     }

@@ -231,15 +231,19 @@ pub fn in_test_child(cleared: &[&str]) -> bool {
         let temp = std::env::temp_dir().join(format!("orx-test-child-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&temp).unwrap();
         IN_PROCESS_TEMP.with(|slot| *slot.borrow_mut() = Some(TempDirGuard(temp.clone())));
-        std::env::set_var(TEST_CHILD, test);
-        for var in ["TMPDIR", "TMP", "TEMP"] {
-            std::env::set_var(var, &temp);
-        }
-        for (var, path) in home_vars(&temp.join("home")) {
-            std::env::set_var(var, path);
-        }
-        for var in REDIRECT_VARS.iter().chain(&PROVIDER_VARS).chain(cleared) {
-            std::env::remove_var(var);
+        // SAFETY: nextest runs each test in its own process and a multi-thread runtime is ruled
+        // out above, so the only other thread is libtest's, which is waiting for this one.
+        unsafe {
+            std::env::set_var(TEST_CHILD, test);
+            for var in ["TMPDIR", "TMP", "TEMP"] {
+                std::env::set_var(var, &temp);
+            }
+            for (var, path) in home_vars(&temp.join("home")) {
+                std::env::set_var(var, path);
+            }
+            for var in REDIRECT_VARS.iter().chain(&PROVIDER_VARS).chain(cleared) {
+                std::env::remove_var(var);
+            }
         }
         return true;
     }

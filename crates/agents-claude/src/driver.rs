@@ -40,10 +40,10 @@ fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
             ctx.set_native_session_id(sid);
             ctx.native_fork_at = None;
         }
-        if state.native_message_id.is_some() {
-            if let Some(id) = state.native_message_id.as_deref() {
-                ctx.sink.report(Report::NativeMessage(id));
-            }
+        if state.native_message_id.is_some()
+            && let Some(id) = state.native_message_id.as_deref()
+        {
+            ctx.sink.report(Report::NativeMessage(id));
         }
     }
 }
@@ -51,9 +51,10 @@ fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
 async fn adopt_settings(ctx: &mut Turn<'_>, client: &ClaudeClient, steer: &SteerMessage) {
     let running = client.config();
 
-    if let Some(model) = steer.model.as_deref() {
-        if running.model.as_deref() != Some(model) {
-            match client.switch_model(model).await {
+    if let Some(model) = steer.model.as_deref()
+        && running.model.as_deref() != Some(model)
+    {
+        match client.switch_model(model).await {
                 Ok(()) => {
                     ctx.model = Some(model.to_string());
                     ctx.sink.report(Report::ModelSwitched(model));
@@ -62,17 +63,16 @@ async fn adopt_settings(ctx: &mut Turn<'_>, client: &ClaudeClient, steer: &Steer
                     "Claude Code didn't confirm the new model, so this turn may still use the old one. ({error:#})"
                 ))),
             }
-        }
     }
 
     if let Some(level) = steer.reasoning_level.as_deref() {
         let effort = claude_effort(Some(level)).map(str::to_string);
-        if running.effort != effort {
-            if let Err(error) = client.switch_effort(effort).await {
-                ctx.sink.write(Write::Error(format!(
+        if running.effort != effort
+            && let Err(error) = client.switch_effort(effort).await
+        {
+            ctx.sink.write(Write::Error(format!(
                     "Claude Code didn't confirm the new effort, so this turn may still use the old one. ({error:#})"
                 )));
-            }
         }
     }
 }
@@ -405,10 +405,10 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 progress.saw_event = true;
                 applied = offset;
                 if !belongs && !folded {
-                    if starts_segment(&value) {
-                        if let Some(sid) = value.get("session_id").and_then(Value::as_str) {
-                            progress.turn.native_session_id = Some(sid.to_string());
-                        }
+                    if starts_segment(&value)
+                        && let Some(sid) = value.get("session_id").and_then(Value::as_str)
+                    {
+                        progress.turn.native_session_id = Some(sid.to_string());
                     }
                     continue;
                 }
@@ -527,10 +527,12 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         .clone()
         .filter(|_| native_session.is_some());
     let fork_at = ctx.native_fork_at.clone().filter(|_| resume.is_some());
-    if ctx.native_session_id.is_some() && resume.is_none() && ctx.resume.is_none() {
-        if let Some(recovery) = ctx.sink.replay("Claude Code")? {
-            ctx.text = format!("{recovery}\n\n{}", ctx.text);
-        }
+    if ctx.native_session_id.is_some()
+        && resume.is_none()
+        && ctx.resume.is_none()
+        && let Some(recovery) = ctx.sink.replay("Claude Code")?
+    {
+        ctx.text = format!("{recovery}\n\n{}", ctx.text);
     }
     let base_spec = SpawnSpec {
         events: ctx.events.clone(),

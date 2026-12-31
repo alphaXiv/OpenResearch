@@ -157,10 +157,10 @@ pub(crate) fn wait_with_timeout(
         std::thread::sleep(remaining.min(std::time::Duration::from_millis(10)));
     };
 
-    if let Err(kill_error) = child.kill() {
-        if child.try_wait()?.is_none() {
-            return Err(kill_error);
-        }
+    if let Err(kill_error) = child.kill()
+        && child.try_wait()?.is_none()
+    {
+        return Err(kill_error);
     }
     child.wait()?;
     Err(error)

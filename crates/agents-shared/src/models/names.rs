@@ -304,12 +304,11 @@ fn plain_name(name: &str, free: bool) -> String {
             name.replace_range(start..start + 5 + size.len() + 1 + "context".len(), " ");
         }
     }
-    if name.ends_with(']') {
-        if let Some(start) = name.rfind('[') {
-            if is_context(&name[start + 1..name.len() - 1].to_ascii_lowercase()) {
-                name.truncate(start);
-            }
-        }
+    if name.ends_with(']')
+        && let Some(start) = name.rfind('[')
+        && is_context(&name[start + 1..name.len() - 1].to_ascii_lowercase())
+    {
+        name.truncate(start);
     }
     if free {
         let lower = name.trim_end().to_ascii_lowercase();

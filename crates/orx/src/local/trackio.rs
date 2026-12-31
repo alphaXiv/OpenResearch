@@ -333,10 +333,10 @@ async fn space_sign(repo: &str, token: &str) -> Result<String, String> {
     static SIGNS: OnceLock<Signs> = OnceLock::new();
     let key = (repo.to_string(), token_key(Some(token)));
     let signs = SIGNS.get_or_init(Mutex::default);
-    if let Some((sign, at)) = signs.lock().unwrap().get(&key) {
-        if at.elapsed() < SPACE_SIGN_REUSE {
-            return Ok(sign.clone());
-        }
+    if let Some((sign, at)) = signs.lock().unwrap().get(&key)
+        && at.elapsed() < SPACE_SIGN_REUSE
+    {
+        return Ok(sign.clone());
     }
     let api = hf_api();
     let res = client(&api)?
@@ -735,10 +735,10 @@ impl LocalServer {
     pub async fn url(self: &Arc<Self>) -> Result<String, String> {
         let mut started = {
             let mut state = self.state.lock().unwrap();
-            if let LocalState::Running { child, url } = &mut *state {
-                if matches!(child.0.try_wait(), Ok(None)) {
-                    return Ok(url.clone());
-                }
+            if let LocalState::Running { child, url } = &mut *state
+                && matches!(child.0.try_wait(), Ok(None))
+            {
+                return Ok(url.clone());
             }
             match &*state {
                 LocalState::Failed { at, error } if at.elapsed() < LOCAL_RETRY_AFTER => {

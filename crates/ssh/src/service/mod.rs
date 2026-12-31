@@ -256,16 +256,15 @@ async fn open(
 async fn ensure() -> Result<Endpoint> {
     let _storage_guard = system::lock::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
-    if let Ok(endpoint) = endpoint() {
-        if tokio::time::timeout(
+    if let Ok(endpoint) = endpoint()
+        && tokio::time::timeout(
             Duration::from_secs(2),
             exchange(&endpoint, None, json!({"op":"hello"})),
         )
         .await
         .is_ok_and(|result| result.is_ok())
-        {
-            return Ok(endpoint);
-        }
+    {
+        return Ok(endpoint);
     }
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -289,13 +288,12 @@ async fn ensure() -> Result<Endpoint> {
         return Err(anyhow!("SSH service startup is busy; retry shortly."));
     }
     let _lock = system::lock::FileLock::new(lock);
-    if let Ok(endpoint) = endpoint() {
-        if exchange(&endpoint, None, json!({"op":"hello"}))
+    if let Ok(endpoint) = endpoint()
+        && exchange(&endpoint, None, json!({"op":"hello"}))
             .await
             .is_ok()
-        {
-            return Ok(endpoint);
-        }
+    {
+        return Ok(endpoint);
     }
     let executable = system::paths::spawnable_exe()?;
     let mut command = system::process::command(executable);
@@ -320,13 +318,12 @@ async fn ensure() -> Result<Endpoint> {
     });
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        if let Ok(endpoint) = endpoint() {
-            if exchange(&endpoint, None, json!({"op":"hello"}))
+        if let Ok(endpoint) = endpoint()
+            && exchange(&endpoint, None, json!({"op":"hello"}))
                 .await
                 .is_ok()
-            {
-                return Ok(endpoint);
-            }
+        {
+            return Ok(endpoint);
         }
     }
     Err(anyhow!(
@@ -545,10 +542,10 @@ where
                         broker.held.lock().await.clear();
                         let mut error = None;
                         for host in broker.hosts.lock().await.values() {
-                            if let Some(session) = &host.lock().await.session {
-                                if let Err(failure) = session.stop_and_wait().await {
-                                    error = Some(failure);
-                                }
+                            if let Some(session) = &host.lock().await.session
+                                && let Err(failure) = session.stop_and_wait().await
+                            {
+                                error = Some(failure);
                             }
                         }
                         match error {

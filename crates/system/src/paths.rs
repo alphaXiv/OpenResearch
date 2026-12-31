@@ -304,10 +304,10 @@ pub fn atomic_write_with_mode(
         let mut file = options.open(&temporary)?;
         std::io::Write::write_all(&mut file, contents)?;
         file.sync_all()?;
-        if mode.is_none() {
-            if let Ok(metadata) = std::fs::metadata(path) {
-                std::fs::set_permissions(&temporary, metadata.permissions())?;
-            }
+        if mode.is_none()
+            && let Ok(metadata) = std::fs::metadata(path)
+        {
+            std::fs::set_permissions(&temporary, metadata.permissions())?;
         }
         if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
             return Err(crate::error::anyhow!(
@@ -357,13 +357,13 @@ pub fn make_folder_contain_only(
         } else {
             std::fs::remove_file(&path)
         };
-        if let Err(error) = deleted {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(crate::error::anyhow!(
-                    "could not delete {}, which this version of OpenResearch no longer uses: {error}",
-                    path.display()
-                ));
-            }
+        if let Err(error) = deleted
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(crate::error::anyhow!(
+                "could not delete {}, which this version of OpenResearch no longer uses: {error}",
+                path.display()
+            ));
         }
     }
     Ok(())

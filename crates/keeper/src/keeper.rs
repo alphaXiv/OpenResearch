@@ -168,10 +168,10 @@ impl Shared {
             .input
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(queue) = input.as_ref() {
-            if queue.send(bytes).is_err() {
-                *input = None;
-            }
+        if let Some(queue) = input.as_ref()
+            && queue.send(bytes).is_err()
+        {
+            *input = None;
         }
     }
 
@@ -269,20 +269,19 @@ fn serve(dir: &Path, spec: Spec, started: Started) -> io::Result<()> {
     let mut state = shared.lock();
     loop {
         let now = Instant::now();
-        if state.published.is_none() {
-            if let Some((exit, at)) = &state.exit {
-                if state.eof || now.duration_since(*at) >= EOF_GRACE {
-                    let mut exit = exit.clone();
-                    exit.reason = state.killed.map(str::to_string);
-                    exit.unfinished_output = !state.eof;
-                    if let Err(error) = publish(&dir.join(wire::EXIT_FILE), &wire::json(&exit)) {
-                        eprintln!("orx keep: could not record the exit: {error}");
-                    }
-                    state.exit = Some((exit, *at));
-                    state.published = Some(now);
-                    shared.changed.notify_all();
-                }
+        if state.published.is_none()
+            && let Some((exit, at)) = &state.exit
+            && (state.eof || now.duration_since(*at) >= EOF_GRACE)
+        {
+            let mut exit = exit.clone();
+            exit.reason = state.killed.map(str::to_string);
+            exit.unfinished_output = !state.eof;
+            if let Err(error) = publish(&dir.join(wire::EXIT_FILE), &wire::json(&exit)) {
+                eprintln!("orx keep: could not record the exit: {error}");
             }
+            state.exit = Some((exit, *at));
+            state.published = Some(now);
+            shared.changed.notify_all();
         }
         let alone = state.attachment == 0;
         let idle_since = state.published.map_or(state.detached_at, |published| {

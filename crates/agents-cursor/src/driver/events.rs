@@ -59,17 +59,16 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
             false
         }
         Some("retry") => {
-            if let (Some(id), Some(len)) = (&state.text_part_id, state.text_len_before_delta) {
-                if let Some(text) = ctx
+            if let (Some(id), Some(len)) = (&state.text_part_id, state.text_len_before_delta)
+                && let Some(text) = ctx
                     .sink
                     .parts()
                     .iter()
                     .find(|part| &part.id == id)
                     .and_then(|part| part.text.as_deref())
                     .map(|text| text[..len].to_string())
-                {
-                    ctx.sink.upsert(WirePart::text(id.clone(), text));
-                }
+            {
+                ctx.sink.upsert(WirePart::text(id.clone(), text));
             }
             close_text_segment(state);
             false

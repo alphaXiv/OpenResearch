@@ -100,10 +100,10 @@ pub async fn run() -> Result<()> {
                 if env.token.is_some() {
                     tools.push(approve_tool());
                 }
-                if let Some(body) = env.agent_request("tools/list", json!({})) {
-                    if let Ok(listed) = relay(&http, &tools_url, body, Repeat::Never).await {
-                        tools.extend(listed["tools"].as_array().cloned().unwrap_or_default());
-                    }
+                if let Some(body) = env.agent_request("tools/list", json!({}))
+                    && let Ok(listed) = relay(&http, &tools_url, body, Repeat::Never).await
+                {
+                    tools.extend(listed["tools"].as_array().cloned().unwrap_or_default());
                 }
                 let _ = out_tx.send(reply(id, json!({ "tools": tools })));
             }
@@ -168,10 +168,10 @@ pub async fn run() -> Result<()> {
                 }
             }
             Some("notifications/cancelled") => {
-                if let Some(key) = msg.pointer("/params/requestId").map(Value::to_string) {
-                    if let Some(call) = calls.lock().unwrap().remove(&key) {
-                        call.abort();
-                    }
+                if let Some(key) = msg.pointer("/params/requestId").map(Value::to_string)
+                    && let Some(call) = calls.lock().unwrap().remove(&key)
+                {
+                    call.abort();
                 }
             }
             _ => {
@@ -421,11 +421,11 @@ fn timer_due(transcript: &str, reported: &std::collections::HashSet<String>) -> 
             .split_once("task id: ")
             .and_then(|(_, rest)| rest.split_whitespace().next());
         let started = row["created_at"].as_str().and_then(system::parse_iso_ms);
-        if let (Some(seconds), Some(task), Some(started)) = (seconds, task, started) {
-            if !reported.contains(task) {
-                let at = started + seconds * 1000;
-                due = Some(due.map_or(at, |due| due.min(at)));
-            }
+        if let (Some(seconds), Some(task), Some(started)) = (seconds, task, started)
+            && !reported.contains(task)
+        {
+            let at = started + seconds * 1000;
+            due = Some(due.map_or(at, |due| due.min(at)));
         }
     }
     due

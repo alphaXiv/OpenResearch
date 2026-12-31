@@ -641,19 +641,20 @@ impl DatabaseLease {
             && (matches!(state, DatabaseState::V2Pending | DatabaseState::V2Ready)
                 || journal.is_some())
         {
-            if matches!(state, DatabaseState::V1 | DatabaseState::Empty) {
-                if let Some(journal) = journal {
-                    return Err(anyhow::Error::new(NeedsOpenCode2(format!("An OpenCode V2 upgrade was prepared for this database. Use OpenCode V2 to resume, or review the saved migration state before a deliberate rollback. {}", journal.recovery_details(&path)))));
-                }
+            if matches!(state, DatabaseState::V1 | DatabaseState::Empty)
+                && let Some(journal) = journal
+            {
+                return Err(anyhow::Error::new(NeedsOpenCode2(format!("An OpenCode V2 upgrade was prepared for this database. Use OpenCode V2 to resume, or review the saved migration state before a deliberate rollback. {}", journal.recovery_details(&path)))));
             }
             return Err(anyhow::Error::new(NeedsOpenCode2(
                 "This OpenCode database has begun upgrading to V2. Use OpenCode V2 to continue; downgrading would split its history.".into(),
             )));
         }
-        if major == 2 && !migration {
-            if let Some(mut journal) = journal {
-                cleanup_backup(&path, &mut journal);
-            }
+        if major == 2
+            && !migration
+            && let Some(mut journal) = journal
+        {
+            cleanup_backup(&path, &mut journal);
         }
         Ok(Self {
             path,
@@ -826,11 +827,11 @@ fn cleanup_backup(path: &Path, journal: &mut MigrationJournal) {
     if let Some(backup) = journal.backup_path(path) {
         for suffix in ["", "-wal", "-shm"] {
             let file = sidecar(&backup, suffix);
-            if let Err(error) = std::fs::remove_file(&file) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    eprintln!("warning: OpenCode migration succeeded but backup file {} could not be removed: {error}", file.display());
-                    return;
-                }
+            if let Err(error) = std::fs::remove_file(&file)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("warning: OpenCode migration succeeded but backup file {} could not be removed: {error}", file.display());
+                return;
             }
         }
         journal.backup = None;

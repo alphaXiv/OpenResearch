@@ -190,12 +190,12 @@ impl Runtime {
                 loop {
                     let snapshot = state.borrow_and_update().clone();
                     let now = snapshot.status == Status::Live;
-                    if now && !live {
-                        if let Some(Err(error)) =
+                    if now
+                        && !live
+                        && let Some(Err(error)) =
                             me.upgrade().map(|me| me.host_returned(&alias, &root))
-                        {
-                            eprintln!("orx up: {alias}: log collection: {error:#}");
-                        }
+                    {
+                        eprintln!("orx up: {alias}: log collection: {error:#}");
                     }
                     live = now;
                     engine.bus.publish(super::bus::RunEvent::Host {
@@ -303,10 +303,10 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = ssh::sharing::home() {
-            if let Err(error) = ssh::sharing::retire_legacy(&home) {
-                eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
-            }
+        if let Some(home) = ssh::sharing::home()
+            && let Err(error) = ssh::sharing::retire_legacy(&home)
+        {
+            eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
         }
         loop {
             let deleted = |run: &str| {
@@ -378,12 +378,10 @@ impl Runtime {
             } else {
                 // Renewed every tick: Windows ends power requests on lid close or Start → Sleep.
                 let held = compute::adapters::local::keep_awake();
-                if let Err(error) = &held {
-                    if !matches!(*awake, Some(Err(_))) {
-                        eprintln!(
-                            "orx up: could not keep this machine awake for local runs: {error}"
-                        );
-                    }
+                if let Err(error) = &held
+                    && !matches!(*awake, Some(Err(_)))
+                {
+                    eprintln!("orx up: could not keep this machine awake for local runs: {error}");
                 }
                 *awake = Some(held);
             }
@@ -671,15 +669,15 @@ impl Runtime {
                 *next = first + turn.max(1);
                 return true;
             };
-            if let Err(error) = collected {
-                if let Err(error) = super::signals::availability(
+            if let Err(error) = collected
+                && let Err(error) = super::signals::availability(
                     &self.data_dir,
                     &run.id,
                     "stale",
                     Some(&format!("{error:#}")),
-                ) {
-                    eprintln!("orx up: run {} signal availability: {error:#}", run.id);
-                }
+                )
+            {
+                eprintln!("orx up: run {} signal availability: {error:#}", run.id);
             }
         }
         *next = first + 1;
@@ -871,12 +869,11 @@ impl Runtime {
                 }
                 backend.release(Release::Unwatched(&run)).await?;
             }
-            if signals_pending {
-                if let Err(error) = self.settle_signals(backend.as_ref(), &run, data_as_of).await {
-                    if let Err(error) = self.defer_signals(&run, &format!("{error:#}")) {
-                        eprintln!("orx up: run {run_id} signals: {error:#}");
-                    }
-                }
+            if signals_pending
+                && let Err(error) = self.settle_signals(backend.as_ref(), &run, data_as_of).await
+                && let Err(error) = self.defer_signals(&run, &format!("{error:#}"))
+            {
+                eprintln!("orx up: run {run_id} signals: {error:#}");
             }
             Ok(())
         }

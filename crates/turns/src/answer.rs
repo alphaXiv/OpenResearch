@@ -36,12 +36,12 @@ impl Permissions<'_> {
                 continue;
             }
             for part in stored_to_wire(stored).parts.into_iter().rev() {
-                if part.kind == "prompt" {
-                    if let Some(prompt) = part.prompt {
-                        if !prompt.resolved && prompt.kind == kind {
-                            return Ok(Some(prompt));
-                        }
-                    }
+                if part.kind == "prompt"
+                    && let Some(prompt) = part.prompt
+                    && !prompt.resolved
+                    && prompt.kind == kind
+                {
+                    return Ok(Some(prompt));
                 }
             }
         }
@@ -337,11 +337,13 @@ impl Permissions<'_> {
 fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], held: &impl Fn(&str) -> bool) -> bool {
     let mut changed = false;
     for part in parts {
-        if let Some(prompt) = part.prompt.as_mut() {
-            if !prompt.resolved && prompt.native_id.is_some() && !held(&part.id) {
-                stamp_resolved(prompt, None);
-                changed = true;
-            }
+        if let Some(prompt) = part.prompt.as_mut()
+            && !prompt.resolved
+            && prompt.native_id.is_some()
+            && !held(&part.id)
+        {
+            stamp_resolved(prompt, None);
+            changed = true;
         }
         changed |= resolve_stale_prompts_in_parts(&mut part.children, held);
     }

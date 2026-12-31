@@ -165,10 +165,10 @@ fn parse_vm_stat(raw: &str, total_bytes: u64) -> Option<VmStatSummary> {
     let mut saw_any = false;
     for line in raw.lines() {
         if let Some(rest) = line.split("page size of ").nth(1) {
-            if let Some(num) = rest.split_whitespace().next() {
-                if let Ok(parsed) = num.parse::<u64>() {
-                    page_size = parsed;
-                }
+            if let Some(num) = rest.split_whitespace().next()
+                && let Ok(parsed) = num.parse::<u64>()
+            {
+                page_size = parsed;
             }
             continue;
         }
@@ -277,7 +277,7 @@ mod mach {
     pub const CPU_STATE_IDLE: usize = 2;
     pub const CPU_STATE_NICE: usize = 3;
 
-    extern "C" {
+    unsafe extern "C" {
         static mach_task_self_: c_uint;
         fn mach_host_self() -> c_uint;
         fn host_processor_info(

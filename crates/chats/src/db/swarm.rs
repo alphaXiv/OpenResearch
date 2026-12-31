@@ -1118,12 +1118,12 @@ impl ChatsDb<'_> {
         if dup.status != "open" {
             system::error::bail!("Question `{duplicate_id}` is already {}.", dup.status);
         }
-        if let Some(member_id) = caller_member_id {
-            if dup.asker_member_id.as_deref() != Some(member_id) {
-                system::error::bail!(
-                    "Only the member who asked `{duplicate_id}` or the Director can dedupe it."
-                );
-            }
+        if let Some(member_id) = caller_member_id
+            && dup.asker_member_id.as_deref() != Some(member_id)
+        {
+            system::error::bail!(
+                "Only the member who asked `{duplicate_id}` or the Director can dedupe it."
+            );
         }
         let mut canonical = self.question(swarm_id, existing_id)?.ok_or_else(|| {
             system::error::anyhow!("Question `{existing_id}` was not found in this swarm.")

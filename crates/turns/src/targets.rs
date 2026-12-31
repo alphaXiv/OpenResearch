@@ -118,10 +118,10 @@ pub fn marker_tool_targets(
             break;
         }
         let trimmed = line.trim();
-        if let Some(start) = trimmed.find(marker) {
-            if let Some(value) = trimmed[start + marker.len()..].split(']').next() {
-                push_tool_target(targets, seen, value);
-            }
+        if let Some(start) = trimmed.find(marker)
+            && let Some(value) = trimmed[start + marker.len()..].split(']').next()
+        {
+            push_tool_target(targets, seen, value);
         }
     }
 }
@@ -138,13 +138,12 @@ pub fn heuristic_tool_targets(
             break;
         }
         let trimmed = line.trim();
-        if let Some(start) = trimmed.find(&endpoint) {
-            if let Some(value) = trimmed[start + endpoint.len()..]
+        if let Some(start) = trimmed.find(&endpoint)
+            && let Some(value) = trimmed[start + endpoint.len()..]
                 .split(|char: char| !char.is_ascii_hexdigit() && char != '-')
                 .next()
-            {
-                push_tool_target(targets, seen, value);
-            }
+        {
+            push_tool_target(targets, seen, value);
         }
         if resource == "runs" {
             let lower = trimmed.to_ascii_lowercase();
@@ -550,10 +549,10 @@ pub(crate) fn reconcile_target_file(
 pub fn settle_interrupted_tool_parts(parts: &mut [WirePart]) {
     for part in parts {
         settle_interrupted_tool_parts(&mut part.children);
-        if let Some(state) = part.state.as_mut() {
-            if state.status == "running" {
-                state.status = "interrupted".into();
-            }
+        if let Some(state) = part.state.as_mut()
+            && state.status == "running"
+        {
+            state.status = "interrupted".into();
         }
     }
 }
@@ -599,10 +598,11 @@ pub fn cap_tool_parts(parts: &mut [WirePart]) {
         let plan = agents::proposes_plan(part);
         if let Some(state) = part.state.as_mut() {
             preserve_tool_targets(state);
-            if state.status != "running" && !plan {
-                if let Some(input) = state.input.as_mut() {
-                    cap_tool_input(input);
-                }
+            if state.status != "running"
+                && !plan
+                && let Some(input) = state.input.as_mut()
+            {
+                cap_tool_input(input);
             }
             if let Some(output) = state.output.as_mut() {
                 cap_tool_text(output);

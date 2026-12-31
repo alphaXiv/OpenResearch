@@ -163,13 +163,13 @@ impl Command for RemoveOpenCodeProvider {
         (): (),
     ) -> std::result::Result<OkReply, OpenCodeError> {
         cx.sign_ins.cancel_integration(&id).await;
-        if let Some(record) = agents_opencode::local_models::providers()?.get(&id) {
-            if matches!(
+        if let Some(record) = agents_opencode::local_models::providers()?.get(&id)
+            && matches!(
                 record.credential,
                 agents_opencode::local_models::ProviderCredential::Oauth
-            ) {
-                agents_opencode::signin::sign_out(&require_opencode().await?, &id).await?;
-            }
+            )
+        {
+            agents_opencode::signin::sign_out(&require_opencode().await?, &id).await?;
         }
         agents_opencode::local_models::remove_provider(&id)?;
         cx.catalog.prune_provider(&id, None).await;

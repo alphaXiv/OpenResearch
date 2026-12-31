@@ -225,10 +225,10 @@ impl Turns {
                 let _ = std::fs::remove_file(path);
             }
             remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
-            if let Some(usage) = &ctx.context_usage {
-                if let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_value(usage)) {
-                    let _ = TurnsDb(&store).set_chat_session_context_usage(&ctx.session_id, &json);
-                }
+            if let Some(usage) = &ctx.context_usage
+                && let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_value(usage))
+            {
+                let _ = TurnsDb(&store).set_chat_session_context_usage(&ctx.session_id, &json);
             }
             let account = (&ctx.harness, ctx.profile.as_deref());
             let model = ctx.model.as_deref();

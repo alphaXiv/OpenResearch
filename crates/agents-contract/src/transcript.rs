@@ -22,23 +22,22 @@ pub fn upsert_preserving_children(parts: &mut Vec<WirePart>, mut part: WirePart)
                 part.children = std::mem::take(&mut existing.children);
             }
             if let (Some(incoming), Some(previous)) = (part.state.as_mut(), existing.state.as_ref())
-            {
-                if let (Some(incoming_input), Some(previous_input)) = (
+                && let (Some(incoming_input), Some(previous_input)) = (
                     incoming.input.as_mut().and_then(Value::as_object_mut),
                     previous.input.as_ref(),
-                ) {
-                    for key in [
-                        "runTargetIds",
-                        "runTargetIdsAuthoritative",
-                        "experimentTargetIds",
-                        "experimentTargetIdsAuthoritative",
-                        "targetIds",
-                    ] {
-                        if !incoming_input.contains_key(key) {
-                            if let Some(value) = previous_input.get(key) {
-                                incoming_input.insert(key.into(), value.clone());
-                            }
-                        }
+                )
+            {
+                for key in [
+                    "runTargetIds",
+                    "runTargetIdsAuthoritative",
+                    "experimentTargetIds",
+                    "experimentTargetIdsAuthoritative",
+                    "targetIds",
+                ] {
+                    if !incoming_input.contains_key(key)
+                        && let Some(value) = previous_input.get(key)
+                    {
+                        incoming_input.insert(key.into(), value.clone());
                     }
                 }
             }
@@ -479,10 +478,10 @@ impl PromptAnswer {
         } else {
             self.answers.join(", ")
         };
-        if !self.answers.is_empty() {
-            if let Some(note) = note {
-                text.push_str(&format!("\n\n{note}"));
-            }
+        if !self.answers.is_empty()
+            && let Some(note) = note
+        {
+            text.push_str(&format!("\n\n{note}"));
         }
         text
     }

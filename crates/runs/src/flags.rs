@@ -169,10 +169,10 @@ pub fn read(owners: store::Owners, store: &Store, run: &StoredRun) -> Result<Vec
             }
         };
         let mut flag = event.body.clone();
-        if state == "waiting" {
-            if let Some(ask) = routed {
-                flag["handback"] = json!(ask.seq);
-            }
+        if state == "waiting"
+            && let Some(ask) = routed
+        {
+            flag["handback"] = json!(ask.seq);
         }
         flag["detail"] = flag["template"].clone();
         if let Some(look) = flag["lookId"].as_str() {
@@ -229,16 +229,16 @@ pub fn admit(
     if wake && flags.is_empty() {
         return Ok(Admitted::Abort);
     }
-    if let Some(created_at) = carry_since {
-        if let Some(current) = owners.chats.get_chat_session(store, chat)? {
-            flags.extend(carry_cut_flags(
-                owners,
-                store,
-                &current,
-                client_turn_id,
-                created_at,
-            )?);
-        }
+    if let Some(created_at) = carry_since
+        && let Some(current) = owners.chats.get_chat_session(store, chat)?
+    {
+        flags.extend(carry_cut_flags(
+            owners,
+            store,
+            &current,
+            client_turn_id,
+            created_at,
+        )?);
     }
     Ok(Admitted::Proceed(
         (!flags.is_empty()).then(|| batch_text(flags.iter().map(String::as_str))),

@@ -348,10 +348,10 @@ impl Progress {
     }
 
     fn update(&self, change: impl FnOnce(&mut Operation)) {
-        if let Some((operations, id)) = &self.0 {
-            if let Some(operation) = operations.lock().unwrap().get_mut(id) {
-                change(operation);
-            }
+        if let Some((operations, id)) = &self.0
+            && let Some(operation) = operations.lock().unwrap().get_mut(id)
+        {
+            change(operation);
         }
     }
 }

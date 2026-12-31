@@ -518,17 +518,17 @@ impl Parser<'_> {
             .children()
             .filter(roxmltree::Node::is_element)
             .collect();
-        if kind != "chart" {
-            if let Some(child) = children.first() {
-                return Err(self.problem(
-                    *child,
-                    if kind == "text" {
-                        "<text> holds plain text; remove the nested element".into()
-                    } else {
-                        format!("<{kind}> holds nothing; write it as <{kind} … />")
-                    },
-                ));
-            }
+        if kind != "chart"
+            && let Some(child) = children.first()
+        {
+            return Err(self.problem(
+                *child,
+                if kind == "text" {
+                    "<text> holds plain text; remove the nested element".into()
+                } else {
+                    format!("<{kind}> holds nothing; write it as <{kind} … />")
+                },
+            ));
         }
         match kind {
             "chart" => self.chart(node, &attributes, &children, &path, &mut block)?,
@@ -806,10 +806,10 @@ impl Parser<'_> {
             block.insert("by".into(), json!(name));
         }
         for (attribute, key) in [("x-scale", "xScale"), ("y-scale", "yScale")] {
-            if let Some(scale) = attributes.get(attribute) {
-                if self.choice(scale, &["linear", "log"])? == "log" {
-                    block.insert(key.into(), json!("log"));
-                }
+            if let Some(scale) = attributes.get(attribute)
+                && self.choice(scale, &["linear", "log"])? == "log"
+            {
+                block.insert(key.into(), json!("log"));
             }
         }
         if let Some(range) = attributes.get("x-range") {
@@ -2557,7 +2557,7 @@ pub(crate) fn instrumentation(
                         let text = block["text"]
                             .as_str()
                             .map(|text| text_signals(text).expect("compiled view text"));
-                        if pattern.row.as_deref().is_some_and(|row| {
+                        if (pattern.row.as_deref().is_some_and(|row| {
                             ["from", "table", "cells", "bars"]
                                 .iter()
                                 .any(|kind| block[*kind] == row)
@@ -2565,21 +2565,19 @@ pub(crate) fn instrumentation(
                             || text
                                 .iter()
                                 .flatten()
-                                .any(|name| captures.contains(&name.as_str()))
-                        {
-                            if let Some(phase) = block["phase"].as_str() {
-                                required.push(phase);
-                            }
-                        }
-                    }
-                    if required.is_empty() {
-                        if let Some(phase) = monitor["phases"]
-                            .as_array()
-                            .and_then(|phases| phases.last())
-                            .and_then(|stage| stage["name"].as_str())
+                                .any(|name| captures.contains(&name.as_str())))
+                            && let Some(phase) = block["phase"].as_str()
                         {
                             required.push(phase);
                         }
+                    }
+                    if required.is_empty()
+                        && let Some(phase) = monitor["phases"]
+                            .as_array()
+                            .and_then(|phases| phases.last())
+                            .and_then(|stage| stage["name"].as_str())
+                    {
+                        required.push(phase);
                     }
                 }
                 let due = ended

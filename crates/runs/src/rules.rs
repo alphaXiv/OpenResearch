@@ -699,7 +699,10 @@ fn fresh<'a>(
     facts: &Facts<'a>,
     signal: &str,
     count: &mut Count,
-) -> Option<(&'a MetricReport, impl Iterator<Item = &'a MetricReport>)> {
+) -> Option<(
+    &'a MetricReport,
+    impl Iterator<Item = &'a MetricReport> + use<'a>,
+)> {
     let reports = facts.snapshot.metric_reports.get(signal)?;
     if count.after >= reports.seen {
         return None;

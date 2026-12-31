@@ -436,10 +436,10 @@ async fn deliver_payload(path: Option<PathBuf>, payload: serde_json::Value) {
 }
 
 async fn deliver_queued_payload(path: Option<PathBuf>, payload: serde_json::Value) {
-    if post_payload(&payload).await != DeliveryOutcome::Retryable {
-        if let Some(path) = path {
-            let _ = std::fs::remove_file(path);
-        }
+    if post_payload(&payload).await != DeliveryOutcome::Retryable
+        && let Some(path) = path
+    {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -1150,10 +1150,8 @@ pub fn capture(event: Event<'_>) {
 const CONSENT_SENTINEL_ID: &str = "cli-consent-anonymous";
 
 fn consent_distinct_id(agreed: bool) -> String {
-    if agreed {
-        if let Some(id) = install_id() {
-            return id;
-        }
+    if agreed && let Some(id) = install_id() {
+        return id;
     }
     CONSENT_SENTINEL_ID.to_string()
 }
@@ -1165,12 +1163,10 @@ fn consent_payload(agreed: bool, distinct_id: &str, event_id: uuid::Uuid) -> ser
         event_id,
         json!({ "agreed": agreed }),
     );
-    if !agreed {
-        if let Some(context) = payload["context"].as_object_mut() {
-            context.remove("locale");
-            context.remove("downloadClickId");
-            context.remove("signIn");
-        }
+    if !agreed && let Some(context) = payload["context"].as_object_mut() {
+        context.remove("locale");
+        context.remove("downloadClickId");
+        context.remove("signIn");
     }
     payload
 }

@@ -39,10 +39,10 @@ fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .sync_all()?;
         Ok(())
     })();
-    if let Err(error) = fs::remove_file(&temporary) {
-        if error.kind() != io::ErrorKind::NotFound {
-            eprintln!("signal temporary {}: {error}", temporary.display());
-        }
+    if let Err(error) = fs::remove_file(&temporary)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("signal temporary {}: {error}", temporary.display());
     }
     result.map_err(|e: io::Error| {
         io::Error::new(e.kind(), format!("publish signals {}: {e}", path.display()))

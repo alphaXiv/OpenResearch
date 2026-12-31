@@ -803,15 +803,15 @@ fn evaluate(
         Err(error) => vec![error.to_string()],
     };
     let mut output = output.ok();
-    if let (Some(snapshot), Some(output)) = (snapshot, output.as_mut()) {
-        if output.stall_ms.is_some_and(|silence| {
+    if let (Some(snapshot), Some(output)) = (snapshot, output.as_mut())
+        && output.stall_ms.is_some_and(|silence| {
             silence > 0.0
                 && std::iter::once(snapshot)
                     .chain(parent)
                     .any(|history| periodic_pause(snapshot, history, silence))
-        }) {
-            output.stall_ms = Some(0.0);
-        }
+        })
+    {
+        output.stall_ms = Some(0.0);
     }
     let started = life.started();
     let last_phase = snapshot.and_then(|s| s.phases.len().checked_sub(1));
@@ -1204,10 +1204,10 @@ fn evaluate(
             let Some(current) = current else {
                 return Some(life.start() as f64);
             };
-            if let Some(eta) = output.as_ref().and_then(|o| o.current_phase.as_ref()) {
-                if let Some(range) = eta.range {
-                    return Some(laptop(eta.at) as f64 + range.mid_ms);
-                }
+            if let Some(eta) = output.as_ref().and_then(|o| o.current_phase.as_ref())
+                && let Some(range) = eta.range
+            {
+                return Some(laptop(eta.at) as f64 + range.mid_ms);
             }
             let prior = stages[current].prior?;
             let end = if let Some(point) = input.points.last() {
@@ -1446,11 +1446,11 @@ fn evaluate(
     if !life.live() && fold.status["state"] == "incomplete" {
         body["availability"]["collectionIncomplete"] = json!(true);
     }
-    if !snapshot.is_some_and(|s| s.phases.iter().any(|p| !p.name.is_empty())) {
-        if let Some(blocks) = body["view"]["blocks"].as_array_mut() {
-            for block in blocks.iter_mut().filter_map(Value::as_object_mut) {
-                block.remove("phase");
-            }
+    if !snapshot.is_some_and(|s| s.phases.iter().any(|p| !p.name.is_empty()))
+        && let Some(blocks) = body["view"]["blocks"].as_array_mut()
+    {
+        for block in blocks.iter_mut().filter_map(Value::as_object_mut) {
+            block.remove("phase");
         }
     }
     if !best.is_empty() {
@@ -1805,10 +1805,10 @@ pub fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
     if stamp.is_none() {
         return Ok(None);
     }
-    if let Some((at, snapshot)) = read()?.get(&key) {
-        if *at == stamp {
-            return Ok(Some(snapshot.clone()));
-        }
+    if let Some((at, snapshot)) = read()?.get(&key)
+        && *at == stamp
+    {
+        return Ok(Some(snapshot.clone()));
     }
     let snapshot = supervisor_shared::messages::validate_run(run)
         .and_then(|_| supervisor_shared::signals::load(&path))
@@ -1817,10 +1817,11 @@ pub fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
         return Ok(None);
     };
     let mut read = read()?;
-    if read.len() >= ENDED_HELD && !read.contains_key(&key) {
-        if let Some(oldest) = read.keys().next().cloned() {
-            read.remove(&oldest);
-        }
+    if read.len() >= ENDED_HELD
+        && !read.contains_key(&key)
+        && let Some(oldest) = read.keys().next().cloned()
+    {
+        read.remove(&oldest);
     }
     read.insert(key, (stamp, snapshot.clone()));
     Ok(Some(snapshot))

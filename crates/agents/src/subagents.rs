@@ -223,20 +223,20 @@ fn apply_antigravity_record(
             }
             children.push(part);
         }
-    } else if kind == "GENERIC" {
-        if let Some(state) = children.last_mut().and_then(|part| part.state.as_mut()) {
-            state.status = if status == "DONE" {
-                "completed"
-            } else if status == "ERROR" {
-                "error"
-            } else {
-                "running"
-            }
-            .into();
-            state.output = record["content"]
-                .as_str()
-                .map(agents_antigravity::without_hook_notice);
+    } else if kind == "GENERIC"
+        && let Some(state) = children.last_mut().and_then(|part| part.state.as_mut())
+    {
+        state.status = if status == "DONE" {
+            "completed"
+        } else if status == "ERROR" {
+            "error"
+        } else {
+            "running"
         }
+        .into();
+        state.output = record["content"]
+            .as_str()
+            .map(agents_antigravity::without_hook_notice);
     }
 }
 

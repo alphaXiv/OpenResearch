@@ -369,10 +369,10 @@ pub async fn start_swarm(
             bail!("Spend limits must be greater than $0.");
         }
     }
-    if let Some(ms) = req.config.time_limit_ms {
-        if ms <= 0 {
-            bail!("Time limit must be positive.");
-        }
+    if let Some(ms) = req.config.time_limit_ms
+        && ms <= 0
+    {
+        bail!("Time limit must be positive.");
     }
 
     let store = Store::open()?;
@@ -684,76 +684,74 @@ fn resolve_companion_session(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        && let Some(source) = store.get_chat_session(source_id)?
+        && source.project_id == parent.project_id
+        && source.id != parent.id
     {
-        if let Some(source) = store.get_chat_session(source_id)? {
-            if source.project_id == parent.project_id && source.id != parent.id {
-                let already_attached = source.side_parent_session_id.is_some()
-                    || ChatsDb(store).get_swarm_by_session(&source.id)?.is_some()
-                    || ChatsDb(store)
-                        .get_swarm_member_by_session(&source.id)?
-                        .is_some()
-                    || ChatsDb(store)
-                        .get_swarm_by_companion_session(&source.id)?
-                        .is_some();
-                if !already_attached {
-                    if source
-                        .title
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .is_empty()
-                    {
-                        ChatsDb(store).set_chat_session_title(
-                            &source.id,
-                            &format!("Director · {title}"),
-                            "user",
-                        )?;
-                    }
-                    if let Some(updated) = store.get_chat_session(&source.id)? {
-                        return Ok(updated);
-                    }
-                } else {
-                    let source_snapshot =
-                        crate::handoff::recovery_snapshot(owners, &source.id, "")?;
-                    let trimmed_snapshot = source_snapshot.trim();
-                    let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
+        let already_attached = source.side_parent_session_id.is_some()
+            || ChatsDb(store).get_swarm_by_session(&source.id)?.is_some()
+            || ChatsDb(store)
+                .get_swarm_member_by_session(&source.id)?
+                .is_some()
+            || ChatsDb(store)
+                .get_swarm_by_companion_session(&source.id)?
+                .is_some();
+        if !already_attached {
+            if source
+                .title
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                ChatsDb(store).set_chat_session_title(
+                    &source.id,
+                    &format!("Director · {title}"),
+                    "user",
+                )?;
+            }
+            if let Some(updated) = store.get_chat_session(&source.id)? {
+                return Ok(updated);
+            }
+        } else {
+            let source_snapshot = crate::handoff::recovery_snapshot(owners, &source.id, "")?;
+            let trimmed_snapshot = source_snapshot.trim();
+            let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
                         format!(
                             "<orx-compacted-context>\nThis Director session started from planning chat `{}` for swarm \"{title}\". Your Director playbook and `orx-swarm-director` rules are active in your system instructions. Use this planning handoff as prior context; do not repeat completed pre-launch steps.\n\n{trimmed_snapshot}\n</orx-compacted-context>",
                             source.id
                         )
                     });
-                    let cloned = StoredChatSession {
-                        id: format!("chat_{}", uuid::Uuid::new_v4()),
-                        project_id: parent.project_id.to_string(),
-                        harness: source.harness.clone(),
-                        profile_id: source.profile_id.clone(),
-                        native_session_id: None,
-                        native_fork_at: None,
-                        title: Some(format!("Director · {title}")),
-                        title_source: Some("user".to_string()),
-                        model: source.model.clone(),
-                        service_tier: source.service_tier.clone(),
-                        permission_mode: source
-                            .permission_mode
-                            .clone()
-                            .or_else(|| swarm_permission_mode(&source.harness)),
-                        plan_mode: false,
-                        plan_reset_pending: false,
-                        reasoning_level: source.reasoning_level,
-                        archived: false,
-                        context_usage_json: None,
-                        bootstrap_context,
-                        goal: Some(goal.to_string()),
-                        active_leaf_id: None,
-                        side_parent_session_id: Some(parent.id.to_string()),
-                        side_parent_leaf_id: None,
-                        created_at: now,
-                        updated_at: now,
-                    };
-                    ChatsDb(store).create_chat_session(&cloned)?;
-                    return Ok(cloned);
-                }
-            }
+            let cloned = StoredChatSession {
+                id: format!("chat_{}", uuid::Uuid::new_v4()),
+                project_id: parent.project_id.to_string(),
+                harness: source.harness.clone(),
+                profile_id: source.profile_id.clone(),
+                native_session_id: None,
+                native_fork_at: None,
+                title: Some(format!("Director · {title}")),
+                title_source: Some("user".to_string()),
+                model: source.model.clone(),
+                service_tier: source.service_tier.clone(),
+                permission_mode: source
+                    .permission_mode
+                    .clone()
+                    .or_else(|| swarm_permission_mode(&source.harness)),
+                plan_mode: false,
+                plan_reset_pending: false,
+                reasoning_level: source.reasoning_level,
+                archived: false,
+                context_usage_json: None,
+                bootstrap_context,
+                goal: Some(goal.to_string()),
+                active_leaf_id: None,
+                side_parent_session_id: Some(parent.id.to_string()),
+                side_parent_leaf_id: None,
+                created_at: now,
+                updated_at: now,
+            };
+            ChatsDb(store).create_chat_session(&cloned)?;
+            return Ok(cloned);
         }
     }
 
@@ -1113,10 +1111,10 @@ fn resolve_swarm_for_reader(
     let caller = store
         .get_chat_session(caller_session_id)?
         .ok_or_else(|| anyhow!("Unknown chat session `{caller_session_id}`."))?;
-    if let Some(parent_id) = caller.side_parent_session_id.as_deref() {
-        if let Some(swarm) = ChatsDb(store).get_swarm_by_session(parent_id)? {
-            return Ok((swarm, ReaderRole::Observer));
-        }
+    if let Some(parent_id) = caller.side_parent_session_id.as_deref()
+        && let Some(swarm) = ChatsDb(store).get_swarm_by_session(parent_id)?
+    {
+        return Ok((swarm, ReaderRole::Observer));
     }
     if let Some(swarm) = ChatsDb(store).get_swarm_by_session(&caller.id)? {
         return Ok((swarm, ReaderRole::Observer));
@@ -1774,10 +1772,10 @@ fn post_failing_notice(
 fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> Result<bool> {
     let mut left: HashMap<SwarmProvider, (i64, Option<i64>)> = HashMap::new();
     for post in ChatsDb(store).list_swarm_notices(&swarm.id, "model_swap", None)? {
-        if let Some(meta) = post.meta {
-            if let Some(provider) = meta.provider {
-                left.insert(provider, (post.created_at, meta.resets_at));
-            }
+        if let Some(meta) = post.meta
+            && let Some(provider) = meta.provider
+        {
+            left.insert(provider, (post.created_at, meta.resets_at));
         }
     }
     if left.is_empty() {
@@ -2203,10 +2201,10 @@ pub async fn post_as_user(
     }
     let store = Store::open()?;
     let swarm = require_swarm(&store, swarm_id)?;
-    if let Some(target) = reply_to {
-        if ChatsDb(&store).get_swarm_post(swarm_id, target)?.is_none() {
-            bail!("Post #{target} was not found in this swarm.");
-        }
+    if let Some(target) = reply_to
+        && ChatsDb(&store).get_swarm_post(swarm_id, target)?.is_none()
+    {
+        bail!("Post #{target} was not found in this swarm.");
     }
     let post =
         ChatsDb(&store).create_swarm_post(swarm_id, "user", None, reply_to, trimmed, None)?;
@@ -2480,12 +2478,11 @@ async fn control_swarm_inner(
                 }
             }
             emit_swarm_updated(chat, &updated);
-            if let Some(reason_msg) = completed_msg {
-                if let Err(err) =
+            if let Some(reason_msg) = completed_msg
+                && let Err(err) =
                     trigger_companion_checkin(chat, swarm_id, true, Some(&reason_msg)).await
-                {
-                    eprintln!("orx swarm: final director wrap-up failed for {swarm_id}: {err}");
-                }
+            {
+                eprintln!("orx swarm: final director wrap-up failed for {swarm_id}: {err}");
             }
             return Ok(updated);
         }
@@ -2589,10 +2586,10 @@ pub async fn ensure_companion_session(
 ) -> Result<(StoredSwarm, String)> {
     let store = Store::open()?;
     let swarm = require_swarm(&store, swarm_id)?;
-    if let Some(cid) = swarm.companion_session_id.clone() {
-        if store.get_chat_session(&cid)?.is_some() {
-            return Ok((swarm, cid));
-        }
+    if let Some(cid) = swarm.companion_session_id.clone()
+        && store.get_chat_session(&cid)?.is_some()
+    {
+        return Ok((swarm, cid));
     }
     let members = ChatsDb(&store).list_swarm_members(swarm_id)?;
     let (harness, profile_id, model, reasoning_level) = if !members.is_empty() {
@@ -3112,26 +3109,26 @@ pub async fn coordinator_sweep(
     let now = now_ms();
     let subscriptions = subscription_accounts(chat).await;
     for swarm in swarms {
-        if let Some(ends_at) = swarm.ends_at {
-            if now >= ends_at {
-                if let Err(error) = control_swarm_inner(
-                    chat,
-                    coordinator,
-                    &swarm.id,
-                    "complete",
-                    Some("Time limit reached."),
-                    &SwarmLimitChange::default(),
-                    Some("time_limit"),
-                )
-                .await
-                {
-                    eprintln!(
-                        "orx up: swarm {}: could not stop at its time limit: {error:#}",
-                        swarm.id
-                    );
-                }
-                continue;
+        if let Some(ends_at) = swarm.ends_at
+            && now >= ends_at
+        {
+            if let Err(error) = control_swarm_inner(
+                chat,
+                coordinator,
+                &swarm.id,
+                "complete",
+                Some("Time limit reached."),
+                &SwarmLimitChange::default(),
+                Some("time_limit"),
+            )
+            .await
+            {
+                eprintln!(
+                    "orx up: swarm {}: could not stop at its time limit: {error:#}",
+                    swarm.id
+                );
             }
+            continue;
         }
         let limits = [
             ("Agent", swarm.config.spend_limit_usd),
@@ -3185,13 +3182,13 @@ pub async fn coordinator_sweep(
                         "orx up: swarm {}: could not stop at its limit ({reason}): {error:#}",
                         swarm.id
                     );
-                } else if let Some(compute_reason) = compute_reason {
-                    if let Err(error) = cancel_metered_runs(chat, &swarm, compute_reason).await {
-                        eprintln!(
+                } else if let Some(compute_reason) = compute_reason
+                    && let Err(error) = cancel_metered_runs(chat, &swarm, compute_reason).await
+                {
+                    eprintln!(
                             "orx up: swarm {}: stopped at its compute limit, but its runs on metered backends keep running: {error:#}",
                             swarm.id
                         );
-                    }
                 }
                 continue;
             }
@@ -3202,24 +3199,21 @@ pub async fn coordinator_sweep(
             continue;
         }
 
-        if swarm.config.auto_post_runs {
-            if let Err(err) = sync_swarm_run_cards(&store, chat, &swarm, &members, false) {
-                eprintln!("orx swarm: run card sync for {}: {err}", swarm.id);
-            }
+        if swarm.config.auto_post_runs
+            && let Err(err) = sync_swarm_run_cards(&store, chat, &swarm, &members, false)
+        {
+            eprintln!("orx swarm: run card sync for {}: {err}", swarm.id);
         }
 
-        if !swarm.checkin_paused {
-            if let Some(next_at) = swarm.next_checkin_at {
-                if now >= next_at {
-                    if let Err(err) = trigger_companion_checkin(chat, &swarm.id, false, None).await
-                    {
-                        eprintln!(
-                            "orx swarm: director check-in failed for {}: {err}",
-                            swarm.id
-                        );
-                    }
-                }
-            }
+        if !swarm.checkin_paused
+            && let Some(next_at) = swarm.next_checkin_at
+            && now >= next_at
+            && let Err(err) = trigger_companion_checkin(chat, &swarm.id, false, None).await
+        {
+            eprintln!(
+                "orx swarm: director check-in failed for {}: {err}",
+                swarm.id
+            );
         }
 
         let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
@@ -3357,103 +3351,104 @@ pub async fn coordinator_sweep(
                     }
                     if !is_busy || active > 0 {
                         state.in_flight_launchers.remove(&m.id);
-                    } else if let Some(&claimed_at) = state.in_flight_launchers.get(&m.id) {
-                        if now.saturating_sub(claimed_at) >= HEADROOM_LAUNCH_CLAIM_TTL_MS {
-                            state.in_flight_launchers.remove(&m.id);
-                        }
+                    } else if let Some(&claimed_at) = state.in_flight_launchers.get(&m.id)
+                        && now.saturating_sub(claimed_at) >= HEADROOM_LAUNCH_CLAIM_TTL_MS
+                    {
+                        state.in_flight_launchers.remove(&m.id);
                     }
                 }
             }
 
-            if let Some(cap) = swarm.config.max_concurrent_runs.filter(|&c| c > 0) {
-                if past_grace && enough_time_left {
-                    let cap_u = cap as usize;
-                    let to_wake: Vec<StoredSwarmMember> = {
-                        let mut state = headroom_state()
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let busy_builders = count_active_launchers(
+            if let Some(cap) = swarm.config.max_concurrent_runs.filter(|&c| c > 0)
+                && past_grace
+                && enough_time_left
+            {
+                let cap_u = cap as usize;
+                let to_wake: Vec<StoredSwarmMember> = {
+                    let mut state = headroom_state()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let busy_builders = count_active_launchers(
+                        &members,
+                        &busy_refs,
+                        &active_by_session,
+                        &state.in_flight_launchers,
+                        now,
+                    );
+                    let open = cap_u.saturating_sub(running + queued + busy_builders);
+                    let last_wave = state.swarm_last_wave.get(&swarm.id).copied().unwrap_or(0);
+                    if open == 0
+                        || (last_wave > 0
+                            && now.saturating_sub(last_wave) < HEADROOM_SWARM_MIN_GAP_MS)
+                    {
+                        Vec::new()
+                    } else {
+                        let woken_refs: HashSet<&str> =
+                            woken_member_ids.iter().map(String::as_str).collect();
+                        let picked: Vec<StoredSwarmMember> = pick_headroom_candidates(
                             &members,
-                            &busy_refs,
+                            &unwakeable,
+                            &woken_refs,
                             &active_by_session,
-                            &state.in_flight_launchers,
+                            &state.member_last_wake,
                             now,
-                        );
-                        let open = cap_u.saturating_sub(running + queued + busy_builders);
-                        let last_wave = state.swarm_last_wave.get(&swarm.id).copied().unwrap_or(0);
-                        if open == 0
-                            || (last_wave > 0
-                                && now.saturating_sub(last_wave) < HEADROOM_SWARM_MIN_GAP_MS)
-                        {
-                            Vec::new()
-                        } else {
-                            let woken_refs: HashSet<&str> =
-                                woken_member_ids.iter().map(String::as_str).collect();
-                            let picked: Vec<StoredSwarmMember> = pick_headroom_candidates(
-                                &members,
-                                &unwakeable,
-                                &woken_refs,
-                                &active_by_session,
-                                &state.member_last_wake,
-                                now,
-                                open.min(HEADROOM_MAX_PER_SWEEP),
-                            )
-                            .into_iter()
-                            .cloned()
-                            .collect();
-                            if !picked.is_empty() {
-                                state.swarm_last_wave.insert(swarm.id.clone(), now);
-                                for m in &picked {
-                                    state.member_last_wake.insert(m.id.clone(), now);
-                                    state.in_flight_launchers.insert(m.id.clone(), now);
-                                    state.member_last_activity.insert(m.id.clone(), now);
-                                }
+                            open.min(HEADROOM_MAX_PER_SWEEP),
+                        )
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                        if !picked.is_empty() {
+                            state.swarm_last_wave.insert(swarm.id.clone(), now);
+                            for m in &picked {
+                                state.member_last_wake.insert(m.id.clone(), now);
+                                state.in_flight_launchers.insert(m.id.clone(), now);
+                                state.member_last_activity.insert(m.id.clone(), now);
                             }
-                            picked
                         }
-                    };
-                    for member in to_wake {
-                        woken_member_ids.insert(member.id.clone());
-                        let active_runs = active_by_session
-                            .get(member.session_id.as_str())
-                            .copied()
-                            .unwrap_or(0);
-                        let wake_text = format!(
+                        picked
+                    }
+                };
+                for member in to_wake {
+                    woken_member_ids.insert(member.id.clone());
+                    let active_runs = active_by_session
+                        .get(member.session_id.as_str())
+                        .copied()
+                        .unwrap_or(0);
+                    let wake_text = format!(
                             "{ORX_MESSAGE_PREFIX}[COMPUTE HEADROOM] {running}/{cap_u} compute slots are running ({queued} waiting on the backend) and you currently have {active_runs} active run(s).\n\n\
                              Call `swarm_read` and `swarm_who` to inspect the current frontier and active lanes, claim ONE unclaimed high-leverage experiment that advances the goal, launch it, post a concise update with `swarm_post`, and end your turn.\n\
                              If compute is genuinely blocked (quota/infra/disk/OOM), post once with `signal: \"blocker\"` instead of launching."
                         );
-                        let display = OrxDisplay {
-                            text: format!("Compute headroom wake ({running}/{cap_u} running)"),
-                            source: OrxSource {
-                                kind: OrxKind::Task,
-                                from: Some(swarm.session_id.clone()),
-                                status: None,
-                                post_ids: Vec::new(),
+                    let display = OrxDisplay {
+                        text: format!("Compute headroom wake ({running}/{cap_u} running)"),
+                        source: OrxSource {
+                            kind: OrxKind::Task,
+                            from: Some(swarm.session_id.clone()),
+                            status: None,
+                            post_ids: Vec::new(),
+                        },
+                    };
+                    if let Err(err) = chat
+                        .steer_message(
+                            &member.session_id,
+                            QueueMessageRequest {
+                                text: wake_text,
+                                overrides: TurnOverrides::default(),
+                                attachments: Vec::new(),
+                                annotations: Vec::new(),
+                                client_turn_id: Some(format!(
+                                    "ct_swarm_headroom_{}_{now}",
+                                    member.id
+                                )),
+                                orx: Some(display),
                             },
-                        };
-                        if let Err(err) = chat
-                            .steer_message(
-                                &member.session_id,
-                                QueueMessageRequest {
-                                    text: wake_text,
-                                    overrides: TurnOverrides::default(),
-                                    attachments: Vec::new(),
-                                    annotations: Vec::new(),
-                                    client_turn_id: Some(format!(
-                                        "ct_swarm_headroom_{}_{now}",
-                                        member.id
-                                    )),
-                                    orx: Some(display),
-                                },
-                            )
-                            .await
-                        {
-                            eprintln!(
-                                "orx swarm: headroom wake failed for @{} ({}): {err}",
-                                member.name, member.session_id
-                            );
-                        }
+                        )
+                        .await
+                    {
+                        eprintln!(
+                            "orx swarm: headroom wake failed for @{} ({}): {err}",
+                            member.name, member.session_id
+                        );
                     }
                 }
             }
@@ -3572,13 +3567,13 @@ pub async fn coordinator_sweep(
             items
         };
         for (q, director_asker, director_sub) in pending_director {
-            if director_asker {
-                if let Err(err) = deliver_director_question_answer(chat, &swarm, &q, false).await {
-                    eprintln!(
-                        "orx swarm: could not deliver ended-swarm director answer for {}: {err}",
-                        q.id
-                    );
-                }
+            if director_asker
+                && let Err(err) = deliver_director_question_answer(chat, &swarm, &q, false).await
+            {
+                eprintln!(
+                    "orx swarm: could not deliver ended-swarm director answer for {}: {err}",
+                    q.id
+                );
             }
             if director_sub {
                 if q.answered_by.as_deref() == Some("director") {
@@ -4168,10 +4163,10 @@ pub fn mcp_swarm_questions(caller_session_id: &str, args: &Value) -> Result<Stri
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if let Some(audience) = audience_filter {
-        if !matches!(audience, "director" | "operator") {
-            bail!("Invalid `audience` `{audience}`: expected `director` or `operator`.");
-        }
+    if let Some(audience) = audience_filter
+        && !matches!(audience, "director" | "operator")
+    {
+        bail!("Invalid `audience` `{audience}`: expected `director` or `operator`.");
     }
 
     let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
@@ -4270,10 +4265,10 @@ pub fn mcp_swarm_question_dismiss(
     if question.status != "open" {
         bail!("Question `{question_id}` is already {}.", question.status);
     }
-    if let Some(member) = &caller_member {
-        if question.asker_member_id.as_deref() != Some(member.id.as_str()) {
-            bail!("Only the member who asked `{question_id}` or the Director can dismiss it.");
-        }
+    if let Some(member) = &caller_member
+        && question.asker_member_id.as_deref() != Some(member.id.as_str())
+    {
+        bail!("Only the member who asked `{question_id}` or the Director can dismiss it.");
     }
     let asker_already_knows = caller_member.is_some() || question.asker_kind == "director";
     let changed = ChatsDb(&store).dismiss_swarm_question(
@@ -4517,14 +4512,13 @@ pub async fn answer_question_as_operator(
         .any(|id| id == DIRECTOR_SUBSCRIBER_ID);
     drop(store);
 
-    if is_director_asker || has_director_sub {
-        if let Err(err) =
+    if (is_director_asker || has_director_sub)
+        && let Err(err) =
             deliver_director_question_answer(chat, &swarm, &updated, !is_director_asker).await
-        {
-            eprintln!(
-                "orx swarm: could not deliver operator answer for {question_id} to the Director: {err}"
-            );
-        }
+    {
+        eprintln!(
+            "orx swarm: could not deliver operator answer for {question_id} to the Director: {err}"
+        );
     }
 
     emit_swarm_updated(chat, &swarm);

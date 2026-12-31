@@ -481,10 +481,10 @@ fn split_destination(
     {
         return Err(anyhow!("{host} is not a valid host."));
     }
-    if let Some(user) = &user {
-        if user.is_empty() || user.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(anyhow!("{user} is not a valid user name."));
-        }
+    if let Some(user) = &user
+        && (user.is_empty() || user.chars().any(|c| c.is_whitespace() || c.is_control()))
+    {
+        return Err(anyhow!("{user} is not a valid user name."));
     }
     Ok((user, host.to_owned(), port))
 }
@@ -619,14 +619,16 @@ pub fn update(list: List, existing_host: &str, block: &Block) -> Result<UpdateOu
         )));
     }
     let other = read(list.other())?;
-    if let Some(existing) = other.iter().find(|saved| saved.host == block.host) {
-        if !existing.same_as(block) && !existing.options.is_empty() && !block.options.is_empty() {
-            return Ok(UpdateOutcome::Conflict(format!(
-                "{} is already saved {} with different settings. Remove it first.",
-                block.host,
-                list.other().saved_as()
-            )));
-        }
+    if let Some(existing) = other.iter().find(|saved| saved.host == block.host)
+        && !existing.same_as(block)
+        && !existing.options.is_empty()
+        && !block.options.is_empty()
+    {
+        return Ok(UpdateOutcome::Conflict(format!(
+            "{} is already saved {} with different settings. Remove it first.",
+            block.host,
+            list.other().saved_as()
+        )));
     }
     if let Err(reason) = validate_block(block)? {
         return Ok(UpdateOutcome::Conflict(reason));
@@ -645,23 +647,23 @@ pub fn update(list: List, existing_host: &str, block: &Block) -> Result<UpdateOu
     let mut dropping = false;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim();
-        if let Some((key, value)) = trimmed.split_once([' ', '\t', '=']) {
-            if key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("match") {
-                let args = config_args(value.trim().trim_start_matches('=').trim());
-                let matches = key.eq_ignore_ascii_case("host") && args == [existing_host];
-                if matches {
-                    if !replaced {
-                        if !out.is_empty() && !out.ends_with('\n') {
-                            out.push('\n');
-                        }
-                        out.push_str(&block.render());
-                        replaced = true;
+        if let Some((key, value)) = trimmed.split_once([' ', '\t', '='])
+            && (key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("match"))
+        {
+            let args = config_args(value.trim().trim_start_matches('=').trim());
+            let matches = key.eq_ignore_ascii_case("host") && args == [existing_host];
+            if matches {
+                if !replaced {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
                     }
-                    dropping = true;
-                    continue;
+                    out.push_str(&block.render());
+                    replaced = true;
                 }
-                dropping = false;
+                dropping = true;
+                continue;
             }
+            dropping = false;
         }
         if !dropping {
             out.push_str(line);
@@ -687,12 +689,12 @@ pub fn remove(list: List, host: &str) -> Result<bool> {
     let mut dropping = false;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim();
-        if let Some((key, value)) = trimmed.split_once([' ', '\t', '=']) {
-            if key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("match") {
-                let args = config_args(value.trim().trim_start_matches('=').trim());
-                dropping = key.eq_ignore_ascii_case("host") && args == [host];
-                found |= dropping;
-            }
+        if let Some((key, value)) = trimmed.split_once([' ', '\t', '='])
+            && (key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("match"))
+        {
+            let args = config_args(value.trim().trim_start_matches('=').trim());
+            dropping = key.eq_ignore_ascii_case("host") && args == [host];
+            found |= dropping;
         }
         if !dropping {
             kept.push_str(line);
