@@ -16,6 +16,8 @@ export interface SidebarMachine {
   retry: () => void;
 }
 
+export type InboxChat = { machine: SidebarMachine | null; project: Project; session: ChatSession };
+
 export type SidebarRow =
   | { kind: "project"; machine?: SidebarMachine | null; project: Project; collapsed: boolean; busy: boolean }
   | { kind: "chat"; machine?: SidebarMachine | null; project: Project; session: ChatSession }
@@ -30,6 +32,18 @@ export type SidebarRow =
 
 export const UNNAMED_GROUP = "unnamed";
 export const sidebarGroup = (project: Project) => project.unnamed ? UNNAMED_GROUP : project.id;
+
+export const machinePrefix = (machine: SidebarMachine | null | undefined) => (machine ? `${machine.id}\0` : "");
+export const groupKey = (machine: SidebarMachine | null, project: Project) => `${machinePrefix(machine)}${sidebarGroup(project)}`;
+export const pinKey = (machine: SidebarMachine | null, project: Project) => `${machinePrefix(machine)}${project.id}`;
+
+export const sidebarRowKey = (row: SidebarRow) => row.kind === "chat" ? `${machinePrefix(row.machine)}${row.session.id}`
+  : row.kind === "inbox" || row.kind === "done" ? `${machinePrefix(row.machine)}${row.session.id}`
+  : row.kind === "machine" ? `machine:${row.machine.id}`
+  : row.kind === "host" ? `host:${row.host ?? "local"}`
+  : row.kind === "section" ? `section:${row.section}` : row.kind === "spacer" ? row.kind
+  : row.kind === "status" ? `status:${machinePrefix(row.machine)}${row.project.id}:${row.empty ?? ""}`
+  : `${row.kind}:${machinePrefix(row.machine)}${sidebarGroup(row.project)}`;
 
 export const DONE_PREVIEW_HEIGHT = 32 * 5.5;
 

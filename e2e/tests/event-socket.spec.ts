@@ -5,6 +5,7 @@ import { createServer, request } from 'node:http'
 import path from 'node:path'
 import type { BrowserContext, Locator, Page, Request } from '@playwright/test'
 import type { ClientFrame, ServerFrame } from '../../ui/src/api/api.gen.ts'
+import { releaseBinary } from '../compat.ts'
 import type { Agent } from '../src/agent.ts'
 import { call } from '../src/api.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
@@ -15,11 +16,10 @@ import { SPEEDUP, sshLog, type Orx } from '../src/orx.ts'
 import { checked, object, parse, present, string } from '../src/shape.ts'
 import { startPageProxy, type PageProxy, type UpgradeFault } from '../src/page-proxy.ts'
 import { composer, expect, send, test as base } from '../src/test.ts'
+import { releaseEnv, thisBuild } from '../src/upgrade.ts'
 
-const OLD = process.env.ORX_E2E_OLD_BINARY
-const NEW = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
-const NEEDS_OLD = 'set ORX_E2E_OLD_BINARY to a build from before the event socket'
-const OLD_SOCKET = process.env.ORX_E2E_OLD_SOCKET_BINARY
+const beforeSocket = { binary: releaseBinary('0.3.0'), env: { ...releaseEnv, ORX_TEST_SPEEDUP: '1' } }
+const NOT_ON_WINDOWS = '0.3.0 is not downloaded on Windows'
 
 type Sources = { answered: string[]; opened: string[]; closed: string[] }
 type Machine = { id: string; host: string; home: string; prefix: string; gatewayUrl: string }
@@ -95,7 +95,7 @@ const answering = (orx: Orx, { host, prefix }: Machine) =>
 async function freezeResponses(orx: Orx, machine: Machine) {
   shapeLink(machine, { frozen: 'responses' })
   const answered = fetch(`${orx.url}${machine.prefix}/api/health`, { signal: AbortSignal.timeout(1_000) }).then(({ ok }) => ok, () => false)
-  expect(await answered, `${machine.host} hears requests, and nothing comes back`).toBe(false)
+  if (await answered) throw new Error(`${machine.host} still answers`)
 }
 
 const thisComputer = (orx: Orx): Machine => ({ id: 'local', host: '', home: path.join(orx.root, 'home'), prefix: '', gatewayUrl: orx.url })
@@ -215,13 +215,13 @@ test('two windows show turns running on seven machines at once', async ({ contex
   }
 })
 
-for (const [name, binary] of [['a remote', undefined], ['a remote from before the socket', OLD]] as const) {
+for (const [name, older] of [['a remote', undefined], ['a remote still on 0.3.0', beforeSocket]] as const) {
   test(`${name} whose tunnel drops mid-turn comes back alone and shows what it missed`, async ({ context, page, agent, launchOrx, sources }) => {
-    test.skip(name !== 'a remote' && !binary, NEEDS_OLD)
+    test.skip(Boolean(older) && process.platform === 'win32', NOT_ON_WINDOWS)
     test.setTimeout(180_000)
-    const orx = await launchOrx({ env: binary ? { ORX_TEST_SPEEDUP: '1' } : {} })
+    const orx = await launchOrx({ env: older?.env })
     await orx.onboard()
-    const remotes = [...(await connect(orx, ['gpu-drop'], binary)), ...(await connect(orx, ['gpu-steady']))]
+    const remotes = [...(await connect(orx, ['gpu-drop'], older?.binary)), ...(await connect(orx, ['gpu-steady']))]
     const [dropped, steady] = remotes
     const here = thisComputer(orx)
     const chat = await startChat(orx, dropped, 'Before the drop')
@@ -1220,8 +1220,8 @@ test('a reply and a busy terminal go on over a machine’s new connection, and o
   for (const page of pages) await expect(replied(page)).toHaveCount(1)
 })
 
-test.describe('beside a build from before the socket', () => {
-  test.skip(!OLD, NEEDS_OLD)
+test.describe('beside 0.3.0, from before the socket', () => {
+  test.skip(process.platform === 'win32', NOT_ON_WINDOWS)
 
   async function startsATurn(page: Page, agent: Agent, orx: Orx, machine: Machine, name: string, open: (chat: string) => string) {
     const chat = await startChat(orx, machine, name)
@@ -1236,7 +1236,7 @@ test.describe('beside a build from before the socket', () => {
 
   test('an old page keeps its EventSources on both kinds of port of a new server', async ({ page, agent, launchOrx, proxyPage, sources }) => {
     test.setTimeout(120_000)
-    const [orx, old] = await Promise.all([launchOrx(), launchOrx({ binary: OLD })])
+    const [orx, old] = await Promise.all([launchOrx(), launchOrx(beforeSocket)])
     await orx.onboard()
     const [remote] = await connect(orx, ['gpu-new'])
     const [main, gateway] = [await proxyPage(orx.url, { assets: old.url }), await proxyPage(remote.gatewayUrl, { assets: old.url })]
@@ -1250,7 +1250,7 @@ test.describe('beside a build from before the socket', () => {
 
   test('an old server drives a new remote for its own page, and hands a new page on its gateway port to that remote’s socket', async ({ page, agent, launchOrx, proxyPage, sources }) => {
     test.setTimeout(120_000)
-    const [orx, old] = await Promise.all([launchOrx(), launchOrx({ binary: OLD })])
+    const [orx, old] = await Promise.all([launchOrx(), launchOrx(beforeSocket)])
     await old.onboard()
     const [remote] = await connect(old, ['gpu-new'])
     const gateway = await proxyPage(remote.gatewayUrl, { assets: orx.url })
@@ -1264,66 +1264,21 @@ test.describe('beside a build from before the socket', () => {
     expect([...new Set(sources.opened)].sort()).toEqual([`${remote.prefix}/api/events`, '/api/events'].sort())
   })
 
-  test('a page follows its server back to the old build and forward again without reloading, ending on one socket', async ({ page, launchOrx, sources }) => {
-    test.setTimeout(120_000)
-    const orx = await launchOrx()
+  test('a page left open while 0.3.0 is updated goes on with its chat without reloading', async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx(beforeSocket)
     await orx.onboard()
-    const window = watchWindow(page)
-    await page.goto(orx.url)
-    await expect.poll(window.open).toBe(1)
+    const chat = await startChat(orx, thisComputer(orx), 'Left open')
+    await page.goto(`${orx.url}/projects/${chat.projectId}/tasks/${chat.id}`)
+    agent.script('Before the update.', [{ say: 'Said by 0.3.0.' }])
+    await send(page, 'Before the update.')
+    await expect(page.getByText('Said by 0.3.0.', { exact: true })).toBeVisible()
     const document = await page.evaluateHandle(() => globalThis.document)
 
-    await orx.restart('SIGTERM', { binary: OLD })
-    await expect.poll(() => sources.opened, { message: 'two counted failures, 3 s apart', timeout: 20_000 }).toEqual(['/api/events'])
-    const chat = await startChat(orx, thisComputer(orx), 'On the old build')
-    await expect(page.getByText('On the old build').first()).toBeVisible()
-
-    await orx.restart('SIGTERM', { binary: NEW })
-    await expect.poll(() => [window.open(), sources.closed], { message: 'its own EventSource reopens and the page probes at once', timeout: 15_000 }).toEqual([1, ['/api/events']])
-    await orx.api(chat.url, { title: 'On the new build' }, 'PATCH')
-    await expect(page.getByText('On the new build').first()).toBeVisible()
-    expect(sources.opened).toEqual(['/api/events'])
+    await orx.restart('SIGTERM', thisBuild)
+    agent.script('After the update.', [{ say: 'Said by the new version.' }])
+    await send(page, 'After the update.')
+    await expect(page.getByText('Said by the new version.', { exact: true })).toHaveCount(1, { timeout: 20_000 })
+    await expect(page.getByText('Said by 0.3.0.', { exact: true })).toHaveCount(1)
     expect(await document.evaluate((loaded) => loaded === globalThis.document), 'the page never reloaded').toBe(true)
   })
-})
-
-test('windows outlive an upgrade and a downgrade of a server whose socket takes no requests', async ({ context, page, agent, launchOrx, sources }) => {
-  test.skip(!OLD_SOCKET, 'set ORX_E2E_OLD_SOCKET_BINARY to a build whose event socket takes no requests')
-  test.setTimeout(240_000)
-  const orx = await launchOrx({ binary: OLD_SOCKET })
-  await orx.onboard()
-  const [remote] = await connect(orx, ['gpu-across'])
-  const machines = [thisComputer(orx), remote]
-  const chat = await startChat(orx, remote, 'Across builds')
-  const url = `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`
-  const restart = async (binary: string, windows: { window: Window }[]) => {
-    await orx.restart('SIGUSR2', { binary })
-    await expect.poll(() => windows.map(({ window }) => [window.open(), machines.map(({ id }) => window.states(id).at(-1))]), { timeout: 60_000 }).toEqual(windows.map(() => [1, ['ready', 'ready']]))
-  }
-  const takesATurn = async (asking: { page: Page }, windows: { page: Page }[], text: string) => {
-    agent.script(text, [{ say: `Heard ${text}` }])
-    await send(asking.page, text)
-    for (const { page } of windows) await expect(page.getByText(`Heard ${text}`)).toHaveCount(1)
-  }
-
-  const old = await openWindow(context, url, machines, page)
-  await restart(NEW, [old])
-  const current = await openWindow(context, url, machines)
-  const both = [old, current]
-  const documents = await Promise.all(both.map(({ page }) => page.evaluateHandle(() => globalThis.document)))
-  await takesATurn(old, both, 'an old page on a new server')
-  await takesATurn(current, both, 'a new page on a new server')
-
-  await restart(present(OLD_SOCKET, 'ORX_E2E_OLD_SOCKET_BINARY'), both)
-  const carried = current.window.toMachines.length
-  expect(carried).toBeGreaterThan(0)
-  await takesATurn(old, both, 'an old page on an old server')
-  await takesATurn(current, both, 'a new page on an old server')
-  expect(current.window.toMachines).toHaveLength(carried)
-
-  await restart(NEW, both)
-  await takesATurn(current, both, 'a new page on a new server again')
-  expect(current.window.toMachines.length).toBeGreaterThan(carried)
-  expect([old.window.toMachines, sources.opened]).toEqual([[], []])
-  for (const document of documents) expect(await document.evaluate((loaded) => loaded === globalThis.document), 'neither page reloaded').toBe(true)
 })

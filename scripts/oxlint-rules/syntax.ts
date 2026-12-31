@@ -1,30 +1,5 @@
 import type { Node } from './rule.ts'
 
-export const onScreenMatchers = new Set([
-  'toBeAttached',
-  'toBeChecked',
-  'toBeDisabled',
-  'toBeEditable',
-  'toBeEnabled',
-  'toBeFocused',
-  'toBeInViewport',
-  'toBeVisible',
-  'toContainText',
-  'toHaveAccessibleDescription',
-  'toHaveAccessibleName',
-  'toHaveAttribute',
-  'toHaveClass',
-  'toHaveCount',
-  'toHaveCSS',
-  'toHaveJSProperty',
-  'toHaveText',
-  'toHaveTitle',
-  'toHaveURL',
-  'toHaveValue',
-  'toHaveValues',
-  'toMatchAriaSnapshot',
-])
-
 export function calledMethod({ callee }: Node<'CallExpression'>) {
   if (callee.type === 'MemberExpression' && callee.property.type === 'Identifier') return callee.property
   return undefined

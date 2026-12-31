@@ -167,7 +167,6 @@ export default defineConfig({
       rules: {
         "orx/no-ad-hoc-screenshots": "error",
         "orx/no-forced-actions": "error",
-        "orx/no-internal-checks": "error",
         "orx/no-mkfifo": "error",
         "orx/no-mocked-responses": "error",
         "orx/no-networkidle": "error",

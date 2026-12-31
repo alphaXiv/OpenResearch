@@ -94,7 +94,7 @@ export function useRunContact(run: NoticeRun) {
     retryHost && { key: "retry", label: m.app_retry(), icon: RefreshCw, tone: "ghost", disabled: busy, run: () => void act(async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, retryHost, {}); }) },
     rentalBilling && { key: "stop-box", label: m.run_stop_box(), icon: CircleStop, tone: "ghost", dialog: true, disabled: busy, run: stop },
     stopAgain && { key: "stop-again", label: m.run_stop_again(), icon: CircleStop, tone: "ghost", dialog: true, disabled: busy, run: stop },
-    killPending && { key: "stop-now", label: m.run_stop_now(), icon: CircleStop, tone: "ghost", disabled: busy, run: () => void act(() => mutCleanupRun.runAsHeadlessPromise(workspace, run.id, {})) },
+    killPending && { key: "stop-now", label: m.run_stop_now(), icon: CircleStop, tone: "ghost", disabled: busy, run: () => void act(async () => { await mutCleanupRun.runAsHeadlessPromise(workspace, run.id, {}); }) },
     abandonable && { key: "abandon", label: m.run_abandon(), tone: "danger", dialog: true, run: abandon },
   ];
   const actions = offered.filter((action): action is ContactAction => Boolean(action));

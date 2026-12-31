@@ -11,14 +11,14 @@ import {
   type SwarmSetupProposal,
 } from "@/api/api";
 import { autoDir } from "@/utils/i18n";
-import { selectionHarness } from "@/utils/chat/modelSelection";
+import { selectionHarness, type ModelSelection } from "@/utils/chat/modelSelection";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { BackendLogo } from "@/components/settings/BackendLogos";
 import { ModelMark } from "@/components/settings/HarnessLogo";
-import { ModelPicker, type ModelSelection } from "@/components/chat/ModelPicker";
+import { ModelPicker } from "@/components/chat/ModelPicker";
 import { Button, IconButton, Input, Switch, Textarea, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import {

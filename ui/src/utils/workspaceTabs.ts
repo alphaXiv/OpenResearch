@@ -97,8 +97,6 @@ export interface ExpViewDef {
   runId?: string;
 }
 
-export const sameExpTab = (a: ExpViewDef, b: ExpViewDef) => a.id === b.id && a.view === b.view;
-
 export interface FileViewDef {
   path: string;
   source?: "repo" | "artifacts" | "abs";
@@ -159,8 +157,6 @@ export interface CodeTabDef {
   toggled: ReadonlySet<string>;
 }
 
-export const sameCodeTab = (a: CodeTabDef, b: CodeTabDef) => a.branch === b.branch;
-
 export type RightTab =
   | "experiments"
   | "files"
@@ -189,6 +185,12 @@ export function rightTabKey(tab: RightTab): string {
 export function withoutTab<T extends RightTab>(tabs: T[], key: string): T[] {
   const next = tabs.filter((tab) => rightTabKey(tab) !== key);
   return next.length === tabs.length ? tabs : next;
+}
+
+export function withTab<T extends RightTab>(tabs: T[], tab: T, replace = false): T[] {
+  const key = rightTabKey(tab);
+  if (!tabs.some((item) => rightTabKey(item) === key)) return [...tabs, tab];
+  return replace ? tabs.map((item) => rightTabKey(item) === key ? tab : item) : tabs;
 }
 
 export function isPresent<T>(value: T | undefined): value is T {

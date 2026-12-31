@@ -3,7 +3,7 @@ import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { isExternalMarkdownTarget } from "@/utils/files/markdownTarget";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { inlineHtmlHeight } from "@/utils/files/htmlPreviewSizing";
 
 const withScheme = (value: string) => (value.startsWith("//") ? `https:${value}` : value);
@@ -114,7 +114,7 @@ export function HtmlPreview({
       {/* The picker's coordinates come from inside the frame, so it shares the frame's box. */}
       <div className={fitContent ? "relative flex flex-col" : "relative flex min-h-0 flex-1 flex-col"}>
         {metricPicker && metricPicker.choices.length > 1 && <div className="absolute z-10" style={{ left: metricPicker.left, top: metricPicker.top, width: metricPicker.width }}>
-          <OptionPicker choices={metricPicker.choices} value={metricPicker.value} variant="field" floating dropDown
+          <OptionPicker choices={metricPicker.choices} value={metricPicker.value} floating
             onSelect={(value) => frame.current?.contentWindow?.postMessage({ type: "orx-chart-metric", value }, "*")} />
         </div>}
         <iframe

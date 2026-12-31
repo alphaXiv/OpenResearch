@@ -1,66 +1,42 @@
-import {
-  useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ButtonHTMLAttributes,
-  type CSSProperties,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useRuntime } from "@/components/layout/RemoteRuntime";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutUpdateUiState } from "@/mutations/settings";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { useQuery } from "@tanstack/react-query";
-import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 
 import { m } from "@/paraglide/messages.js";
-import { getLocale } from "@/paraglide/runtime.js";
-import { Brain, Check, ChevronDown, ChevronRight, ListChecks, Lock, LockOpen, Minus, Pencil, Plus, Rocket, Ruler, Settings, ShieldCheck, Turtle, Workflow, Zap, type LucideIcon } from "lucide-react";
+import { ChevronDown, Settings } from "lucide-react";
 import {
   modelLabel,
-  reasoningFor,
   reconcileReasoning,
   reconcileServiceTier,
-  REASONING_DEFAULT_ID,
-  SERVICE_TIER_DEFAULT_ID,
-  serviceTiersFor,
   type Harness,
-  type HarnessId,
   type LocalModelConnection,
-  type ModelVariant,
   type OpenCodeProvider,
   type OptionChoice,
-  type AgentSelection,
   type UiState,
 } from "@/api/api";
-import type { ModelNudge } from "@/api/api.gen";
 import type { NativeOption } from "@/utils/chat/acp";
-import { HarnessLogo, ModelGlyph, ModelMark } from "@/components/settings/HarnessLogo";
+import { HarnessLogo, ModelMark } from "@/components/settings/HarnessLogo";
 
-import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, SwitchIndicator, Tooltip } from "@/components/ui";
+import { Button, IconButton, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 
-import { harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness } from "@/utils/chat/modelSelection";
-import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "@/utils/chat/modelLines";
+import { harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, type ModelSelection } from "@/utils/chat/modelSelection";
+import { defaultOffer, newLines } from "@/utils/chat/modelLines";
 import { AgentIconTile } from "@/components/settings/AgentIcon";
-import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, sectionName, type PickedFrom, type PickerLine } from "./ModelList";
+import { EffortMenu } from "./EffortMenu";
+import { ModelCallout, modelCallouts, type Callout } from "./ModelCallout";
+import { lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
 import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
+import { PermissionMenu } from "./PermissionMenu";
+import { PickerTrigger } from "./PickerMenu";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { isImeKey } from "@/utils/imeKey";
-
-const MODEL_GROUP_CLASS_NAME = [
-  "model-group flex items-center justify-between gap-2",
-  "text-sm font-medium text-text pt-2.5 px-2 pb-1.5",
-].join(" ");
 
 const MODEL_MORE_CLASS_NAME = [
   "model-more [&_code]:font-mono [&_code]:text-xs",
@@ -68,229 +44,6 @@ const MODEL_MORE_CLASS_NAME = [
   "[&_code]:rounded-xs [&_code]:py-px [&_code]:px-1 [&_code]:whitespace-nowrap",
   "pt-1 px-2 pb-2 text-sm text-muted",
 ].join(" ");
-
-export type ModelSelection = AgentSelection;
-
-const HARNESS_LABELS: Record<HarnessId, string> = {
-  "claude-code": "Claude Code",
-  codex: "OpenAI Codex",
-  opencode: "OpenCode",
-  cursor: "Cursor",
-  antigravity: "Google Antigravity",
-};
-
-export function knownHarness(id: HarnessId): boolean {
-  return id in HARNESS_LABELS || id.startsWith("acp:");
-}
-
-export function harnessLabel(id: HarnessId, name?: string | null): string {
-  return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
-}
-
-export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
-  const ready = harnesses.find((h) => h.defaultModel);
-  const model = ready?.defaultModel;
-  if (!ready || !model) return null;
-  return {
-    harness: ready.id,
-    profile: ready.profile?.id ?? null,
-    model,
-    serviceTier: reconcileServiceTier(ready, model, null),
-    permissionMode: ready.options?.defaultPermissionMode ?? null,
-    reasoningLevel: reasoningFor(ready, model).defaultId,
-  };
-}
-
-export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDown = (e: MouseEvent) => {
-      if (e.target instanceof Node && !ref.current?.contains(e.target) && !triggerRef?.current?.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown, true);
-    return () => {
-      document.removeEventListener("mousedown", onDown, true);
-    };
-  }, [open, triggerRef]);
-  return { open, setOpen, ref };
-}
-
-const PILL =
-  "composer-pill inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-subtext whitespace-nowrap transition-[background,color] duration-150 ease-standard hover:bg-hover-muted hover:text-text data-[popup-open]:bg-hover-muted data-[popup-open]:text-text";
-
-const EFFORT_DOTS: Partial<Record<string, { dots: number[]; tone: string }>> = {
-  minimal: { dots: [4], tone: "text-muted" },
-  low: { dots: [4], tone: "text-accent-green" },
-  medium: { dots: [3, 4, 5], tone: "text-accent-amber" },
-  high: { dots: [1, 3, 4, 5, 7], tone: "text-accent-orange" },
-  xhigh: { dots: [0, 2, 4, 6, 8], tone: "text-accent-red" },
-  max: { dots: [0, 1, 2, 3, 4, 5, 6, 7, 8], tone: "text-accent-purple" },
-};
-
-const ULTRACODE = "ultracode";
-
-function EffortIcon({ id }: { id: string | null | undefined }) {
-  if (id === ULTRACODE) return <Workflow size={14} aria-hidden="true" className="shrink-0 text-accent-purple" />;
-
-  const effort = (id && EFFORT_DOTS[id]) || (id?.startsWith("ultra") ? EFFORT_DOTS.max : null);
-  return (
-    <svg viewBox="0 0 14 14" className="size-3.5 shrink-0" aria-hidden="true">
-      {Array.from({ length: 9 }, (_, dot) => (
-        <rect
-          key={dot}
-          x={(dot % 3) * 5}
-          y={Math.floor(dot / 3) * 5}
-          width="4"
-          height="4"
-          rx="1"
-          fill="currentColor"
-          className={effort?.dots.includes(dot) ? effort.tone : "text-border"}
-        />
-      ))}
-    </svg>
-  );
-}
-
-const PERMISSION_ICONS: Record<string, { icon: LucideIcon; tone: string }> = {
-  ask: { icon: Lock, tone: "text-accent-amber" },
-  manual: { icon: Lock, tone: "text-accent-amber" },
-  default: { icon: Lock, tone: "text-accent-amber" },
-  "accept-edits": { icon: Pencil, tone: "text-accent-orange" },
-  acceptEdits: { icon: Pencil, tone: "text-accent-orange" },
-  plan: { icon: ListChecks, tone: "text-accent-teal" },
-  auto: { icon: ShieldCheck, tone: "text-accent-blue" },
-  "approve-for-me": { icon: ShieldCheck, tone: "text-accent-blue" },
-  "auto-approve": { icon: LockOpen, tone: "text-accent-red" },
-  bypass: { icon: LockOpen, tone: "text-accent-red" },
-  bypassPermissions: { icon: LockOpen, tone: "text-accent-red" },
-  "full-access": { icon: LockOpen, tone: "text-accent-red" },
-};
-
-function PermissionIcon({ id }: { id: string | null | undefined }) {
-  const permission = id ? PERMISSION_ICONS[id] : undefined;
-  const Icon = permission?.icon ?? ShieldCheck;
-  return <Icon size={14} aria-hidden="true" className={cn("shrink-0", permission?.tone ?? "text-subtext")} />;
-}
-
-function DescribedRadioItem({ choice, icon, isDefault }: { choice: OptionChoice; icon?: ReactNode; isDefault: boolean }) {
-  return (
-    <Menu.RadioItem value={choice.id} closeOnClick label={choice.label} className={cn(SETTINGS_ROW, "items-start")}>
-      <span className="flex min-w-0 items-start gap-2">
-        {icon && <span className="flex h-5 items-center">{icon}</span>}
-        <span className="flex min-w-0 flex-col items-start gap-0.5">
-          <span>
-            {choice.label}
-            {isDefault && <span className="text-muted"> {m.model_picker_default()}</span>}
-          </span>
-          {choice.description && <span className="text-sm leading-snug text-muted">{choice.description}</span>}
-        </span>
-      </span>
-      <Menu.RadioItemIndicator className="flex h-5 shrink-0 items-center">
-        <Check size={14} aria-hidden="true" />
-      </Menu.RadioItemIndicator>
-    </Menu.RadioItem>
-  );
-}
-
-const SPEEDS = ["flex", null, "fast", "ultrafast"] as const;
-const SPEED_ICONS: Record<string, LucideIcon> = { flex: Turtle, fast: Zap, ultrafast: Rocket };
-
-function speedName(speed: string | null) {
-  return speed === "fast" ? m.model_picker_speed_fast()
-    : speed === "ultrafast" ? m.model_picker_speed_ultrafast()
-      : speed === "flex" ? m.model_picker_speed_flex()
-        : speed ?? m.service_tier_standard();
-}
-
-function SpeedIcon({ speed }: { speed: string | null }) {
-  const Icon = speed ? SPEED_ICONS[speed] ?? Zap : Minus;
-  return <Icon size={14} aria-hidden="true" className={cn("shrink-0", speed && "text-accent-amber")} />;
-}
-
-const SPEED_SEGMENT =
-  "inline-flex h-6 w-7 cursor-default items-center justify-center rounded-sm text-subtext outline-none transition-[background,color] duration-120 ease-standard data-[highlighted]:text-text data-[checked]:bg-background data-[checked]:text-text data-[checked]:shadow-segment focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus";
-
-const SETTINGS_ROW =
-  "flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-start text-sm text-text outline-none transition-[background,color] duration-120 ease-standard data-[highlighted]:bg-surface data-[popup-open]:bg-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:-outline-offset-2";
-
-function SettingsSubmenu({
-  label,
-  detail,
-  choices,
-  value,
-  defaultId,
-  onSelect,
-}: {
-  label: string;
-  detail?: string;
-  choices: OptionChoice[];
-  value?: string | null;
-  defaultId?: string | null;
-  onSelect: (id: string) => void;
-}) {
-  const { portalContainer } = useContext(WorkspaceDomContext);
-
-  const [open, setOpen] = useState(false);
-
-  return (
-    <Menu.SubmenuRoot open={open} onOpenChange={setOpen}>
-      <Menu.SubmenuTrigger delay={0} label={label} className={SETTINGS_ROW}>
-        <span>{label}</span>
-        <span className="ms-auto max-w-36 truncate text-muted">{detail}</span>
-        <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-muted rtl:rotate-180" />
-      </Menu.SubmenuTrigger>
-      <Menu.Portal container={portalContainer}>
-        <Menu.Positioner className="z-70" alignOffset={-6} collisionPadding={8} positionMethod="fixed">
-          <Menu.Popup
-            aria-label={label}
-            className="overflow-y-auto rounded-lg border border-border bg-background p-1.5 shadow-dropdown outline-none"
-            style={{
-              width: "min(320px, calc(100vw - 16px))",
-              maxHeight: "min(360px, var(--available-height))",
-            }}
-          >
-            <Menu.RadioGroup
-              value={value}
-              onValueChange={(id) => {
-                if (typeof id === "string") onSelect(id);
-              }}
-            >
-              {choices.map((choice) => (
-                <Menu.RadioItem
-                  key={choice.id}
-                  value={choice.id}
-                  closeOnClick
-                  label={choice.label}
-                  className={cn(SETTINGS_ROW, "items-start")}
-                >
-                  <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span>
-                      {choice.label}
-                      {choice.id === defaultId && (
-                        <span className="text-muted"> {m.model_picker_default()}</span>
-                      )}
-                    </span>
-                    {choice.description && (
-                      <span className="text-sm font-normal leading-snug text-muted">
-                        {choice.description}
-                      </span>
-                    )}
-                  </span>
-                  <Menu.RadioItemIndicator className="shrink-0">
-                    <Check size={14} aria-hidden="true" />
-                  </Menu.RadioItemIndicator>
-                </Menu.RadioItem>
-              ))}
-            </Menu.RadioGroup>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-      <EscapeScope enabled={open} onEscape={() => setOpen(false)} />
-    </Menu.SubmenuRoot>
-  );
-}
 
 export function ModelPicker({
   value,
@@ -373,38 +126,9 @@ export function ModelPicker({
     modelTriggerRef.current?.focus();
   };
 
-  const nudge = feed?.nudge;
-  const nudgeLine = nudge && uiState?.opencodeFreeModels ? feedLine(lines, nudge.model) : undefined;
-  const nudgeText = nudge && nudgeLine && nudgeMessage(nudge);
-  const installed = uiState?.createdAt ? new Date(uiState.createdAt) : undefined;
-  const installedDayBefore = installed && new Date(installed.getFullYear(), installed.getMonth(), installed.getDate() - 1).getTime();
-  const release = released.find(
-    (line) =>
-      !line.offers[0].model.free &&
-      FRONTIER_LABS.some((lab) => lab === lineLab(line)) &&
-      !(installedDayBefore && localDay(releases[line.key]).getTime() < installedDayBefore),
-  );
-  const callouts: Callout[] = [
-    ...(release ? [{
-      kind: "release" as const,
-      id: `release:${release.key}`.slice(0, 64),
-      line: release,
-      text: releaseText(release, releases[release.key]),
-      colors: releaseColors(release),
-      mark: <ModelMark model={release.offers[0].model} harness={release.offers[0].tile.harness.id} size={24} />,
-    }] : []),
-    ...(nudge && nudgeLine && nudgeText ? [{
-      kind: "free" as const,
-      id: nudge.id,
-      line: nudgeLine,
-      text: nudgeText,
-      colors: nudge.colors,
-      mark: <span className="contents" style={{ color: nudge.colors.icon ?? undefined }}><ModelGlyph model={nudgeLine.offers[0].model} size={24} /></span>,
-    }] : []),
-  ];
+  const callouts = modelCallouts({ nudge: feed?.nudge, releases, lines, released, uiState });
   const seenNudges = uiState?.seenNudges;
   const callout = canNudge && runtime.buildChannel !== "development" && !disabled && seenNudges && !calledOut.has(workspace) ? callouts.find(({ id, line }) => !seenNudges.includes(id) && line !== selectedLine) : undefined;
-  const calloutStyle: (CSSProperties & Record<`--${string}`, string>) | undefined = callout && { "--nudge-from": callout.colors.from, "--nudge-to": callout.colors.to };
   const leaving = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
 
@@ -515,40 +239,6 @@ export function ModelPicker({
   const hint = agentShown ? `${label} — ${agentShown.name}` : label;
 
   const siblings = selectedLine?.offers.filter((offer) => offer.tile === selectedAgent) ?? [];
-  const variant = selectedOffer?.model.parsed.variant;
-  const varies = (field: keyof ModelVariant) => new Set(siblings.map((offer) => offer.model.parsed.variant[field])).size > 1;
-  const variantEfforts = varies("effort")
-    ? [...new Set(siblings.map((offer) => offer.model.parsed.variant.effort))].sort((a, b) => effortRank(a) - effortRank(b))
-    : [];
-  const variantContext = varies("context") ? siblings.find((offer) => offer.model.parsed.variant.context)?.model.parsed.variant.context : undefined;
-  const pickVariant = (change: Partial<ModelVariant>) => {
-    const offer = variant && variantOffer(siblings, variant, change);
-    if (!offer || !value || !selectedHarness) return;
-    onSelect({ ...value, model: offer.model.id, reasoningLevel: reconcileReasoning(selectedHarness, offer.model.id, value.reasoningLevel) });
-  };
-  const variantSpeeds = varies("speed") ? SPEEDS.filter((speed) => siblings.some((offer) => offer.model.parsed.variant.speed === speed)) : [];
-  const variantSwitches = Boolean(variant && (variantSpeeds.length || varies("thinking") || variantContext));
-  const hasVariants = Boolean(variant && (variantEfforts.length || variantSwitches));
-
-  const effectiveReasoningId = value?.reasoningLevel ?? defaultReasoningId ?? reasoningChoices[0]?.id;
-  const reasoningLabel = reasoningChoices.find((choice) => choice.id === effectiveReasoningId)?.label;
-  const ultracodeChoice = reasoningChoices.find((choice) => choice.id === ULTRACODE);
-  const effortChoices = reasoningChoices.filter((choice) => choice.id !== ULTRACODE);
-  const ultracode = effectiveReasoningId === ULTRACODE;
-  const effectivePermissionId = value?.permissionMode ?? defaultPermissionId ?? permissionChoices[0]?.id;
-  const permissionLabel = permissionChoices.find((choice) => choice.id === effectivePermissionId)?.label;
-  const effectiveServiceTier = reconcileServiceTier(selectedHarness, value?.model, value?.serviceTier);
-  const fastChoice = serviceTiersFor(selectedHarness, value?.model).find((choice) => choice.id === "priority");
-  const effortLabel = variant && variantEfforts.length ? effortName(variant.effort) : reasoningLabel;
-  const speeds: (string | null)[] = variantSpeeds.length ? variantSpeeds : fastChoice ? [null, "fast"] : [];
-  const speed = variant?.speed ?? (fastChoice?.id === effectiveServiceTier ? "fast" : null);
-  const pickSpeed = (next: string | null) => {
-    if (variantSpeeds.length) pickVariant({ speed: next });
-    else if (value && fastChoice) onSelect({ ...value, serviceTier: next ? fastChoice.id : SERVICE_TIER_DEFAULT_ID });
-  };
-  const switchTier = speeds.length === 2 && speeds.includes(null) ? speeds.find((tier) => tier !== null) : undefined;
-  const speedLabel = (tier: string) => (tier === "fast" ? m.model_picker_fast_mode() : speedName(tier));
-  const permissionSummary = permissionLabel ? `${m.model_picker_permissions()}: ${permissionLabel}` : m.model_picker_permissions();
   const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeKey(event.nativeEvent)) return;
 
@@ -593,9 +283,8 @@ export function ModelPicker({
           {trigger ? <Popover.Trigger ref={modelTriggerRef} disabled={disabled} render={trigger} onKeyDown={openOnArrowDown} /> : <Tooltip interactive disabled={Boolean(callout)} content={hint} className="min-w-0 max-w-full rounded-md">
             <Popover.Trigger
               ref={modelTriggerRef}
-              type="button"
               disabled={disabled}
-              className={cn(PILL, "max-w-full", className)}
+              render={<PickerTrigger className={cn("max-w-full", className)} />}
               aria-label={m.a11y_chat_model({ label: hint })}
               aria-description={callout ? `${lineName(callout.line)}, ${callout.text}` : undefined}
               {...(callout && calloutHover)}
@@ -700,504 +389,45 @@ export function ModelPicker({
             </Popover.Positioner>
           </Popover.Portal>
         </Popover.Root>
-        <Popover.Root
+        <ModelCallout
+          callout={callout}
           open={Boolean(callout) && menu === null}
-          onOpenChange={(open, { reason }) => {
-            if (!open && reason === "escape-key") dismissCallout();
+          anchor={modelTriggerRef}
+          hover={calloutHover}
+          onDismiss={dismissCallout}
+          onOpen={() => {
+            if (callout) setPointAt(callout.line.key);
+            dismissCallout(true);
+            openModels();
           }}
-        >
-          <Popover.Portal container={portalContainer}>
-            <Popover.Positioner
-              className="z-70"
-              anchor={modelTriggerRef}
-              side="top"
-              sideOffset={10}
-              collisionPadding={8}
-              collisionAvoidance={{ side: "none" }}
-              positionMethod="fixed"
-            >
-              <Popover.Popup
-                initialFocus={false}
-                finalFocus={false}
-                {...calloutHover}
-                className="outline-none motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-standard data-ending-style:opacity-0 data-starting-style:opacity-0"
-                style={calloutStyle}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (callout) setPointAt(callout.line.key);
-                    dismissCallout(true);
-                    openModels();
-                  }}
-                  className="flex w-max max-w-72 items-center gap-2.5 rounded-lg border border-nudge-edge bg-linear-165 from-nudge-start via-nudge-middle via-50% to-background to-88% py-2 ps-3 pe-3.5 text-start shadow-nudge outline-none focus-visible:outline-2 focus-visible:outline-focus"
-                >
-                  {callout?.mark}
-                  <span className="min-w-0">
-                    <span className="block text-sm leading-5 font-semibold">{callout && lineName(callout.line)}</span>
-                    <span key={callout?.id} ref={fitBalanced} className="block text-xs leading-4 text-balance text-subtext">{callout?.text}</span>
-                  </span>
-                </button>
-                <Popover.Arrow className="-bottom-[5px] size-2 rotate-45 border-r border-b border-nudge-edge bg-background" />
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
-        {(reasoningChoices.length > 0 || nativeOptions.length > 0 || fastChoice || hasVariants) && (
-          <Menu.Root
-            open={!disabled && menu === "effort"}
-            modal={false}
-            onOpenChange={(open) => setMenu((current) => (open ? "effort" : current === "effort" ? null : current))}
-          >
-            <Tooltip interactive content={m.model_picker_effort_options()} className="rounded-md">
-              <Menu.Trigger
-                disabled={disabled}
-                className={PILL}
-                aria-label={[
-                  effortLabel ? `${m.model_picker_effort()}: ${effortLabel}` : m.model_picker_effort(),
-                  speed ? speedLabel(speed) : null,
-                ].filter(Boolean).join(" · ")}
-              >
-                {speed && <SpeedIcon speed={speed} />}
-                {effortLabel ? (
-                  <>
-                    <EffortIcon id={variantEfforts.length ? variant?.effort : effectiveReasoningId} />
-                    <span>{effortLabel}</span>
-                  </>
-                ) : (
-                  <Settings size={14} aria-hidden="true" />
-                )}
-                <ChevronDown size={14} className="shrink-0 text-muted" />
-              </Menu.Trigger>
-            </Tooltip>
-            <Menu.Portal container={portalContainer}>
-              <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
-                <Menu.Popup aria-label={m.model_picker_effort_options()} className={MENU_POPUP} style={{ width: "min(240px, calc(100vw - 16px))", maxHeight: "min(400px, var(--available-height))" }}>
-                  {effortChoices.length > 0 && (
-                    <Menu.Group>
-                      <Menu.GroupLabel className={MENU_LABEL}>{m.model_picker_effort()}</Menu.GroupLabel>
-                      <Menu.RadioGroup
-                        value={ultracode ? "xhigh" : effectiveReasoningId}
-                        onValueChange={(id) => {
-                          if (typeof id === "string") onSelectReasoning?.(id);
-                        }}
-                      >
-                        {effortChoices.map((choice) => (
-                          <Menu.RadioItem key={choice.id} value={choice.id} closeOnClick label={choice.label} className={SETTINGS_ROW}>
-                            <span className="inline-flex items-center gap-2">
-                              <EffortIcon id={choice.id} />
-                              {choice.label}
-                              {choice.id === defaultReasoningId && choice.id !== REASONING_DEFAULT_ID && <span className="text-muted">{m.model_picker_default()}</span>}
-                            </span>
-                            <Menu.RadioItemIndicator>
-                              <Check size={14} />
-                            </Menu.RadioItemIndicator>
-                          </Menu.RadioItem>
-                        ))}
-                      </Menu.RadioGroup>
-                    </Menu.Group>
-                  )}
-                  {variant && variantEfforts.length > 0 && (
-                    <Menu.Group>
-                      <Menu.GroupLabel className={MENU_LABEL}>{m.model_picker_effort()}</Menu.GroupLabel>
-                      <Menu.RadioGroup
-                        value={variant.effort ?? ""}
-                        onValueChange={(id) => {
-                          if (typeof id === "string") pickVariant({ effort: id || null });
-                        }}
-                      >
-                        {variantEfforts.map((effort) => (
-                          <Menu.RadioItem key={effort ?? ""} value={effort ?? ""} closeOnClick label={effortName(effort)} className={SETTINGS_ROW}>
-                            <span className="inline-flex items-center gap-2">
-                              <EffortIcon id={effort} />
-                              {effortName(effort)}
-                            </span>
-                            <Menu.RadioItemIndicator>
-                              <Check size={14} />
-                            </Menu.RadioItemIndicator>
-                          </Menu.RadioItem>
-                        ))}
-                      </Menu.RadioGroup>
-                    </Menu.Group>
-                  )}
-                  {nativeOptions.map((option) => (
-                    <SettingsSubmenu
-                      key={option.id}
-                      label={option.name}
-                      detail={option.choices.find((choice) => choice.id === option.currentValue)?.label}
-                      choices={option.choices}
-                      value={option.currentValue}
-                      onSelect={(id) => onSelectNativeOption?.(option.id, id)}
-                    />
-                  ))}
-                  {(ultracodeChoice || speeds.length > 0 || variantSwitches) && (effortChoices.length > 0 || variantEfforts.length > 0 || nativeOptions.length > 0) && (
-                    <Menu.Separator className={MENU_SEPARATOR} />
-                  )}
-                  {ultracodeChoice && (
-                    <Tooltip interactive side="start" content={m.model_picker_ultracode_description()} className="flex w-full rounded-sm">
-                      <Menu.CheckboxItem
-                        className={SETTINGS_ROW}
-                        checked={ultracode}
-                        onCheckedChange={(checked) => onSelectReasoning?.(checked ? ULTRACODE : "xhigh")}
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <EffortIcon id={ULTRACODE} />
-                          {ultracodeChoice.label}
-                        </span>
-                        <SwitchIndicator checked={ultracode} aria-hidden="true" />
-                      </Menu.CheckboxItem>
-                    </Tooltip>
-                  )}
-                  {switchTier && (
-                    <Menu.CheckboxItem className={SETTINGS_ROW} checked={speed === switchTier} onCheckedChange={(checked) => pickSpeed(checked ? switchTier : null)}>
-                      <span className="inline-flex items-center gap-2">
-                        <SpeedIcon speed={switchTier} />
-                        {speedLabel(switchTier)}
-                      </span>
-                      <SwitchIndicator checked={speed === switchTier} aria-hidden="true" />
-                    </Menu.CheckboxItem>
-                  )}
-                  {speeds.length > 1 && !switchTier && (
-                    <Menu.Group className="flex min-h-8 items-center justify-between gap-3 px-2 py-1">
-                      <Menu.GroupLabel className="inline-flex min-w-0 items-baseline gap-2 text-sm text-text">
-                        {m.model_picker_speed()}
-                        <span className="truncate text-muted">{speedName(speed)}</span>
-                      </Menu.GroupLabel>
-                      <Menu.RadioGroup
-                        value={speed ?? ""}
-                        onValueChange={(next) => { if (typeof next === "string") pickSpeed(next || null); }}
-                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-hover-subtle p-0.5"
-                      >
-                        {speeds.map((tier) => (
-                          <Tooltip key={tier ?? ""} interactive content={speedName(tier)} className="flex rounded-sm">
-                            <Menu.RadioItem value={tier ?? ""} closeOnClick={false} label={speedName(tier)} aria-label={speedName(tier)} className={SPEED_SEGMENT}>
-                              <SpeedIcon speed={tier} />
-                            </Menu.RadioItem>
-                          </Tooltip>
-                        ))}
-                      </Menu.RadioGroup>
-                    </Menu.Group>
-                  )}
-                  {variant && varies("thinking") && (
-                    <Menu.CheckboxItem className={SETTINGS_ROW} checked={variant.thinking} onCheckedChange={(checked) => pickVariant({ thinking: checked })}>
-                      <span className="inline-flex items-center gap-2">
-                        <Brain size={14} aria-hidden="true" className="text-accent-purple" />
-                        {m.model_picker_thinking()}
-                      </span>
-                      <SwitchIndicator checked={variant.thinking} aria-hidden="true" />
-                    </Menu.CheckboxItem>
-                  )}
-                  {variant && variantContext && (
-                    <Menu.CheckboxItem className={SETTINGS_ROW} checked={variant.context !== null} onCheckedChange={(checked) => pickVariant({ context: checked ? variantContext : null })}>
-                      <span className="inline-flex items-center gap-2">
-                        <Ruler size={14} aria-hidden="true" className="text-accent-teal" />
-                        {m.model_picker_context_size({ size: variantContext.toUpperCase() })}
-                      </span>
-                      <SwitchIndicator checked={variant.context !== null} aria-hidden="true" />
-                    </Menu.CheckboxItem>
-                  )}
-                </Menu.Popup>
-              </Menu.Positioner>
-            </Menu.Portal>
-          </Menu.Root>
-        )}
-        {permissionChoices.length > 0 && (
-          <Menu.Root
-            open={!disabled && menu === "permissions"}
-            modal={false}
-            onOpenChange={(open) => setMenu((current) => (open ? "permissions" : current === "permissions" ? null : current))}
-          >
-            <Tooltip interactive content={permissionSummary} className="rounded-md">
-              <Menu.Trigger disabled={disabled} className={PILL} aria-label={permissionSummary}>
-                <PermissionIcon id={effectivePermissionId} />
-                <ChevronDown size={14} className="shrink-0 text-muted" />
-              </Menu.Trigger>
-            </Tooltip>
-            <Menu.Portal container={portalContainer}>
-              <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
-                <Menu.Popup
-                  aria-label={m.model_picker_permissions()}
-                  className={MENU_POPUP}
-                  style={{ width: "min(320px, calc(100vw - 16px))", maxHeight: "min(560px, var(--available-height))" }}
-                >
-                  <Menu.Group>
-                    <Menu.GroupLabel className={MENU_LABEL}>{m.model_picker_permissions()}</Menu.GroupLabel>
-                    <Menu.RadioGroup
-                      value={effectivePermissionId}
-                      onValueChange={(id) => {
-                        if (typeof id === "string") onSelectPermission?.(id);
-                      }}
-                    >
-                      {permissionChoices.map((choice) => (
-                        <DescribedRadioItem key={choice.id} choice={choice} icon={<PermissionIcon id={choice.id} />} isDefault={choice.id === defaultPermissionId} />
-                      ))}
-                    </Menu.RadioGroup>
-                  </Menu.Group>
-                </Menu.Popup>
-              </Menu.Positioner>
-            </Menu.Portal>
-          </Menu.Root>
-        )}
+        />
+        <EffortMenu
+          value={value}
+          onSelect={onSelect}
+          selectedHarness={selectedHarness}
+          selectedOffer={selectedOffer}
+          siblings={siblings}
+          reasoningChoices={reasoningChoices}
+          defaultReasoningId={defaultReasoningId}
+          onSelectReasoning={onSelectReasoning}
+          nativeOptions={nativeOptions}
+          onSelectNativeOption={onSelectNativeOption}
+          disabled={disabled}
+          open={!disabled && menu === "effort"}
+          onOpenChange={(open) => setMenu((current) => (open ? "effort" : current === "effort" ? null : current))}
+        />
+        <PermissionMenu
+          value={value}
+          permissionChoices={permissionChoices}
+          defaultPermissionId={defaultPermissionId}
+          onSelectPermission={onSelectPermission}
+          disabled={disabled}
+          open={!disabled && menu === "permissions"}
+          onOpenChange={(open) => setMenu((current) => (open ? "permissions" : current === "permissions" ? null : current))}
+        />
       </div>
       <EscapeScope enabled={menu !== null} onEscape={close} />
     </DirectionProvider>
-  );
-}
-
-export function OptionPicker({
-  triggerIcon,
-  triggerLabel,
-  onTriggerClick,
-  menuAction,
-  choices,
-  value,
-  defaultId,
-  placeholder,
-  ariaLabelledBy,
-  header,
-  align = "left",
-  dropDown = false,
-  disabled = false,
-  variant = "pill",
-  title,
-  numbered = false,
-  searchPlaceholder,
-  renderIcon,
-  renderLabel,
-  floating = false,
-  openOnHover = false,
-  onSelect,
-  className,
-}: {
-  triggerIcon?: ReactNode;
-  triggerLabel?: string;
-  onTriggerClick?: () => void;
-  menuAction?: { label: string; onSelect: () => void };
-  choices: OptionChoice[];
-  value: string | null;
-  defaultId?: string | null;
-  placeholder?: string;
-  ariaLabelledBy?: string;
-  header?: string;
-  align?: "left" | "right";
-  dropDown?: boolean;
-  disabled?: boolean;
-  variant?: "pill" | "bare" | "field";
-  title?: string;
-  numbered?: boolean;
-  searchPlaceholder?: string;
-  renderIcon?: (choice: OptionChoice) => ReactNode;
-  renderLabel?: (choice: OptionChoice) => ReactNode;
-  floating?: boolean;
-  openOnHover?: boolean;
-  onSelect: (id: string) => void;
-  className?: string;
-}) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const valueId = useId();
-  const { open, setOpen, ref } = usePopover(buttonRef);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [filter, setFilter] = useState("");
-  const openedByHover = useRef(false);
-  const touchTrigger = useRef(false);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(closeTimer.current), []);
-  useLayoutEffect(() => {
-    const menu = menuRef.current;
-    const anchor = ref.current;
-    if (!open || !floating || !menu || !anchor) return undefined;
-    if (!menu.matches(":popover-open")) {
-      menu.showPopover();
-      menu.querySelector("input")?.focus();
-    }
-    const position = () => {
-      const bounds = anchor.getBoundingClientRect();
-      const below = window.innerHeight - bounds.bottom - 12;
-      const above = bounds.top - 12;
-      const needed = Math.min(380, menu.scrollHeight);
-      const downward = dropDown ? below >= needed || below >= above : above < needed && below > above;
-      menu.style.width = `${bounds.width}px`;
-      menu.style.minWidth = "0";
-      menu.style.maxHeight = `${Math.max(0, Math.min(380, downward ? below : above))}px`;
-      menu.style.left = `${bounds.left}px`;
-      menu.style.top = `${downward ? bounds.bottom + 4 : bounds.top - menu.getBoundingClientRect().height - 4}px`;
-    };
-    position();
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    return () => {
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-    };
-  }, [open, floating, dropDown, filter, choices.length, ref]);
-  if (choices.length === 0 && !menuAction) return null;
-
-  const effectiveId = value ?? defaultId ?? (placeholder !== undefined ? null : choices[0]?.id ?? null);
-  const current = choices.find((c) => c.id === effectiveId);
-  const defaultChoice = choices.find((c) => c.id === defaultId);
-  const pinned =
-    variant === "bare" && defaultChoice?.id === REASONING_DEFAULT_ID
-      ? defaultChoice
-      : undefined;
-  const rest = pinned ? choices.filter((c) => c.id !== pinned.id) : choices;
-  const visible = rest.filter((c) => `${c.label} ${c.id}`.toLowerCase().includes(filter.toLowerCase()));
-  const label = current?.label ?? placeholder ?? choices.at(0)?.label ?? "";
-
-  const activateTrigger = () => {
-    openedByHover.current = false;
-    setFilter("");
-    if (onTriggerClick && !touchTrigger.current) {
-      setOpen(false);
-      onTriggerClick();
-    } else {
-      setOpen((value) => !value);
-    }
-  };
-
-  const choose = (id: string) => {
-    onSelect(id);
-    setOpen(false);
-    buttonRef.current?.focus();
-  };
-
-  const iconTriggerProps: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> = {
-    "aria-label": triggerLabel ?? title ?? header ?? label,
-    "aria-haspopup": "menu",
-    "aria-expanded": open,
-    disabled,
-    onPointerDown: (event) => { touchTrigger.current = event.pointerType === "touch"; },
-    onClick: activateTrigger,
-    onKeyDown: (event) => {
-      touchTrigger.current = false;
-      if (!onTriggerClick || event.key !== "ArrowDown") return;
-      event.preventDefault();
-      openedByHover.current = false;
-      setFilter("");
-      setOpen(true);
-      menuRef.current?.querySelector("input")?.focus();
-    },
-  };
-
-  return (
-    <div className={`option-picker relative inline-flex${variant === "field" || triggerLabel ? " w-full" : ""}`} ref={ref}
-      onPointerEnter={(event) => {
-        if (!openOnHover || disabled || event.pointerType !== "mouse") return;
-        clearTimeout(closeTimer.current);
-        if (!open) {
-          openedByHover.current = true;
-          setFilter("");
-          setOpen(true);
-        }
-      }}
-      onPointerLeave={() => {
-        if (!openOnHover) return;
-        closeTimer.current = setTimeout(() => {
-          if (!menuRef.current?.contains(document.activeElement)) setOpen(false);
-        }, 150);
-      }}
-    >
-      {triggerIcon ? (
-        triggerLabel ? (
-          <MenuItem {...iconTriggerProps} ref={buttonRef} active={open} className={cn("min-h-7 py-1", className)}>
-            <span className="flex items-center gap-4">{triggerIcon}{triggerLabel}</span>
-          </MenuItem>
-        ) : (
-          <IconButton {...iconTriggerProps} ref={buttonRef} size="small" active={open} className={className}>
-            {triggerIcon}
-          </IconButton>
-        )
-      ) : (
-      <button
-        ref={buttonRef}
-        type="button"
-        className={cn(
-          variant === "field"
-            ? "inline-flex h-9 w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-3 text-sm font-normal text-text transition-colors duration-120 ease-standard hover:bg-surface disabled:opacity-45"
-            : `inline-flex h-8 items-center rounded-md transition-[background,color] duration-150 ease-standard hover:bg-surface ${variant === "pill" ? "composer-pill gap-1 px-2 text-sm text-text whitespace-nowrap" : "composer-bare gap-1 px-1 text-sm text-text"}`,
-          className,
-        )}
-        title={title}
-        aria-labelledby={ariaLabelledBy ? `${ariaLabelledBy} ${valueId}` : undefined}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={activateTrigger}
-      >
-        <span className="inline-flex min-w-0 items-center gap-2">
-          {current && renderIcon?.(current)}
-          <span id={ariaLabelledBy ? valueId : undefined} className={cn("truncate", !current && placeholder && "text-muted")}>
-            {current ? renderLabel?.(current) ?? label : label}
-          </span>
-        </span>
-        <ChevronDown size={12} />
-      </button>
-      )}
-      {open && (
-        <div ref={menuRef} popover={floating ? "manual" : undefined}
-          style={floating ? { position: "fixed", inset: "auto", margin: 0 } : undefined}
-          className={`option-menu absolute bottom-[calc(100%_+_8px)] start-0 max-h-95 flex flex-col bg-background border border-border rounded-lg shadow-menu z-50 overflow-hidden min-w-47.5 p-1.5 [&.align-right]:start-auto [&.align-right]:end-0 [&.drop-down]:bottom-auto [&.drop-down]:top-[calc(100%_+_4px)] [&.session-menu]:start-auto [&.session-menu]:end-1.5 [&.session-menu]:top-[calc(100%_-_2px)] [&.session-menu]:min-w-35 ${choices.some((choice) => choice.description) ? "min-w-80" : ""} ${variant === "field" ? "min-w-full text-text" : ""} ${align === "right" ? "align-right" : ""} ${dropDown ? "drop-down" : ""}`}>
-          {header && <div className={MODEL_GROUP_CLASS_NAME}>{header}</div>}
-          {menuAction && <MenuItem type="button" onClick={() => {
-            setOpen(false);
-            buttonRef.current?.focus();
-            menuAction.onSelect();
-          }}><span className="flex items-center gap-2"><Plus size={14} />{menuAction.label}</span></MenuItem>}
-          {searchPlaceholder && <input autoFocus={!openedByHover.current} aria-label={searchPlaceholder} placeholder={searchPlaceholder} value={filter} onChange={(e) => setFilter(e.target.value)} className={cn("mb-2 shrink-0 border-b border-border bg-background px-2 py-2 text-sm outline-none", menuAction && "mt-1.5")} />}
-          <div className="min-h-0 overflow-y-auto">
-          {pinned && (
-            <>
-              <MenuItem type="button" onClick={() => choose(pinned.id)}>
-                <span className="inline-flex items-center gap-2">
-                  {renderIcon?.(pinned)}
-                  <span>
-                    {renderLabel?.(pinned) ?? pinned.label}
-                    {/* An unnamed sentinel's label already IS "Default", so the
-                        usual marker would read "Default · Default" — say where
-                        the behavior comes from instead. A named one ("Adaptive")
-                        gets the standard marker. */}
-                    <span className="option-default text-muted font-normal">
-                      {m.model_picker_cli_configuration()}
-                    </span>
-                  </span>
-                </span>
-                {effectiveId === pinned.id && <Check size={14} />}
-              </MenuItem>
-              <div className="option-sep h-px m-1 bg-border-variant" />
-            </>
-          )}
-          {visible.map((c, i) => (
-            <MenuItem type="button" key={c.id} onClick={() => choose(c.id)}>
-              <span className="flex min-w-0 items-center gap-2">
-                {renderIcon?.(c)}
-                <span className="flex min-w-0 flex-col items-start gap-0.5">
-                  <span>
-                    {renderLabel?.(c) ?? c.label}
-                    {/* A concrete default renders inline, in ramp order, with just
-                        the marker — it's one of the tiers, not a separate kind of
-                        choice like the pinned sentinel above. */}
-                    {!pinned && c.id === defaultId && (
-                      <span className="option-default text-muted font-normal"> {m.model_picker_default()}</span>
-                    )}
-                  </span>
-                  {c.description && (
-                    <span className="max-w-68 text-sm font-normal leading-snug text-muted">
-                      {c.description}
-                    </span>
-                  )}
-                </span>
-              </span>
-              {effectiveId === c.id ? (
-                <Check size={14} />
-              ) : (
-                numbered && <span className="option-num text-muted text-xs tabular-nums">{i + 1}</span>
-              )}
-            </MenuItem>
-          ))}
-          </div>
-        </div>
-      )}
-      <EscapeScope enabled={open} onEscape={() => { setOpen(false); buttonRef.current?.focus(); }} />
-    </div>
   );
 }
 
@@ -1206,78 +436,7 @@ const EMPTY_PROVIDERS: OpenCodeProvider[] = [];
 const EMPTY_ENDPOINTS: LocalModelConnection[] = [];
 const EMPTY_IDS: string[] = [];
 
-interface Callout {
-  kind: "release" | "free";
-  id: string;
-  line: PickerLine;
-  text: string;
-  colors: { from: string; to: string };
-  mark: ReactNode;
-}
-
-const effortRank = (effort: string | null) => VARIANT_EFFORTS.findIndex((known) => known === effort);
-
-const FRONTIER_LABS = ["claude", "openai", "gemini"] as const;
-
-function releaseColors(line: PickerLine) {
-  const lab = lineLab(line);
-  const words = line.family.split(" ");
-  const pair = (from: string, to: string) => ({ from: `var(--accent-${from})`, to: `var(--accent-${to})` });
-  if (lab === "claude") return pair("orange", "amber");
-  if (lab === "gemini") return pair("blue", "purple");
-  if (words.includes("sol")) return pair("amber", "orange");
-  if (words.includes("luna")) return pair("indigo", "blue");
-  if (words.includes("terra")) return pair("green", "teal");
-  if (words.includes("astra")) return pair("purple", "indigo");
-  return { from: "var(--muted)", to: "var(--border)" };
-}
-
-function fitBalanced(text: HTMLElement | null) {
-  if (!text) return;
-  text.style.width = "";
-  const range = document.createRange();
-  range.selectNodeContents(text);
-  const lines = [...range.getClientRects()];
-  if (lines.length > 1) text.style.width = `${Math.ceil(Math.max(...lines.map((line) => line.width)))}px`;
-}
-
 const calledOut = new WeakSet<object>();
 const shownCallouts = new Set<string>();
 
 const NO_RELEASES: Record<string, string> = {};
-
-const shortDay = (day: Date) => new Intl.DateTimeFormat(getLocale(), { month: "short", day: "numeric" }).format(day);
-
-function nudgeMessage({ kind: known, until, message }: ModelNudge) {
-  const kind: string = known;
-  if (kind !== "new" && kind !== "trial") return undefined;
-  if (until && dayPassed(until)) return undefined;
-  const last = until ? localDay(until) : undefined;
-  if (message) return message;
-  if (kind === "new") return m.model_picker_nudge_new();
-  if (!last) return m.model_picker_nudge_trial();
-  return m.model_picker_nudge_trial_until({ date: shortDay(last) });
-}
-
-function releaseText(line: PickerLine, day: string) {
-  const lab = sectionName(lineSection(line));
-  const today = new Date();
-  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - localDay(day).getTime()) / 86_400_000);
-  if (days === 0) return m.model_picker_released_today({ lab });
-  if (days === 1) return m.model_picker_released_yesterday({ lab });
-  return m.model_picker_released_this_week({ lab });
-}
-
-const EFFORT_NAMES: Partial<Record<string, () => string>> = {
-  none: m.model_picker_effort_none,
-  minimal: m.model_picker_effort_minimal,
-  low: m.model_picker_effort_low,
-  medium: m.model_picker_effort_medium,
-  high: m.model_picker_effort_high,
-  xhigh: m.model_picker_effort_xhigh,
-  max: m.model_picker_effort_max,
-};
-
-function effortName(effort: string | null) {
-  return effort ? (EFFORT_NAMES[effort]?.() ?? effort) : m.model_picker_effort_default();
-}

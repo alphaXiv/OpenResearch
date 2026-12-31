@@ -47,7 +47,7 @@ export function DirectorCheckinBar({ detail }: { detail: SwarmDetail }) {
     setBusy(true);
     setError(null);
     try {
-      await workspace.api.controlSwarmCheckin(swarm.id, action, intervalMs);
+      await workspace.call("swarms.checkin", { id: swarm.id }, { action, intervalMs });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

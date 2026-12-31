@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
+import { updateReady } from '../src/orx.ts'
 import { present } from '../src/shape.ts'
 import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
 import { expect, send, showsToolRow, test } from '../src/test.ts'
@@ -14,8 +15,6 @@ declare global {
 test.skip(process.platform === 'win32', 'the hand-off signal is Unix-only')
 
 const allow = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Allow this action', exact: true })
-const updateReady = (config: string) =>
-  writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
 const numbers = (text: string) => Array.from(text.matchAll(/\bN:(\d+)\r?$/gm), (match) => Number(match[1]))
 
 test('an approval and a terminal in flight carry over to another executable with the first one deleted', async ({ page, agent, launchOrx }) => {
