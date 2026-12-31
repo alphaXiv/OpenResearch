@@ -29,7 +29,6 @@ export const CODEX: AgentTile = {
   methods: [{ kind: "profile", harness: "codex", plan: "ChatGPT" }, CODEX_KEY],
 };
 export const OPENCODE: AgentTile = { id: "opencode", name: "OpenCode", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_blurb, methods: [] };
-export const CURSOR: AgentTile = { id: "cursor", name: "Cursor", mark: { harness: "cursor" }, methods: [{ kind: "agent", harness: "cursor" }] };
 export const ANTIGRAVITY: AgentTile = { id: "antigravity", name: "Antigravity", mark: { harness: "antigravity" }, methods: [{ kind: "agent", harness: "antigravity" }] };
 export const LISTED_PRESETS = ["Grok Build", "Pi", "DeepSeek Harness", "ZCode"];
 export const OPENCODE_OFF = "opencode:*";

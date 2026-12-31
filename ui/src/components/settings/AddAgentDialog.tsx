@@ -20,7 +20,7 @@ import { RefreshAgents } from "./RefreshAgents";
 import { Button, DialogActions, DialogActionsSlot, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { sortHarnesses, opencodeVersion, opencodeMajor } from "@/utils/harnesses";
-import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, ANTIGRAVITY, CODEX_KEY, CODEX, CURSOR, LABS, LISTED_PRESETS, OPENCODE, OPENCODE_GO, OPENCODE_OFF, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
+import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, ANTIGRAVITY, CODEX_KEY, CODEX, LABS, LISTED_PRESETS, OPENCODE, OPENCODE_GO, OPENCODE_OFF, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
 import { errorText } from "@/utils/errorText";
 import { KeyField, SignedIn, MethodList, SignInQuestions, OAuthPanel, AgentSignIn } from "./AgentSignInPanels";
 import { TileMark, type Choice, ChoiceGrid } from "./AgentTiles";
@@ -252,7 +252,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   const recommended = forProviders ? [OPENCODE_GO, OPENROUTER, localTile] : RECOMMENDED_TILES.flatMap((candidate) => offered(candidate) ?? []);
   const listedShelf = LISTED_PRESETS.flatMap((name) => shelf.find((candidate) => candidate.name === name) ?? []);
   const others = forProviders ? [...LABS, endpointTile] : [offered(ANTIGRAVITY) ?? [], listedShelf, customAcp].flat();
-  const moreAgents = [shelf.filter((candidate) => !listedShelf.includes(candidate)), offered(CURSOR) ?? []].flat();
+  const moreAgents = shelf.filter((candidate) => !listedShelf.includes(candidate));
   const matches = (candidate: AgentTile) => [
     candidate.id,
     candidate.name,
