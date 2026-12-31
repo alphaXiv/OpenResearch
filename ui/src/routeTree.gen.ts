@@ -16,6 +16,7 @@ import { Route as RemoteLaunchRouteImport } from './routes/remote-launch'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as ReproduceSplatRouteImport } from './routes/reproduce.$'
+import { Route as SettingsTabRouteImport } from './routes/settings.$tab'
 import { Route as ProjectsProjectIdIndexRouteImport } from './routes/projects.$projectId.index'
 import { Route as ProjectsProjectIdSkillsRouteImport } from './routes/projects.$projectId.skills'
 import { Route as ProjectsProjectIdSettingsTabRouteImport } from './routes/projects.$projectId.settings.$tab'
@@ -57,6 +58,11 @@ const ReproduceSplatRoute = ReproduceSplatRouteImport.update({
   path: '/reproduce/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsTabRoute = SettingsTabRouteImport.update({
+  id: '/settings/$tab',
+  path: '/settings/$tab',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProjectsProjectIdIndexRoute = ProjectsProjectIdIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/remote-launch': typeof RemoteLaunchRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/reproduce/$': typeof ReproduceSplatRoute
+  '/settings/$tab': typeof SettingsTabRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/skills': typeof ProjectsProjectIdSkillsRoute
   '/projects/$projectId/': typeof ProjectsProjectIdIndexRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/open': typeof OpenRoute
   '/remote-launch': typeof RemoteLaunchRoute
   '/reproduce/$': typeof ReproduceSplatRoute
+  '/settings/$tab': typeof SettingsTabRoute
   '/projects': typeof ProjectsIndexRoute
   '/projects/$projectId/skills': typeof ProjectsProjectIdSkillsRoute
   '/projects/$projectId': typeof ProjectsProjectIdIndexRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/remote-launch': typeof RemoteLaunchRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/reproduce/$': typeof ReproduceSplatRoute
+  '/settings/$tab': typeof SettingsTabRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/skills': typeof ProjectsProjectIdSkillsRoute
   '/projects/$projectId/': typeof ProjectsProjectIdIndexRoute
@@ -136,6 +145,7 @@ export interface FileRouteTypes {
     | '/remote-launch'
     | '/projects/$projectId'
     | '/reproduce/$'
+    | '/settings/$tab'
     | '/projects/'
     | '/projects/$projectId/skills'
     | '/projects/$projectId/'
@@ -148,6 +158,7 @@ export interface FileRouteTypes {
     | '/open'
     | '/remote-launch'
     | '/reproduce/$'
+    | '/settings/$tab'
     | '/projects'
     | '/projects/$projectId/skills'
     | '/projects/$projectId'
@@ -162,6 +173,7 @@ export interface FileRouteTypes {
     | '/remote-launch'
     | '/projects/$projectId'
     | '/reproduce/$'
+    | '/settings/$tab'
     | '/projects/'
     | '/projects/$projectId/skills'
     | '/projects/$projectId/'
@@ -176,6 +188,7 @@ export interface RootRouteChildren {
   ProjectsRoute: typeof ProjectsRouteWithChildren
   RemoteLaunchRoute: typeof RemoteLaunchRoute
   ReproduceSplatRoute: typeof ReproduceSplatRoute
+  SettingsTabRoute: typeof SettingsTabRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -227,6 +240,13 @@ declare module '@tanstack/react-router' {
       path: '/reproduce/$'
       fullPath: '/reproduce/$'
       preLoaderRoute: typeof ReproduceSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/$tab': {
+      id: '/settings/$tab'
+      path: '/settings/$tab'
+      fullPath: '/settings/$tab'
+      preLoaderRoute: typeof SettingsTabRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/projects/$projectId/': {
@@ -306,6 +326,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProjectsRoute: ProjectsRouteWithChildren,
   RemoteLaunchRoute: RemoteLaunchRoute,
   ReproduceSplatRoute: ReproduceSplatRoute,
+  SettingsTabRoute: SettingsTabRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

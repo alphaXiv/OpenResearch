@@ -283,8 +283,9 @@ function MachineWorkspaces({
     setSettingsMachine(host);
     local.workspace.requests.settingsView.send(section);
     const paneProject = (machine: Machine) => parseDestination(machine.router.state.location.pathname)?.projectId;
-    const showSettings = (machine: Machine, projectId: string) => {
-      void machine.router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${section}` });
+    const showSettings = (machine: Machine, projectId?: string) => {
+      const prefix = projectId ? `/projects/${encodeURIComponent(projectId)}` : "";
+      void machine.router.navigate({ href: `${prefix}/settings/${section}` });
       setOpenId(machine.id);
     };
 
@@ -310,6 +311,7 @@ function MachineWorkspaces({
           return;
         }
       }
+      showSettings(local);
     }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
   }, [local]);
 
