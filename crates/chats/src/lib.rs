@@ -1041,8 +1041,7 @@ impl Chats {
     pub(crate) fn is_paused(&self, session_id: &str) -> bool {
         self.turns.state().held(session_id)
             || Store::open()
-                .and_then(|store| ChatsDb(&store).chat_paused_at(session_id))
-                .map(|paused_at| paused_at.is_some())
+                .and_then(|store| ChatsDb(&store).chat_or_swarm_paused(session_id))
                 .unwrap_or_else(|error| {
                     eprintln!("orx up: could not tell whether chat {session_id} is paused, so it holds: {error:#}");
                     true
@@ -2100,12 +2099,7 @@ impl Chats {
                             Err(client_turn_conflict())
                         };
                     }
-                    let has_queued = self
-                        .queued
-                        .lock()
-                        .unwrap()
-                        .get(session_id)
-                        .is_some_and(|queue| !queue.is_empty());
+                    let has_queued = self.has_queued_messages(session_id);
                     let limited = matches!(images, TurnAttachments::Attached(_))
                         && ChatsDb(&store)
                             .usage_limit(

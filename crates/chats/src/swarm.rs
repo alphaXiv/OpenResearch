@@ -23,7 +23,6 @@ use runs::is_terminal_status;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
-use turns::Stop;
 use turns::TurnOverrides;
 
 const MEMBER_NAMES: &[&str] = &[
@@ -2234,6 +2233,14 @@ pub struct SwarmLimitChange {
 
 pub const ARCHIVED_REASON: &str = "Swarm archived.";
 
+async fn interrupt_swarm_members(chat: &Arc<Chats>, members: &[StoredSwarmMember]) {
+    for member in members {
+        if let Err(error) = chat.interrupt(&member.session_id).await {
+            eprintln!("orx swarm: could not stop @{}: {error:#}", member.name);
+        }
+    }
+}
+
 pub async fn control_swarm(
     chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
@@ -2287,9 +2294,7 @@ async fn control_swarm_inner(
             let updated = require_swarm(&store, swarm_id)?;
             drop(store);
             if should_interrupt {
-                for m in &members {
-                    let _ = chat.turns.stop(&m.session_id, Stop::Hold).await;
-                }
+                interrupt_swarm_members(chat, &members).await;
             }
             emit_swarm_updated(chat, &updated);
             return Ok(updated);
@@ -2343,6 +2348,9 @@ async fn control_swarm_inner(
                     &resume_note,
                     Some(&meta),
                 )?;
+                chat.resume_queues_where(|session_id| {
+                    members.iter().any(|member| member.session_id == session_id)
+                });
                 coordinator.notify();
             }
         }
@@ -2390,9 +2398,7 @@ async fn control_swarm_inner(
             let updated = require_swarm(&store, swarm_id)?;
             drop(store);
             if should_interrupt {
-                for m in &members {
-                    let _ = chat.turns.stop(&m.session_id, Stop::Hold).await;
-                }
+                interrupt_swarm_members(chat, &members).await;
             }
             let mut held_member_qids: Vec<String> = Vec::new();
             for (q, subs) in &pending_answers {
@@ -3337,10 +3343,15 @@ pub async fn coordinator_sweep(
             swarm_run_counts(&store, &swarm, &members)
         {
             let busy_refs: HashSet<&str> = busy_sessions.iter().map(String::as_str).collect();
-            let unwakeable: HashSet<&str> = busy_refs
+            let unwakeable: HashSet<&str> = members
                 .iter()
-                .copied()
-                .chain(held.iter().map(String::as_str))
+                .map(|member| member.session_id.as_str())
+                .filter(|&session| {
+                    busy_refs.contains(session)
+                        || held.contains(session)
+                        || chat.has_queued_messages(session)
+                        || chat.is_paused(session)
+                })
                 .collect();
             {
                 let mut state = headroom_state()
