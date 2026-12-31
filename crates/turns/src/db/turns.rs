@@ -513,6 +513,54 @@ impl MessageWrites<'_> {
     }
 }
 
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = schema::chat_messages, check_for_backend(diesel::sqlite::Sqlite))]
+pub struct BranchMessage {
+    pub id: String,
+    parent_id: Option<String>,
+    pub role: String,
+    pub base_native_session_id: Option<String>,
+    pub result_native_session_id: Option<String>,
+    pub result_native_message_id: Option<String>,
+    pub native_harness: Option<agents::Harness>,
+}
+
+pub fn branch_to_root(store: &Store, session: &str, selected: &str) -> Result<Vec<BranchMessage>> {
+    use schema::chat_messages as m;
+    use std::collections::HashMap;
+
+    let rows = m::table
+        .filter(m::session_id.eq(session))
+        .order((m::created_at.asc(), store_sql::rowid(m::table).asc()))
+        .select(BranchMessage::as_select())
+        .load(&mut *store.conn())?;
+    let mut children = HashMap::new();
+    for row in &rows {
+        if let Some(parent) = row.parent_id.as_deref() {
+            children.insert(parent, row.id.as_str());
+        }
+    }
+    let mut tip = selected;
+    while let Some(child) = children.remove(tip) {
+        tip = child;
+    }
+    let mut id = tip.to_owned();
+    let mut by_id: HashMap<_, _> = rows.into_iter().map(|row| (row.id.clone(), row)).collect();
+    if !by_id.contains_key(selected) {
+        return Err(anyhow!("message not found"));
+    }
+    let mut path = Vec::new();
+    while let Some(row) = by_id.remove(&id) {
+        let next = row.parent_id.clone();
+        path.push(row);
+        let Some(parent) = next else {
+            return Ok(path);
+        };
+        id = parent;
+    }
+    Err(anyhow!("incomplete or cyclic chat branch"))
+}
+
 fn messages_since(store: &Store, session_id: &str, since: i64) -> Result<Vec<StoredChatMessage>> {
     use schema::chat_messages as m;
     Ok(m::table
