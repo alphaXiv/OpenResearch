@@ -3,9 +3,9 @@ use std::future::Future;
 
 use axum::body::Body;
 use futures::{SinkExt as _, StreamExt as _, TryStreamExt as _};
-use remote::events::frames::{ClientFrame, ServerFrame};
-use remote::events::relay::relay;
-use remote::gateway::RemoteSession;
+use remote_app::events::frames::{ClientFrame, ServerFrame};
+use remote_app::events::relay::relay;
+use remote_app::gateway::RemoteSession;
 use system::clock::paced;
 use tokio::sync::mpsc::error::SendError;
 use tokio::task::JoinHandle;
@@ -187,7 +187,7 @@ async fn serve(
                     let mut request = axum::http::Request::builder()
                         .method(method.as_str())
                         .uri(path)
-                        .extension(remote::gateway::OverSocket);
+                        .extension(remote_app::gateway::OverSocket);
                     for (name, value) in headers {
                         request = request.header(name, value);
                     }

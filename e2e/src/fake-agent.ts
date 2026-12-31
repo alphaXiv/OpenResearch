@@ -1,8 +1,10 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { askTest, control } from './control.ts'
+import { askTest, control, fillIn } from './control.ts'
 import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
-import { checked, object, parse, string } from './shape.ts'
+import { type Checked, checked, object, parse, present, string } from './shape.ts'
 
 type Id = number | string
 type Outgoing = { id?: Id; method?: string; params?: object; result?: object; error?: { code: number; message: string } }
@@ -15,6 +17,34 @@ const reverse = new Map<string, (message: AgentMessage) => void>()
 let nextReverse = 0
 let turn: Turn | undefined
 const oneShots = new Set<string>()
+const session = object({ model: string, mode: string, earlier: string, permission: string })
+const sessions = new Map<string, Checked<typeof session>>()
+const sessionFile = (id: string) => path.join(homedir(), '.e2e-agent', `${id}.json`)
+
+function saveSession(id: string, change: Partial<Checked<typeof session>> = {}) {
+  const saved = { model: 'e2e', mode: 'build', earlier: 'nothing', permission: 'nothing', ...sessions.get(id), ...change }
+  sessions.set(id, saved)
+  const file = sessionFile(id)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify(saved))
+}
+
+function openSession({ id, params }: AgentMessage) {
+  const sessionId = params?.sessionId
+  if (sessionId && sessions.has(sessionId)) return sessionId
+  send({ id, error: { code: -32002, message: `Session ${sessionId} is not open` } })
+  return undefined
+}
+
+function load({ id, params }: AgentMessage) {
+  const sessionId = params?.sessionId
+  if (!sessionId || !existsSync(sessionFile(sessionId))) {
+    send({ id, error: { code: -32002, message: `Session ${sessionId} not found` } })
+    return
+  }
+  sessions.set(sessionId, parse(session, readFileSync(sessionFile(sessionId), 'utf8')))
+  send({ id, result: {} })
+}
 
 function send(message: Outgoing) {
   const line = JSON.stringify({ jsonrpc: '2.0', ...message })
@@ -87,9 +117,11 @@ async function prompt(request: AgentPrompt) {
   const abort = new AbortController()
   const running: Turn = { request, abort, replying: true }
   turn = running
+  const given = present(sessions.get(sessionId), 'an open session')
+  saveSession(sessionId, { earlier: text.trim().split('\n').at(-1) })
   try {
     for (const step of await script(text)) {
-      if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say } })
+      if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: fillIn(step.say, { ...given, permission: present(sessions.get(sessionId), 'an open session').permission }) } })
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
         running.onCancel = step.onCancel
@@ -134,6 +166,7 @@ async function prompt(request: AgentPrompt) {
         ]
         const response = await ask('session/request_permission', { sessionId, toolCall, options })
         const selected = response.result?.outcome?.optionId ?? response.result?.outcome?.outcome
+        saveSession(sessionId, { permission: selected })
         update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: selected === 'opaque-allow' ? 'completed' : 'failed', rawOutput: selected })
       }
       else if ('exit' in step) process.exit(step.exit)
@@ -181,6 +214,7 @@ async function start(request: AgentMessage) {
     return
   }
   const sessionId = `e2e-${crypto.randomUUID()}`
+  saveSession(sessionId)
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
   else if (control) {
     const { hold } = await askTest(sessionStart, '/session')
@@ -201,18 +235,26 @@ function handle(message: AgentMessage) {
     case 'initialize':
       send({
         id: message.id,
-        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: !process.env.ORX_E2E_AGENT_NO_SYSTEM_PROMPT } } } } },
+        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: true } } } } },
       })
       return
     case 'session/new':
       return void start(message)
     case 'session/load':
+      load(message)
+      return
     case 'session/set_model':
-    case 'session/set_mode':
+    case 'session/set_mode': {
+      const sessionId = openSession(message)
+      if (!sessionId) return
+      const { modelId, modeId } = message.params ?? {}
+      saveSession(sessionId, { ...(modelId && { model: modelId }), ...(modeId && { mode: modeId }) })
       send({ id: message.id, result: {} })
       return
+    }
     case 'session/prompt':
-      return void prompt(checked(agentPrompt, message))
+      if (openSession(message)) void prompt(checked(agentPrompt, message))
+      return
     case 'session/cancel':
       if (turn?.onCancel === 'exit') process.exit(0)
       return turn?.abort.abort()

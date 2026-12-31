@@ -9,7 +9,8 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { MachineIcon } from "@/components/settings/RemoteIcon";
-import { Button, showAlert, Tooltip } from "@/components/ui";
+import { Button, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { canUpdate, MachineOverflowMenu, MachineUpdateButton } from "@/components/layout/WorkspaceConnection";
 
 export function SidebarHostRow({ row, toggle }: { row: Extract<SidebarRow, { kind: "host" }>; toggle?: () => void }) {

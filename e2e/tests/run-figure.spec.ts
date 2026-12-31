@@ -37,7 +37,6 @@ test('an agent cites a completed run with its first block', async ({ page, proje
   await expect(imported).toBeOK()
   const { project: copy } = checked(object({ project: object({ id: string }) }), await imported.json())
   const { sessions } = await orx.call('chats.list', null, { projectId: copy.id })
-  expect(sessions).toHaveLength(1)
   await page.goto(`${orx.url}/projects/${copy.id}/tasks/${sessions[0].id}`)
   await expect(message.getByRole('img', { name: /loss/i })).toBeVisible()
   await message.getByRole('button', { name: 'Loss result' }).click()

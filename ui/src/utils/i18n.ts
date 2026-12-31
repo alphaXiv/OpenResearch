@@ -36,3 +36,7 @@ export function fmtMemory(bytes: number): string {
   const gigabytes = Math.round(bytes / 1024 ** 3);
   return m.memory_size_gb({ value: new Intl.NumberFormat(getLocale()).format(gigabytes) });
 }
+
+export function pluralMessage<T>(count: number, one: (params: T) => string, other: (params: T) => string) {
+  return new Intl.PluralRules(getLocale()).select(count) === "one" ? one : other;
+}

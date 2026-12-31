@@ -1,4 +1,4 @@
-import { pluralMessage } from "@/components/chat/ResearchCards";
+import { pluralMessage } from "@/utils/i18n";
 import { fmtNumber, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";

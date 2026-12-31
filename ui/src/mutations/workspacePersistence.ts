@@ -4,7 +4,7 @@ import type { WorkspaceClient } from "@/api/client";
 
 import { toast } from "sonner";
 
-import { showAlert } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { m } from "@/paraglide/messages.js";
 import { initialPanelWidth } from "@/utils/panelLayout";
 import { createWorkspaceWriter, type GlobalWorkspace } from "@/utils/workspaceState";

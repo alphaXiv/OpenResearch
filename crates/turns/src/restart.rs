@@ -24,7 +24,7 @@ impl Turns {
 
     pub async fn stop_kept_for_data_dir_move(&self) {
         adoption::stop_kept(
-            |owner| !matches!(owner, Some(keep::Owner::Terminal { .. })),
+            |owner| !matches!(owner, Some(keeper_client::Owner::Terminal { .. })),
             "the data directory moved",
         )
         .await;
@@ -77,8 +77,8 @@ impl Turns {
         adoption::stop_kept(
             |owner| match owner {
                 Some(
-                    keep::Owner::Agent { session_id, .. }
-                    | keep::Owner::AgentCommand { session_id, .. },
+                    keeper_client::Owner::Agent { session_id, .. }
+                    | keeper_client::Owner::AgentCommand { session_id, .. },
                 ) => stopped.contains(session_id),
                 _ => false,
             },
@@ -86,7 +86,7 @@ impl Turns {
         )
         .await;
 
-        keep::hand_off();
+        keeper_client::hand_off();
         for state in self.slots.lock().await.drain().map(|(_, state)| state) {
             if let TurnState::Active(active) = state {
                 active.handle.abort();
