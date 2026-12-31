@@ -532,7 +532,10 @@ export function AgentList({ remote, host, onboarding }: {
       </div></Collapse>
     </AgentCard></section>
   );
-  const agentRows = rows.filter((h) => h !== brokenOpenCode).map(harnessRow);
+  const agentRows = rows
+    .filter((h) => h !== brokenOpenCode)
+    .sort((a, b) => onboarding ? Number(b.id === "codex") - Number(a.id === "codex") : 0)
+    .map(harnessRow);
   const list = onboarding ? (
     <>
       <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.onboarding_installed()}</h3>
