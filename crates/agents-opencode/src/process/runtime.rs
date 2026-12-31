@@ -10,7 +10,7 @@ use tokio::process::{Child, Command};
 
 use super::database::DatabaseLease;
 use crate::process::native::{agent_log_path, not_found, opencode_candidates, opencode_db};
-use agents_shared::agent_home::AgentHome;
+use agents_shared::agent_home::{same_home, AgentHome};
 use keeper_client::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
@@ -587,8 +587,7 @@ async fn prepare_database_waiting(
         migrated?;
         stopped?;
         progress("Validating OpenCode conversation history");
-        let orx_owned =
-            lease.path() == system::paths::canonicalize(opencode_db(AgentHome::Isolated))?;
+        let orx_owned = same_home(lease.path(), &opencode_db(AgentHome::Isolated));
         lease.complete_migration(orx_owned)
     }
     .await;
