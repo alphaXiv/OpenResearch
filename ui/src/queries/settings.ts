@@ -459,8 +459,11 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   const shownMove = () => queryClient.getQueryData(moveKey);
   const showMove = (move: DataDirMove) => { queryClient.setQueryData(moveKey, move); };
   const showLastMove = async () => {
-    const { lastMove } = await queryClient.query({ ...getDataDirQuery(), staleTime: 0 });
-    if (shownMove()?.kind !== "moving" || lastMove?.state === "moving") return;
+    const shown = shownMove();
+    const options = getDataDirQuery();
+    await queryClient.cancelQueries({ queryKey: options.queryKey });
+    const { lastMove } = await queryClient.query({ ...options, staleTime: 0, retry: () => ws.isCurrentScope(scope) });
+    if (shownMove() !== shown || lastMove?.state === "moving") return;
     if (!lastMove) showMove({ kind: "idle" });
     else if (lastMove.state === "done") showMove({ kind: "done", oldPathLeft: lastMove.oldPathLeft });
     else showMove({ kind: "error", message: lastMove.error });
