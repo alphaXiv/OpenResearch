@@ -19,7 +19,7 @@ import { claudeProviderLabel } from "@/utils/claudeProvider";
 import { foundProviderMark, harnessMark, listedSignedOut, pickerAgents, providerMark } from "@/components/chat/pickerAgents";
 import { Collapse } from "@/components/ui/Collapse";
 import { BrandMark, HarnessLogo } from "./HarnessLogo";
-import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
+import { FREE_PROVIDER, agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
 import { Button, LoadingRow, Spinner, Switch, Tooltip, type BadgeVariant } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 import { SettingsNote } from "./SettingsNote";
@@ -387,6 +387,7 @@ export function AgentList({ remote, host, onboarding }: {
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const missing = Boolean(opencode?.installed && !opencode.catalogPending && models.length === 0);
     const lineCount = agentModelLines("opencode", models).length;
+    const switchable = provider.id !== FREE_PROVIDER;
     const remove = () => confirmRemove(provider.name, () => call("opencode.providers.remove", { id: provider.id }, null));
     const detail = !opencode?.installed ? m.settings_needs_opencode()
       : opencode.catalogPending ? m.common_checking()
@@ -399,11 +400,9 @@ export function AgentList({ remote, host, onboarding }: {
         {...providerMark(provider)}
         name={provider.name}
         detail={`${kind} · ${detail}`}
-        off={turnedOff.has(`opencode:${provider.id}`)}
+        off={switchable && turnedOff.has(`opencode:${provider.id}`)}
         warn={missing}
-        action={<>
-          {agentSwitch(`opencode:${provider.id}`, provider.name)}
-        </>}
+        action={switchable && agentSwitch(`opencode:${provider.id}`, provider.name)}
         logo={provider.logo ?? undefined}
         onRemove={remove}
         onSave={saver((changes) => call("agents.edit", { key: `opencode:${provider.id}` }, changes), providersOptions.queryKey)}
