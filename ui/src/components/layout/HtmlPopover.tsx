@@ -44,7 +44,7 @@ export function HtmlPopover({ popover: { file, sessionId }, project, mainSession
             <FileTab
               file={file}
               project={project}
-              sessionId={mainSessionId}
+              sessionId={sessionId}
               views={tabs.files}
               artifacts={artifacts}
               remote={chat.runtime.kind === "ssh"}
