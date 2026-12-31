@@ -17,9 +17,9 @@ import { OptionPicker } from "@/components/ui/OptionPicker";
 import { Badge, Button, ButtonLink, DialogActions, Input, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { SettingsNote } from "./SettingsNote";
 import { ComputeDiagnostic } from "./ComputeDiagnostic";
-import { useAction } from "@/hooks/useAction";
-import { useCommandRun } from "@/hooks/useCommandRun";
-import { useVercelSetup } from "@/hooks/useVercelSetup";
+import { useAction } from "./useAction";
+import { useCommandRun } from "./useCommandRun";
+import { useVercelSetup } from "./useVercelSetup";
 import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 
 const COMPUTE_DETAILS_CLASS_NAME = [

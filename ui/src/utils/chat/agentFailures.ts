@@ -1,7 +1,7 @@
 import type { ChatMessage, Harness } from "@/api/api";
 import type { FailureActions, FailureInput } from "@/components/chat/ToolRows";
-import type { AgentChoice } from "@/hooks/useAgentSelection";
-import type { TurnControls } from "@/hooks/useTurnControls";
+import type { AgentChoice } from "@/components/chat/useAgentSelection";
+import type { TurnControls } from "@/components/chat/useTurnControls";
 import { isSignInFailure } from "./chatRendering";
 import { recoveryAction } from "./chatRecovery";
 import { harnessKey, selectionHarness } from "./modelSelection";

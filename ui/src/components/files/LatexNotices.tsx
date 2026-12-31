@@ -2,7 +2,7 @@ import { Check, Copy, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { formatForDisplay } from "@tanstack/react-hotkeys";
 import { m } from "@/paraglide/messages.js";
-import type { LatexCompile } from "@/hooks/useLatexCompile";
+import type { LatexCompile } from "./useLatexCompile";
 import { Button, IconButton } from "@/components/ui";
 
 function CopyableCommand({ command }: { command: string }) {

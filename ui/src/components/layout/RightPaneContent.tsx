@@ -14,9 +14,9 @@ import { ExperimentsTab, type ExperimentsViewState } from "@/components/runs/Exp
 import { SwarmBoardView } from "@/components/swarm/SwarmBoardView";
 import { SwarmScope } from "@/components/swarm/SwarmScope";
 import { Spinner } from "@/components/ui";
-import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
-import type { Swarms } from "@/hooks/useSwarms";
-import type { TaskRoute } from "@/hooks/useTaskRoute";
+import type { RightPaneTabs } from "./useRightPaneTabs";
+import type { Swarms } from "./useSwarms";
+import type { TaskRoute } from "./useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
 import { findArtifactEntry } from "@/utils/files/findArtifactEntry";

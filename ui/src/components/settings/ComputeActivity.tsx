@@ -1,4 +1,6 @@
-import { useRunInstances } from "@/hooks/useRunInstances";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { runActive, runDisplay } from "@/utils/runs/runDisplay";
 import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
 import { fmtDuration, fmtNumber, timeAgo, type Run } from "@/api/api";
@@ -63,6 +65,24 @@ function InstancesTable({ instances, emptyLabel }: { instances: Run[]; emptyLabe
       </table>
     </div>
   );
+}
+
+function useRunInstances(projectId?: string) {
+  const { listRunsQuery } = useWorkspace().queries;
+  const query = useQuery({ ...listRunsQuery(projectId ?? ""), enabled: Boolean(projectId), subscribed: Boolean(projectId) });
+
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTick((tick) => tick + 1), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return {
+    instances: projectId ? query.data ?? (query.error ? [] : null) : [],
+    error: query.error?.message,
+    refreshing: query.isFetching,
+    load: () => { if (projectId) void query.refetch(); },
+  };
 }
 
 export function ComputeActivity({ projectId, onViewHistory }: { projectId?: string; onViewHistory: () => void }) {

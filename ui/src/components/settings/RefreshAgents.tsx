@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { m } from "@/paraglide/messages.js";
-import type { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import type { useAgentRefresh } from "./useAgentRefresh";
 import { Button } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 
