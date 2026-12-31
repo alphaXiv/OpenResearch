@@ -96,8 +96,8 @@ export function ChatPanel({
   projectId, projectName, contentLoading = false, contentError = null, onRetryContent, contentInert = false, onImportProject, mainView,
   onSelectMainView, onOpenFile, onOpenRun, onOpenRunPage, runExperimentName, chatInfo, onOpenMessage, onOpenSearchHit, onClearSearch, focusedMessage,
   onOpenExperiment, experimentName, onOpenPlan, onOpenSubagent, runtime, composerFocusNonce = 0, find, activeSessionId: activeId,
-  onActiveSessionChange, preferredAgent, onPreferredAgentChange, embedded = false, lockAgentSettings = false, hidePermissions = false,
-  hideDelete = false, confirmStop = false, headerTools, composerLeading, composerTop, swarmQuestions, sideParentSessionId, onOpenSideChat,
+  onActiveSessionChange, preferredAgent, onPreferredAgentChange, embedded = false, region = embedded ? "right" : "left", lockAgentSettings = false, hidePermissions = false,
+  hideDelete = false, confirmStop = false, headerTools, composerLeading, composerTop, swarmQuestions, sideParentSessionId, sharedDraftKey, onOpenSideChat,
   onLaunchSwarm, onSwarmStarted, pendingSwarmSourceSessionId, onOpenDelegate, onRunSetup, children,
 }: {
   projectId: string;
@@ -131,6 +131,7 @@ export function ChatPanel({
   preferredAgent: ModelSelection | null;
   onPreferredAgentChange: (selection: ModelSelection) => Promise<void>;
   embedded?: boolean;
+  region?: "left" | "right";
   lockAgentSettings?: boolean;
   hidePermissions?: boolean;
   hideDelete?: boolean;
@@ -140,6 +141,7 @@ export function ChatPanel({
   composerTop?: React.ReactNode;
   swarmQuestions?: SwarmQuestionList | null;
   sideParentSessionId?: string;
+  sharedDraftKey?: string;
   onOpenSideChat?: (parentSessionId: string, question: string) => void;
   onLaunchSwarm?: (request: SwarmLaunchRequest) => void;
   onSwarmStarted?: (detail: SwarmDetail) => void;
@@ -179,7 +181,7 @@ export function ChatPanel({
   const titleReveals = useTitleReveals();
   const connection = useRemoteConnection();
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
-  const ownsSearchRegion = embedded ? searchRegion === "right" : searchRegion !== "right";
+  const ownsSearchRegion = region === "right" ? searchRegion === "right" : searchRegion !== "right";
   const chatLinks = useMemo<ChatLinks | null>(
     () => (chatInfo && onOpenDelegate && onOpenMessage ? { chat: chatInfo, onOpenChat: onOpenDelegate, onOpenMessage } : null),
     [chatInfo, onOpenDelegate, onOpenMessage],
@@ -190,7 +192,7 @@ export function ChatPanel({
   const historyError = !historyQuery.data ? historyQuery.error : null;
   const contentReady = !contentLoading && !contentError && !historyLoading;
   const assistantLabel = openSession ? harnessLabel(openSession.harness, openSession.harnessName) : m.chat_the_agent();
-  const composer = useComposer(chat);
+  const composer = useComposer(chat, sharedDraftKey);
   const { draft, annotations, missing, newProject, attempts, stashKey, edit, composerRef, bashMode, setMenuDismissed, setSettingsError } = composer;
   const agent = useAgentSelection(chat, composer, { preferredAgent, onPreferredAgentChange });
   const { activeHarness, composerSelection, selectedModel, limitTurn, limitTimerStopped, usageLimit, usage, withFullAccess } = agent;
@@ -378,7 +380,7 @@ export function ChatPanel({
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
 
   useHotkey("Escape", () => {
-    if (commandRegion() !== (embedded ? "right" : "left")) return;
+    if (commandRegion() !== region) return;
     turn.stop();
     composerRef.current?.focus();
   }, { enabled: busy && mainView === "chat", preventDefault: true, stopPropagation: false, conflictBehavior: "allow" });
@@ -433,7 +435,7 @@ export function ChatPanel({
         {findRequest !== null && <div className="relative z-30 shrink-0 px-4">
           <ChatSearch
             key={chat.sessionsOptions.queryKey[1]} projectId={projectId} sessionId={activeId} projects={sidebarProjects} assistantLabel={assistantLabel}
-            focusRequest={findRequest} embedded={embedded} onOpen={onOpenSearchHit} onClose={closeFind} branchReturn={returnToBranch}
+            focusRequest={findRequest} embedded={embedded} region={region} onOpen={onOpenSearchHit} onClose={closeFind} branchReturn={returnToBranch}
             pendingMessageId={busy && focusedHere && !messages.some((message) => message.id === focusedHere.messageId) ? focusedHere.messageId : undefined} />
         </div>}
         {contentError || historyError ? (

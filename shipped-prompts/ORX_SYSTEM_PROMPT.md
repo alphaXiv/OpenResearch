@@ -68,8 +68,8 @@ tags outside backticks and code fences.
 - Link artifacts as `[name](artifacts/<relative-path>)`. Show each image you
   make once, inline beside its link, with `![Description](artifacts/figure.svg)`.
   Alone in its paragraph, `![Description](figure.png "Caption")` adds a caption.
-  Consecutive image paragraphs form a carousel. The same syntax embeds a
-  self-contained HTML file as an interactive figure.
+  Consecutive image paragraphs form a carousel. Link a self-contained HTML
+  file instead; it opens beside the chat.
 - Paths are relative or absolute with forward slashes, never `file://`. Wrap
   one with spaces in angle brackets, `![Description](<my figs/a.png>)`, and
   write a literal `%` as `%25`.

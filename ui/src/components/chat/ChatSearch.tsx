@@ -20,7 +20,7 @@ const SearchSnippet = memo(({ hit }: { hit: SearchHit }) => {
   return <span className="chat-search-snippet">{chatSearchSnippet(hit.snippet)}</span>;
 });
 
-export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel, focusRequest, onOpen, onClose, branchReturn, pendingMessageId, embedded = false }: {
+export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel, focusRequest, onOpen, onClose, branchReturn, pendingMessageId, embedded = false, region }: {
   projectId: string;
   sessionId: string | null;
   projects: Project[];
@@ -31,6 +31,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
   branchReturn?: () => void;
   pendingMessageId?: string;
   embedded?: boolean;
+  region: "left" | "right";
 }) => {
   const locale = useLocale();
   const time = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
@@ -120,7 +121,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
         || event.key.toLowerCase() === "g" && modified;
       if (!find && !next) return;
       const right = commandRegion(event.target) === "right";
-      if (embedded ? !right : right && document.querySelector(".right-pane [role=search]")) return;
+      if (region === "right" ? !right : right && document.querySelector(".right-pane [role=search]")) return;
       event.preventDefault();
       event.stopPropagation();
       if (find) {

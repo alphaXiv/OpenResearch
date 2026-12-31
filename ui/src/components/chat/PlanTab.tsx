@@ -11,7 +11,7 @@ export function PlanTab({ tab: { sessionId, promptId }, route, plan, onOpenFile 
   tab: PlanViewDef;
   route: TaskRoute;
   plan: string | undefined;
-  onOpenFile: RightPaneTabs["openFile"];
+  onOpenFile: RightPaneTabs["openChatFile"];
 }) {
   const enabled = Boolean(route.sessionsQuery.data?.some((session) => session.id === sessionId));
   const { data: savedPlan } = useQuery({

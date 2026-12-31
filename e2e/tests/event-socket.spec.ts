@@ -704,6 +704,7 @@ test('a report with many pictures from a machine that stops answering holds noth
 
   shapeLink(remote, {})
   await page.reload()
+  await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
   const pictures = page.frameLocator('iframe').getByRole('img')
   const loaded = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.filter(({ naturalWidth }) => naturalWidth === 300).length)
   await expect.poll(loaded).toBe(names.length)
@@ -784,6 +785,7 @@ test('files that hang on a machine that still answers leave the browser room for
     const { opened } = stalledRequests(hung)
     shapeLink(hung, { stallRequest: 'plots', latencyMs: 300 })
     await page.reload()
+    await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
     await expect.poll(() => stalledRequests(hung).opened).toBe(opened + 6)
     await answersWithin(12 * silence)
     shapeLink(hung, {})

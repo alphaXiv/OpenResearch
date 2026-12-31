@@ -4,6 +4,7 @@ import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
 import { DEMO_MAIN_SESSION_ID, DEMO_OVERVIEW_ARTIFACT, isDemoProjectId, type FirstAction, type Run, type SwarmMember } from "@/api/api";
 import type { LogSeek } from "@/api/logWindow";
 import type { CodeView } from "@/components/files/CodeTab";
+import { isHtmlFile } from "@/components/files/FileTypeIcon";
 import type { ExperimentView } from "@/components/runs/DetailDrawer";
 import type { SettingsTab } from "@/components/settings/SettingsPage";
 import { useFileViews } from "./useFileViews";
@@ -39,6 +40,7 @@ import {
   withTab,
 } from "@/utils/workspaceTabs";
 
+export type HtmlPopoverDef = { file: FileViewDef; sessionId: string };
 export type RightPaneTabs = ReturnType<typeof useRightPaneTabs>;
 type HomeTab = Extract<RightTab, string>;
 
@@ -84,6 +86,8 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
     return typeof tab === "object" && "path" in tab && tab.line && consumedLine !== lineVisitValue
       ? { ...tab, lineScrollRequest: lineVisitValue } : tab;
   }, [pane, consumedLine, lineVisitValue]);
+  const [htmlPopover, setHtmlPopover] = useState<HtmlPopoverDef | null>(null);
+  useEffect(() => setHtmlPopover(null), [route.href]);
   const activeTabKey = activeSwarmTab?.key ?? rightTabKey(rightTab);
   const selectedRunId = pane?.kind === "experiment" ? pane.runId ?? null : null;
   const session = useMemo<RightPaneSessionState>(
@@ -170,6 +174,7 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
   };
 
   const openContentTab = (tab: ContentTab, intent: TabOpenIntent, runId?: string) => {
+    setHtmlPopover(null);
     setActiveSwarmTabKey(null);
     const key = rightTabKey(tab);
     setLogSeek(null);
@@ -274,23 +279,47 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
 
   const openFileTab = (tab: FileViewDef, intent: TabOpenIntent) => {
     if (tab.line != null) setLineJump((value) => value + 1);
-    files.open(tab, stateRef.current.fileTabs.some((item) => sameFileTab(item, tab)));
+    files.open(tab, isFileTabOpen(tab));
     update({ fileTabs: withTab(stateRef.current.fileTabs, persistentFileTab(tab), true) });
     openContentTab(tab, intent);
   };
-  const openFile = useStableCallback((
-    path: string, sessionId?: string, line?: number, exp?: string, ref?: string, intent: TabOpenIntent = "preview", displayBranch?: string,
-  ) => {
+  const fileTab = (path: string, sessionId?: string, line?: number, exp?: string, ref?: string, displayBranch?: string) => {
     const tab = parseFilePath(path, project?.repoPath, sessionId, project?.artifactsDir ?? project?.filesDir, project?.slug);
-    if (!tab) return;
+    if (!tab) return null;
     if (tab.source !== "artifacts" && tab.source !== "abs") {
       const experiment = exp ? cachedExperiments().find((item) => item.id === exp || (exp.length >= 6 && item.id.startsWith(exp))) : undefined;
       tab.ref = ref ?? experiment?.branchName;
       if (!tab.ref) tab.branchLabel = displayBranch;
     }
     if (line != null) tab.line = line;
-    openFileTab(tab, intent);
+    return tab;
+  };
+  const openFile = useStableCallback((
+    path: string, sessionId?: string, line?: number, exp?: string, ref?: string, intent: TabOpenIntent = "preview", displayBranch?: string,
+  ) => {
+    const tab = fileTab(path, sessionId, line, exp, ref, displayBranch);
+    if (tab) openFileTab(tab, intent);
   });
+  const isFileTabOpen = (file: FileViewDef) => stateRef.current.fileTabs.some((item) => sameFileTab(item, file));
+  const openChatFile = useStableCallback((
+    path: string, sessionId: string | undefined, line: number | undefined, exp: string | undefined, ref: string | undefined, intent: TabOpenIntent,
+  ) => {
+    const file = fileTab(path, sessionId, line, exp, ref);
+    if (!file) return;
+    const chatId = htmlPopover?.sessionId ?? sessionId;
+    if (!chatId || line != null || !isHtmlFile(file.path)) {
+      openFileTab(file, intent);
+      return;
+    }
+    files.open(file, isFileTabOpen(file));
+    setHtmlPopover({ file, sessionId: chatId });
+  });
+  const closeHtmlPopover = async () => {
+    if (htmlPopover && (isFileTabOpen(htmlPopover.file) || await files.close(htmlPopover.file))) setHtmlPopover(null);
+  };
+  const moveHtmlPopoverToPanel = () => {
+    if (htmlPopover) openFileTab(htmlPopover.file, "keepOpen");
+  };
   const openArtifact = (path: string, editing = false) => {
     const tab: FileViewDef = { path, source: "artifacts" };
     if (editing) files.bufferOf(tab).setEditing(true);
@@ -343,6 +372,7 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
       const rest = prev.filter((item) => item.swarmId !== swarmId || item.key !== key);
       return member ? [...rest, tab] : [tab, ...rest];
     });
+    setHtmlPopover(null);
     setActiveSwarmTabKey(key);
     widenPanel();
   });
@@ -436,6 +466,10 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
     openRunPage,
     openRunLogs,
     openFile,
+    openChatFile,
+    htmlPopover,
+    closeHtmlPopover,
+    moveHtmlPopoverToPanel,
     openArtifact,
     openPlan,
     openSubagent,

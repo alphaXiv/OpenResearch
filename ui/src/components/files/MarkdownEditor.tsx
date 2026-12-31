@@ -298,7 +298,7 @@ export function MarkdownEditor({
 
         const name = fileNameOf(slot.src);
         const content = /\.html?$/i.test(name) ? (
-          <InlineHtmlFigure candidates={[slot.image]} name={slot.alt || name} onOpenFile={(target) => onOpenFile(target)} />
+          <InlineHtmlFigure image={slot.image} name={slot.alt || name} onOpenFile={onOpenFile} />
         ) : (
           <>
             <MarkdownImage sources={[slot.image.url]} downloadName={name} alt={slot.alt} loading="lazy" className={cn("block h-auto max-w-full rounded-sm border border-border", readOnly && "cursor-zoom-in")} />

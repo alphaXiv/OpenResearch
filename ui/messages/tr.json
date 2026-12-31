@@ -22,6 +22,7 @@
   "projects_delete_artifacts_kept": "Aşağıdaki seçeneği işaretlemezseniz çıktılar korunur. Boş çıktı klasörleri otomatik olarak kaldırılır.",
   "projects_delete_artifacts_remove": "Bu projenin çıktı dosyalarını kalıcı olarak sil",
   "app_close_panel": "Paneli kapat",
+  "app_open_in_panel": "Yan panelde aç",
   "app_current_task": "Geçerli görev",
   "app_entire_project": "Tüm proje",
   "app_filter_experiments": "Deneyleri filtrele",

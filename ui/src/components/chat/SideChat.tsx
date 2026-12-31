@@ -49,7 +49,7 @@ export function SideChat({ tab, tabs, route: { projectId, activeSessionId, sessi
           {...chat}
           embedded
           composerFocusNonce={tabs.sideComposerFocusNonce}
-          onOpenFile={keepOpenAnd(tabs.openFile)}
+          onOpenFile={keepOpenAnd(tabs.openChatFile)}
           onOpenRun={keepOpenAnd(tabs.openRunLogs)}
           onOpenRunPage={keepOpenAnd(tabs.openRunPage)}
           onOpenExperiment={keepOpenAnd(tabs.openExperimentNotes)}
