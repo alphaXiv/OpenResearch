@@ -13,7 +13,7 @@ import { useMutate } from "@clo/react-mutation";
 import { Terminal as Xterm } from "@xterm/xterm";
 
 import { m } from "@/paraglide/messages.js";
-import { mutCompleteOnboarding, mutInstallGit, mutUpdateUiState } from "@/queries/settings";
+import { mutCompleteOnboarding, mutInstallGit, mutUpdateUiState } from "@/mutations/settings";
 import { ltr } from "@/utils/i18n";
 import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw } from "lucide-react";
 import { Wordmark } from "@/components/layout/Wordmark";
@@ -25,8 +25,8 @@ import {
   type OnboardingStep,
   type Project,
   type UiState,
-  AlphaXivNotConnectedError,
 } from "@/api/api";
+import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import type { CurrentUser } from "@/api/api.gen";
 import type { AddedAgent } from "@/components/settings/AddAgentDialog";
 import { agentFor, agentOffers, pickerAgents, type PickerAgent } from "@/components/chat/pickerAgents";

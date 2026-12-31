@@ -590,7 +590,6 @@ async fn probe_auth_and_ultracode(
 ) -> (AuthProbe, bool) {
     let mut cmd = probe_command(bin, home);
     cmd.args(["--effort", CLAUDE_ULTRACODE, "auth", "status", "--json"])
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let out = match agents_shared::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await

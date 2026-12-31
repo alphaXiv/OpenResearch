@@ -10,7 +10,7 @@ export type LoadedFile =
   | { source: "artifact"; file: ArtifactFile; checkoutRoot?: CheckoutRoot }
   | { source: "absolute"; file: AbsoluteFile };
 
-interface FileTarget {
+export interface FileTarget {
   projectId: string;
   path: string;
   source: "repo" | "artifacts" | "abs";

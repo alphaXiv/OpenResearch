@@ -7,7 +7,7 @@ import type { RemoteSessionInfo } from "@/api/api.gen";
 import { autoDir, fmtNumber } from "@/utils/i18n";
 import { useMachines, type MachineSelection } from "@/hooks/useMachines";
 import { m } from "@/paraglide/messages.js";
-import { mutDisconnectRemote, mutRemoveRemoteHost, mutStopRemoteHost } from "@/queries/settings";
+import { mutDisconnectRemote, mutRemoveRemoteHost, mutStopRemoteHost } from "@/mutations/settings";
 import type { Workspace } from "@/hooks/useWorkspace";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogTitle, Spinner } from "@/components/ui";
 import { cn } from "@/components/ui/cn";

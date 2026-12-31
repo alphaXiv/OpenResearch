@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { fmtDuration, fmtNumber, type ChatSession } from "@/api/api";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import { mutStopBackgroundTask } from "@/queries/chat";
+import { mutStopBackgroundTask } from "@/mutations/chat";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { Button } from "@/components/ui";
 import { errorText } from "@/utils/errorText";

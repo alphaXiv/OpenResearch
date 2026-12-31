@@ -1,0 +1,41 @@
+[package]
+name = "ssh"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[features]
+test-hooks = ["system/test-hooks"]
+
+[dependencies]
+anyhow.workspace = true
+api = { path = "../api" }
+base64.workspace = true
+diesel.workspace = true
+fd-lock.workspace = true
+glob = "0.3"
+rusqlite.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# Splits a pasted `ssh …` command (src/hosts.rs); already in the tree via portable-pty.
+shell-words = "1"
+store = { path = "../store" }
+supervisor-binary = { path = "../supervisor-binary" }
+supervisor-shared = { path = "../supervisor-shared" }
+system = { path = "../system" }
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

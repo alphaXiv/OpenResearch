@@ -1,8 +1,8 @@
 use axum::body::{Body, BodyDataStream, HttpBody as _};
 use axum::extract::Request;
 use futures::TryStreamExt as _;
-use remote::events::frames::ServerFrame;
-use remote::gateway::Upload;
+use remote_app::events::frames::ServerFrame;
+use remote_app::gateway::Upload;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{oneshot, watch, Mutex};

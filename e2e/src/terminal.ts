@@ -3,8 +3,8 @@ import type { Orx } from './orx.ts'
 
 export { NodeWebSocket }
 
-export async function openTerminal(orx: Orx, projectId: string, id: string, prefix = '') {
-  const url = new URL(`${prefix}/api/projects/${projectId}/terminal?terminalId=${id}`, orx.url.replace('http', 'ws'))
+export async function openTerminal(orx: Orx, projectId: string, id: string) {
+  const url = new URL(`/api/projects/${projectId}/terminal?terminalId=${id}`, orx.url.replace('http', 'ws'))
   const socket = new NodeWebSocket(url, { headers: { origin: orx.url } })
   socket.binaryType = 'arraybuffer'
   const decoder = new TextDecoder()

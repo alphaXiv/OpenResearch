@@ -1,8 +1,7 @@
-import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
 import { SPEEDUP, type Orx } from '../src/orx.ts'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 const leaseExpiry = { timeout: (2 * 61_000) / SPEEDUP + 10_000 }
 
@@ -90,7 +89,7 @@ test('an ACP permission card and running command survive a crash on the adopted 
 
   agent.script('Run the analysis.', [
     { say: 'Analysis started. ' },
-    { run: `curl --fail --silent --request POST '${agent.url}/hold/command' && printf COMMAND_FINISHED` },
+    { run: `curl --fail --silent --request POST '${agent.url}/hold/command'` },
     { say: 'Analysis finished.' },
   ])
   await send(page, 'Run the analysis.')
@@ -101,5 +100,5 @@ test('an ACP permission card and running command survive a crash on the adopted 
   await expect(page.getByText('Analysis finished.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await expect(page.getByText(/before this turn finished/)).toBeHidden()
-  expect(readFileSync(orx.agentLog, 'utf8')).toContain('COMMAND_FINISHED')
+  await showsToolRow(page, 'Analysis finished.', /^Ran /)
 })

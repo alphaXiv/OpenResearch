@@ -1,8 +1,7 @@
 use std::process::{Command, Stdio};
 
 fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
+    cmd.stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())

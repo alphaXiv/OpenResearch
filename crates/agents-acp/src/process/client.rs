@@ -324,7 +324,7 @@ impl Client {
     }
 
     pub fn end_turn(&self) {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return;
         }
         self.wire
@@ -477,7 +477,7 @@ impl Client {
     }
 
     pub async fn end(&self, stop: Stop) -> String {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             self.wire.keeper.detach();
             return format!("orx restarted while {} was working.", self.launch.name);
         }
@@ -514,7 +514,7 @@ pub(super) async fn closed_reason(
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if !keep::handing_off() {
+        if !keeper_client::handing_off() {
             self.io.cancel_permissions();
         }
         self.stop.lock().unwrap().take();

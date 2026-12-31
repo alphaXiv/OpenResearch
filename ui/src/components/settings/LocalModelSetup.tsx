@@ -2,7 +2,8 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Link2, RefreshCw } from "lucide-react";
-import { UnlistedError, type LocalModelConnection } from "@/api/api";
+import type { LocalModelConnection } from "@/api/api";
+import { UnlistedError } from "@/api/apiErrors";
 import { fmtMemory, ltr } from "@/utils/i18n";
 
 import { m } from "@/paraglide/messages.js";

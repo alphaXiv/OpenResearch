@@ -3,7 +3,7 @@ import { ChartSpline, ChevronRight, FlaskConical, NotebookText } from "lucide-re
 import { useContext, useId, useLayoutEffect, useState } from "react";
 import { fmtDuration, fmtNumber } from "@/api/api";
 import type { MetricSummary, RunStatus } from "@/api/api.gen";
-import { autoDir, ltr } from "@/utils/i18n";
+import { autoDir, ltr, pluralMessage } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { familyName, headlineMetric, paperHeader, type CitedPaper, type PaperMeta } from "@/utils/chat/researchActivity";
@@ -14,12 +14,9 @@ import { FileScopeContext } from "@/components/files/FileReference";
 import { ImageMenu } from "@/components/files/ImageMenu";
 import { fileNameOf } from "@/utils/download";
 import { LitSourceLogo, paperUrl, type LitSource } from "@/components/projects/LitSourceLogo";
+import { Collapse } from "@/components/ui";
 import { Picture } from "@/components/files/Picture";
 import { StatusBadge } from "@/components/runs/StatusBadge";
-
-export function pluralMessage<T>(count: number, one: (params: T) => string, other: (params: T) => string) {
-  return new Intl.PluralRules(getLocale()).select(count) === "one" ? one : other;
-}
 
 const fmtYear = (year: number) => new Intl.NumberFormat(getLocale(), { useGrouping: false }).format(year);
 
@@ -278,13 +275,11 @@ export function RunCardStack({ runs, label, pending, expansionState, expansionKe
           <ChevronRight size={16} aria-hidden="true" className={`transition-transform duration-120 ease-standard motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
         </button>
       </div>
-      <div id={regionId} className={`tool-group-disclosure ${open ? "open" : ""}`} aria-hidden={!open} inert={!open}>
-        <div className="tool-group-disclosure-inner">
-          {open && runs.map((run) => (
-            <RunCard key={run.runId} runId={run.runId} label={run.label} pending={false} partIds={run.partIds} onOpenRun={onOpenRun} nested />
-          ))}
-        </div>
-      </div>
+      <Collapse id={regionId} open={open}>
+        {open && runs.map((run) => (
+          <RunCard key={run.runId} runId={run.runId} label={run.label} pending={false} partIds={run.partIds} onOpenRun={onOpenRun} nested />
+        ))}
+      </Collapse>
     </div>
   );
 }
@@ -335,7 +330,7 @@ export function FigureReveal({ figures, src, onOpen, expansionState, expansionKe
     <div className="figure-reveal">
       <button
         type="button"
-        className="tool-group-summary flex w-fit max-w-full cursor-pointer items-start gap-2 px-1 py-1 text-start text-base leading-6 text-subtext hover:text-text"
+        className="flex w-fit max-w-full cursor-pointer items-start gap-2 px-1 py-1 text-start text-base leading-6 text-subtext hover:text-text"
         aria-expanded={open}
         aria-controls={regionId}
         onClick={toggle}
@@ -344,23 +339,21 @@ export function FigureReveal({ figures, src, onOpen, expansionState, expansionKe
         <span className="min-w-0">{pluralMessage(figures.length, m.activity_plotted_figures_one, m.activity_plotted_figures_other)({ count: figures.length })}</span>
         <ChevronRight size={16} aria-hidden="true" className={`mt-1 shrink-0 text-muted transition-transform duration-120 ease-standard motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
       </button>
-      <div id={regionId} className={`tool-group-disclosure ${open ? "open" : ""}`} aria-hidden={!open} inert={!open}>
-        <div className="tool-group-disclosure-inner">
-          <div className="mt-1 mb-2 ms-7 grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-1.5">
-            {open && figures.map((path) => (
-              <ImageMenu key={path} src={src(path)} name={fileNameOf(path)}><button
-                type="button"
-                className="overflow-hidden rounded-md border border-border-variant bg-white enabled:cursor-pointer focus-visible:outline-2 focus-visible:outline-focus"
-                title={path}
-                disabled={!onOpen}
-                {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpen?.(path, intent))}
-              >
-                <Picture className="block aspect-[4/3] w-full object-contain" src={src(path)} alt={fileNameOf(path)} loading="lazy" />
-              </button></ImageMenu>
-            ))}
-          </div>
+      <Collapse id={regionId} open={open}>
+        <div className="mt-1 mb-2 ms-7 grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-1.5">
+          {open && figures.map((path) => (
+            <ImageMenu key={path} src={src(path)} name={fileNameOf(path)}><button
+              type="button"
+              className="overflow-hidden rounded-md border border-border-variant bg-white enabled:cursor-pointer focus-visible:outline-2 focus-visible:outline-focus"
+              title={path}
+              disabled={!onOpen}
+              {...tabOpenGestureHandlers<HTMLButtonElement>((intent) => onOpen?.(path, intent))}
+            >
+              <Picture className="block aspect-[4/3] w-full object-contain" src={src(path)} alt={fileNameOf(path)} loading="lazy" />
+            </button></ImageMenu>
+          ))}
         </div>
-      </div>
+      </Collapse>
     </div>
   );
 }
