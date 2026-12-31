@@ -150,7 +150,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (view === "chat") {
       const id = rememberedSessionRef.current;
       void router.navigate({ href: taskLocation(projectId, id, getTaskWorkspace(workspaceRef.current, id ?? "new")?.active) });
-    } else if (ownMachine && !oneMachine && view !== "project" && !inSettings) openMachineSettings(ownMachine, view);
+    } else if (ownMachine && !oneMachine && view !== "project" && !inSettings) void openMachineSettings(ownMachine, view);
     else void router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${view}` });
   }, [router, projectId, rememberedSessionRef, workspaceRef, ownMachine, oneMachine, openMachineSettings, inSettings]);
   const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => {
@@ -334,7 +334,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     pendingViewFocus.current = currentView ? null : view;
     selectMainView(view);
   };
-  useEffect(() => hostConnect.onSent(() => openMachineSettings(ownMachine, "compute")), [hostConnect, openMachineSettings, ownMachine]);
+  useEffect(() => hostConnect.onSent(() => { void openMachineSettings(ownMachine, "compute"); }), [hostConnect, openMachineSettings, ownMachine]);
   const focusOpenedViewRef = useRef(focusOpenedView);
   focusOpenedViewRef.current = focusOpenedView;
   useEffect(() => {

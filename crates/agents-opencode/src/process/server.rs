@@ -18,7 +18,6 @@ use agents_contract::{InterruptOutcome, OrxTools, SessionHost, SkillsFingerprint
 use agents_shared::agent_home::AgentHome;
 use system::error::{anyhow, Context, Result};
 
-const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct ResolvedRuntime {
@@ -346,11 +345,12 @@ pub async fn verify_generation_models(endpoint: &AgentEndpoint, model: &str) -> 
     verify_generation_models_with_timeout(endpoint, model, Duration::from_secs(30)).await
 }
 
-async fn verify_generation_models_with_timeout(
+pub(super) async fn verify_generation_models_with_timeout(
     endpoint: &AgentEndpoint,
     model: &str,
     timeout: Duration,
 ) -> Result<()> {
+    let timeout = timeout.min(Duration::from_secs(30));
     let path = "/api/agent";
     let mut mismatch = None;
     tokio::time::timeout(timeout, async {
@@ -392,6 +392,7 @@ async fn compact_v2(
     native_id: &str,
     provider: &str,
     model: &str,
+    timeout: Duration,
 ) -> Result<()> {
     let base = format!("{}/api/session/{native_id}", endpoint.base_url);
     endpoint
@@ -414,7 +415,7 @@ async fn compact_v2(
         .pointer("/data/id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("OpenCode compaction response has no id"))?;
-    tokio::time::timeout(COMPACTION_TIMEOUT, async {
+    tokio::time::timeout(timeout, async {
         loop {
             let response = endpoint
                 .client
@@ -820,10 +821,14 @@ impl AgentHost {
         session_id: &str,
         native_id: &str,
         model: Option<&str>,
+        timeout: Duration,
     ) -> Result<()> {
         let operation = async {
             let _in_use = super::runtime::IN_USE.read().await;
-            match self.summarize(session_id, native_id, model).await? {
+            match self
+                .summarize(session_id, native_id, model, timeout)
+                .await?
+            {
                 SummarizeOutcome::Compacted => return Ok(()),
                 SummarizeOutcome::NoModel => {
                     return Err(anyhow!(
@@ -863,7 +868,10 @@ impl AgentHost {
                 progress,
             )
             .await?;
-            match self.summarize(session_id, native_id, Some(model)).await? {
+            match self
+                .summarize(session_id, native_id, Some(model), timeout)
+                .await?
+            {
                 SummarizeOutcome::Compacted => Ok(()),
                 SummarizeOutcome::NoServer => Err(anyhow!("OpenCode stopped during compaction")),
                 SummarizeOutcome::NoModel | SummarizeOutcome::ModelChanged => Err(anyhow!(
@@ -871,13 +879,13 @@ impl AgentHost {
                 )),
             }
         };
-        match tokio::time::timeout(COMPACTION_TIMEOUT, operation).await {
+        match tokio::time::timeout(timeout, operation).await {
             Ok(result) => result,
             Err(_) => {
                 self.kill_session(session_id).await;
                 Err(anyhow!(
                     "OpenCode did not finish compacting within {}s",
-                    COMPACTION_TIMEOUT.as_secs()
+                    timeout.as_secs()
                 ))
             }
         }
@@ -888,6 +896,7 @@ impl AgentHost {
         session_id: &str,
         native_id: &str,
         model: Option<&str>,
+        timeout: Duration,
     ) -> Result<SummarizeOutcome> {
         let Some(endpoint) = self.endpoint_for(session_id).await else {
             return Ok(SummarizeOutcome::NoServer);
@@ -903,8 +912,9 @@ impl AgentHost {
         if resident_model.as_deref() != model {
             return Ok(SummarizeOutcome::ModelChanged);
         }
-        verify_generation_models(&endpoint, model.unwrap_or_default()).await?;
-        compact_v2(&endpoint, native_id, provider, model_id).await?;
+        verify_generation_models_with_timeout(&endpoint, model.unwrap_or_default(), timeout)
+            .await?;
+        compact_v2(&endpoint, native_id, provider, model_id, timeout).await?;
         Ok(SummarizeOutcome::Compacted)
     }
 

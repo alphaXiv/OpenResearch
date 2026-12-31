@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{anyhow, bail, Result};
@@ -48,6 +49,8 @@ pub struct Settings {
     pub disabled_lit_sources: Vec<String>,
     #[serde(default)]
     pub auto_update: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<CompactionSettings>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matched_remotes: Vec<String>,
     /// Raw, so a channel added by a newer orx reads as this build's channel
@@ -65,6 +68,108 @@ pub struct Settings {
     /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_code: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antigravity: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<u64>,
+    #[serde(flatten)]
+    unknown: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSettingsValues {
+    #[schemars(range(min = 1, max = 86400))]
+    pub opencode: u64,
+    #[schemars(range(min = 1, max = 86400))]
+    pub codex: u64,
+    #[schemars(range(min = 1, max = 86400))]
+    pub claude_code: u64,
+    #[schemars(range(min = 1, max = 86400))]
+    pub antigravity: u64,
+    #[schemars(range(min = 1, max = 86400))]
+    pub fallback: u64,
+}
+
+impl Default for CompactionSettingsValues {
+    fn default() -> Self {
+        Self {
+            opencode: 300,
+            codex: 300,
+            claude_code: 180,
+            antigravity: 300,
+            fallback: 180,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionSettingsView {
+    pub values: CompactionSettingsValues,
+    pub defaults: CompactionSettingsValues,
+}
+
+impl CompactionSettings {
+    pub fn values(&self) -> CompactionSettingsValues {
+        let defaults = CompactionSettingsValues::default();
+        CompactionSettingsValues {
+            opencode: self.opencode.unwrap_or(defaults.opencode),
+            codex: self.codex.unwrap_or(defaults.codex),
+            claude_code: self.claude_code.unwrap_or(defaults.claude_code),
+            antigravity: self.antigravity.unwrap_or(defaults.antigravity),
+            fallback: self.fallback.unwrap_or(defaults.fallback),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        for (name, value) in [
+            ("opencode", self.opencode),
+            ("codex", self.codex),
+            ("claudeCode", self.claude_code),
+            ("antigravity", self.antigravity),
+            ("fallback", self.fallback),
+        ] {
+            if let Some(value) = value {
+                if !(1..=86_400).contains(&value) {
+                    return Err(Unreadable(format!(
+                        "compaction.{name} must be between 1 and 86400 seconds"
+                    ))
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.opencode.is_none()
+            && self.codex.is_none()
+            && self.claude_code.is_none()
+            && self.antigravity.is_none()
+            && self.fallback.is_none()
+            && self.unknown.is_empty()
+    }
+}
+
+impl CompactionSettingsView {
+    pub fn new(settings: &Settings) -> Result<Self> {
+        Ok(Self {
+            values: settings.compaction_timeouts()?,
+            defaults: CompactionSettingsValues::default(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -157,6 +262,33 @@ impl Settings {
 
     pub fn auto_update(&self) -> bool {
         self.auto_update.unwrap_or(true)
+    }
+
+    pub fn compaction_timeouts(&self) -> Result<CompactionSettingsValues> {
+        if let Some(compaction) = &self.compaction {
+            compaction.validate().map_err(|error| {
+                Unreadable(format!("{error} (check {})", settings_path().display()))
+            })?;
+        }
+        Ok(self.compaction.as_ref().map_or_else(
+            CompactionSettingsValues::default,
+            CompactionSettings::values,
+        ))
+    }
+
+    pub fn set_compaction(&mut self, compaction: CompactionSettings) {
+        let unknown = self
+            .compaction
+            .as_ref()
+            .map(|old| old.unknown.clone())
+            .unwrap_or_default();
+        let mut compaction = compaction;
+        compaction.unknown = unknown;
+        self.compaction = if compaction.is_empty() {
+            None
+        } else {
+            Some(compaction)
+        };
     }
 
     pub fn update_channel(&self) -> Option<ReleaseChannel> {
@@ -280,6 +412,16 @@ fn lock_settings_file() -> Option<fd_lock::RwLock<std::fs::File>> {
 }
 
 pub fn update<F: FnOnce(&mut Settings)>(f: F) -> Result<()> {
+    update_with(|settings| {
+        f(settings);
+        Ok(())
+    })
+}
+
+pub fn update_with<T, F>(f: F) -> Result<T>
+where
+    F: FnOnce(&mut Settings) -> Result<T>,
+{
     let _guard = SETTINGS_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
@@ -291,9 +433,10 @@ pub fn update<F: FnOnce(&mut Settings)>(f: F) -> Result<()> {
     let _flock = settings_flock.as_mut().and_then(|l| l.write().ok());
 
     let mut settings = read()?;
-    f(&mut settings);
+    let result = f(&mut settings)?;
     write_settings(&settings)
-        .map_err(|error| anyhow!("Could not save {}: {error}", settings_path().display()))
+        .map_err(|error| anyhow!("Could not save {}: {error}", settings_path().display()))?;
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

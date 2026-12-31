@@ -6,5 +6,6 @@ export const fillIn = (text: string, facts: Record<string, string>) => text.repl
 
 export async function askTest<T>(check: Check<T>, route: string, body: object = {}): Promise<T> {
   const response = await fetch(`${control}${route}`, { method: 'POST', body: JSON.stringify(body) })
+  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
   return checked(check, await response.json())
 }

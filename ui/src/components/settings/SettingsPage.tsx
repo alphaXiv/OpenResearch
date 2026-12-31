@@ -1,5 +1,5 @@
 import { useMachines } from "@/hooks/useMachines";
-import { Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace, WorkspaceContext, type Workspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
@@ -24,6 +24,7 @@ import { errorText } from "@/utils/errorText";
 import { SettingsCard } from "./SettingsCard";
 import { SettingsSection } from "./SettingsSection";
 import { AgentsTab } from "./AgentsTab";
+import { CompactionSettingsSection } from "./CompactionSettingsSection";
 import { OpenResearchSection } from "./CloudSections";
 import { ComputeTab } from "./ComputeTab";
 import { EnvVarsSection } from "./EnvVarsSection";
@@ -94,6 +95,12 @@ function ScopedSettingsWorkspace({ workspace: target, children }: { workspace: W
   const targetRuntimeQuery = useQuery({ ...target.queries.getRuntimeQuery(), enabled: !same });
   const [dialogs] = useState(() => createDialogs());
   const scoped = useMemo(() => (same ? activeWorkspace : { ...target, dialogs }), [same, activeWorkspace, target, dialogs]);
+  useEffect(() => {
+    if (same) return undefined;
+    const guard = target.compactionSettings;
+    activeWorkspace.compactionSettingsGuards.add(guard);
+    return () => { activeWorkspace.compactionSettingsGuards.delete(guard); };
+  }, [same, activeWorkspace, target]);
   if (same) return <>{children}</>;
   const targetRuntime = targetRuntimeQuery.data ?? activeRuntime;
   const { DialogManager } = dialogs;
@@ -162,7 +169,7 @@ function SettingsScopeBanner({ scope, projects }: {
         <Menu.Positioner className="z-50" side="bottom" align="start" sideOffset={6} collisionPadding={16}>
           <Menu.Popup className={menuPopup}>
             {options.map((option) => (
-              <Menu.Item key={option.key} nativeButton render={menuItem} onClick={() => machines.setSettingsMachine(option.host)}>
+              <Menu.Item key={option.key} nativeButton render={menuItem} onClick={() => { void machines.setSettingsMachine(option.host); }}>
                 {mark(option)}
                 <span dir="auto" className="min-w-0 flex-1 truncate">{machines.machineName(option.key)}</span>
                 {!option.connected && <span className="shrink-0 text-xs text-muted">{machineStatus(option.session).label}</span>}
@@ -173,7 +180,7 @@ function SettingsScopeBanner({ scope, projects }: {
             <Menu.Item
               nativeButton
               render={menuItem}
-              onClick={() => showRemoteHostDialog(dialogs, { onConnected: (session) => machines.setSettingsMachine(session.host) })}
+              onClick={() => showRemoteHostDialog(dialogs, { onConnected: (session) => { void machines.setSettingsMachine(session.host); } })}
             >
               <Plus size={14} className="shrink-0 text-subtext" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{m.settings_connect_more()}</span>
@@ -391,6 +398,7 @@ export function SettingsView({ tab, project, onSelectTab, onProjectRemoved, remo
                     <SettingsSection>
                       <AgentsTab remote={targetRemote} />
                     </SettingsSection>
+                    <CompactionSettingsSection />
                     <SettingsSection title={m.skills_tab_customize()}>
                       <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.skills_overview_description()}</p>
                       <SkillsTab />

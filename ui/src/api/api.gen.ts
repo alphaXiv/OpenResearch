@@ -156,6 +156,12 @@ export type CommitList = { commits: Commit[] };
 
 export type CommitPath = { id: string; sha: string };
 
+export type CompactionSettingsPatch = { opencode?: number | null; codex?: number | null; claudeCode?: number | null; antigravity?: number | null; fallback?: number | null };
+
+export type CompactionSettingsValues = { opencode: number; codex: number; claudeCode: number; antigravity: number; fallback: number };
+
+export type CompactionSettingsView = { values: CompactionSettingsValues; defaults: CompactionSettingsValues };
+
 export type CompileLatexReq = { path: string; sessionId?: string | null };
 
 export type CompleteOnboardingReq = { profile?: string | null; harness: string; model?: string | null; permissionMode?: string | null; reasoningLevel?: string | null; researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
@@ -855,6 +861,8 @@ export type SessionsQuery = { projectId?: string | null; scope?: string | null; 
 export type SetAgentProfileKeyReq = { apiKey: string };
 
 export type SetAutoUpdateReq = { enabled: boolean };
+
+export type SetCompactionSettingsReq = { values: CompactionSettingsPatch };
 
 export type SetComputeDefaultReq = { backend?: string | null; flavor?: string | null; projectId?: string | null };
 
@@ -2365,6 +2373,18 @@ export interface Commands {
     output: BugReportSettings;
     error: ApiError;
   };
+  "settings.compaction.get": {
+    params: null;
+    input: null;
+    output: CompactionSettingsView;
+    error: ApiError;
+  };
+  "settings.compaction.set": {
+    params: null;
+    input: SetCompactionSettingsReq;
+    output: CompactionSettingsView;
+    error: ApiError;
+  };
   "settings.compute": {
     params: null;
     input: ComputeSettingsQuery;
@@ -3126,6 +3146,8 @@ export const commands = {
   "settings.addSshHost": { method: "POST", path: "/api/settings/ssh/hosts" },
   "settings.bugReports.get": { method: "GET", path: "/api/settings/bug-reports" },
   "settings.bugReports.set": { method: "POST", path: "/api/settings/bug-reports" },
+  "settings.compaction.get": { method: "GET", path: "/api/settings/compaction" },
+  "settings.compaction.set": { method: "POST", path: "/api/settings/compaction" },
   "settings.compute": { method: "GET", path: "/api/settings/compute" },
   "settings.dataDir.get": { method: "GET", path: "/api/settings/data-dir" },
   "settings.dataDir.move": { method: "POST", path: "/api/settings/data-dir/move" },

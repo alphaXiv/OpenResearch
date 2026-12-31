@@ -15,6 +15,7 @@ type Session = {
   permissions: Permission[]
   running?: AbortController
   outcome: string | null
+  compaction?: { id: string; status: string; error?: string }
   prompts: string[]
   decision?: string
 }
@@ -221,6 +222,38 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   if (get && rest === 'export') {
     if (await failed(response, 'export')) return
     reply(response, 200, { data: { info: { id: chat.id, outcome: chat.outcome, parentID: null }, messages: chat.messages } })
+    return
+  }
+  if (request.method === 'POST' && rest === 'compact') {
+    const compactionId = id('compact')
+    chat.compaction = { id: compactionId, status: 'running' }
+    reply(response, 200, { data: { id: compactionId } })
+    if (control) {
+      const found = await fault('compact')
+      if (found.error) {
+        chat.compaction.status = 'failed'
+        chat.compaction.error = found.error.message
+      } else {
+        chat.compaction.status = 'completed'
+      }
+    } else {
+      chat.compaction.status = 'completed'
+    }
+    return
+  }
+  const compactionMessage = /^message\/(.+)$/.exec(rest)
+  if (get && compactionMessage) {
+    const { compaction } = chat
+    if (!compaction || compaction.id !== compactionMessage[1]) {
+      reply(response, 404, { error: 'not found' })
+      return
+    }
+    reply(response, 200, {
+      data: {
+        status: compaction.status,
+        ...(compaction.error ? { error: { message: compaction.error } } : {}),
+      },
+    })
     return
   }
   if (rest === 'agent' || rest === 'model') { reply(response, 200, {}); return }

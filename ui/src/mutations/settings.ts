@@ -2,7 +2,7 @@ import { mutations } from "./client";
 import type { Workspace } from "@/hooks/useWorkspace";
 import type { GlobalWorkspace } from "@/utils/workspaceState";
 import type * as api from "@/api/api";
-import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, RunBannerLevel, SetEnvVarReq, SetK8sSettingsReq, SetRaySettingsReq, SetSlurmSettingsReq, SetVercelReq, UploadSkillReq } from "@/api/api.gen";
+import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, RunBannerLevel, SetCompactionSettingsReq, SetEnvVarReq, SetK8sSettingsReq, SetRaySettingsReq, SetSlurmSettingsReq, SetVercelReq, UploadSkillReq } from "@/api/api.gen";
 
 export async function moveDataDir(ws: Workspace, path: string, totalBytes: number) {
   const { queryKey } = ws.queries.dataDirMoveQuery();
@@ -372,6 +372,19 @@ export const mutInstallCli = mutations.define({
   optimistic: () => {},
   describe: "install the command-line tool",
   describeResult: null,
+});
+
+export const mutSetCompactionSettings = mutations.define({
+  id: "settings/compaction",
+  mutate: (ws: Workspace, body: SetCompactionSettingsReq) => ws.call("settings.compaction.set", null, body),
+  optimistic({ args: [ws], onSuccess }) {
+    const options = ws.queries.getCompactionSettingsQuery();
+    onSuccess((saved) => ws.setScopedQueryData(options.queryKey, saved));
+  },
+  key: ({ args: [ws] }) => [ws.identity, "compaction"],
+  describe: "change compaction timeouts",
+  describeResult: null,
+  refetchOnSuccess: false,
 });
 
 export const mutSetTelemetry = mutations.define({

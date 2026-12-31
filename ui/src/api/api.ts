@@ -56,6 +56,8 @@ export type {
   CitedMessage,
   ComputeDefault,
   ComputeSettings,
+  CompactionSettingsPatch,
+  CompactionSettingsView,
   ComputeTargetId,
   ComputeUsage,
   GpuUsage,

@@ -29,7 +29,19 @@ pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
     }
 }
 
-const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
+fn native_compaction_timeout(
+    timeouts: &system::settings::CompactionSettingsValues,
+    harness: &agents::Harness,
+) -> Duration {
+    let seconds = match harness {
+        agents::Harness::OpenCode => timeouts.opencode,
+        agents::Harness::Codex => timeouts.codex,
+        agents::Harness::ClaudeCode => timeouts.claude_code,
+        agents::Harness::Antigravity => timeouts.antigravity,
+        _ => timeouts.fallback,
+    };
+    Duration::from_secs(seconds)
+}
 
 pub const COMPACT_SYSTEM_PROMPT: &str = "Summarize this research chat for a fresh session. \
 Preserve what the user cares about and why, including changes of direction. Distinguish their requests and limits from the agent's hypotheses. \
@@ -47,6 +59,12 @@ pub enum Compact<'a> {
         title: &'a str,
         goal: &'a str,
     },
+}
+
+struct DirectorCompactionOptions {
+    swarm_title: String,
+    swarm_goal: String,
+    fallback_timeout: Duration,
 }
 
 impl Turns {
@@ -251,6 +269,10 @@ impl Turns {
         swarm_title: &str,
         swarm_goal: &str,
     ) -> Result<bool> {
+        let fallback_timeout = {
+            let settings = system::settings::read()?;
+            Duration::from_secs(settings.compaction_timeouts()?.fallback)
+        };
         let session = {
             let store = Store::open()?;
             match self.owners.chats.get_chat_session(&store, session_id)? {
@@ -300,9 +322,12 @@ impl Turns {
                 owned_session,
                 session,
                 snapshot,
-                title,
-                goal,
                 owned_marker,
+                DirectorCompactionOptions {
+                    swarm_title: title,
+                    swarm_goal: goal,
+                    fallback_timeout,
+                },
             )
             .await;
         });
@@ -326,12 +351,22 @@ impl Turns {
         session_id: String,
         session: StoredChatSession,
         snapshot: String,
-        swarm_title: String,
-        swarm_goal: String,
         marker: WireMessage,
+        options: DirectorCompactionOptions,
     ) {
+        let DirectorCompactionOptions {
+            swarm_title,
+            swarm_goal,
+            fallback_timeout,
+        } = options;
         let summary = self
-            .director_compaction_summary(&session, &snapshot, &swarm_title, &swarm_goal)
+            .director_compaction_summary(
+                &session,
+                &snapshot,
+                &swarm_title,
+                &swarm_goal,
+                fallback_timeout,
+            )
             .await;
         if self.owns_compaction(&session_id, &marker.id).await {
             match Store::open() {
@@ -384,6 +419,7 @@ impl Turns {
         snapshot: &str,
         swarm_title: &str,
         swarm_goal: &str,
+        timeout: Duration,
     ) -> String {
         let summarized = match sink::session_harness(
             self.owners.chats,
@@ -408,7 +444,7 @@ impl Turns {
                         prompt: &prompt,
                         quality: agents::OneShotQuality::Standard,
                         model: session.model.as_deref(),
-                        timeout: COMPACT_SUMMARY_TIMEOUT,
+                        timeout,
                     },
                 )
                 .await
@@ -480,10 +516,15 @@ impl Turns {
         if let Some(profile) = &session.profile_id {
             agents::profiles::home(profile, &session.harness)?;
         }
+        let timeouts = system::settings::read()?.compaction_timeouts()?;
+        let native_timeout = native_compaction_timeout(&timeouts, &session.harness);
+        let fallback_timeout = Duration::from_secs(timeouts.fallback);
         let ctx = CompactCtx {
             profile: session.profile_id.clone(),
             host: self.clone(),
             session_id: session_id.to_string(),
+            native_timeout,
+            fallback_timeout,
             native_session_id: session
                 .native_session_id
                 .clone()
@@ -502,7 +543,7 @@ impl Turns {
         match sink::compact(harness.as_ref(), &ctx, &session.harness).await? {
             agents::CompactOutcome::Native => Ok(None),
             agents::CompactOutcome::Fallback => Ok(Some(
-                self.compaction_summary(session, harness.as_ref(), snapshot)
+                self.compaction_summary(session, harness.as_ref(), snapshot, ctx.fallback_timeout)
                     .await?,
             )),
         }
@@ -702,6 +743,7 @@ impl Turns {
         session: &StoredChatSession,
         harness: &dyn agents::contract::Driver,
         snapshot: &str,
+        timeout: Duration,
     ) -> Result<String> {
         if harness.spec().caps.requires_model
             && session
@@ -723,7 +765,7 @@ impl Turns {
                 prompt: &prompt,
                 quality: agents::OneShotQuality::Standard,
                 model: session.model.as_deref(),
-                timeout: COMPACT_SUMMARY_TIMEOUT,
+                timeout,
             },
         )
         .await
@@ -802,6 +844,8 @@ pub(crate) struct CompactCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub session_id: String,
+    pub native_timeout: Duration,
+    pub fallback_timeout: Duration,
     pub native_session_id: Option<String>,
     pub model: Option<String>,
     pub project: store::LocalProject,
