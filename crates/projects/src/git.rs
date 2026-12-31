@@ -1759,7 +1759,6 @@ impl Repo {
             .arg(branch)
             .arg(owner)
             .arg(repo)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(unix)]

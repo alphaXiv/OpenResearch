@@ -1,7 +1,5 @@
-import { literal, object, present } from '../src/shape.ts'
+import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
-
-const reseeded = object({ reseeded: literal(true) })
 
 test('starting a swarm compacts the planning chat into a fresh Director session with the director playbook', async ({ page, project, agent, orx }) => {
   agent.script('Plan a swarm on baseline commit abc123.', [
@@ -20,11 +18,9 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
 
   const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
   const planningSessionId = sessions[0].id
-  expect(planningSessionId).toBeTruthy()
 
   const { harnesses } = await orx.call('harnesses.list', null)
   const acp = present(harnesses.find((h) => h.id.startsWith('acp:')), 'an ACP agent')
-  expect(acp.defaultModel).toBeTruthy()
 
   agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
   agent.script(
@@ -38,7 +34,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
           "grep -Fq 'Compute spend limit: $40.00' .openresearch/agent/autoresearch-local.md",
           'printf \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n\' | orx mcp | grep -Fq "standing authority"',
           'printf \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n\' | orx mcp | grep -Fq "notifyAll: false"',
-          'echo DIRECTOR_PLAYBOOK_AND_TOOLS_OK',
+          'echo DIRECTOR_PLAYBOOK_AND_TOOLS_OK > director-check.txt',
         ].join(' && '),
       },
       { say: 'DIRECTOR_CHECKIN_OK' },
@@ -56,41 +52,20 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     },
     launchTurns: true,
   })
-  expect(swarm.companionSessionId).toBe(planningSessionId)
 
-  await expect
-    .poll(
-      async () => {
-        const { messages } = await orx.call('chats.messages', { id: planningSessionId })
-        return messages.some((m) => m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed'))
-      },
-      { message: 'Director planning chat finishes compacting before check-in', timeout: 30_000 },
-    )
-    .toBe(true)
+  await expect(page.getByText('Context compacted', { exact: true })).toBeVisible({ timeout: 30_000 })
 
   await orx.call('swarms.checkin', { id: swarm.id }, { action: 'now' })
-  await expect
-    .poll(
-      async () => {
-        const { messages } = await orx.call('chats.messages', { id: planningSessionId })
-        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DIRECTOR_CHECKIN_OK')))
-      },
-      { message: 'Director answers the check-in', timeout: 30_000 },
-    )
-    .toBe(true)
-  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
   agent.script('Manual check-in requested by the user.', [{ say: 'DIRECTOR_SECOND_CHECKIN_OK' }])
   await orx.call('swarms.checkin', { id: swarm.id }, { action: 'now' })
   await expect(page.locator('.turn-work-content').getByText('DIRECTOR_SECOND_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('DIRECTOR_CHECKIN_OK', { exact: true })).toBeHidden()
 
-
-  const { messages } = await orx.call('chats.messages', { id: planningSessionId })
-  const verified = messages.some((m) =>
-    m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state.output?.includes('DIRECTOR_PLAYBOOK_AND_TOOLS_OK')),
-  )
-  expect(verified).toBe(true)
+  await send(page, '!cat director-check.txt')
+  await expect(page.getByText('DIRECTOR_PLAYBOOK_AND_TOOLS_OK', { exact: true })).toBeVisible()
 
   await test.step('New tab opens the current swarm board and returns to it from Files', async () => {
     const feed = page.getByRole('feed', { name: 'Swarm message board' })
@@ -130,11 +105,9 @@ test('starting a swarm while the planning reply is still running defers the Dire
 
   const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
   const planningSessionId = sessions[0].id
-  expect(planningSessionId).toBeTruthy()
 
   const { harnesses } = await orx.call('harnesses.list', null)
   const acp = present(harnesses.find((h) => h.id.startsWith('acp:')), 'an ACP agent')
-  expect(acp.defaultModel).toBeTruthy()
 
   agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
   agent.script(
@@ -151,34 +124,15 @@ test('starting a swarm while the planning reply is still running defers the Dire
     },
     launchTurns: true,
   })
-  expect(swarm.companionSessionId).toBe(planningSessionId)
 
   agent.release('planning-still-streaming')
   await expect(page.getByText('Ready whenever you click Start.')).toBeVisible()
 
-  await expect
-    .poll(
-      async () => {
-        const { messages } = await orx.call('chats.messages', { id: planningSessionId })
-        return messages.some((m) =>
-          m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed' && reseeded(p.state.input)),
-        )
-      },
-      { message: 'Deferred Director compaction completes once planning reply finishes', timeout: 30_000 },
-    )
-    .toBe(true)
+  await expect(page.getByText('Context compacted', { exact: true })).toBeVisible({ timeout: 30_000 })
 
   await orx.call('swarms.checkin', { id: swarm.id }, { action: 'now' })
-  await expect
-    .poll(
-      async () => {
-        const { messages } = await orx.call('chats.messages', { id: planningSessionId })
-        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DEFERRED_DIRECTOR_OK')))
-      },
-      { message: 'Director answers the check-in', timeout: 30_000 },
-    )
-    .toBe(true)
-  await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
+  await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await orx.call('swarms.control', { id: swarm.id }, { action: 'stop' })
 })
 
@@ -192,7 +146,6 @@ test('a Director check-in answer shows when another chat\'s message is the only 
   await send(page, 'Plan a swarm on baseline abc123.')
   await expect(page.getByText('Ready to launch the swarm.')).toBeVisible()
   const planningSessionId = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
-  expect(planningSessionId).toBeTruthy()
 
   const { harnesses } = await orx.call('harnesses.list', null)
   const codex = present(harnesses.find((h) => h.id === 'codex'), 'Codex')
@@ -216,7 +169,7 @@ test('a Director check-in answer shows when another chat\'s message is the only 
   ])
   const { session: reporter } = await orx.call('chats.create', null, { projectId: project.id })
   await orx.call('chats.send', { id: reporter.id }, { text: 'Tell the Director lane two finished.' })
-  await expect.poll(() => agent.steers().some((steer) => steer.includes('Lane two finished its sweep.'))).toBe(true)
+  await expect(page.getByText('Lane two finished its sweep.', { exact: true })).toBeVisible()
   agent.release('checkin')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await page.reload()

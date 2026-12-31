@@ -503,15 +503,17 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<Quote> {
     })
 }
 
-pub async fn usage(sandbox_id: &str) -> Result<orx_usage::MachineUsage> {
+pub async fn usage(sandbox_id: &str) -> Result<supervisor_shared::usage::MachineUsage> {
     let out = launcher_capture(
         &["probe", sandbox_id],
-        Some(orx_usage::PROBE),
+        Some(supervisor_shared::usage::PROBE),
         Some(Duration::from_secs(15)),
         None,
     )
     .await?;
-    Ok(orx_usage::parse_probe(&String::from_utf8_lossy(&out)))
+    Ok(supervisor_shared::usage::parse_probe(
+        &String::from_utf8_lossy(&out),
+    ))
 }
 
 pub fn run_app(run_id: &str) -> String {
@@ -623,7 +625,6 @@ pub async fn stream_logs(
         .arg(LAUNCHER)
         .args(["logs", sandbox_id, &resume.from])
         .envs(modal_auth_env())
-        .stdin(Stdio::null())
         .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -818,7 +819,6 @@ pub async fn detect() -> ModalStatus {
     let probe = system::process::tokio_command(MODAL_ENV.interpreter())
         .arg("-c")
         .arg("import modal")
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()

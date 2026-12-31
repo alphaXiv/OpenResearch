@@ -161,8 +161,8 @@ export function ToolActivityIcon({ activity, className = "" }: { activity: ToolA
   return (
     <span className={`flex h-6 shrink-0 items-center ${className}`}>
       {activity.litCall
-        ? <LitSourceLogo source={activity.litCall.source} size={16} className="tool-kind-icon" />
-        : <Icon size={16} strokeWidth={1.75} className="tool-kind-icon" aria-hidden="true" />}
+        ? <LitSourceLogo source={activity.litCall.source} size={16} />
+        : <Icon size={16} strokeWidth={1.75} aria-hidden="true" />}
     </span>
   );
 }

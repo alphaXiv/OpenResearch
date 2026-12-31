@@ -8,7 +8,7 @@ import type { AcpDefinition } from "@/api/api";
 
 import { formatAcpCommand, parseAcpCommand, validAcpLaunch } from "@/utils/chat/acp";
 import { m } from "@/paraglide/messages.js";
-import { mutSaveAcpHarness } from "@/queries/settings";
+import { mutSaveAcpHarness } from "@/mutations/settings";
 import { OptionPicker } from "@/components/chat/ModelPicker";
 import { Button, DialogContent, DialogTitle, Input } from "@/components/ui";
 

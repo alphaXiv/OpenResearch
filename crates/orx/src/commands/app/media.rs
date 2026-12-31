@@ -36,7 +36,6 @@ pub async fn available() -> bool {
         let mut child = command
             .arg("check-media")
             .env("GST_REGISTRY_FORK", "no")
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
