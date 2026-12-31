@@ -487,19 +487,6 @@ impl Turns {
         })
     }
 
-    pub fn release_turn_leases(&self) {
-        let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
-        let Ok(store) = Store::open() else {
-            return;
-        };
-        for (session_id, token) in claims {
-            let _ = self
-                .leases
-                .at(store.data_dir())
-                .release_chat_turn(&session_id, &token);
-        }
-    }
-
     pub(crate) fn claim_durable_turn(&self, session_id: &str) -> bool {
         if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
