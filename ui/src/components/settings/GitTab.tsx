@@ -3,7 +3,7 @@ import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
-import { mutSetGithubForNewProjects, mutInitializeProjectGit, mutEnableProjectGithub, mutDisableProjectGithub } from "@/mutations/settings";
+import { mutSetGithubForNewProjects } from "@/mutations/settings";
 import { mutDeleteOverleafSession, mutDeleteOverleafToken, mutSaveOverleafSession, mutSaveOverleafToken } from "@/mutations/overleaf";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import type { Project } from "@/api/api";
@@ -16,6 +16,7 @@ import { SettingsCard } from "./SettingsCard";
 import { SettingsRow } from "./SettingsRow";
 import { KeyValueList, KeyValue } from "./KeyValueList";
 import { useCommandRun } from "@/hooks/useCommandRun";
+import { useProjectGithubSync } from "@/hooks/useProjectGithubSync";
 import { errorText } from "@/utils/errorText";
 import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 
@@ -200,57 +201,10 @@ export function OverleafCard() {
 
 export function GitTab({ project }: { project: Project }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
-
-  const workspace = useWorkspace();
-  const { getProjectGitStatusQuery, repoAccessQuery, githubAccountQuery, githubOrganizationsQuery } = workspace.queries;
-
-  const statusQuery = useQuery(getProjectGitStatusQuery(project.id));
-  const status = statusQuery.data ?? null;
-  const [saving, setSaving] = useState(false);
-  const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? statusQuery.error?.message ?? null;
-  const hasGithubRepository = Boolean(status?.github.owner && status.github.repo);
-  const accessQuery = useQuery({
-    ...repoAccessQuery(status?.github.owner ?? "", status?.github.repo ?? ""),
-    enabled: hasGithubRepository && Boolean(status?.github.authenticated) && !status?.github.enabled,
-  });
-  const checkingAccess = hasGithubRepository && !accessQuery.data && !accessQuery.error;
-  const canResumeRepository = hasGithubRepository && Boolean(accessQuery.data?.canPush);
-  const [ownerMenuOpen, setOwnerMenuOpen] = useState(false);
-  const accountQuery = useQuery({ ...githubAccountQuery(), enabled: ownerMenuOpen });
-  const organizationsQuery = useQuery({ ...githubOrganizationsQuery(), enabled: ownerMenuOpen });
-  const githubLogin = accountQuery.data?.login ?? null;
-  const owners = [
-    ...(githubLogin ? [githubLogin] : []),
-    ...(organizationsQuery.data?.organizations ?? []),
-  ];
-
-  const syncErrorMessage = (err: unknown) => {
-    const message = errorText(err);
-    if (message.startsWith("GitHub denied repository creation")) {
-      return message;
-    }
-    if (message.toLowerCase().includes("archived")) {
-      return m.settings_github_archived_error();
-    }
-    if (message.includes("(fetch first)") || message.includes("non-fast-forward")) {
-      return m.settings_github_fetch_first_error();
-    }
-    if (message.includes("403") || message.toLowerCase().includes("permission denied")) {
-      return m.settings_github_permission_error();
-    }
-    return message;
-  };
-
-  const enableSync = (owner?: string) => {
-    setOwnerMenuOpen(false);
-    setSaving(true);
-    setError(null);
-    mutEnableProjectGithub.runWithOptions(workspace, project.id, owner === githubLogin ? undefined : owner, {
-      onError: (err) => setError(syncErrorMessage(err)),
-      onSettled: () => setSaving(false),
-    });
-  };
+  const sync = useProjectGithubSync(project.id);
+  const { status, error, saving, hasGithubRepository, checkingAccess, accessQuery, ownerMenuOpen, accountQuery, organizationsQuery, enableSync } = sync;
+  const githubLogin = accountQuery.data?.login;
+  const owners = [...(githubLogin ? [githubLogin] : []), ...(organizationsQuery.data?.organizations ?? [])];
 
   return (
     <>
@@ -269,7 +223,7 @@ export function GitTab({ project }: { project: Project }) {
       ) : (
         <>
           <div className="mt-4 min-h-22">
-            {!status.initialized && <div className="flex flex-wrap gap-2 mt-3.5"><Button variant="primary" onClick={() => mutInitializeProjectGit.runWithOptions(workspace, project.id, { onError: (err) => setError(errorText(err)) })}>{m.settings_page_initialize_git()}</Button></div>}
+            {!status.initialized && <div className="flex flex-wrap gap-2 mt-3.5"><Button variant="primary" onClick={sync.initialize}>{m.settings_page_initialize_git()}</Button></div>}
             <KeyValueList>
               <KeyValue label={m.settings_page_project()}>{hasGithubRepository ? <><span>{status.github.owner}/{status.github.repo}</span>{!status.github.enabled && <Badge>{m.settings_page_syncing_off()}</Badge>}</> : <Badge>{m.settings_page_local_only()}</Badge>}</KeyValue>
               {status.github.enabled && <KeyValue label={m.settings_page_sync()}>{status.github.syncStatus}</KeyValue>}
@@ -278,9 +232,9 @@ export function GitTab({ project }: { project: Project }) {
               <div className="flex flex-wrap gap-2 mt-3.5">
                 {hasGithubRepository && status.github.url && <ButtonLink href={status.github.url} target="_blank" rel="noreferrer">{m.settings_page_open_on_git_hub()} <ExternalLink size={12} /></ButtonLink>}
                 <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
-                  <Popover.Root open={ownerMenuOpen} onOpenChange={setOwnerMenuOpen}>
+                  <Popover.Root open={ownerMenuOpen} onOpenChange={sync.setOwnerMenuOpen}>
                     <div className="relative">
-                      {canResumeRepository ? (
+                      {hasGithubRepository && accessQuery.data?.canPush ? (
                         <Button variant="primary" disabled={saving || checkingAccess || Boolean(accessQuery.error)} onClick={() => enableSync()}>{saving ? m.repository_enabling() : checkingAccess ? m.common_checking() : m.repository_enable_syncing()}</Button>
                       ) : (
                         <Popover.Trigger render={<Button variant="primary" />} disabled={saving || checkingAccess || Boolean(accessQuery.error)}>{saving ? m.repository_enabling() : checkingAccess ? m.common_checking() : m.repository_enable_syncing()} {!checkingAccess && <ChevronDown size={14} />}</Popover.Trigger>
@@ -326,18 +280,12 @@ export function GitTab({ project }: { project: Project }) {
                 </p>
                 <div className="flex flex-wrap gap-2 mt-3.5">
                   {status.github.url && <ButtonLink href={status.github.url} target="_blank" rel="noreferrer">{m.settings_page_open_on_git_hub()} <ExternalLink size={12} /></ButtonLink>}
-                  <Button disabled={saving} onClick={() => {
-                    setSaving(true);
-                    mutDisableProjectGithub.runWithOptions(workspace, project.id, {
-                      onError: (err) => setError(errorText(err)),
-                      onSettled: () => setSaving(false),
-                    });
-                  }}>{saving ? m.repository_updating() : m.repository_disable_syncing()}</Button>
+                  <Button disabled={saving} onClick={sync.disableSync}>{saving ? m.repository_updating() : m.repository_disable_syncing()}</Button>
                 </div>
               </>
             )}
           </div>
-          {error && <div className="text-base text-accent-red whitespace-pre-wrap">{syncErrorMessage(error)}</div>}
+          {error && <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>}
         </>
       )}
     </>

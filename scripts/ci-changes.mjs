@@ -14,6 +14,7 @@ export function classifyChanges(paths) {
     if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || path.startsWith('scripts/ci-')) return all()
     if (/\.[cm]?[jt]sx?$/.test(path)) checks['typescript-lint'] = true
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
+    if (/^ui\/(public\/update-overlay\.js|src\/components\/layout\/)/.test(path)) checks.windows = true
     if (path.startsWith('ui/')) checks.frontend = true
     else if (/^(crates\/|shipped-prompts\/|Cargo\.(toml|lock)$)/.test(path)) {
       Object.assign(checks, { rust: true, windows: true, linux: true })

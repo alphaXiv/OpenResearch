@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { mutCreateProject } from "@/mutations/projects";
@@ -14,15 +15,6 @@ import type { FastPaperHit, ResolvedPaper } from "@/api/api.gen";
 import { Button, SEGMENTED_CLASS_NAME } from "@/components/ui";
 import { PaperTitle } from "./PaperTitle";
 import { defaultSelection } from "@/utils/chat/modelSelection";
-
-export function useDebouncedValue(value: string, delay: number) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
 
 export const defaultProjectPath = (name: string) => name.trim() ? `~/OpenResearch/${slugify(name, 48)}` : "";
 
