@@ -174,7 +174,7 @@ import { SettingsHeader, type SettingsTab } from "@/components/settings/Settings
 import { harnessSetupPath } from "@/utils/harnesses";
 import { SkillMenu } from "./SkillMenu";
 import { MentionMenu, type MentionMatch } from "./MentionMenu";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "./ComposerEditor";
 import { SidebarToggle } from "@/components/layout/Header";
 import { ModelPicker } from "./ModelPicker";
