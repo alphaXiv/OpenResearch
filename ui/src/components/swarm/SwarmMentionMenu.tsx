@@ -1,4 +1,4 @@
-import type { MentionOption } from "@/hooks/useSwarmMentionCompletion";
+import type { MentionOption } from "./useSwarmMentionCompletion";
 import { ModelMark } from "@/components/settings/HarnessLogo";
 import { cn } from "@/components/ui/cn";
 import { m } from "@/paraglide/messages.js";

@@ -6,7 +6,7 @@ import { getLocale } from "@/paraglide/runtime.js";
 import { fmtMagnitude, fmtMeasure, fmtSignal } from "@/utils/runs/monitor/format";
 import { versusOf } from "@/utils/runs/monitor/model";
 import type { ChartBlock, Point, RunMonitor, Signals, SignalSpec, ViewBlock } from "@/api/runMonitorTypes";
-import { useBoxSize } from "@/hooks/useBoxSize";
+import { useBoxSize } from "@/components/runs/useBoxSize";
 import { chartOf, type ChartData, type Series } from "@/utils/runs/series";
 import { ChartMenu } from "./ChartMenu";
 import { midSentence } from "./Stats";

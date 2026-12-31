@@ -67,7 +67,7 @@ OpenResearch のマネージドコンピュートを利用できます。
 **お気に入りのコーディングエージェントを使う。** OpenResearch は次のツールにネイティブ対応しています： <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
 <img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
 <img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor、
+<img src="../.github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build、
 <img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravity.
 OpenCode では、次のツールを通じて[ローカルモデルを使う](https://openresearch.sh/docs/agents)こともできます：
 <img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,

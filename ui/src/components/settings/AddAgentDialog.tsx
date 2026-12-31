@@ -13,14 +13,14 @@ import { HarnessLogo, logoMark, ModelMark } from "./HarnessLogo";
 import { HarnessSetup } from "./HarnessSetupDialog";
 import { EndpointMark, LocalModelGuide, useLocalModelForm } from "./LocalModelSetup";
 import { renderNote } from "@/components/chat/agentNote";
-import { useAgentRefresh } from "@/hooks/useAgentRefresh";
-import { useNewAgentRecord, type EnvAgentSeed } from "@/hooks/useNewAgentRecord";
-import { useOpenCodeOAuth } from "@/hooks/useOpenCodeOAuth";
+import { useAgentRefresh } from "./useAgentRefresh";
+import { useNewAgentRecord, type EnvAgentSeed } from "./useNewAgentRecord";
+import { useOpenCodeOAuth } from "./useOpenCodeOAuth";
 import { RefreshAgents } from "./RefreshAgents";
 import { Button, DialogActions, DialogActionsSlot, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { sortHarnesses, opencodeVersion, opencodeMajor } from "@/utils/harnesses";
-import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, CODEX_KEY, CODEX, LABS, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, NATIVE_LOGOS, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
+import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, ANTIGRAVITY, CODEX_KEY, CODEX, LABS, LISTED_PRESETS, OPENCODE, OPENCODE_GO, OPENCODE_OFF, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
 import { errorText } from "@/utils/errorText";
 import { KeyField, SignedIn, MethodList, SignInQuestions, OAuthPanel, AgentSignIn } from "./AgentSignInPanels";
 import { TileMark, type Choice, ChoiceGrid } from "./AgentTiles";
@@ -30,10 +30,12 @@ import { StepBar } from "./StepBar";
 type Step = "provider" | "signin" | "name";
 const STEPS: Step[] = ["provider", "signin", "name"];
 
+export type AddScope = "agents" | "providers";
 export type AddedAgent = { harness: HarnessId; profile?: string; provider?: string; name?: string };
 
-export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecommended = false, confirm, cancel, isDisabled, onCustomAcp, onEditAcp, onAdding }: DialogContentProps<AddedAgent> & {
+export function AddAgentDialog({ remote, host, scope: openingScope = "agents", tile: opening, fromEnv, hideRecommended = false, confirm, cancel, isDisabled, onCustomAcp, onEditAcp, onAdding }: DialogContentProps<AddedAgent> & {
   remote: boolean;
+  scope?: AddScope;
   tile?: string;
   fromEnv?: EnvAgentSeed;
   hideRecommended?: boolean;
@@ -57,6 +59,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const providers = useQuery(getOpenCodeProvidersQuery());
   const endpoints = useQuery(getLocalModelsQuery());
   const uiState = useQuery(getUiStateQuery());
+  const [scope, setScope] = useState<AddScope>(fromEnv ? "providers" : openingScope);
   const [step, setStep] = useState<Step>(fromEnv ? "signin" : "provider");
   const [tile, setTile] = useState<AgentTile | null>(seedTile);
   const [method, setMethod] = useState<SignIn | null>(seedMethod);
@@ -86,7 +89,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const integrations = useQuery({
     queryKey: workspaceKey("getOpenCodeIntegrations", opencode?.version),
     queryFn: ({ signal }) => call("opencode.integrations", null, null, signal),
-    enabled: opencodeReady && (expanded || method?.kind === "opencode" || method?.kind === "oauth"),
+    enabled: opencodeReady && ((expanded && scope === "providers") || method?.kind === "opencode" || method?.kind === "oauth"),
     staleTime: 60_000,
   });
   const oauth = useOpenCodeOAuth(record, integrations.data);
@@ -99,15 +102,14 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
 
   const harnessFor = (signIn: SignIn) =>
     signIn.kind === "agent" || signIn.kind === "profile" || (signIn.kind === "key" && signIn.harness) ? harnesses.find((h) => h.id === signIn.harness && !h.profile)
-      : signIn.kind === "native" ? harnesses.find((h) => h.logo === signIn.logo)
-        : undefined;
+      : undefined;
   const offered = (candidate: AgentTile): AgentTile | null => {
-    const methods = candidate.methods.filter((signIn) => !(signIn.kind === "agent" || signIn.kind === "profile" || signIn.kind === "native" || (signIn.kind === "key" && signIn.harness)) || harnessFor(signIn));
-    return methods.length ? { ...candidate, methods } : null;
+    const methods = candidate.methods.filter((signIn) => !(signIn.kind === "agent" || signIn.kind === "profile" || (signIn.kind === "key" && signIn.harness)) || harnessFor(signIn));
+    return methods.length || candidate === OPENCODE ? { ...candidate, methods } : null;
   };
   const shelf: AgentTile[] = (presets.data ?? []).flatMap((preset) => {
     const harness = harnesses.find((h) => h.setupUrl === preset.setupUrl);
-    if (!harness || (harness.logo && NATIVE_LOGOS.has(harness.logo))) return [];
+    if (!harness) return [];
     return [{ id: harness.id, name: preset.name, mark: { harness: harness.id, logo: harness.logo }, methods: [{ kind: "agent", harness: harness.id }] }];
   });
   const endpointTile: AgentTile = {
@@ -118,7 +120,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   };
   const customAcp: AgentTile = { id: "custom-acp", name: m.harness_custom_acp(), mark: { icon: "custom" }, methods: [] };
 
-  const runsInCodex = method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
+  const runsInCodex = Boolean(fromEnv) && method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
   const running: SignIn | null = runsInCodex && runner === "codex" ? CODEX_KEY : method;
   const methodHarness = running ? harnessFor(running) : undefined;
   const recheck = useAgentRefresh(methodHarness?.id ?? "opencode", step);
@@ -127,7 +129,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const adding = saved?.kind === "profile" ? saved.id
     : saved?.kind === "own" ? methodHarness?.id ?? null
     : saved && !saved.replaced ? `opencode:${saved.id}`
-    : (method?.kind === "agent" || method?.kind === "native") && methodHarness && !workingAtStart.current.get(methodHarness.id) ? methodHarness.id : null;
+    : method?.kind === "agent" && methodHarness && !workingAtStart.current.get(methodHarness.id) ? methodHarness.id : null;
   const onAddingRef = useRef(onAdding);
   onAddingRef.current = onAdding;
   useEffect(() => { onAddingRef.current?.(adding); }, [adding]);
@@ -183,6 +185,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   };
   const pick = (next: AgentTile) => {
     if (next.id === "custom-acp") { cancel(); onCustomAcp(); return; }
+    if (next.id === OPENCODE.id) { setScope("providers"); setQuery(""); setExpanded(false); return; }
     setTile(next);
     choose(next.methods.length === 1 ? next.methods[0] : null, next);
     setStep("signin");
@@ -190,7 +193,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const opened = useRef(false);
   const openTile = useRef(() => {});
   openTile.current = () => {
-    const start = opening && [...RECOMMENDED_TILES, endpointTile].find((candidate) => candidate.id === opening);
+    const start = opening && (openingScope === "providers" ? [...LABS, localTile, endpointTile] : [...RECOMMENDED_TILES, endpointTile]).find((candidate) => candidate.id === opening);
     const shown = start && offered(start);
     if (opened.current || !shown) return;
     opened.current = true;
@@ -223,7 +226,8 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   };
   const back = () => {
     if (step === "signin" && method?.kind === "endpoint" && endpoint.back()) return;
-    if (step === "name") leave("signin");
+    if (step === "provider") setScope(openingScope);
+    else if (step === "name") leave("signin");
     else if (held) { setHeld(false); setRunner(null); }
     else if (method && method.kind !== "opencode" && (listing ? ways : tile?.methods ?? []).length > 1) leave("choices");
     else leave("provider");
@@ -234,7 +238,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     const trimmed = name.trim();
     await record.saveLabel(methodHarness?.id ?? "");
     const hiddenAgents = uiState.data?.hiddenAgents ?? [];
-    const turnedOn = method?.kind === "agent" || method?.kind === "native" || saved?.kind === "own" ? methodHarness?.id : undefined;
+    const turnedOn = method?.kind === "agent" || saved?.kind === "own" ? methodHarness?.id : backedByOpenCode ? OPENCODE_OFF : undefined;
     if (turnedOn && hiddenAgents.includes(turnedOn)) mutUpdateUiState.run(workspace, { hiddenAgents: hiddenAgents.filter((id) => id !== turnedOn) });
     if (tile?.id === "opencode-go" && uiState.data?.opencodeFreeModels && hideFreeModels)
       mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: false }, { onSuccessData: () => void refreshHarness("opencode").catch(() => {}) });
@@ -244,16 +248,18 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   });
 
   const search = query.trim().toLowerCase();
-  const recommended = RECOMMENDED_TILES.flatMap((candidate) => offered(candidate) ?? []);
-  const labs = LABS.flatMap((candidate) => offered(candidate) ?? []);
-  const routes = [OPENROUTER, localTile, endpointTile];
+  const forProviders = scope === "providers";
+  const recommended = forProviders ? [OPENCODE_GO, OPENROUTER, localTile] : RECOMMENDED_TILES.flatMap((candidate) => offered(candidate) ?? []);
+  const listedShelf = LISTED_PRESETS.flatMap((name) => shelf.find((candidate) => candidate.name === name) ?? []);
+  const others = forProviders ? [...LABS, endpointTile] : [offered(ANTIGRAVITY) ?? [], listedShelf, customAcp].flat();
+  const moreAgents = shelf.filter((candidate) => !listedShelf.includes(candidate));
   const matches = (candidate: AgentTile) => [
     candidate.id,
     candidate.name,
     ...candidate.methods.flatMap((signIn) => signIn.kind === "key" ? [signIn.platform] : []),
     ...providerIds(candidate).flatMap((id) => [id, integrations.data?.find((item) => item.id === id)?.name ?? ""]),
   ].some((term) => term.toLowerCase().includes(search));
-  const known = [...recommended, ...labs, ...routes, ...MORE_PROVIDERS];
+  const known = [...recommended, ...others, ...MORE_PROVIDERS];
   const later = (candidate: AgentTile) => Number(!candidate.name.toLowerCase().startsWith(search));
   const providerMatches = search ? [
     ...known.filter(matches),
@@ -263,19 +269,18 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       .filter(matches)
       .sort((a, b) => later(a) - later(b) || a.name.localeCompare(b.name)),
   ] : MORE_PROVIDERS;
-  const agentMatches = [...shelf, customAcp].filter(matches);
   const choice = (candidate: AgentTile, featured = false): Choice => ({
     key: candidate.id,
     name: candidate.name,
-    blurb: featured || candidate.methods.length === 1 ? candidate.blurb?.() : undefined,
+    blurb: featured ? candidate.blurb?.() : undefined,
     mark: <TileMark tile={candidate} size={24} />,
     unavailable: (candidate.id === "custom-acp" || candidate.id.startsWith("acp:")) && !acpAvailable,
     select: () => pick(candidate),
   });
 
-  const recordless = method !== null && (method.kind === "agent" || method.kind === "native");
+  const recordless = method?.kind === "agent";
   const stepLabels = [
-    m.add_agent_step_provider(),
+    forProviders ? m.add_agent_step_provider() : m.add_agent_step_agent(),
     tile?.methods[0]?.kind === "endpoint" ? m.add_agent_step_endpoint() : m.add_agent_step_sign_in(),
     recordless ? m.add_agent_step_models() : m.add_agent_step_name(),
   ];
@@ -312,8 +317,9 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     if (next === runner) resumeSave.current();
     else setRunner(next);
   };
-  const title = step === "provider" || !tile ? m.harness_add()
-    : step === "name" || envSaving ? (recordless ? m.add_agent_models_title({ name: tile.name }) : m.add_agent_name_title())
+  const title = step === "provider" || !tile ? forProviders ? m.add_provider_title() : m.harness_add()
+    : step === "name" || envSaving ? (recordless ? m.add_agent_models_title({ name: tile.name })
+      : forProviders && backedByOpenCode ? m.add_provider_name_title() : m.add_agent_name_title())
       : tile.id === "local" ? m.local_models_guide_title()
       : tile.id === "endpoint" ? m.local_models_add()
         : m.add_agent_sign_in_title({ name: tile.name });
@@ -328,62 +334,53 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
           <Button variant="ghost" onClick={() => { void definitions.refetch(); void presets.refetch(); }}>{m.app_retry()}</Button>
         </p>
       )}
-      {!hideRecommended && <>
+      {(forProviders || !hideRecommended) && <>
         <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.add_agent_recommended()}</h3>
         <ChoiceGrid choices={recommended.map((candidate) => choice(candidate, true))} columns={3} featured />
       </>}
-      <h3 className={cn("mb-2 text-sm font-medium text-subtext", hideRecommended ? "mt-0" : "mt-5")}>{m.add_agent_other_providers()}</h3>
-      <ChoiceGrid choices={labs.map((candidate) => choice(candidate))} columns={4} />
-      <div className="mt-2"><ChoiceGrid choices={routes.map((candidate) => choice(candidate))} columns={3} /></div>
-      <h3 className="mt-5 mb-0">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={moreId}
-          onClick={() => setExpanded((open) => !open)}
-          className="flex w-full items-center gap-2 rounded-md py-1 text-start text-sm font-medium text-subtext outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          <ChevronDown size={14} className={cn("transition-transform", !expanded && "-rotate-90")} aria-hidden="true" />
-          {m.add_agent_more()}
-        </button>
-      </h3>
-      <div id={moreId} hidden={!expanded} className="mt-2">
-        {expanded && <>
-          <SearchField label={m.add_agent_search()} value={query} onChange={setQuery} />
-          <div className="grid gap-4">
-            {providerMatches.length > 0 && <div>
-              <h4 className="mt-0 mb-2 text-xs font-medium text-subtext">{m.add_agent_more_providers()}</h4>
-              <ChoiceGrid choices={providerMatches.map((candidate) => choice(candidate))} columns={3} />
-            </div>}
-            {search && integrations.isLoading && (
-              <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.add_agent_providers_loading()}</p>
-            )}
-            {search && integrations.isError && !integrations.data && (
-              <p role="alert" className="m-0 text-sm text-subtext">
-                {m.add_agent_providers_failed()}{" "}
-                <Button variant="ghost" onClick={() => void integrations.refetch()}>{m.app_retry()}</Button>
-              </p>
-            )}
-            {agentMatches.length > 0 && <div>
-              <h4 className="mt-0 mb-2 text-xs font-medium text-subtext">{m.add_agent_more_agents()}</h4>
-              <ChoiceGrid choices={agentMatches.map((candidate) => choice(candidate))} columns={3} />
-            </div>}
-            {!providerMatches.length && !agentMatches.length && !integrations.isLoading && (
-              <p role="status" className="m-0 text-sm text-subtext">{m.add_agent_no_matches({ query: query.trim() })}</p>
-            )}
-          </div>
-        </>}
-      </div>
+      <h3 className={cn("mb-2 text-sm font-medium text-subtext", !forProviders && hideRecommended ? "mt-0" : "mt-5")}>{forProviders ? m.add_agent_other_providers() : m.add_agent_other_agents()}</h3>
+      <ChoiceGrid choices={others.map((candidate) => choice(candidate))} columns={forProviders ? 4 : 3} />
+      {(forProviders || moreAgents.length > 0) && <>
+        <h3 className="mt-5 mb-0">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={moreId}
+            onClick={() => setExpanded((open) => !open)}
+            className="flex w-full items-center gap-2 rounded-md py-1 text-start text-sm font-medium text-subtext outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <ChevronDown size={14} className={cn("transition-transform", !expanded && "-rotate-90")} aria-hidden="true" />
+            {m.common_show_more()}
+          </button>
+        </h3>
+        <div id={moreId} hidden={!expanded} className="mt-2">
+          {expanded && !forProviders && <ChoiceGrid choices={moreAgents.map((candidate) => choice(candidate))} columns={3} />}
+          {expanded && forProviders && <>
+            <SearchField label={m.add_provider_search()} value={query} onChange={setQuery} />
+            <div className="grid gap-4">
+              {providerMatches.length > 0 && <ChoiceGrid choices={providerMatches.map((candidate) => choice(candidate))} columns={3} />}
+              {search && integrations.isLoading && (
+                <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.add_agent_providers_loading()}</p>
+              )}
+              {search && integrations.isError && !integrations.data && (
+                <p role="alert" className="m-0 text-sm text-subtext">
+                  {m.add_agent_providers_failed()}{" "}
+                  <Button variant="ghost" onClick={() => void integrations.refetch()}>{m.app_retry()}</Button>
+                </p>
+              )}
+              {!providerMatches.length && !integrations.isLoading && (
+                <p role="status" className="m-0 text-sm text-subtext">{m.add_agent_no_matches({ query: query.trim() })}</p>
+              )}
+            </div>
+          </>}
+        </div>
+      </>}
     </>;
   } else if (step === "signin" && !method) {
-    const versusAgent = tile.methods.some((signIn) => signIn.kind === "native") && tile.methods.filter((signIn) => signIn.kind === "key" || signIn.kind === "oauth").length === 1;
     body = <MethodList methods={tile.methods.map((signIn) => {
-      const harness = harnessFor(signIn);
-      return signIn.kind === "key" && versusAgent ? { label: m.add_agent_opencode_recommended(), detail: signIn.plan ?? m.add_agent_key_with({ platform: signIn.platform }), mark: <HarnessLogo harness="opencode" size={20} />, select: () => choose(signIn) }
-        : signIn.kind === "key" ? { label: keyKind(signIn), detail: signIn.plan ?? m.add_agent_api_key_detail({ platform: signIn.platform }), mark: signIn.plan ? <CreditCard size={20} /> : <KeyRound size={20} />, select: () => choose(signIn) }
-        : signIn.kind === "native" ? { label: harness?.name ?? "", detail: signIn.key ? m.add_agent_native_key_detail({ lab: tile.name }) : m.add_agent_native_detail({ lab: tile.name }), mark: harness && <HarnessLogo harness={harness.id} logo={harness.logo} size={20} />, select: () => choose(signIn) }
-          : (signIn.kind === "agent" || signIn.kind === "oauth" || signIn.kind === "profile") && signIn.plan ? { label: m.add_agent_subscription(), detail: signIn.kind === "agent" && signIn.via ? m.add_agent_subscription_in({ plan: signIn.plan, agent: signIn.via }) : signIn.plan, mark: <CreditCard size={20} />, select: () => choose(signIn) }
-            : { label: harness?.name ?? "", detail: "", mark: null, select: () => choose(signIn) };
+      if (signIn.kind === "key") return { label: keyKind(signIn), detail: signIn.plan ?? m.add_agent_api_key_detail({ platform: signIn.platform }), mark: signIn.plan ? <CreditCard size={20} /> : <KeyRound size={20} />, select: () => choose(signIn) };
+      const plan = signIn.kind === "oauth" || signIn.kind === "profile" ? signIn.plan : undefined;
+      return { label: plan ? m.add_agent_subscription() : harnessFor(signIn)?.name ?? "", detail: plan ?? "", mark: plan ? <CreditCard size={20} /> : null, select: () => choose(signIn) };
     })} disabled={disabled} />;
   } else if (picking) {
     const codex = harnessFor(CODEX_KEY);
@@ -420,8 +417,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
     body = <form id={formId} className="flex flex-col gap-4" onSubmit={(event) => {
       event.preventDefault();
       if (disabled) return;
-      if (key.trim() && runsInCodex && !signedIn) setHeld(true);
-      else if (key.trim() && running?.kind === "key") void saveKey(running);
+      if (key.trim() && running?.kind === "key") void saveKey(running);
       else if (signedIn) setStep("name");
     }}>
       {signedIn && <SignedIn />}
@@ -566,7 +562,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   if (!error && loadFailed) retry = () => void loadFailed.refetch();
 
   const index = STEPS.indexOf(step);
-  const canGoBack = index > 0 && !fromEnv;
+  const canGoBack = (index > 0 || scope !== openingScope) && !fromEnv;
 
   return (
     <DialogContent

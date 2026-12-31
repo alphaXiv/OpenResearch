@@ -855,7 +855,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         agents::shutdown().await;
         state.turns.stop_kept().await;
     }
-    state.turns.release_turn_leases();
     if let Some(server) = control_server {
         server.shutdown().await;
     }

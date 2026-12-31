@@ -137,14 +137,14 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   await page.getByRole('tab', { name: 'Environment' }).click()
   const addOpenAI = page.getByRole('button', { name: /Add .*OPENAI_API_KEY.* as Research Agent/ })
   const dialog = page.getByRole('dialog')
-  const runIn = async (agent: RegExp) => {
+  const runIn = async (agent: RegExp, title: string) => {
     await addOpenAI.click()
     await expect(dialog.getByText('Which agent should use this key?')).toBeVisible()
     await dialog.getByRole('button', { name: agent }).click()
-    await expect(page.getByRole('dialog', { name: 'Name this agent' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: title })).toBeVisible()
   }
 
-  await runIn(/^OpenCode/)
+  await runIn(/^OpenCode/, 'Name this provider')
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('OpenAI')
   await expect(dialog.getByText('GPT E2E')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -155,16 +155,16 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   await expect(page.getByRole('switch', { name: 'Use OpenAI', exact: true })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Environment' }).click()
 
-  await runIn(/^OpenCode/)
+  await runIn(/^OpenCode/, 'Name this provider')
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Lab OpenAI')
   await dialog.getByRole('button', { name: 'Add Lab OpenAI' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByText(/Added .*Lab OpenAI.* to Agents\./)).toBeVisible()
 
-  await runIn(/^OpenAI Codex/)
-  await dialog.getByRole('button', { name: 'Add OpenAI Codex 2' }).click()
+  await runIn(/^Codex/, 'Name this agent')
+  await dialog.getByRole('button', { name: 'Add Codex 2' }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByText(/Added .*OpenAI Codex 2.* to Agents\./)).toBeVisible()
+  await expect(page.getByText(/Added .*Codex 2.* to Agents\./)).toBeVisible()
 
   await page.getByRole('button', { name: /Delete .*OPENAI_API_KEY/ }).click()
   await expect(addOpenAI).toHaveCount(0)
@@ -172,7 +172,7 @@ test('OpenCode ignores env-only providers and Environment adds a known key to Op
   await page.getByRole('tab', { name: 'Agents' }).click()
   await expect(page.getByRole('switch', { name: 'Use Lab OpenAI' })).toBeVisible()
   await page.reload()
-  for (const name of ['OpenAI Codex 2', 'Lab OpenAI']) {
+  for (const name of ['Codex 2', 'Lab OpenAI']) {
     await expect(page.getByRole('button', { name: new RegExp(`^${name}\\s+API key · 1 model available`) })).toBeVisible()
   }
 })

@@ -1,5 +1,5 @@
 import { AgentShapeMark } from "@/components/swarm/AgentShapeMark";
-import type { SwarmQuestions } from "@/hooks/useSwarmQuestions";
+import type { SwarmQuestions } from "./useSwarmQuestions";
 import { m } from "@/paraglide/messages.js";
 import { autoDir, ltr, pluralMessage } from "@/utils/i18n";
 import { asAgentShape, memberToneClasses } from "@/utils/swarmConfig";

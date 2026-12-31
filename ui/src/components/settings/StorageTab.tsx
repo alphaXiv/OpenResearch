@@ -1,4 +1,4 @@
-import { useDataDirMove } from "@/hooks/useDataDirMove";
+import { useDataDirMove } from "./useDataDirMove";
 import type { DataDirSettings } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";
