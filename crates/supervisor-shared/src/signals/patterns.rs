@@ -211,8 +211,8 @@ impl Patterns {
                 }
             }
             let mut measures = Map::new();
-            for name in compiled.regex.capture_names().flatten() {
-                let Some(text) = captures.name(name).map(|m| m.as_str()) else {
+            for (group, name) in compiled.regex.capture_names().enumerate() {
+                let Some((name, text)) = name.zip(captures.get(group).map(|m| m.as_str())) else {
                     continue;
                 };
                 match name {
@@ -251,16 +251,21 @@ impl Patterns {
 
 fn lexeme(text: &str) -> Value {
     let text = text.trim();
-    match text.to_ascii_lowercase().as_str() {
-        "nan" | "+nan" | "-nan" => return Value::from("NaN"),
-        "inf" | "+inf" | "infinity" | "+infinity" => return Value::from("Infinity"),
-        "-inf" | "-infinity" => return Value::from("-Infinity"),
-        _ => {}
+    let Ok(number) = text.parse::<f64>() else {
+        return Value::from(text);
+    };
+    let unsigned = text.trim_start_matches(['+', '-']);
+    if number.is_nan() {
+        Value::from("NaN")
+    } else if number.is_infinite() && unsigned.starts_with(['i', 'I']) {
+        Value::from(if number > 0.0 {
+            "Infinity"
+        } else {
+            "-Infinity"
+        })
+    } else {
+        Number::from_f64(number).map_or_else(|| Value::from(text), Value::Number)
     }
-    text.parse::<f64>()
-        .ok()
-        .and_then(Number::from_f64)
-        .map_or_else(|| Value::from(text), Value::Number)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use supervisor_shared::messages::validate_run;
 use supervisor_shared::signals::{
-    configure, load, note_replaced, publish as publish_snapshot, Config, Patterns, Snapshot,
+    configure, encode, load, note_replaced, publish as publish_snapshot, publish_bytes, Config,
+    Patterns, Snapshot,
 };
 use system::error::{anyhow, bail, Result};
 
@@ -43,12 +44,20 @@ pub(crate) fn publish(path: &Path, snapshot: &Snapshot) -> std::io::Result<bool>
     let mut lock = checkpoint_lock(path)?;
     let _guard = lock.try_write()?;
     let staging = path.with_extension("replay");
+    let bytes = encode(snapshot)?;
+    if std::fs::read(path).is_ok_and(|saved| saved == bytes) {
+        crate::monitor::hand_over(path, snapshot);
+        if !rebuilding(snapshot) {
+            remove_staging(&staging)?;
+        }
+        return Ok(true);
+    }
     let held = load(path)?;
     let rebuilt = held
         .as_ref()
         .is_some_and(|held| held.generation != snapshot.generation);
     let Some(mut held) = held.filter(|held| knows_less(snapshot, held)) else {
-        publish_snapshot(path, snapshot)?;
+        publish_bytes(path, &bytes)?;
         crate::monitor::hand_over(path, snapshot);
         if rebuilt || !rebuilding(snapshot) {
             remove_staging(&staging)?;
@@ -241,7 +250,11 @@ async fn collect_from(
     let path = std::fs::canonicalize(directory)?.join(format!("{}.json", run.id));
     let lock = collection_lock(&path)?;
     let _guard = lock.lock().await;
-    let previous = match load(&path) {
+    let saved = match crate::monitor::handed_over(data, &run.id, &path) {
+        Some(snapshot) => Ok(Some(snapshot)),
+        None => load(&path).map(|snapshot| snapshot.map(Arc::new)),
+    };
+    let previous = match saved {
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
             let mut lock = checkpoint_lock(&path)?;
             let _guard = lock.try_write()?;
@@ -262,7 +275,7 @@ async fn collect_from(
                     );
                     None
                 }
-                result => result?,
+                result => result?.map(Arc::new),
             }
         }
         result => result?,
@@ -294,7 +307,7 @@ async fn collect_from(
                     run,
                     Fold::Read {
                         terminal,
-                        previous: previous.as_ref(),
+                        previous: previous.as_deref(),
                     },
                 )
                 .await?
@@ -315,7 +328,7 @@ async fn collect_from(
         }
         let complete = finished(&snapshot);
         apply_incomplete(data, &run.id, &mut snapshot)?;
-        let changed = previous.as_ref().is_none_or(|p| p != &snapshot);
+        let changed = previous.as_deref() != Some(&snapshot);
         let accepted = !changed || publish(&path, &snapshot)?;
         if snapshot
             .coverage
@@ -334,7 +347,7 @@ async fn collect_from(
         collected(data, &snapshot, now, changed, clock, accepted)?;
         return Ok(complete);
     }
-    let held = previous;
+    let held = previous.map(Arc::unwrap_or_clone);
     let info = match page(data, backend, run, ByteRange { start: 0, end: 0 }, None).await? {
         LogPage::Data { ident, len, .. } => Some((ident, len)),
         LogPage::Reset { info } => info.map(|i| (i.ident, Some(i.len))),

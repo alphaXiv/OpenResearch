@@ -4,11 +4,18 @@ use serde::{
     Deserialize, Deserializer, Serialize,
 };
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, VecDeque},
+    fmt, io,
+    sync::Arc,
+};
 
 mod checkpoint;
 mod patterns;
-pub use checkpoint::{configure, configured, load, note_replaced, publish, resumes, scan};
+pub use checkpoint::{
+    configure, configured, encode, load, note_replaced, publish, publish_bytes, resumes, scan,
+};
 pub use patterns::{Config, Hit, Pattern, PatternError, Patterns, Tally};
 
 pub const MAX_FRAME: usize = 64 * 1024;
@@ -144,7 +151,7 @@ pub struct MetricReport {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MetricReports {
     pub seen: u64,
-    pub tail: std::collections::VecDeque<MetricReport>,
+    pub tail: VecDeque<MetricReport>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -164,7 +171,7 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metric_reports: BTreeMap<String, MetricReports>,
     pub rows: BTreeMap<String, Vec<Signals>>,
-    pub row_order: Vec<String>,
+    pub row_order: VecDeque<String>,
     pub row_columns: BTreeMap<String, Vec<String>>,
     pub phases: Vec<Phase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -307,7 +314,7 @@ impl Snapshot {
             report_epoch: 0,
             metric_reports: BTreeMap::new(),
             rows: BTreeMap::new(),
-            row_order: Vec::new(),
+            row_order: VecDeque::new(),
             row_columns: BTreeMap::new(),
             phases: Vec::new(),
             first_omitted_counted_stage: None,
@@ -439,9 +446,7 @@ impl Snapshot {
         if pending.len() > MAX_FRAME {
             return Err("checkpoint pending frame exceeds 64 KiB".into());
         }
-        let mut row_bytes = serde_json::to_vec(&self.rows)
-            .map_err(|e| e.to_string())?
-            .len();
+        let mut row_bytes = None;
         let before = self.cursor.offset;
         if self.coverage.ranges.last().is_some_and(|r| r.1 != before) {
             self.reset_reports();
@@ -453,14 +458,33 @@ impl Snapshot {
             .unwrap_or(false);
         let was_complete = self.coverage.complete;
         let mut framing = Framing::new(&pending, self.cursor.frame_start == 0);
-        for &byte in bytes {
+        let mut framed = pending.len();
+        let mut rest = bytes;
+        while let Some((&byte, after)) = rest.split_first() {
+            if !self.cursor.dropping {
+                let room = &rest[..rest.len().min(MAX_FRAME - pending.len())];
+                let line = room
+                    .iter()
+                    .position(|b| matches!(b, b'\n' | b'\r'))
+                    .unwrap_or(room.len());
+                if line > 0 {
+                    pending.extend_from_slice(&rest[..line]);
+                    self.cursor.offset += line as u64;
+                    rest = &rest[line..];
+                    continue;
+                }
+            }
+            rest = after;
             self.cursor.offset += 1;
             if byte == b'\n' || byte == b'\r' {
                 if !self.cursor.dropping && !pending.is_empty() {
-                    let keep = byte == b'\r' && framing.incomplete();
+                    let keep = byte == b'\r' && {
+                        framing.extend(&pending[framed..]);
+                        framed = pending.len();
+                        framing.incomplete()
+                    };
                     if keep {
                         self.buffer_byte(&mut pending, byte);
-                        framing.push(byte);
                     } else {
                         self.frame(
                             &pending,
@@ -472,11 +496,13 @@ impl Snapshot {
                         );
                         pending.clear();
                         framing = Framing::default();
+                        framed = 0;
                     }
                 }
                 if self.cursor.dropping {
                     self.finish_dropped(&mut pending);
                     framing = Framing::default();
+                    framed = 0;
                 }
                 if byte == b'\n' || pending.is_empty() {
                     self.cursor.dropping = false;
@@ -484,7 +510,6 @@ impl Snapshot {
                 }
             } else {
                 self.buffer_byte(&mut pending, byte);
-                framing.push(byte);
             }
         }
         let terminal = terminal || bytes.is_empty() && was_terminal;
@@ -583,7 +608,7 @@ impl Snapshot {
         now: i64,
         observed: bool,
         terminal: bool,
-        row_bytes: &mut usize,
+        row_bytes: &mut Option<usize>,
         seconds_per_byte: Option<f64>,
     ) {
         if let Some(tally) = self.tally.as_mut() {
@@ -599,8 +624,9 @@ impl Snapshot {
             return;
         }
         let text = strip_ansi(bytes, self.cursor.frame_start == 0);
-        let text = text.as_str();
-        self.note_line(text);
+        let text = text.as_ref();
+        let marked = text.contains("::orx::");
+        self.note_line(text, marked);
         let replay_elapsed = seconds_per_byte.map(|scale| self.cursor.frame_start as f64 * scale);
         if let Some(json) = text.strip_prefix("::orx:: ") {
             match parse(json) {
@@ -624,7 +650,7 @@ impl Snapshot {
                     &error,
                 ),
             }
-        } else if text.contains("::orx::") {
+        } else if marked {
             self.diagnose(
                 "misplaced_marker",
                 self.cursor.frame_start,
@@ -652,9 +678,9 @@ impl Snapshot {
         }
     }
 
-    fn note_line(&mut self, text: &str) {
+    fn note_line(&mut self, text: &str, marked: bool) {
         let line = message(text.trim());
-        if line.contains("::orx::") || !line.chars().any(char::is_alphanumeric) {
+        if marked && line.contains("::orx::") || !line.chars().any(char::is_alphanumeric) {
             return;
         }
         self.last_line.clear();
@@ -671,7 +697,7 @@ impl Snapshot {
         now: i64,
         observed: bool,
         source: &str,
-        row_bytes: &mut usize,
+        row_bytes: &mut Option<usize>,
         replay_elapsed: Option<f64>,
     ) {
         record.retain(|k, _| {
@@ -680,22 +706,19 @@ impl Snapshot {
                 "step" | "of" | "phase" | "unit" | "t" | "row" | "spend" | "m" | "plan"
             )
         });
-        let mut canonical = record.clone();
-        canonical.remove("t");
-        let canonical = Value::Object(canonical);
+        let t = record.remove("t");
         let duplicate = !record.contains_key("row")
             && (record.contains_key("step") || self.progress().is_some())
             && self
                 .phases
                 .last()
                 .is_none_or(|phase| phase.source == source)
-            && self.last_canonical.as_ref() == Some(&canonical);
-        self.last_canonical = Some(canonical);
-        let time = record
-            .get("t")
+            && self.last_canonical.as_ref().and_then(Value::as_object) == Some(&record);
+        let time = t
+            .as_ref()
             .and_then(Value::as_f64)
             .filter(|x| x.is_finite() && *x >= 0.0);
-        if record.contains_key("t") && time.is_none() {
+        if t.is_some() && time.is_none() {
             self.bad_field("t");
         }
         let previous_time = if source == "declared" {
@@ -730,6 +753,7 @@ impl Snapshot {
                     }
                 }
             }
+            self.last_canonical = Some(Value::Object(record));
             return;
         }
         let phase = record
@@ -881,6 +905,7 @@ impl Snapshot {
         };
         let x = plot_x.filter(|_| stage.is_some() || time.is_some() || observed);
         let coordinated = record.contains_key("step") && !out_of_order;
+        let row = record.get("row");
         let mut cells = Map::new();
         if let Some(metrics) = record.get("m") {
             if let Some(metrics) = metrics.as_object() {
@@ -903,7 +928,9 @@ impl Snapshot {
                             name,
                         );
                     }
-                    cells.insert(name.clone(), value.clone());
+                    if row.is_some() {
+                        cells.insert(name.clone(), value.clone());
+                    }
                     if !self.latest.contains_key(name) && self.latest.len() == 64 {
                         self.truncate("metrics");
                         continue;
@@ -921,27 +948,32 @@ impl Snapshot {
                     if !out_of_order {
                         self.coordinate_report.insert(name.clone(), value.clone());
                     }
-                    if !self.latest.contains_key(name) {
+                    if let Some(latest) = self.latest.get_mut(name) {
+                        latest.clone_from(value);
+                    } else {
                         self.signal_order.push(name.clone());
+                        self.latest.insert(name.clone(), value.clone());
                     }
-                    self.latest.insert(name.clone(), value.clone());
                     self.record_metric(name, x, value);
                     let Some(x) = plot_x else {
                         continue;
                     };
                     let first_stage = self.phases.last().map(|phase| phase.occurrence);
-                    self.first_series_stages
-                        .entry(name.clone())
-                        .or_insert(first_stage);
+                    if !self.first_series_stages.contains_key(name) {
+                        self.first_series_stages.insert(name.clone(), first_stage);
+                    }
                     if let Some((_, occurrence)) = stage {
-                        let was = self.series_stages.insert(name.clone(), occurrence);
-                        if was.is_some_and(|was| was != occurrence) {
-                            self.series.remove(name);
-                            self.series_widths.remove(name);
-                            self.series_rev += 1;
+                        let held = self.series_stages.get(name).copied();
+                        if held != Some(occurrence) {
+                            self.series_stages.insert(name.clone(), occurrence);
+                            if held.is_some() {
+                                self.series.remove(name);
+                                self.series_widths.remove(name);
+                                self.series_rev += 1;
+                            }
                         }
                     }
-                    let series = self.series.entry(name.clone()).or_default();
+                    let series = entry(&mut self.series, name);
                     let point = (x, value.as_f64());
                     let redone = series
                         .last_mut()
@@ -973,12 +1005,13 @@ impl Snapshot {
                 self.bad_field("m");
             }
         }
-        if let Some(row) = record.get("row") {
+        if let Some(row) = row {
             if let Some(row) = row.as_str().filter(|r| identifier(r)) {
                 if !self.rows.contains_key(row) && self.rows.len() == MAX_TABLES {
                     self.truncate("tables");
                 } else {
-                    let columns = self.row_columns.entry(row.into()).or_default();
+                    let row_bytes = row_bytes.get_or_insert_with(|| json_len(&self.rows));
+                    let columns = entry(&mut self.row_columns, row);
                     let mut omitted = 0;
                     cells.retain(|name, _| {
                         if columns.contains(name) {
@@ -998,23 +1031,16 @@ impl Snapshot {
                         Some(rows) => usize::from(!rows.is_empty()),
                         None => row.len() + 5 + usize::from(!self.rows.is_empty()),
                     };
-                    *row_bytes += serde_json::to_vec(&cells)
-                        .expect("JSON scalar cells serialize")
-                        .len()
-                        + overhead;
-                    self.rows
-                        .entry(row.into())
-                        .or_default()
-                        .push(cells.into_iter().collect());
-                    self.row_order.push(row.into());
+                    *row_bytes += json_len(&cells) + overhead;
+                    entry(&mut self.rows, row).push(cells.into_iter().collect());
+                    self.row_order.push_back(row.into());
                     while self.row_order.len() > MAX_ROWS || *row_bytes > MAX_ROW_BYTES {
-                        let name = self.row_order.remove(0);
+                        let Some(name) = self.row_order.pop_front() else {
+                            break;
+                        };
                         let rows = self.rows.get_mut(&name).unwrap();
                         let removed = rows.remove(0);
-                        *row_bytes -= serde_json::to_vec(&removed)
-                            .expect("JSON cells serialize")
-                            .len()
-                            + usize::from(!rows.is_empty());
+                        *row_bytes -= json_len(&removed) + usize::from(!rows.is_empty());
                         self.truncate("rows");
                     }
                 }
@@ -1022,6 +1048,7 @@ impl Snapshot {
                 self.bad_field("row");
             }
         }
+        self.last_canonical = Some(Value::Object(record));
     }
 
     fn elapsed_at(
@@ -1063,7 +1090,7 @@ impl Snapshot {
     }
 
     fn record_metric(&mut self, name: &str, x: Option<f64>, value: &Value) {
-        let reports = self.metric_reports.entry(name.to_owned()).or_default();
+        let reports = entry(&mut self.metric_reports, name);
         if reports.tail.len() as u64 > MAX_RULE_REPORTS {
             reports.tail.pop_front();
         }
@@ -1230,7 +1257,7 @@ impl Snapshot {
         text: &str,
         now: i64,
         observed: bool,
-        row_bytes: &mut usize,
+        row_bytes: &mut Option<usize>,
         replay_elapsed: Option<f64>,
     ) {
         let line = message(text.trim());
@@ -1464,17 +1491,20 @@ fn labelled(line: &str) -> Option<(f64, f64, Option<String>)> {
         return counter(inner).map(|(done, total)| (done, total, Some("items".into())));
     }
 
-    let word = first
-        .strip_suffix(':')
-        .unwrap_or(first)
-        .to_ascii_lowercase();
-    let &(singular, plural) = COUNTED.iter().find(|(s, p)| word == *s || word == *p)?;
-    let unit = (!matches!(singular, "step" | "iter" | "iteration")).then(|| plural.into());
     let token = rest.trim_start().split(char::is_whitespace).next()?;
-    counter(token).map(|(done, total)| (done, total, unit))
+    let (done, total) = counter(token)?;
+    let word = first.strip_suffix(':').unwrap_or(first);
+    let &(singular, plural) = COUNTED
+        .iter()
+        .find(|(s, p)| word.eq_ignore_ascii_case(s) || word.eq_ignore_ascii_case(p))?;
+    let unit = (!matches!(singular, "step" | "iter" | "iteration")).then(|| plural.into());
+    Some((done, total, unit))
 }
 
 fn percent_of(line: &str) -> Option<(f64, f64, Option<String>)> {
+    if !line.contains('%') {
+        return None;
+    }
     let rest = match line.split_once(':') {
         Some((label, rest))
             if label.split_whitespace().count() <= 3
@@ -1590,38 +1620,69 @@ fn retain_timing(points: &mut Vec<(usize, f64, f64)>, occurrence: usize, total: 
 }
 
 fn compact(points: &mut Vec<Point>, width: f64) {
-    let mut out = Vec::new();
+    let mut kept = 0;
     let mut start = 0;
     while start < points.len() {
         let bucket = (points[start].0 / width).floor();
-        let mut end = start + 1;
-        while end < points.len() && (width == f64::MAX || (points[end].0 / width).floor() == bucket)
+        let mut end = start;
+        let (mut low, mut high, mut gap) = (None, None, None);
+        while end < points.len()
+            && (end == start || width == f64::MAX || (points[end].0 / width).floor() == bucket)
         {
+            match points[end].1 {
+                Some(value) => {
+                    if low.is_none_or(|(_, least)| value < least) {
+                        low = Some((end, value));
+                    }
+                    if high.is_none_or(|(_, most)| value >= most) {
+                        high = Some((end, value));
+                    }
+                }
+                None => gap = gap.or(Some(end)),
+            }
             end += 1;
         }
-        let mut keep = vec![start, end - 1];
-        let finite: Vec<_> = (start..end).filter(|i| points[*i].1.is_some()).collect();
-        if let Some(i) = finite
-            .iter()
-            .min_by(|a, b| points[**a].1.partial_cmp(&points[**b].1).unwrap())
-        {
-            keep.push(*i);
-        }
-        if let Some(i) = finite
-            .iter()
-            .max_by(|a, b| points[**a].1.partial_cmp(&points[**b].1).unwrap())
-        {
-            keep.push(*i);
-        }
-        if let Some(i) = (start..end).find(|i| points[*i].1.is_none()) {
-            keep.push(i);
-        }
+        let mut keep = [
+            start,
+            end - 1,
+            low.map_or(start, |(at, _)| at),
+            high.map_or(start, |(at, _)| at),
+            gap.unwrap_or(start),
+        ];
         keep.sort_unstable();
-        keep.dedup();
-        out.extend(keep.into_iter().map(|i| points[i]));
+        let mut last = None;
+        for at in keep {
+            if last.replace(at) != Some(at) {
+                points[kept] = points[at];
+                kept += 1;
+            }
+        }
         start = end;
     }
-    *points = out;
+    points.truncate(kept);
+}
+
+fn entry<'a, T: Default>(map: &'a mut BTreeMap<String, T>, name: &str) -> &'a mut T {
+    if !map.contains_key(name) {
+        map.insert(name.to_owned(), T::default());
+    }
+    map.get_mut(name).unwrap()
+}
+
+pub fn json_len(value: &impl Serialize) -> usize {
+    struct Count(usize);
+    impl io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).expect("JSON cells serialize");
+    count.0
 }
 
 pub fn identifier(name: &str) -> bool {
@@ -1689,14 +1750,17 @@ fn frame_start(bytes: &[u8], bom: bool) -> &[u8] {
     }
 }
 
-fn strip_ansi(bytes: &[u8], bom: bool) -> String {
+fn strip_ansi(bytes: &[u8], bom: bool) -> Cow<'_, str> {
+    if !bytes.contains(&27) {
+        return String::from_utf8_lossy(frame_start(bytes, bom));
+    }
     let mut escape = Escape::default();
     let out: Vec<_> = bytes
         .iter()
         .copied()
         .filter(|b| escape.visible(*b))
         .collect();
-    String::from_utf8_lossy(frame_start(&out, bom)).into_owned()
+    Cow::Owned(String::from_utf8_lossy(frame_start(&out, bom)).into_owned())
 }
 
 #[derive(Default)]
@@ -1716,10 +1780,16 @@ impl Framing {
             allow_bom: bom,
             ..Self::default()
         };
-        for &byte in bytes {
-            state.push(byte);
-        }
+        state.extend(bytes);
         state
+    }
+    fn extend(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if self.prefix.len() == 8 && !self.declared {
+                return;
+            }
+            self.push(byte);
+        }
     }
     fn push(&mut self, byte: u8) {
         if !self.ansi.visible(byte) {
@@ -1864,7 +1934,11 @@ impl<'de> Deserialize<'de> for Unique {
 }
 
 fn parse(text: &str) -> Result<Value, String> {
-    let text = normalize(text)?;
+    let text = if text.contains(['N', 'I']) {
+        Cow::Owned(normalize(text)?)
+    } else {
+        Cow::Borrowed(text)
+    };
     serde_json::from_str::<Unique>(&text)
         .map(|v| v.0)
         .map_err(|e| e.to_string())

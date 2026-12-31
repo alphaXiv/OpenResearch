@@ -79,6 +79,24 @@ pub(crate) fn hand_over(path: &Path, snapshot: &Snapshot) {
     }
 }
 
+pub(crate) fn handed_over(data: &Path, run: &str, path: &Path) -> Option<Arc<Snapshot>> {
+    let stamp = Some(stamp_of(path)?);
+    let handed = received().lock().ok()?.get(run).cloned();
+    if let Some((_, snapshot)) = handed.filter(|(at, _)| *at == stamp) {
+        return Some(snapshot);
+    }
+    let slot = cache()
+        .ok()?
+        .slots
+        .get(&(data.to_path_buf(), run.to_owned()))
+        .cloned()?;
+    let held = slot.held().ok()??;
+    held.fold
+        .snapshot
+        .clone()
+        .filter(|_| held.stamps[0] == stamp)
+}
+
 fn log(line: std::fmt::Arguments) {
     let _ = writeln!(std::io::stderr(), "orx up: {line}");
 }

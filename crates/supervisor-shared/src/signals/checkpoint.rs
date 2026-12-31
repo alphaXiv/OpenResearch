@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-pub fn publish(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
+pub fn encode(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
     let bytes = serde_json::to_vec(snapshot)?;
     if bytes.len() > MAX_SNAPSHOT {
         return Err(io::Error::new(
@@ -17,10 +17,14 @@ pub fn publish(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
             "signal snapshot exceeds 16 MiB",
         ));
     }
-    publish_bytes(path, &bytes)
+    Ok(bytes)
 }
 
-fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn publish(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
+    publish_bytes(path, &encode(snapshot)?)
+}
+
+pub fn publish_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut options = OpenOptions::new();
@@ -154,7 +158,7 @@ pub fn load(path: &Path) -> io::Result<Option<Snapshot>> {
             .values()
             .any(|columns| columns.len() > MAX_ROW_COLUMNS)
         || snapshot.row_order.len() > MAX_ROWS
-        || serde_json::to_vec(&snapshot.rows)?.len() > MAX_ROW_BYTES
+        || super::json_len(&snapshot.rows) > MAX_ROW_BYTES
         || snapshot.latest.len() > 64
         || snapshot.phases.len() > 64
         || snapshot.series.values().any(|p| p.len() > 2048)
