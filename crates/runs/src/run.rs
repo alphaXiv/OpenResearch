@@ -378,6 +378,7 @@ pub struct RunOutcome {
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "crate::rules::Rule")]
     rule: Option<serde_json::Value>,
 }
 

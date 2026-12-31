@@ -1,15 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, CornerDownLeft, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
-import type { Harness, SwarmDetail, SwarmMember } from "@/api/api";
+import { useMemo, useRef, useState, type RefObject } from "react";
+import type { Harness, SwarmDetail, SwarmMember, SwarmPost } from "@/api/api";
+import { mutMarkSwarmRead } from "@/mutations/swarms";
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import type { TabOpenIntent } from "@/utils/tabPreview";
 import { useStableCallback } from "@/hooks/useStableCallback";
-import { useSwarmComposer } from "@/hooks/useSwarmComposer";
-import { useSwarmFeedScroll } from "@/hooks/useSwarmFeedScroll";
-import { useSwarmMentionCompletion } from "@/hooks/useSwarmMentionCompletion";
-import { useSwarmReadTracking } from "@/hooks/useSwarmReadTracking";
+import { useSwarmComposer } from "./useSwarmComposer";
+import { useSwarmFeedScroll } from "./useSwarmFeedScroll";
+import { useSwarmMentionCompletion } from "./useSwarmMentionCompletion";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "@/components/chat/ComposerEditor";
 import type { OpenFile } from "@/components/files/FileReference";
@@ -33,6 +33,37 @@ const EMPTY_CHIP_SOURCE: ChipSource = {
   isPath: () => false,
   attachment: () => undefined,
 };
+
+function useSwarmReadTracking({ swarm, posts, starting, composerRef, setBoardError }: {
+  swarm: SwarmDetail["swarm"];
+  posts: SwarmPost[];
+  starting: boolean;
+  composerRef: RefObject<ComposerEditorHandle | null>;
+  setBoardError: (error: string | null) => void;
+}) {
+  const workspace = useWorkspace();
+  const unreadDividerRef = useRef<HTMLDivElement>(null);
+  const firstUnreadPost = useMemo(
+    () => posts.find((post) => post.id > swarm.userLastReadPostId && post.authorKind !== "user") ?? null,
+    [posts, swarm.userLastReadPostId],
+  );
+  const latestPostId = posts.at(-1)?.id ?? 0;
+
+  const markAsRead = useStableCallback(async () => {
+    if (starting || latestPostId <= swarm.userLastReadPostId) return;
+    const focusedNew = unreadDividerRef.current?.contains(document.activeElement);
+    try {
+      await mutMarkSwarmRead.runAsHeadlessPromise(workspace, swarm.id, latestPostId, {});
+      setBoardError(null);
+      const focusLost = document.activeElement === document.body || unreadDividerRef.current?.contains(document.activeElement);
+      if (focusedNew && focusLost) composerRef.current?.focus();
+    } catch (err) {
+      setBoardError(err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  return { firstUnreadPost, unreadDividerRef, markAsRead };
+}
 
 export function SwarmBoardView({
   detail,

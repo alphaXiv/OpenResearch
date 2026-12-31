@@ -7,7 +7,7 @@ import { m } from "@/paraglide/messages.js";
 import { AcpAuth } from "./AcpAuthDialog";
 import { DeviceCode, HarnessSetup, SignInSteps } from "./HarnessSetupDialog";
 import { renderNote } from "@/components/chat/agentNote";
-import { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import { useAgentRefresh } from "./useAgentRefresh";
 import { RefreshAgents } from "./RefreshAgents";
 import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "@/components/ui";
 import { canConfigureHarness } from "@/utils/harnesses";

@@ -1,6 +1,5 @@
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useMachines } from "@/hooks/useMachines";
-import { useReportLocale } from "@/hooks/useReportLocale";
 import { machineStatus } from "@/components/settings/MachineStatus";
 import { showRemoteHostDialog } from "@/components/settings/RemoteHostDialog";
 import { WorkspaceConnection } from "./WorkspaceConnection";
@@ -20,10 +19,10 @@ import { WifiOff } from "lucide-react";
 import type { RuntimeInfo } from "@/api/api";
 import type { RemoteInstallPathsInfo, RemoteSessionInfo, RemoteSessionStatus } from "@/api/api.gen";
 import { autoDir, ltr } from "@/utils/i18n";
-import { setLocale } from "@/utils/locale";
+import { setLocale, useLocale } from "@/utils/locale";
 import { m } from "@/paraglide/messages.js";
 import { mutCreateScratchProject } from "@/mutations/projects";
-import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost } from "@/mutations/settings";
+import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost, reportLocale } from "@/mutations/settings";
 import { isLocale } from "@/paraglide/runtime.js";
 import { setThemePreference } from "@/utils/theme";
 import { taskLocation } from "@/utils/workspaceState";
@@ -600,6 +599,16 @@ function RemoteOverlay({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
+}
+
+function useReportLocale(connected: boolean) {
+  const workspace = useWorkspace();
+  const locale = useLocale();
+  useEffect(() => {
+    const report = new AbortController();
+    if (connected) void reportLocale(workspace, locale, report.signal);
+    return () => report.abort();
+  }, [workspace, locale, connected]);
 }
 
 export function RuntimeRoot() {

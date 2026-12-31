@@ -1,8 +1,8 @@
 import { autoDir } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
-import type { RunOutcome, RunRule } from "@/api/runMonitorTypes";
+import type { Rule, RunOutcome } from "@/api/api";
 
-export function Rules({ rules, outcome, heading }: { rules: RunRule[]; outcome: RunOutcome | null; heading: string }) {
+export function Rules({ rules, outcome, heading }: { rules: Rule[]; outcome: RunOutcome | null; heading: string }) {
   if (rules.length === 0) return null;
   const stopper = outcome?.by === "rule" ? outcome.rule?.name : undefined;
   return (

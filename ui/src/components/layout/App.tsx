@@ -20,14 +20,13 @@ import { SwarmScope } from "@/components/swarm/SwarmScope";
 import { Button, IconButton, Spinner, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { useExperimentNames } from "@/hooks/useExperimentNames";
 import { useMachines } from "@/hooks/useMachines";
-import { useRightPaneSearchHighlight } from "@/hooks/useRightPaneSearchHighlight";
-import { SWARM_BOARD_TAB, useRightPaneTabs } from "@/hooks/useRightPaneTabs";
-import { useSideChats } from "@/hooks/useSideChats";
-import { useSwarms, useTaskSwarm } from "@/hooks/useSwarms";
+import { useRightPaneSearchHighlight } from "./useRightPaneSearchHighlight";
+import { SWARM_BOARD_TAB, useRightPaneTabs } from "./useRightPaneTabs";
+import { useSideChats } from "./useSideChats";
+import { useSwarms, useTaskSwarm } from "./useSwarms";
 import { useStableCallback } from "@/hooks/useStableCallback";
-import { useTaskRoute } from "@/hooks/useTaskRoute";
+import { useTaskRoute } from "./useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutUpdateUiState } from "@/mutations/settings";
 import { m } from "@/paraglide/messages.js";
@@ -58,6 +57,33 @@ const EMPTY_STATE_CLASS_NAME = [
   "[&_p.empty-state-title]:font-normal [&_p.empty-state-title]:text-text",
   "[&_p.empty-state-hint]:text-lg [&_p.empty-state-hint]:text-subtext",
 ].join(" ");
+
+function useNameLookup(next: Map<string, string>) {
+  const current = useRef(next);
+  const unchanged = current.current.size === next.size
+    && [...next].every(([key, value]) => current.current.get(key) === value);
+  if (!unchanged) current.current = next;
+  const names = current.current;
+  return useCallback((idOrPrefix: string) => {
+    const exact = names.get(idOrPrefix);
+    if (exact) return exact;
+    const matches = [...names].filter(([id]) => id.startsWith(idOrPrefix));
+    return matches.length === 1 ? matches[0][1] : "";
+  }, [names]);
+}
+
+function useExperimentNames(projectId: string) {
+  const { listExperimentsQuery, listRunsQuery } = useWorkspace().queries;
+  const { data: experiments } = useQuery(listExperimentsQuery(projectId));
+  const { data: runs } = useQuery(listRunsQuery(projectId));
+  const locale = useLocale();
+  const [experimentNames, runNames] = useMemo(() => {
+    const unnamed = m.tree_experiment({}, { locale });
+    const names = new Map(experiments?.map((experiment) => [experiment.id, experiment.title?.trim() || experiment.slug || unnamed]));
+    return [names, new Map(runs?.map((run) => [run.id, names.get(run.experimentId) ?? unnamed]))];
+  }, [experiments, runs, locale]);
+  return { experimentName: useNameLookup(experimentNames), runExperimentName: useNameLookup(runNames) };
+}
 
 export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo; projectId: string; pane?: Pane }) {
   const { id: elementId } = useContext(WorkspaceDomContext);

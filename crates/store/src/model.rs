@@ -1,3 +1,4 @@
+use agents_contract::icon::{Icon, IconColor};
 use serde::{Deserialize, Serialize};
 
 pub fn scratch_root() -> std::path::PathBuf {
@@ -20,11 +21,23 @@ pub struct LocalProject {
     pub run_command: Option<String>,
     pub paper_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "ProjectIcon")]
     pub icon: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum ProjectIcon {
+    Agent(Icon),
+    File {
+        #[schemars(default, with = "IconColor")]
+        color: Option<IconColor>,
+        file: String,
+    },
 }
 
 impl LocalProject {
