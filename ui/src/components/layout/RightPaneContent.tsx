@@ -125,10 +125,10 @@ export function RightPaneContent({ project, route, tabs, swarm, chat, ready, art
         remote={remote}
         projectId={projectId}
         path={rightTab.path}
-        source={rightTab.source}
-        sessionId={inArtifacts ? activeSessionId ?? undefined : rightTab.sessionId}
-        gitRef={rightTab.ref}
-        line={rightTab.line}
+        source={rightTab.source ?? undefined}
+        sessionId={inArtifacts ? activeSessionId ?? undefined : rightTab.sessionId ?? undefined}
+        gitRef={rightTab.ref ?? undefined}
+        line={rightTab.line ?? undefined}
         branchLabel={inArtifacts || rightTab.source === "abs" ? undefined : rightTab.ref ?? rightTab.branchLabel ?? project.baselineBranch}
         artifactVersion={entry ? `${entry.modifiedAt}:${entry.size}` : null}
         artifactEntries={inArtifacts ? artifacts?.entries : undefined}
