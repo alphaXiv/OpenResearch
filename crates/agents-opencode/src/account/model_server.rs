@@ -133,8 +133,12 @@ pub async fn connect(req: Connect) -> Result<(String, bool)> {
         base_url: base,
         api_key: req.probe.api_key.clone(),
         models: BTreeMap::new(),
+        output_limits: BTreeMap::new(),
     });
     connection.api_key = req.probe.api_key;
+    if let Some(limit) = req.output_limit {
+        connection.output_limits.insert(req.model.clone(), limit);
+    }
     let created = connection
         .models
         .insert(req.model.clone(), req.context_window)

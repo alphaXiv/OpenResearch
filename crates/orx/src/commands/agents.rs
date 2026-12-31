@@ -45,6 +45,9 @@ pub enum AgentsCommand {
         /// The model's context window in tokens.
         #[arg(long, default_value_t = 32768)]
         context: usize,
+        /// The most tokens the model may output per response, if the endpoint rejects OpenCode's default. 0 goes back to the default.
+        #[arg(long)]
+        output: Option<usize>,
         /// The endpoint's API key.
         #[arg(long, conflicts_with = "key_env")]
         key: Option<String>,
@@ -96,6 +99,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
             url,
             model,
             context,
+            output,
             key,
             key_env,
             logo,
@@ -115,6 +119,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
                 },
                 model,
                 context_window: context,
+                output_limit: output,
             };
             let row = add_endpoint(&client, request, logo).await?;
             show(&row, args.json)?;
