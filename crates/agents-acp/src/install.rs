@@ -3,8 +3,9 @@ use async_trait::async_trait;
 use crate::process::native::{user_executable_path, COPIES};
 use agents_shared::accounts::installs::{installed, parse};
 use agents_shared::accounts::releases::{
-    archive, field, get_json, platform, reported_version, text, version, Format, Install, Release,
+    archive, field, get_json, platform, text, version, Format, Install, Release,
 };
+use agents_shared::detect::{select_working_from, BinProbe};
 use system::error::{anyhow, Result};
 
 pub(crate) struct Kimi;
@@ -91,13 +92,26 @@ impl Install for Omp {
     }
 }
 
-async fn installed_major(key: &str) -> Option<u64> {
-    let copy = COPIES.iter().find(|copy| copy.key == key)?;
-    if let Some((_, version)) = installed(copy) {
-        return Some(version.major);
+async fn installed_major(key: &str) -> Result<Option<u64>> {
+    let copy = COPIES.iter().find(|copy| copy.key == key);
+    if let Some((_, version)) = copy.and_then(installed) {
+        return Ok(Some(version.major));
     }
-    let bin = user_executable_path(key)?;
-    Some(parse(&reported_version(key, &bin).await.ok()?)?.major)
+    let candidates = user_executable_path(key).into_iter().collect();
+    match select_working_from(candidates, None, copy, None).await {
+        None | Some((_, BinProbe::Broken(_))) => Ok(None),
+        Some((bin, probe)) => match probe {
+            BinProbe::Answered(Some(line)) => parse(&line),
+            _ => None,
+        }
+        .map(|version| Some(version.major))
+        .ok_or_else(|| {
+            anyhow!(
+                "Could not read the version of {}. Try again.",
+                bin.display()
+            )
+        }),
+    }
 }
 
 #[async_trait]
@@ -109,7 +123,7 @@ impl Install for Grok {
             named_platform("aarch64"),
             std::env::consts::EXE_SUFFIX
         );
-        if installed_major("grok").await == Some(1) {
+        if installed_major("grok").await? == Some(1) {
             let tag = text(client, &format!("{base}/stable")).await?;
             return Ok(Release {
                 version: version(&tag)?,
