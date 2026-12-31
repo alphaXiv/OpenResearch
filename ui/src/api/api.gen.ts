@@ -220,9 +220,11 @@ export type CurrentUser = { id: string; email: string; firstName: string | null;
 
 export type DashboardLocale = { locale: string };
 
+export type DataDirMoveStatus = { state: "moving" } | { oldPathLeft?: string | null; state: "done" } | { error: string; state: "failed" };
+
 export type DataDirReq = { path: string };
 
-export type DataDirSettings = { current: string; defaultPath: string; isDefault: boolean; source: DataDirSource };
+export type DataDirSettings = { current: string; defaultPath: string; isDefault: boolean; source: DataDirSource; lastMove?: DataDirMoveStatus | null };
 
 export type DataDirSource = "env" | "config" | "xdg" | "default";
 

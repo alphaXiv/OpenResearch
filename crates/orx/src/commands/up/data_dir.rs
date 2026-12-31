@@ -7,9 +7,43 @@ pub(super) struct DataDirSettings {
     default_path: String,
     is_default: bool,
     source: system::paths::DataDirSource,
+    last_move: Option<DataDirMoveStatus>,
 }
 
-fn data_dir_json() -> DataDirSettings {
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum DataDirMoveStatus {
+    Moving,
+    Done { old_path_left: Option<String> },
+    Failed { error: String },
+}
+
+const FINISHED_MOVE_ENV: &str = "ORX_FINISHED_DATA_DIR_MOVE";
+
+pub(super) fn take_move_finished_before_restart() -> Option<DataDirMoveStatus> {
+    let finished = std::env::var(FINISHED_MOVE_ENV).ok()?;
+    std::env::remove_var(FINISHED_MOVE_ENV);
+    match serde_json::from_str(&finished) {
+        Ok(status) => Some(status),
+        Err(error) => {
+            eprintln!("orx up: could not read how the data directory move ended: {error}");
+            None
+        }
+    }
+}
+
+pub(super) fn keep_finished_move_for_restart(state: &Server) {
+    match &*state.lifecycle.last_data_dir_move.lock().unwrap() {
+        None | Some(DataDirMoveStatus::Moving) => {}
+        Some(finished) => std::env::set_var(FINISHED_MOVE_ENV, json!(finished).to_string()),
+    }
+}
+
+fn data_dir_json(state: &Server) -> DataDirSettings {
     use system::paths::DataDirSource;
     let current = system::paths::data_dir();
     let default = system::paths::default_data_dir();
@@ -19,6 +53,7 @@ fn data_dir_json() -> DataDirSettings {
         default_path: default.to_string_lossy().into_owned(),
         is_default: matches!(source, DataDirSource::Xdg | DataDirSource::Default),
         source,
+        last_move: state.lifecycle.last_data_dir_move.lock().unwrap().clone(),
     }
 }
 
@@ -35,11 +70,11 @@ impl command::Command for GetDataDir {
     type Cx = command::Cx;
 
     async fn handle(
-        _: command::Cx,
+        cx: command::Cx,
         (): (),
         (): (),
     ) -> std::result::Result<DataDirSettings, ApiError> {
-        tokio::task::spawn_blocking(data_dir_json)
+        tokio::task::spawn_blocking(move || data_dir_json(&cx.state))
             .await
             .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))
     }
@@ -178,7 +213,7 @@ impl command::Command for SetDataDir {
         agents::shutdown().await;
         state.lifecycle.reopen.store(true, Ordering::SeqCst);
         state.lifecycle.restart.notify_one();
-        Ok(data_dir_json())
+        Ok(data_dir_json(&state))
     }
 }
 
@@ -237,8 +272,11 @@ async fn move_data_dir(
         ));
     }
     let held = Hold::session(PendingSession::new(SessionKind::DataDirectoryMove, None));
+    let last_move = state.lifecycle.last_data_dir_move.clone();
+    *last_move.lock().unwrap() = Some(DataDirMoveStatus::Moving);
 
     let release = |state: &Server| {
+        *state.lifecycle.last_data_dir_move.lock().unwrap() = None;
         state
             .lifecycle
             .data_dir_move_in_progress
@@ -419,19 +457,24 @@ async fn move_data_dir(
         })
         .await;
 
+        let fail = |error: String| {
+            *last_move.lock().unwrap() = Some(DataDirMoveStatus::Failed {
+                error: error.clone(),
+            });
+            events.emit(UiEvent::DataDirMoveError { error });
+        };
         match result {
             Ok(Ok(outcome)) => {
+                *last_move.lock().unwrap() = Some(DataDirMoveStatus::Done {
+                    old_path_left: outcome.old_path_left.clone(),
+                });
                 dashboard_locks.lock().unwrap().push(next_lock);
                 agents::shutdown().await;
                 events.emit(UiEvent::DataDirMoveDone(outcome));
                 reopen.store(true, Ordering::SeqCst);
             }
-            Ok(Err(e)) => events.emit(UiEvent::DataDirMoveError {
-                error: e.to_string(),
-            }),
-            Err(e) => events.emit(UiEvent::DataDirMoveError {
-                error: format!("move task panicked: {e}"),
-            }),
+            Ok(Err(e)) => fail(e.to_string()),
+            Err(e) => fail(format!("move task panicked: {e}")),
         }
         let _ = leases
             .at(&source_data_dir)

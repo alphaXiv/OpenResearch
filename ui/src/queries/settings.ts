@@ -453,16 +453,23 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
 export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient } = ws;
   const { invalidateFamilies } = ws.invalidation;
-  const { dataDirMoveQuery, getEngineHostsQuery, getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
+  const { dataDirMoveQuery, getDataDirQuery, getEngineHostsQuery, getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
   const scope = ws.workspaceScope();
   const { queryKey: moveKey } = dataDirMoveQuery();
   const shownMove = () => queryClient.getQueryData(moveKey);
   const showMove = (move: DataDirMove) => { queryClient.setQueryData(moveKey, move); };
+  const showLastMove = async () => {
+    const { lastMove } = await queryClient.query({ ...getDataDirQuery(), staleTime: 0 });
+    if (shownMove()?.kind !== "moving" || lastMove?.state === "moving") return;
+    if (!lastMove) showMove({ kind: "idle" });
+    else if (lastMove.state === "done") showMove({ kind: "done", oldPathLeft: lastMove.oldPathLeft });
+    else showMove({ kind: "error", message: lastMove.error });
+  };
 
   return {
     resync({ cause }) {
       if (cause === "interrupted") void refreshHarnesses(true).catch(() => {});
-      if (shownMove()?.kind === "moving") showMove({ kind: "idle" });
+      if (shownMove()?.kind === "moving") void showLastMove().catch(() => {});
     },
     "host.updated"(host) {
       const { queryKey } = getEngineHostsQuery();

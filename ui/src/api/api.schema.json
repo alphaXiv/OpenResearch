@@ -9605,6 +9605,56 @@
         "locale"
       ]
     },
+    "DataDirMoveStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "moving"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "oldPathLeft": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "state",
+            "error"
+          ]
+        }
+      ]
+    },
     "DataDirReq": {
       "type": "object",
       "properties": {
@@ -9630,6 +9680,16 @@
         },
         "source": {
           "$ref": "#/$defs/DataDirSource"
+        },
+        "lastMove": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataDirMoveStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
