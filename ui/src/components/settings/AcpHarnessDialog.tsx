@@ -11,6 +11,7 @@ import { m } from "@/paraglide/messages.js";
 import { mutSaveAcpHarness } from "@/mutations/settings";
 import { OptionPicker } from "@/components/chat/ModelPicker";
 import { Button, DialogContent, DialogTitle, Input } from "@/components/ui";
+import { errorText } from "@/utils/errorText";
 
 export function AcpHarnessDialog({ definition, customOnly = false, cancel, confirm, isDisabled, isPending, errorMessage, onSaved }: DialogContentProps<() => Promise<void>> & {
   customOnly?: boolean;
@@ -20,7 +21,6 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
-  const { workspaceKey } = workspace;
   const { call } = workspace;
 
   const cancelled = useRef(false);
@@ -31,7 +31,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     return () => { cancelled.current = true; };
   }, []);
 
-  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: () => call("harnesses.acp.presets", null, null), enabled: !customOnly });
+  const presets = useQuery({ ...workspace.queries.listAcpPresetsQuery(), enabled: !customOnly });
   const [preset, setPreset] = useState<string | null>(definition || customOnly ? "custom" : null);
   const [name, setName] = useState(definition?.name ?? "");
   const [command, setCommand] = useState(definition ? formatAcpCommand(definition.executable, definition.arguments ?? []) : "");
@@ -77,7 +77,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
         }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorText(error);
       const detail = preset !== "custom" && message.includes("Executable not found") ? `${name}: ${m.onboarding_not_detected()}` : message;
       if (!test) throw new Error(detail);
       if (!cancelled.current) setError(detail);
