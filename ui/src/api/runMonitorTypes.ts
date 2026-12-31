@@ -1,4 +1,4 @@
-import type { ChatActiveRun } from "./api";
+import type { ChatActiveRun, Rule } from "./api";
 
 /** A measurement as the server keeps it; JSON can't carry NaN, so it arrives as "NaN", "Infinity" or "-Infinity". */
 export type SignalValue = number | string | null;
@@ -21,12 +21,6 @@ export type VersusBy = "step" | "final";
 export interface Sentence {
   template: string;
   t: number;
-}
-
-export interface RunRule {
-  name: string;
-  text: string;
-  does: "stop" | "ask";
 }
 
 export interface SignalSpec {
@@ -173,13 +167,6 @@ export interface RunMonitorSummary {
   asOf: number;
 }
 
-export interface RunOutcome {
-  by: "user" | "agent" | "rule";
-  rule?: RunRule;
-  at: number;
-  reason?: string | null;
-}
-
 export interface Phase {
   name: string;
   of: number | null;
@@ -279,7 +266,7 @@ export interface RunMonitor {
   setup: Setup | null;
   revising: boolean;
   brief: { label: BriefLabel; text: string }[];
-  rules: RunRule[];
+  rules: Rule[];
   statusText: string;
 }
 

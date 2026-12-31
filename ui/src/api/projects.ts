@@ -1,27 +1,27 @@
 import { routePath } from "./apiPath";
 import type { Commands, CreateProjectReq, OperationAnswer, OperationResult } from "./api.gen";
-import type { CreateProjectResult, OnboardingSelection, OperationProgress, ProjectIcon, ShareChoice, SharedSource } from "./api";
+import type { OnboardingSelection, OperationProgress, ProjectIcon, ShareChoice, SharedSource } from "./api";
 import { ConnectionLostError, type WorkspaceClient } from "./client";
 import type { Requests } from "./requests";
 import type { WorkspaceInvalidation } from "@/queries/invalidation";
 import type { ProjectWorkspace } from "@/utils/workspaceState";
-import { toProject, toProjectWorkspace } from "./wire";
 import { m } from "@/paraglide/messages.js";
 
 export function createProjectsApi(client: WorkspaceClient, { refuse, json, write, writeJson, request, call }: Requests, { invalidateProject, invalidateProjects }: WorkspaceInvalidation) {
   const { workspaceScope, isCurrentScope } = client;
 
   const listProjects = (signal?: AbortSignal) =>
-    call("projects.list", null, null, signal).then((r) => r.projects.map(toProject));
+    call("projects.list", null, null, signal).then((r) => r.projects);
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
-    call("projects.uiState.get", { id: projectId }, null, signal).then((saved) => saved && toProjectWorkspace(saved));
+    call("projects.uiState.get", { id: projectId }, null, signal);
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
-    request("projects.uiState.set", { id: projectId }, state, { keepalive }).then((r) => json(r, "projects.uiState.set")).then(toProjectWorkspace);
+    request("projects.uiState.set", { id: projectId }, state, { keepalive }).then((r) => json(r, "projects.uiState.set"));
+
   const completeOnboarding = (selection: OnboardingSelection) =>
     call("onboarding.complete", null, selection).then((r) => ({
-      project: toProject(r.project),
+      project: r.project,
       selection: {
         ...r.selection,
         model: r.selection.model ?? null,
@@ -31,19 +31,19 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
     }));
 
   const createProject = (body: CreateProjectReq) =>
-    call("projects.create", null, body).then((r): CreateProjectResult => ({ ...r, project: toProject(r.project) }));
+    call("projects.create", null, body);
 
   const createScratchProject = () =>
-    call("projects.createScratch", null, null).then((r) => toProject(r.project));
+    call("projects.createScratch", null, null).then((r) => r.project);
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
-    call("projects.update", { id: projectId }, body).then((r) => toProject(r.project));
+    call("projects.update", { id: projectId }, body).then((r) => r.project);
 
   const enableProjectGithub = (projectId: string, organization?: string) =>
-    call("projects.github.enable", { id: projectId }, organization ? { organization } : {}).then((r) => ({ ...r, project: toProject(r.project) }));
+    call("projects.github.enable", { id: projectId }, organization ? { organization } : {});
 
   const disableProjectGithub = (projectId: string) =>
-    call("projects.github.disable", { id: projectId }, null).then((r) => ({ ...r, project: toProject(r.project) }));
+    call("projects.github.disable", { id: projectId }, null);
 
   async function shareProject(projectId: string, options: ShareChoice) {
     const init = {
@@ -110,7 +110,7 @@ export function createProjectsApi(client: WorkspaceClient, { refuse, json, write
     };
     const result = await followOperation(await json(await start(), "projects.import"), invalidateProjects, onProgress);
     if (!("missingBranches" in result)) throw new Error("The import operation answered with a published project");
-    return { ...result, project: toProject(result.project) };
+    return result;
   };
 
   return {
