@@ -319,6 +319,11 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     queryFn: () => call("harnesses.acp.list", null, null),
   });
 
+  const listAcpPresetsQuery = () => queryOptions({
+    queryKey: workspaceKey("getAcpPresets"),
+    queryFn: () => call("harnesses.acp.presets", null, null),
+  });
+
   const listLatexTemplatesQuery = () => queryOptions({
     queryKey: workspaceKey("listLatexTemplates"),
     queryFn: ({ signal }) => call("latexTemplates.list", null, null, signal).then((r) => r.templates),
@@ -431,6 +436,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     getSkillsQuery,
     getSkillContentQuery,
     listAcpHarnessesQuery,
+    listAcpPresetsQuery,
     listLatexTemplatesQuery,
     listUserSkillsQuery,
     getInstructionsQuery,
