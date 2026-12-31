@@ -21,7 +21,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
 
   const workspace = useWorkspace();
   const { workspaceKey } = workspace;
-  const { listAcpPresets, testAcpHarness } = workspace.api;
+  const { call } = workspace;
 
   const cancelled = useRef(false);
   if (isDisabled && !isPending) cancelled.current = true;
@@ -31,7 +31,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     return () => { cancelled.current = true; };
   }, []);
 
-  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: listAcpPresets, enabled: !customOnly });
+  const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: () => call("harnesses.acp.presets", null, null), enabled: !customOnly });
   const [preset, setPreset] = useState<string | null>(definition || customOnly ? "custom" : null);
   const [name, setName] = useState(definition?.name ?? "");
   const [command, setCommand] = useState(definition ? formatAcpCommand(definition.executable, definition.arguments ?? []) : "");
@@ -63,11 +63,11 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     setError(null);
     try {
       if (test) {
-        const result = await testAcpHarness(launch);
+        const result = await call("harnesses.acp.test", null, launch);
         if (!cancelled.current) setConnected(result.agentInfo?.version ?? "");
       } else {
         if (preset !== "custom") {
-          const result = await testAcpHarness(launch);
+          const result = await call("harnesses.acp.test", null, launch);
           const selected = presets.data?.find((option) => option.id === preset);
           if (!selected) return;
           const unchanged = selected.name === launch.name && selected.executable === launch.executable && (selected.arguments ?? []).length === launch.arguments.length && (selected.arguments ?? []).every((argument, index) => argument === launch.arguments[index]);

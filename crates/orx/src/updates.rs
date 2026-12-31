@@ -754,8 +754,7 @@ fn spawn_background_update() {
 
 fn updater_command() -> Result<tokio::process::Command> {
     let mut cmd = system::process::tokio_command(system::paths::spawnable_exe()?);
-    cmd.args(["update", "--background"])
-        .stdin(std::process::Stdio::null());
+    cmd.args(["update", "--background"]);
     // Own process group, so a Ctrl-C — or an agent killing the group it spawned
     // `orx` in — can't land between the two renames that swap the binary.
     #[cfg(unix)]
@@ -907,7 +906,7 @@ pub fn status() -> UpdateStatus {
         can_restart: true,
         instance: instance_id(),
         build: current_build_id(),
-        dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
+        dashboard_protocol: remote_app::gateway::DASHBOARD_PROTOCOL,
         installed_tag: restart_target
             .as_ref()
             .and_then(|(_, tag)| (!tag.is_empty()).then(|| tag.to_string())),
@@ -1254,7 +1253,6 @@ pub(crate) fn check_required_dashboard_protocol(
     let mut child = system::process::command(executable)
         .args(prefix_args)
         .args(["--no-telemetry", "version", "--dashboard-protocol"])
-        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()

@@ -4,10 +4,10 @@ sqlite_integer_primary_key_is_bigint = true
 patch_file = "../account/src/db/schema.patch"
 filter = { only_tables = ["^dismissed_announcements$", "^telemetry_pending_events$", "^ui_state$"] }
 
-[print_schema.remote]
-file = "../remote/src/db/schema.rs"
+[print_schema.ssh]
+file = "../ssh/src/db/schema.rs"
 sqlite_integer_primary_key_is_bigint = true
-patch_file = "../remote/src/db/schema.patch"
+patch_file = "../ssh/src/db/schema.patch"
 filter = { only_tables = ["^hosts$", "^host_roots$"] }
 
 [print_schema.projects]

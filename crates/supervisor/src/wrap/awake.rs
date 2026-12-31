@@ -87,7 +87,7 @@ mod os {
 #[cfg(not(target_os = "macos"))]
 mod os {
     use std::io;
-    use std::process::{ChildStdin, Command, Stdio};
+    use std::process::{ChildStdin, Stdio};
 
     pub(crate) type Held = ChildStdin;
 
@@ -98,7 +98,7 @@ mod os {
   echo "orx-host: could not keep this machine awake for run $2: systemd-inhibit exited with $?" >&2; } &"#;
 
     pub(super) fn hold(run: &str) -> io::Result<Held> {
-        let mut shell = Command::new("/bin/sh")
+        let mut shell = crate::exec::command("/bin/sh")
             .args(["-c", INHIBIT, "orx-host"])
             .arg(format!("Experiment run {run}"))
             .arg(run)

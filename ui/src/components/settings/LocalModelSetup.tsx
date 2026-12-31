@@ -2,7 +2,8 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, Link2, RefreshCw } from "lucide-react";
-import { UnlistedError, type LocalModelConnection } from "@/api/api";
+import type { LocalModelConnection } from "@/api/api";
+import { UnlistedError } from "@/api/apiErrors";
 import { fmtMemory, ltr } from "@/utils/i18n";
 
 import { m } from "@/paraglide/messages.js";
@@ -63,14 +64,14 @@ function unlisted(error: unknown) {
 }
 
 export function useLocalServers() {
-  const { api, workspaceKey } = useWorkspace();
+  const { call, workspaceKey } = useWorkspace();
   return useQuery({
     queryKey: workspaceKey("localServers"),
     queryFn: async () => {
       const addresses = [...new Set(SERVERS.filter((server) => server.icon).map((server) => server.url))];
       const answers = await Promise.all(addresses.map(async (url): Promise<LocalServer | null> => {
         try {
-          const { models, ownedBy } = await api.discoverLocalModels({ baseUrl: url, apiKey: "" });
+          const { models, ownedBy } = await call("localModels.discover", null, { baseUrl: url, apiKey: "" });
           return { server: serverAt(url, ownedBy) ?? { ...CUSTOM, url }, models, ownedBy: ownedBy ?? null, needsKey: false };
         } catch (error) {
           const code = unlisted(error);
@@ -88,7 +89,7 @@ export function useLocalServers() {
 
 export function useLocalModelForm(disabled: boolean) {
   const { getHarnessesQuery } = useWorkspace().queries;
-  const { discoverLocalModels } = useWorkspace().api;
+  const { call } = useWorkspace();
 
   const harnesses = useQuery(getHarnessesQuery());
   const installed = harnesses.data?.find((harness) => harness.id === "opencode")?.installed ?? false;
@@ -128,7 +129,7 @@ export function useLocalModelForm(disabled: boolean) {
     list(found.models, found.ownedBy);
   };
 
-  const probe = useMutation({ mutationFn: discoverLocalModels });
+  const probe = useMutation({ mutationFn: (server: { baseUrl: string; apiKey: string }) => call("localModels.discover", null, server) });
   const context = Number(contextWindow);
   const busy = probe.isPending || disabled;
   const found = models.length > 0;

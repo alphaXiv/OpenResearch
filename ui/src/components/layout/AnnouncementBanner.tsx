@@ -11,11 +11,11 @@ const reportedShown = new Set<string>();
 
 export function AnnouncementBanner({ hasSidebar = false }: { hasSidebar?: boolean }) {
   const workspace = useWorkspace();
-  const { api, queryClient } = workspace;
+  const { api, call, queryClient } = workspace;
   const query = workspace.queries.getAnnouncementQuery();
   const { data } = useQuery(query);
   const dismiss = useMutation({
-    mutationFn: ({ id }: { id: string; action: "clicked" | "dismissed" }) => api.dismissAnnouncement(id),
+    mutationFn: ({ id }: { id: string; action: "clicked" | "dismissed" }) => call("announcement.dismiss", null, { id }),
     onMutate: () => queryClient.cancelQueries({ queryKey: query.queryKey }),
     onSuccess: async (_, { id, action }) => {
       if (action === "dismissed") api.captureUiEvent({ name: "announcement", announcement: id, action });

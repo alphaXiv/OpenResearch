@@ -7,7 +7,6 @@ use std::io;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use supervisor_shared::files::{lock, nonce, publish, read_json};
 use supervisor_shared::folder::{
@@ -138,14 +137,13 @@ pub fn wrap(dir: &Path, keep_awake: bool) -> io::Result<()> {
         Ok(error_log) => error_log,
         Err(error) => return spawn_failed(step("open log")(error)),
     };
-    let mut command = Command::new("bash");
+    let mut command = exec::command("bash");
     command
         .arg("run.sh")
         .current_dir(dir)
         .envs(&intent.env)
         .env("ORX_RUN_TAG", &tag)
         .env("ORX_NOTIFY_FILE", dir.join("notify"))
-        .stdin(Stdio::null())
         .stdout(log)
         .stderr(error_log);
     let child = match command.spawn() {
@@ -317,7 +315,7 @@ fn unpack(dir: &Path) -> io::Result<()> {
     let part = delivery::fresh_part(dir)?;
     let cancel = dir.join("cancel.req");
     let result = exec::run(
-        Command::new("tar")
+        exec::command("tar")
             .args(["-xf", "source.tar", "-C"])
             .arg(&part)
             .current_dir(dir),
@@ -387,7 +385,7 @@ fn stop(
     if initial && has_hook {
         retry(dir, child, direct_status, |_, _| {
             let result = exec::run(
-                Command::new("bash").arg("cancel.sh").current_dir(dir),
+                exec::command("bash").arg("cancel.sh").current_dir(dir),
                 &[],
                 HOOK_TIMEOUT,
                 &|| false,

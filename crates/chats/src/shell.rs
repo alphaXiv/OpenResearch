@@ -302,7 +302,6 @@ impl Chats {
             .arg("-c")
             .arg(&command)
             .current_dir(&cwd)
-            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);

@@ -25,7 +25,7 @@ const renamedPath = (path: string, newName: string) => {
 
 export const mutDeleteArtifact = mutations.define({
   id: "files/artifact-delete",
-  mutate: (ws: Workspace, projectId: string, path: string) => ws.api.deleteArtifact(projectId, path),
+  mutate: (ws: Workspace, projectId: string, path: string) => ws.call("artifacts.delete", { id: projectId }, { path }),
   optimistic({ helpers, args: [ws, projectId, path] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.getArtifactsQuery(projectId), (artifacts) =>
       ({ ...artifacts, entries: editArtifact(artifacts.entries, path, () => null) }));
@@ -38,7 +38,7 @@ export const mutDeleteArtifact = mutations.define({
 
 export const mutManageArtifactFile = mutations.define({
   id: "files/artifact-manage",
-  mutate: (ws: Workspace, projectId: string, path: string, action: api.FileAction) => ws.api.manageArtifactFile(projectId, path, action),
+  mutate: (ws: Workspace, projectId: string, path: string, action: api.FileAction) => ws.call("artifacts.manage", { id: projectId }, { path, ...action }),
   optimistic({ helpers, args: [ws, projectId, path, action] }) {
     if (action.action === "duplicate") return;
     const newName = action.action === "rename" ? action.newName : null;
@@ -56,7 +56,7 @@ export const mutManageArtifactFile = mutations.define({
 export const mutManageProjectFile = mutations.define({
   id: "files/checkout-manage",
   mutate: (ws: Workspace, projectId: string, sessionId: string | undefined, path: string, action: api.FileAction) =>
-    ws.api.manageProjectFile(projectId, path, action, { sessionId }),
+    ws.call("files.manage", { id: projectId }, { path, ...action, sessionId }),
   optimistic({ helpers, args: [ws, projectId, sessionId, path, action] }) {
     if (action.action === "duplicate") return;
     const inside = (entry: string) => entry === path || entry.startsWith(`${path}/`);
@@ -77,7 +77,7 @@ export const mutManageProjectFile = mutations.define({
 export const mutSaveProjectFile = mutations.define({
   id: "files/checkout-save",
   mutate: (ws: Workspace, projectId: string, sessionId: string | undefined, path: string, content: string, expectedVersion: string) =>
-    ws.api.saveProjectFile(projectId, path, content, { sessionId, expectedVersion }),
+    ws.call("files.write", { id: projectId }, { path, content, sessionId, expectedVersion }),
   optimistic({ args: [ws, projectId, sessionId, path, content], onSuccess }) {
     onSuccess(({ version }) => ws.queryClient.setQueriesData<api.ProjectFile>({
       queryKey: ws.workspaceKey("getProjectFile", projectId),
@@ -96,7 +96,7 @@ export const mutSaveProjectFile = mutations.define({
 export const mutSaveArtifactFile = mutations.define({
   id: "files/artifact-save",
   mutate: (ws: Workspace, projectId: string, path: string, content: string, expectedVersion: string) =>
-    ws.api.saveArtifactFile(projectId, path, content, { expectedVersion }),
+    ws.call("artifacts.write", { id: projectId }, { path, content, expectedVersion }),
   optimistic({ args: [ws, projectId, path, content], onSuccess }) {
     onSuccess(({ version }) => {
       ws.queryClient.setQueryData<api.FileTextBody | null>(

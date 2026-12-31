@@ -2,13 +2,14 @@ import type { Api } from "@/api/api";
 import { applyMonitorEvent, monitorBehind } from "./runMonitorRevision";
 import type { LiveEventHandlers } from "@/api/events";
 import type { WorkspaceClient } from "@/api/client";
+import type { Requests } from "@/api/requests";
 import type { Workspace } from "@/hooks/useWorkspace";
 import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
 import { emptyProjectWorkspace } from "@/utils/workspaceState";
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import type * as api from "@/api/api";
 
-export function createProjectQueries(client: WorkspaceClient, api: Api) {
+export function createProjectQueries(client: WorkspaceClient, api: Api, call: Requests["call"]) {
   const { workspaceKey } = client;
 
   const listProjectsQuery = () => queryOptions({
@@ -19,13 +20,13 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
 
   const listProjectActivityQuery = () => queryOptions({
     queryKey: workspaceKey("listProjectActivity"),
-    queryFn: ({ signal }) => api.listProjectActivity(signal),
+    queryFn: ({ signal }) => call("projects.activity", null, null, signal).then((r) => r.activity),
     staleTime: 30_000,
   });
 
   const getUiStateQuery = () => queryOptions({
     queryKey: workspaceKey("getUiState"),
-    queryFn: ({ signal }) => api.getUiState(signal),
+    queryFn: ({ signal }) => call("settings.uiState.get", null, null, signal),
     staleTime: 300_000,
   });
 
@@ -38,49 +39,49 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
 
   const getProjectPathStatusQuery = (path = "") => queryOptions({
     queryKey: workspaceKey("getProjectPathStatus", path),
-    queryFn: ({ signal }) => api.getProjectPathStatus(path, signal),
+    queryFn: ({ signal }) => call("projectPath.status", null, { path: path || null }, signal),
     staleTime: 30_000,
   });
 
   const searchPapersQuery = (q: string) => queryOptions({
     queryKey: workspaceKey("searchPapers", q),
-    queryFn: ({ signal }) => api.searchPapers(q, signal),
+    queryFn: ({ signal }) => call("papers.search", null, { q }, signal).then((r) => r.papers),
     staleTime: 300_000,
   });
 
   const githubAccountQuery = () => queryOptions({
     queryKey: workspaceKey("githubAccount"),
-    queryFn: ({ signal }) => api.githubAccount(signal),
+    queryFn: ({ signal }) => call("github.account", null, null, signal),
     staleTime: 300_000,
   });
 
   const githubOrganizationsQuery = () => queryOptions({
     queryKey: workspaceKey("githubOrganizations"),
-    queryFn: ({ signal }) => api.githubOrganizations(signal),
+    queryFn: ({ signal }) => call("github.organizations", null, null, signal),
     staleTime: 300_000,
   });
 
   const githubProjectRepoPreviewQuery = (name: string) => queryOptions({
     queryKey: workspaceKey("githubProjectRepoPreview", name),
-    queryFn: ({ signal }) => api.githubProjectRepoPreview(name, signal),
+    queryFn: ({ signal }) => call("github.projectRepoPreview", null, { name }, signal),
     staleTime: 30_000,
   });
 
   const repoAccessQuery = (owner: string, repo: string) => queryOptions({
     queryKey: workspaceKey("repoAccess", owner, repo),
-    queryFn: ({ signal }) => api.repoAccess(owner, repo, signal),
+    queryFn: ({ signal }) => call("github.repoAccess", null, { owner, repo }, signal),
     staleTime: 30_000,
   });
 
   const resolvePaperQuery = (id: string) => queryOptions({
     queryKey: workspaceKey("resolvePaper", id),
-    queryFn: ({ signal }) => api.resolvePaper(id, signal),
+    queryFn: ({ signal }) => call("papers.resolve", null, { id }, signal).then((r) => r.paper),
     staleTime: 3_600_000,
   });
 
   const getProjectStarterPromptsQuery = (projectId: string, harness: api.HarnessId, model: string | null, locale: string, profile: string | null) => queryOptions({
     queryKey: workspaceKey("getProjectStarterPrompts", projectId, harness, model, locale, profile),
-    queryFn: ({ signal }) => api.getProjectStarterPrompts(projectId, harness, model, locale, profile, signal),
+    queryFn: ({ signal }) => call("projects.starterPrompts", { id: projectId }, { harness, model: model || null, profile: profile || null, locale }, signal),
     staleTime: 300_000,
     refetchOnWindowFocus: false,
     retryOnMount: false,
@@ -88,12 +89,12 @@ export function createProjectQueries(client: WorkspaceClient, api: Api) {
 
   const getProjectLinkQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("getProjectLink", projectId),
-    queryFn: ({ signal }) => api.getProjectLink(projectId, signal),
+    queryFn: ({ signal }) => call("projects.link", { id: projectId }, null, signal),
   });
 
   const listExperimentsQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("listExperiments", projectId),
-    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.listExperiments(projectId, signal), mergeLiveList),
+    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => call("experiments.list", { id: projectId }, null, signal).then((r) => r.experiments), mergeLiveList),
     staleTime: 30_000,
   });
 

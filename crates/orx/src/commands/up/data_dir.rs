@@ -249,7 +249,7 @@ async fn move_data_dir(
     let data_dir_guard = state.lifecycle.data_dir_gate.clone().lock_owned().await;
     let source_data_dir = system::paths::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = remote::ssh::service::shutdown_idle().await {
+    if let Err(error) = ssh::service::shutdown_idle().await {
         release(&state);
         return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
     }
