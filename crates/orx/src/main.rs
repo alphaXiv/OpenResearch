@@ -1208,6 +1208,10 @@ const OWNERS: store::Owners = store::Owners {
     turns: &turns::db::TurnTables,
 };
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     #[cfg(unix)]
     if let Some(error) = ssh::shell::stand_in() {
