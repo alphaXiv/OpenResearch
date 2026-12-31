@@ -73,7 +73,12 @@ export interface Destination {
 export function parseDestination(pathname: string): Destination | null {
   if (pathname === "/projects") return { kind: "home" };
   const parts = pathname.split("/");
-  if (parts[0] !== "" || parts[1] !== "projects" || !parts[2]) return null;
+  if (parts[0] !== "") return null;
+  if (parts[1] === "settings" && parts.length === 3) {
+    const section = parts[2];
+    return isSettingsSection(section) && section !== "project" ? { kind: "settings", section } : null;
+  }
+  if (parts[1] !== "projects" || !parts[2]) return null;
   let projectId: string;
   let leaf: string;
   try { projectId = decodeURIComponent(parts[2]); leaf = decodeURIComponent(parts[4] ?? ""); } catch { return null; }
