@@ -2,6 +2,7 @@ import type { LiveEventHandlers } from "@/api/events";
 import { upsertEngineHost } from "./engineHosts";
 import type { Api } from "@/api/api";
 import type { WorkspaceClient } from "@/api/client";
+import type { Requests } from "@/api/requests";
 import { markLiveUpdate, readLiveSnapshot } from "./live";
 import type { Workspace } from "@/hooks/useWorkspace";
 import { queryOptions, skipToken, useQuery } from "@tanstack/react-query";
@@ -15,78 +16,78 @@ export type DataDirMove =
   | { kind: "done"; oldPathLeft?: string | null }
   | { kind: "error"; message: string };
 
-export function createSettingsQueries(client: WorkspaceClient, api: Api) {
+export function createSettingsQueries(client: WorkspaceClient, api: Api, call: Requests["call"]) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
 
   const getFileManagerQuery = (locale: string) => queryOptions({
       queryKey: workspaceKey("getFileManager", locale),
-      queryFn: ({ signal }) => api.getFileManager(locale, signal),
+      queryFn: ({ signal }) => call("fileManager", null, { locale }, signal),
       staleTime: 300_000,
   });
 
   const getHfSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getHfSettings"),
-    queryFn: ({ signal }) => api.getHfSettings(signal),
+    queryFn: ({ signal }) => call("settings.hf", null, null, signal),
     staleTime: 300_000,
   });
 
   const getTinkerSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getTinkerSettings"),
-    queryFn: ({ signal }) => api.getTinkerSettings(signal),
+    queryFn: ({ signal }) => call("settings.tinker", null, null, signal),
     staleTime: 300_000,
   });
 
   const getK8sSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getK8sSettings"),
-    queryFn: ({ signal }) => api.getK8sSettings(signal),
+    queryFn: ({ signal }) => call("settings.k8s", null, null, signal),
     staleTime: 30_000,
   });
 
   const getModalSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getModalSettings"),
-    queryFn: ({ signal }) => api.getModalSettings(signal),
+    queryFn: ({ signal }) => call("settings.modal", null, null, signal),
     staleTime: 300_000,
   });
 
   const getVercelSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getVercelSettings"),
-    queryFn: ({ signal }) => api.getVercelSettings(signal),
+    queryFn: ({ signal }) => call("settings.vercel", null, null, signal),
     staleTime: 30_000,
   });
 
   const getSlurmSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getSlurmSettings"),
-    queryFn: ({ signal }) => api.getSlurmSettings(signal),
+    queryFn: ({ signal }) => call("settings.slurm", null, null, signal),
     staleTime: 300_000,
   });
 
   const getRaySettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getRaySettings"),
-    queryFn: ({ signal }) => api.getRaySettings(signal),
+    queryFn: ({ signal }) => call("settings.ray", null, null, signal),
     staleTime: 300_000,
   });
 
   const getComputeSettingsQuery = (projectId?: string) => queryOptions({
     queryKey: workspaceKey("getComputeSettings", projectId ?? null),
-    queryFn: ({ signal }) => api.getComputeSettings(projectId, signal),
+    queryFn: ({ signal }) => call("settings.compute", null, { projectId }, signal),
     staleTime: 30_000,
   });
 
   const getPublicNetworkQuery = () => queryOptions({
     queryKey: workspaceKey("getPublicNetwork"),
-    queryFn: ({ signal }) => api.getPublicNetwork(signal),
+    queryFn: ({ signal }) => call("settings.network", null, null, signal),
     staleTime: 300_000,
   });
 
   const getLocalMachineQuery = () => queryOptions({
     queryKey: workspaceKey("getLocalMachine"),
-    queryFn: ({ signal }) => api.getLocalMachine(signal),
+    queryFn: ({ signal }) => call("settings.local", null, null, signal),
     staleTime: 300_000,
   });
 
   const getOpenResearchSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getOpenResearchSettings"),
-    queryFn: ({ signal }) => api.getOpenResearchSettings(signal),
+    queryFn: ({ signal }) => call("settings.openresearch", null, null, signal),
     staleTime: 30_000,
   });
 
@@ -120,20 +121,20 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getEnvVarsQuery = (projectId?: string) => queryOptions({
     queryKey: workspaceKey("getEnvVars", projectId ?? null),
-    queryFn: ({ signal }) => api.getEnvVars(projectId, signal),
+    queryFn: ({ signal }) => call("settings.env.get", null, { projectId }, signal),
     staleTime: 300_000,
   });
 
   const getTrackioRunsQuery = (projectId: string, live: boolean) => queryOptions({
     queryKey: workspaceKey("getTrackioRuns", projectId),
-    queryFn: ({ signal }) => api.getTrackioRuns(projectId, signal),
+    queryFn: ({ signal }) => call("trackio.projectRuns", { id: projectId }, null, signal),
     staleTime: 15_000,
     refetchInterval: live ? 15_000 : false,
   });
 
   const getTrackioRunMetricsQuery = (projectId: string, runId: string, live: boolean) => queryOptions({
     queryKey: workspaceKey("getTrackioRunMetrics", projectId, runId, live),
-    queryFn: ({ signal }) => api.getTrackioRunMetrics(projectId, runId, signal),
+    queryFn: ({ signal }) => call("trackio.runMetrics", { id: projectId, run: runId }, null, signal),
     staleTime: live ? 15_000 : 300_000,
     refetchInterval: live ? 30_000 : false,
   });
@@ -151,7 +152,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getDataDirQuery = () => queryOptions({
     queryKey: workspaceKey("getDataDir"),
-    queryFn: ({ signal }) => api.getDataDir(signal),
+    queryFn: ({ signal }) => call("settings.dataDir.get", null, null, signal),
     staleTime: 300_000,
   });
 
@@ -162,13 +163,13 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getSshSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getSshSettings"),
-    queryFn: ({ signal }) => api.getSshSettings(signal),
+    queryFn: ({ signal }) => call("settings.ssh", null, null, signal),
     staleTime: 30_000,
   });
 
   const getEngineHostsQuery = () => queryOptions({
     queryKey: workspaceKey("listEngineHosts"),
-    queryFn: ({ signal }) => api.listEngineHosts(signal),
+    queryFn: ({ signal }) => call("compute.hosts", null, null, signal),
     staleTime: 30_000,
   });
 
@@ -182,13 +183,13 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getSshConfigQuery = () => queryOptions({
     queryKey: workspaceKey("getSshConfig"),
-    queryFn: ({ signal }) => api.getSshConfig(signal),
+    queryFn: ({ signal }) => call("settings.sshConfig", null, null, signal),
     staleTime: 300_000,
   });
 
   const getSshMasterStatusQuery = (host: string) => queryOptions({
     queryKey: workspaceKey("getSshMasterStatus", host),
-    queryFn: ({ signal }) => api.getSshMasterStatus(host, signal),
+    queryFn: ({ signal }) => call("settings.sshMaster", null, { host }, signal),
     staleTime: 5_000,
   });
 
@@ -200,19 +201,19 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const listRemoteHostsQuery = () => queryOptions({
     queryKey: workspaceKey("listRemoteHosts"),
-    queryFn: ({ signal }) => api.listRemoteHosts(signal),
+    queryFn: ({ signal }) => call("remote.hosts", null, null, signal).then((r) => r.hosts),
     staleTime: 30_000,
   });
 
   const listRemoteSessionsQuery = () => queryOptions({
     queryKey: workspaceKey("listRemoteSessions"),
-    queryFn: ({ signal }) => api.listRemoteSessions(signal),
+    queryFn: ({ signal }) => call("remote.sessions", null, null, signal).then((r) => r.sessions),
     staleTime: 30_000,
   });
 
   const getUpdateStatusQuery = () => queryOptions({
     queryKey: workspaceKey("getUpdateStatus"),
-    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => api.getUpdateStatus(signal)),
+    queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, () => call("update.status", null, null, signal)),
     staleTime: 30_000,
   });
 
@@ -232,60 +233,60 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getPendingWorkQuery = () => queryOptions({
     queryKey: workspaceKey("getPendingWork"),
-    queryFn: ({ signal }) => api.getPendingWork(signal),
+    queryFn: ({ signal }) => call("pendingWork.get", null, null, signal),
     refetchInterval: 1_000,
   });
 
   const getBuildNotesQuery = () => queryOptions({
     queryKey: workspaceKey("getBuildNotes"),
-    queryFn: ({ signal }) => api.getBuildNotes(signal),
+    queryFn: ({ signal }) => call("update.notes", null, null, signal),
     staleTime: 300_000,
   });
 
   const getChatLitSourcesQuery = (sessionId: string) => queryOptions({
     queryKey: workspaceKey("getChatLitSources", sessionId),
-    queryFn: ({ signal }) => api.getChatLitSources(sessionId, signal),
+    queryFn: ({ signal }) => call("chats.litSources.get", { id: sessionId }, null, signal),
     staleTime: 300_000,
   });
 
   const getProjectSettingsQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("getProjectSettings", projectId),
-    queryFn: ({ signal }) => api.getProjectSettings(projectId, signal),
+    queryFn: ({ signal }) => call("projects.settings", { id: projectId }, null, signal),
     staleTime: 300_000,
   });
 
   const getLitSourcesQuery = () => queryOptions({
     queryKey: workspaceKey("getLitSources"),
-    queryFn: ({ signal }) => api.getLitSources(signal),
+    queryFn: ({ signal }) => call("settings.litSources.get", null, null, signal),
     staleTime: 300_000,
   });
 
   const getProjectDefaultsQuery = () => queryOptions({
     queryKey: workspaceKey("getProjectDefaults"),
-    queryFn: ({ signal }) => api.getProjectDefaults(signal),
+    queryFn: ({ signal }) => call("settings.projects.get", null, null, signal),
     staleTime: 300_000,
   });
 
   const getProjectGitStatusQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("getProjectGitStatus", projectId),
-    queryFn: ({ signal }) => api.getProjectGitStatus(projectId, signal),
+    queryFn: ({ signal }) => call("projects.git", { id: projectId }, null, signal),
     staleTime: 30_000,
   });
 
   const getTelemetryQuery = () => queryOptions({
     queryKey: workspaceKey("getTelemetry"),
-    queryFn: ({ signal }) => api.getTelemetry(signal),
+    queryFn: ({ signal }) => call("settings.telemetry.get", null, null, signal),
     staleTime: 300_000,
   });
 
   const getBugReportsQuery = () => queryOptions({
     queryKey: workspaceKey("getBugReports"),
-    queryFn: ({ signal }) => api.getBugReports(signal),
+    queryFn: ({ signal }) => call("settings.bugReports.get", null, null, signal),
   });
 
   const getHarnessSetupCommandsQuery = () => queryOptions({
     queryKey: workspaceKey("getHarnessSetupCommands"),
-    queryFn: ({ signal }) => api.getHarnessSetupCommands(signal),
+    queryFn: ({ signal }) => call("harnesses.setup.commands", null, null, signal),
     staleTime: Infinity,
   });
 
@@ -301,7 +302,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getSkillsQuery = (harness?: string, projectId?: string) => queryOptions({
     queryKey: workspaceKey("getSkills", harness ?? null, projectId ?? null),
-    queryFn: ({ signal }) => api.getSkills(signal, harness, projectId),
+    queryFn: ({ signal }) => call("skills.list", null, { harness: harness || null, project: projectId || null }, signal),
     select: (data) => data.skills,
     refetchInterval: 30_000,
     staleTime: 300_000,
@@ -309,36 +310,36 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getSkillContentQuery = (name: string, projectId?: string, harness?: string | null) => queryOptions({
     queryKey: workspaceKey("getSkillContent", name, projectId ?? null, harness ?? null),
-    queryFn: ({ signal }) => api.getSkillContent(name, projectId, signal, harness),
+    queryFn: ({ signal }) => call("skills.get", { name }, { project: projectId || null, harness: harness || null }, signal).then((r) => r.content),
     staleTime: 300_000,
   });
 
   const listAcpHarnessesQuery = () => queryOptions({
     queryKey: workspaceKey("getAcpHarnesses"),
-    queryFn: () => api.listAcpHarnesses(),
+    queryFn: () => call("harnesses.acp.list", null, null),
   });
 
   const listAcpPresetsQuery = () => queryOptions({
     queryKey: workspaceKey("getAcpPresets"),
-    queryFn: () => api.listAcpPresets(),
+    queryFn: () => call("harnesses.acp.presets", null, null),
   });
 
   const listLatexTemplatesQuery = () => queryOptions({
     queryKey: workspaceKey("listLatexTemplates"),
-    queryFn: ({ signal }) => api.listLatexTemplates(signal),
+    queryFn: ({ signal }) => call("latexTemplates.list", null, null, signal).then((r) => r.templates),
     refetchInterval: 30_000,
     staleTime: 300_000,
   });
 
   const getInstructionsQuery = () => queryOptions({
     queryKey: workspaceKey("getInstructions"),
-    queryFn: ({ signal }) => api.getInstructions(signal),
+    queryFn: ({ signal }) => call("settings.instructions.get", null, null, signal),
     refetchInterval: 30_000,
   });
 
   const listUserSkillsQuery = () => queryOptions({
     queryKey: workspaceKey("listUserSkills"),
-    queryFn: ({ signal }) => api.listUserSkills(signal),
+    queryFn: ({ signal }) => call("userSkills.list", null, null, signal),
     refetchInterval: 30_000,
     staleTime: 300_000,
   });
@@ -362,26 +363,26 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api) {
 
   const getLocalModelsQuery = () => queryOptions({
     queryKey: workspaceKey("getLocalModels"),
-    queryFn: ({ signal }) => api.getLocalModels(signal),
+    queryFn: ({ signal }) => call("localModels.list", null, null, signal),
     staleTime: 30_000,
   });
 
   const getOpenCodeProvidersQuery = () => queryOptions({
     queryKey: workspaceKey("getOpenCodeProviders"),
-    queryFn: ({ signal }) => api.getOpenCodeProviders(signal),
+    queryFn: ({ signal }) => call("opencode.providers.list", null, null, signal),
     staleTime: 30_000,
   });
 
   const getModelFeedQuery = () => queryOptions({
     queryKey: workspaceKey("getModelFeed"),
-    queryFn: ({ signal }) => api.getModelFeed(signal),
+    queryFn: ({ signal }) => call("modelFeed", null, null, signal),
     staleTime: 300_000,
     refetchInterval: 300_000,
   });
 
   const getAnnouncementQuery = () => queryOptions({
     queryKey: workspaceKey("getAnnouncement"),
-    queryFn: ({ signal }) => api.getAnnouncement(signal),
+    queryFn: ({ signal }) => call("announcement.get", null, null, signal).then(({ announcement }) => announcement ?? null),
     staleTime: 300_000,
     refetchInterval: 600_000,
   });

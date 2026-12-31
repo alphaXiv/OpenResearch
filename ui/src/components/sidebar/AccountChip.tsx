@@ -2,7 +2,7 @@ import { routePath } from "@/api/apiPath";
 import { useMachines } from "@/hooks/useMachines";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { AlphaXivNotConnectedError, OpenResearchAccountError } from "@/api/api";
+import { AlphaXivNotConnectedError, OpenResearchAccountError } from "@/api/apiErrors";
 import { Menu } from "@base-ui/react/menu";
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserRound } from "lucide-react";

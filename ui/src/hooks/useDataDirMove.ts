@@ -40,7 +40,7 @@ export function useDataDirMove() {
 
   function check() {
     setValidation(null);
-    return run("check", async () => setValidation(await workspace.api.validateDataDir(trimmed)));
+    return run("check", async () => setValidation(await workspace.call("settings.dataDir.validate", null, { path: trimmed })));
   }
 
   function confirmMove() {

@@ -55,7 +55,7 @@ export function useLatexCompile({
   source: string;
 }): LatexCompile {
   const { getLatexEngineQuery } = useWorkspace().queries;
-  const { compileLatex } = useWorkspace().api;
+  const { call } = useWorkspace();
 
   const engineQuery = useQuery({ ...getLatexEngineQuery(), enabled, subscribed: enabled });
   const engine = engineQuery.data?.engine ?? (engineQuery.isPending ? undefined : null);
@@ -94,7 +94,7 @@ export function useLatexCompile({
     setError(null);
     setLog(null);
     setNote(null);
-    compileLatex(projectId, filePath, { sessionId })
+    call("latex.compile", { id: projectId }, { path: filePath, sessionId })
       .then((result) => {
         const { pdfPath } = result;
         if (result.ok && pdfPath) {
@@ -126,7 +126,7 @@ export function useLatexCompile({
         compilingRef.current = false;
         setCompiling(false);
       });
-  }, [compileLatex, projectId, filePath, sessionId, showPdfPane]);
+  }, [call, projectId, filePath, sessionId, showPdfPane]);
 
   useEffect(() => {
     if (!enabled || !autoRun || !ready || !engine) return;

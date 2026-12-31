@@ -8,7 +8,7 @@ import { errorText } from "@/utils/errorText";
 
 export function useSshHostConnections(hosts: SshHost[] | null) {
   const workspace = useWorkspace();
-  const { testSshExecution } = workspace.api;
+  const { call } = workspace;
   const [tests, setTests] = useState<Partial<Record<string, SshPreflight>>>({});
   const activeAttempt = useRef(0);
   const [probing, setProbing] = useState(false);
@@ -50,7 +50,7 @@ export function useSshHostConnections(hosts: SshHost[] | null) {
 
   const retry = (host: string) => hostAction(host, async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, host, {}); });
 
-  const test = (host: string, reference: string | null) => hostAction(host, async () => showTest(host, await testSshExecution(host, reference?.trim() || null)));
+  const test = (host: string, reference: string | null) => hostAction(host, async () => showTest(host, await call("settings.sshPreflight", null, { host, container: reference?.trim() || null })));
 
   function forgetTest(host: string) {
     if (connection.host === host) cancelConnect();
@@ -67,7 +67,7 @@ export function useSshHostConnections(hosts: SshHost[] | null) {
     const attempt = activeAttempt.current;
     const container = { reference: reference.trim(), ready: false };
     setProbing(true);
-    const result = await testSshExecution(host, container.reference).then(
+    const result = await call("settings.sshPreflight", null, { host, container: container.reference }).then(
       (result) => ({ ...result, container: result.container ?? { ...container, error: result.error ?? null } }),
       (error: unknown) => ({ ...connected, container: { ...container, error: errorText(error) } }),
     );

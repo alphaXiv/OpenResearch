@@ -21,11 +21,11 @@ interface FormProps {
 
 export function OpenSharedProjectForm(props: FormProps) {
   const { source, onCancel } = props;
-  const { api: { getPublicProject }, workspaceKey } = useWorkspace();
+  const { call, workspaceKey } = useWorkspace();
   const link = typeof source === "string" || source instanceof File ? null : source.link;
   const preview = useQuery({
     queryKey: workspaceKey("getPublicProject", link),
-    queryFn: ({ signal }) => getPublicProject(link ?? "", signal),
+    queryFn: ({ signal }) => call("sharedProjects.get", { slug: link ?? "" }, null, signal),
     enabled: link !== null,
     retry: false,
   });

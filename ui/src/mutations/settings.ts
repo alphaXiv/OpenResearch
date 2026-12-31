@@ -1,27 +1,45 @@
-import type { Api } from "@/api/api";
 import { mutations } from "./client";
 import type { Workspace } from "@/hooks/useWorkspace";
+import type { GlobalWorkspace } from "@/utils/workspaceState";
 import type * as api from "@/api/api";
-import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, SetEnvVarReq } from "@/api/api.gen";
+import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, RunBannerLevel, SetEnvVarReq, SetK8sSettingsReq, SetRaySettingsReq, SetSlurmSettingsReq, SetVercelReq, UploadSkillReq } from "@/api/api.gen";
 
 export async function moveDataDir(ws: Workspace, path: string, totalBytes: number) {
   const { queryKey } = ws.queries.dataDirMoveQuery();
   ws.setScopedQueryData(queryKey, { kind: "moving", phase: "preparing", copied: 0, total: totalBytes });
   try {
-    await ws.api.moveDataDir(path);
+    await ws.call("settings.dataDir.move", null, { path });
   } catch (error) {
     ws.setScopedQueryData(queryKey, { kind: "idle" });
     throw error;
   }
 }
 
-type UiStatePatch = Parameters<Api["updateUiState"]>[0];
+type UiStatePatch = {
+  workspace?: GlobalWorkspace;
+  tourCompleted?: boolean;
+  preferredAgent?: api.AgentSelection;
+  nestedDelegation?: boolean;
+  opencodeFreeModels?: boolean;
+  opencodeReviewModel?: string;
+  favoriteModels?: string[];
+  hiddenModels?: string[];
+  hiddenAgents?: string[];
+  modelSectionOrder?: string[];
+  collapsedModelSections?: string[];
+  runBanner?: RunBannerLevel;
+  runWatching?: boolean;
+  keepResearching?: boolean;
+  seenNudges?: string[];
+  machineIcon?: api.AgentIcon | null;
+  machineNames?: Record<string, string>;
+};
 
 const pick = (source: Record<string, unknown>, fields: string[]) => Object.fromEntries(fields.map((field) => [field, source[field]]));
 
 export const mutUpdateUiState = mutations.define({
   id: "settings/ui-state",
-  mutate: (ws: Workspace, changes: UiStatePatch) => ws.api.updateUiState(changes),
+  mutate: (ws: Workspace, changes: UiStatePatch) => ws.call("settings.uiState.set", null, changes),
   optimistic({ helpers, args: [ws, changes], onRestore, onSuccess }) {
     const options = ws.queries.getUiStateQuery();
     const before = ws.queryClient.getQueryData(options.queryKey);
@@ -48,7 +66,7 @@ export const mutUpdateUiState = mutations.define({
 
 export const mutSaveK8sSettings = mutations.define({
   id: "settings/k8s",
-  mutate: (ws: Workspace, settings: Parameters<Api["saveK8sSettings"]>[0]) => ws.api.saveK8sSettings(settings),
+  mutate: (ws: Workspace, settings: SetK8sSettingsReq) => ws.call("settings.setK8s", null, settings),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getK8sSettingsQuery().queryKey, saved));
   },
@@ -59,7 +77,7 @@ export const mutSaveK8sSettings = mutations.define({
 
 export const mutSaveModalToken = mutations.define({
   id: "settings/modal",
-  mutate: (ws: Workspace, tokenId: string, tokenSecret: string) => ws.api.saveModalToken(tokenId, tokenSecret),
+  mutate: (ws: Workspace, tokenId: string, tokenSecret: string) => ws.call("settings.setModal", null, { tokenId, tokenSecret }),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getModalSettingsQuery().queryKey, saved));
   },
@@ -70,7 +88,7 @@ export const mutSaveModalToken = mutations.define({
 
 export const mutSaveVercelSetup = mutations.define({
   id: "settings/vercel",
-  mutate: (ws: Workspace, setup: Parameters<Api["saveVercelSetup"]>[0]) => ws.api.saveVercelSetup(setup),
+  mutate: (ws: Workspace, setup: SetVercelReq) => ws.call("settings.setVercel", null, setup),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getVercelSettingsQuery().queryKey, saved));
   },
@@ -81,7 +99,7 @@ export const mutSaveVercelSetup = mutations.define({
 
 export const mutSaveSlurmSettings = mutations.define({
   id: "settings/slurm",
-  mutate: (ws: Workspace, settings: Parameters<Api["saveSlurmSettings"]>[0]) => ws.api.saveSlurmSettings(settings),
+  mutate: (ws: Workspace, settings: SetSlurmSettingsReq) => ws.call("settings.setSlurm", null, settings),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getSlurmSettingsQuery().queryKey, saved));
   },
@@ -92,7 +110,7 @@ export const mutSaveSlurmSettings = mutations.define({
 
 export const mutSaveRaySettings = mutations.define({
   id: "settings/ray",
-  mutate: (ws: Workspace, settings: Parameters<Api["saveRaySettings"]>[0]) => ws.api.saveRaySettings(settings),
+  mutate: (ws: Workspace, settings: SetRaySettingsReq) => ws.call("settings.setRay", null, settings),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getRaySettingsQuery().queryKey, saved));
   },
@@ -103,7 +121,7 @@ export const mutSaveRaySettings = mutations.define({
 
 export const mutSaveTinkerKey = mutations.define({
   id: "settings/tinker",
-  mutate: (ws: Workspace, key: string) => ws.api.saveTinkerKey(key),
+  mutate: (ws: Workspace, key: string) => ws.call("settings.setTinker", null, { key }),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getTinkerSettingsQuery().queryKey, saved));
   },
@@ -114,7 +132,7 @@ export const mutSaveTinkerKey = mutations.define({
 
 export const mutSaveHfToken = mutations.define({
   id: "settings/hf",
-  mutate: (ws: Workspace, token: string) => ws.api.saveHfToken(token),
+  mutate: (ws: Workspace, token: string) => ws.call("settings.setHf", null, { token }),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getHfSettingsQuery().queryKey, saved));
   },
@@ -125,7 +143,7 @@ export const mutSaveHfToken = mutations.define({
 
 export const mutSaveHfNamespace = mutations.define({
   id: "settings/hf/namespace",
-  mutate: (ws: Workspace, namespace: string | null) => ws.api.saveHfNamespace(namespace),
+  mutate: (ws: Workspace, namespace: string | null) => ws.call("settings.setHfNamespace", null, { namespace }),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getHfSettingsQuery().queryKey, saved));
   },
@@ -136,7 +154,7 @@ export const mutSaveHfNamespace = mutations.define({
 
 export const mutSetComputeDefault = mutations.define({
   id: "settings/compute-default",
-  mutate: (ws: Workspace, choice: Parameters<Api["setComputeDefault"]>[0]) => ws.api.setComputeDefault(choice),
+  mutate: (ws: Workspace, choice: { backend: api.ComputeTargetId | null; flavor?: string | null }) => ws.call("settings.setComputeDefault", null, choice),
   optimistic({ helpers, args: [ws, { backend, flavor = null }], onSuccess }) {
     const family = ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1);
     const cached = ws.queryClient.getQueriesData<api.ComputeSettings>({ queryKey: family });
@@ -163,7 +181,7 @@ export const mutSetComputeDefault = mutations.define({
 
 export const mutUpdateProjectSettings = mutations.define({
   id: "settings/project",
-  mutate: (ws: Workspace, projectId: string, edit: api.ProjectSettingsEdit) => ws.api.updateProjectSettings(projectId, edit),
+  mutate: (ws: Workspace, projectId: string, edit: api.ProjectSettingsEdit) => ws.call("projects.updateSettings", { id: projectId }, edit),
   optimistic({ helpers, args: [ws, projectId, edit], onSuccess }) {
     const options = ws.queries.getProjectSettingsQuery(projectId);
     const cache = helpers(ws.queryClient);
@@ -191,7 +209,7 @@ export const mutUpdateProjectSettings = mutations.define({
 
 export const mutSetLitSources = mutations.define({
   id: "settings/lit-sources",
-  mutate: (ws: Workspace, sources: LitSourcesSettings) => ws.api.setLitSources(sources),
+  mutate: (ws: Workspace, sources: LitSourcesSettings) => ws.call("settings.litSources.set", null, sources),
   optimistic({ helpers, args: [ws, sources], onSuccess }) {
     const options = ws.queries.getLitSourcesQuery();
     helpers(ws.queryClient).set(options, sources);
@@ -205,7 +223,7 @@ export const mutSetLitSources = mutations.define({
 
 export const mutSetChatLitSources = mutations.define({
   id: "chat/lit-sources",
-  mutate: (ws: Workspace, sessionId: string, disabled: string[] | null) => ws.api.setChatLitSources(sessionId, disabled),
+  mutate: (ws: Workspace, sessionId: string, disabled: string[] | null) => ws.call("chats.litSources.set", { id: sessionId }, { disabledLitSources: disabled }),
   optimistic({ helpers, args: [ws, sessionId, disabled], onSuccess }) {
     const options = ws.queries.getChatLitSourcesQuery(sessionId);
     helpers(ws.queryClient).set(options, { disabledLitSources: disabled });
@@ -219,7 +237,7 @@ export const mutSetChatLitSources = mutations.define({
 
 export const mutRefreshUsage = mutations.define({
   id: "usage/refresh",
-  mutate: (ws: Workspace) => ws.api.refreshUsage(),
+  mutate: (ws: Workspace) => ws.call("usage.refresh", null, {}),
   optimistic: () => {},
   describe: "refresh usage",
   describeResult: null,
@@ -229,7 +247,7 @@ export const mutRefreshUsage = mutations.define({
 export const mutClearUsageLimit = mutations.define({
   id: "usage/limit/clear",
   mutate: (ws: Workspace, { harness, profile, model }: api.UsageLimit) =>
-    ws.api.clearUsageLimit({ harness, profile, model }),
+    ws.call("usage.limit.clear", null, { harness, profile, model }),
   optimistic: () => {},
   key: ({ args: [ws, { harness, profile, model }] }) => [ws.identity, harness, profile ?? "", model ?? ""],
   describe: "clear the usage limit",
@@ -239,7 +257,7 @@ export const mutClearUsageLimit = mutations.define({
 
 export const mutRetryEngineHost = mutations.define({
   id: "settings/engine-host-retry",
-  mutate: (ws: Workspace, alias: string) => ws.api.retryEngineHost(alias),
+  mutate: (ws: Workspace, alias: string) => ws.call("compute.retryHost", { alias }, null),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess(ws.queries.setEngineHost);
   },
@@ -268,7 +286,7 @@ function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: En
 
 export const mutSetEnvVar = mutations.define({
   id: "settings/env-set",
-  mutate: (ws: Workspace, change: SetEnvVarReq) => ws.api.setEnvVar(change),
+  mutate: (ws: Workspace, change: SetEnvVarReq) => ws.call("settings.env.set", null, change),
   optimistic({ args: [ws, change], onSuccess }) {
     onSuccess((saved) => showEnvSettings(ws, change.projectId ?? undefined, saved));
   },
@@ -280,7 +298,7 @@ export const mutSetEnvVar = mutations.define({
 
 export const mutDeleteEnvVar = mutations.define({
   id: "settings/env-delete",
-  mutate: (ws: Workspace, key: string, projectId?: string) => ws.api.deleteEnvVar(key, projectId),
+  mutate: (ws: Workspace, key: string, projectId?: string) => ws.call("settings.env.delete", { key }, { projectId }),
   optimistic({ args: [ws, key, projectId], onRestore, onSuccess }) {
     const views = envViews(ws);
     const before = views.map((view) => [view.key, ws.queryClient.getQueryData<EnvSettings>(view.key)] as const);
@@ -301,7 +319,7 @@ export const mutDeleteEnvVar = mutations.define({
 
 export const mutApplyUpdate = mutations.define({
   id: "update/apply",
-  mutate: (ws: Workspace) => ws.api.applyUpdate(),
+  mutate: (ws: Workspace) => ws.call("update.apply", null, null),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((status) => ws.setScopedQueryData(ws.queries.getUpdateStatusQuery().queryKey, status));
   },
@@ -313,7 +331,7 @@ export const mutApplyUpdate = mutations.define({
 
 export const mutSetAutoUpdate = mutations.define({
   id: "update/auto",
-  mutate: (ws: Workspace, enabled: boolean) => ws.api.setAutoUpdate(enabled),
+  mutate: (ws: Workspace, enabled: boolean) => ws.call("update.auto", null, { enabled }),
   optimistic({ helpers, args: [ws, enabled], onSuccess }) {
     const options = ws.queries.getUpdateStatusQuery();
     helpers(ws.queryClient).objSet(options, ["autoUpdate"], enabled);
@@ -327,7 +345,7 @@ export const mutSetAutoUpdate = mutations.define({
 
 export const mutSetReleaseChannel = mutations.define({
   id: "update/channel",
-  mutate: (ws: Workspace, channel: ReleaseChannel) => ws.api.setReleaseChannel(channel),
+  mutate: (ws: Workspace, channel: ReleaseChannel) => ws.call("update.channel", null, { channel }),
   optimistic({ helpers, args: [ws, channel], onSuccess }) {
     const options = ws.queries.getUpdateStatusQuery();
     helpers(ws.queryClient).objSet(options, ["releaseChannel"], channel);
@@ -341,7 +359,7 @@ export const mutSetReleaseChannel = mutations.define({
 
 export const mutRestartApp = mutations.define({
   id: "update/restart",
-  mutate: (ws: Workspace, stop: api.RestartReq) => ws.api.restartApp(stop),
+  mutate: (ws: Workspace, stop: api.RestartReq) => ws.call("update.restart", null, stop),
   optimistic: () => {},
   describe: "restart OpenResearch",
   describeResult: null,
@@ -350,7 +368,7 @@ export const mutRestartApp = mutations.define({
 
 export const mutInstallCli = mutations.define({
   id: "update/install-cli",
-  mutate: (ws: Workspace, force: boolean) => ws.api.installCli(force),
+  mutate: (ws: Workspace, force: boolean) => ws.call("update.installCli", null, { force }),
   optimistic: () => {},
   describe: "install the command-line tool",
   describeResult: null,
@@ -358,7 +376,7 @@ export const mutInstallCli = mutations.define({
 
 export const mutSetTelemetry = mutations.define({
   id: "settings/telemetry",
-  mutate: (ws: Workspace, enabled: boolean) => ws.api.setTelemetry(enabled),
+  mutate: (ws: Workspace, enabled: boolean) => ws.call("settings.telemetry.set", null, { enabled }),
   optimistic({ helpers, args: [ws, enabled], onSuccess }) {
     const options = ws.queries.getTelemetryQuery();
     helpers(ws.queryClient).updateExisting(options, (settings) => ({ ...settings, enabled, preferenceEnabled: enabled }));
@@ -372,7 +390,7 @@ export const mutSetTelemetry = mutations.define({
 
 export const mutSetBugReports = mutations.define({
   id: "settings/bug-reports",
-  mutate: (ws: Workspace, linear: boolean) => ws.api.setBugReports(linear),
+  mutate: (ws: Workspace, linear: boolean) => ws.call("settings.bugReports.set", null, { linear }),
   optimistic({ helpers, args: [ws, linear], onSuccess }) {
     const options = ws.queries.getBugReportsQuery();
     helpers(ws.queryClient).updateExisting(options, () => ({ linear }));
@@ -386,7 +404,7 @@ export const mutSetBugReports = mutations.define({
 
 export const mutSetGithubForNewProjects = mutations.define({
   id: "settings/projects-github",
-  mutate: (ws: Workspace, enabled: boolean) => ws.api.setProjectDefaults(enabled, true),
+  mutate: (ws: Workspace, enabled: boolean) => ws.call("settings.projects.set", null, { githubForNewProjects: enabled, githubDefaultPromptSeen: true }),
   optimistic({ helpers, args: [ws, enabled], onSuccess }) {
     const options = ws.queries.getProjectDefaultsQuery();
     helpers(ws.queryClient).updateExisting(options, (settings) => ({ ...settings, githubForNewProjects: enabled, githubDefaultPromptSeen: true }));
@@ -406,7 +424,7 @@ function showGitResult(ws: Workspace, projectId: string, result: { project: api.
 
 export const mutInitializeProjectGit = mutations.define({
   id: "project/git-init",
-  mutate: (ws: Workspace, projectId: string) => ws.api.initializeProjectGit(projectId),
+  mutate: (ws: Workspace, projectId: string) => ws.call("projects.initGit", { id: projectId }, null),
   optimistic({ args: [ws, projectId], onSuccess }) {
     onSuccess((git) => ws.setScopedQueryData(ws.queries.getProjectGitStatusQuery(projectId).queryKey, git));
   },
@@ -441,7 +459,7 @@ export const mutDisableProjectGithub = mutations.define({
 
 export const mutSaveSshDefault = mutations.define({
   id: "settings/ssh-default",
-  mutate: (ws: Workspace, host: string | null) => ws.api.saveSshDefault(host),
+  mutate: (ws: Workspace, host: string | null) => ws.call("settings.sshDefault", null, { host }),
   optimistic({ helpers, args: [ws, host] }) {
     helpers(ws.queryClient).objSet(ws.queries.getSshSettingsQuery(), ["defaultHost"], host);
   },
@@ -453,7 +471,7 @@ export const mutSaveSshDefault = mutations.define({
 
 export const mutSaveSshHost = mutations.define({
   id: "settings/ssh-host",
-  mutate: (ws: Workspace, host: string, container: string | null) => ws.api.saveSshHost({ host, container }),
+  mutate: (ws: Workspace, host: string, container: string | null) => ws.call("settings.saveSsh", null, { host, container }),
   optimistic({ helpers, args: [ws, host, container] }) {
     helpers(ws.queryClient).objArrayUpdate(ws.queries.getSshSettingsQuery(), ["hosts"], {
       filter: (entry) => entry.host === host,
@@ -469,7 +487,7 @@ export const mutSaveSshHost = mutations.define({
 export const mutAddComputeHost = mutations.define({
   id: "settings/ssh-host-add",
   async mutate(ws: Workspace, command: string) {
-    const host = await ws.api.addComputeHost(command);
+    const { host } = await ws.call("settings.addSshHost", null, { command });
     await Promise.all([
       ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery()),
       ws.queryClient.invalidateQueries({ queryKey: ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1) }),
@@ -485,7 +503,7 @@ export const mutAddComputeHost = mutations.define({
 export const mutRemoveComputeHost = mutations.define({
   id: "settings/ssh-host-remove",
   async mutate(ws: Workspace, host: string) {
-    await ws.api.removeComputeHost(host);
+    await ws.call("settings.removeSshHost", { host }, null);
     await Promise.all([
       ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery()),
       ws.queryClient.invalidateQueries({ queryKey: ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1) }),
@@ -501,7 +519,7 @@ export const mutRemoveComputeHost = mutations.define({
 export const mutAddRemoteHost = mutations.define({
   id: "remote/host-add",
   async mutate(ws: Workspace, { command, keepMatched }: { command: string; keepMatched: boolean }) {
-    const host = await ws.api.addRemoteHost(command, keepMatched);
+    const { host } = await ws.call("remote.addHost", null, { command, keepMatched });
     await ws.queryClient.invalidateQueries(ws.queries.listRemoteHostsQuery());
     return host;
   },
@@ -514,7 +532,7 @@ export const mutAddRemoteHost = mutations.define({
 export const mutUpdateRemoteHost = mutations.define({
   id: "remote/host-update",
   async mutate(ws: Workspace, host: string, command: string) {
-    const result = await ws.api.updateRemoteHost(host, command);
+    const result = await ws.call("remote.updateHost", { host }, { command });
     await Promise.all([
       ws.queryClient.invalidateQueries(ws.queries.listRemoteHostsQuery()),
       result.changed ? ws.queryClient.invalidateQueries(ws.queries.listRemoteSessionsQuery()) : Promise.resolve(),
@@ -531,7 +549,7 @@ export const mutUpdateRemoteHost = mutations.define({
 export const mutRemoveRemoteHost = mutations.define({
   id: "remote/host-remove",
   async mutate(ws: Workspace, host: string) {
-    await ws.api.removeRemoteHost(host);
+    await ws.call("remote.removeHost", { host }, null);
     await ws.queryClient.invalidateQueries(ws.queries.listRemoteSessionsQuery());
   },
   optimistic({ helpers, args: [ws, host] }) {
@@ -545,7 +563,7 @@ export const mutRemoveRemoteHost = mutations.define({
 
 export const mutSaveSshConfig = mutations.define({
   id: "settings/ssh-config",
-  mutate: (ws: Workspace, content: string, previousContent: string) => ws.api.saveSshConfig(content, previousContent),
+  mutate: (ws: Workspace, content: string, previousContent: string) => ws.call("settings.saveSshConfig", null, { content, previousContent }),
   optimistic({ args: [ws, content], onSuccess }) {
     onSuccess(() => ws.setScopedQueryData(ws.queries.getSshConfigQuery().queryKey, (file) => file && { ...file, content }));
   },
@@ -556,7 +574,9 @@ export const mutSaveSshConfig = mutations.define({
 
 export const mutSaveAcpHarness = mutations.define({
   id: "settings/acp-save",
-  mutate: (ws: Workspace, launch: Omit<api.AcpDefinition, "id">, id?: api.AcpDefinition["id"]) => ws.api.saveAcpHarness(launch, id),
+  mutate: (ws: Workspace, launch: Omit<api.AcpDefinition, "id">, id?: api.AcpDefinition["id"]) => id
+    ? ws.call("harnesses.acp.update", { id }, launch)
+    : ws.call("harnesses.acp.create", null, launch),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.listAcpHarnessesQuery().queryKey, (definitions) =>
       definitions && [...definitions.filter((definition) => definition.id !== saved.id), saved]));
@@ -568,7 +588,7 @@ export const mutSaveAcpHarness = mutations.define({
 
 export const mutRemoveAcpHarness = mutations.define({
   id: "settings/acp-remove",
-  mutate: (ws: Workspace, id: api.AcpDefinition["id"]) => ws.api.removeAcpHarness(id),
+  mutate: (ws: Workspace, id: api.AcpDefinition["id"]) => ws.call("harnesses.acp.delete", { id }, null),
   optimistic({ helpers, args: [ws, id] }) {
     helpers(ws.queryClient).arrayFilter(ws.queries.listAcpHarnessesQuery(), (definition) => definition.id !== id);
     helpers(ws.queryClient).arrayFilter(ws.queries.getHarnessesQuery(), (harness) => harness.id !== id);
@@ -579,7 +599,7 @@ export const mutRemoveAcpHarness = mutations.define({
 
 export const mutRemoveLocalModel = mutations.define({
   id: "settings/local-model-remove",
-  mutate: (ws: Workspace, id: string) => ws.api.removeLocalModel(id),
+  mutate: (ws: Workspace, id: string) => ws.call("localModels.remove", { id }, {}),
   optimistic({ helpers, args: [ws, id] }) {
     helpers(ws.queryClient).arrayRemove(ws.queries.getLocalModelsQuery(), (connection) => connection.id === id);
   },
@@ -590,7 +610,7 @@ export const mutRemoveLocalModel = mutations.define({
 
 export const mutUploadUserSkill = mutations.define({
   id: "skills/upload",
-  mutate: (ws: Workspace, file: Parameters<Api["uploadUserSkill"]>[0]) => ws.api.uploadUserSkill(file),
+  mutate: (ws: Workspace, file: UploadSkillReq) => ws.call("userSkills.upload", null, file).then((r) => r.skill),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((skill) => showUserSkill(ws, skill));
   },
@@ -600,7 +620,7 @@ export const mutUploadUserSkill = mutations.define({
 
 export const mutUpdateUserSkill = mutations.define({
   id: "skills/update",
-  mutate: (ws: Workspace, name: string, content: string) => ws.api.updateUserSkill(name, content),
+  mutate: (ws: Workspace, name: string, content: string) => ws.call("userSkills.update", { name }, { content }).then((r) => r.skill),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((skill) => showUserSkill(ws, skill));
   },
@@ -616,7 +636,7 @@ function showUserSkill(ws: Workspace, skill: UserSkillView) {
 
 export const mutDeleteUserSkill = mutations.define({
   id: "skills/delete",
-  mutate: (ws: Workspace, name: string) => ws.api.deleteUserSkill(name),
+  mutate: (ws: Workspace, name: string) => ws.call("userSkills.delete", null, { name }),
   optimistic({ helpers, args: [ws, name] }) {
     helpers(ws.queryClient).objArrayFilter(ws.queries.listUserSkillsQuery(), ["skills"], (skill) => skill.name !== name);
   },
@@ -628,7 +648,7 @@ export const mutDeleteUserSkill = mutations.define({
 
 export const mutUploadLatexTemplate = mutations.define({
   id: "templates/upload",
-  mutate: (ws: Workspace, file: Parameters<Api["uploadLatexTemplate"]>[0]) => ws.api.uploadLatexTemplate(file),
+  mutate: (ws: Workspace, file: UploadSkillReq) => ws.call("latexTemplates.upload", null, file).then((r) => r.template),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess((template) => ws.setScopedQueryData(ws.queries.listLatexTemplatesQuery().queryKey, (templates) =>
       templates && [...templates.filter((item) => item.name !== template.name), template].sort((a, b) => a.name.localeCompare(b.name))));
@@ -639,7 +659,7 @@ export const mutUploadLatexTemplate = mutations.define({
 
 export const mutDeleteLatexTemplate = mutations.define({
   id: "templates/delete",
-  mutate: (ws: Workspace, name: string) => ws.api.deleteLatexTemplate(name),
+  mutate: (ws: Workspace, name: string) => ws.call("latexTemplates.delete", null, { name }),
   optimistic({ helpers, args: [ws, name] }) {
     helpers(ws.queryClient).arrayRemove(ws.queries.listLatexTemplatesQuery(), (template) => template.name === name);
   },
@@ -651,7 +671,7 @@ export const mutDeleteLatexTemplate = mutations.define({
 export const mutSignOutOpenResearch = mutations.define({
   id: "openresearch/sign-out",
   async mutate(ws: Workspace) {
-    await ws.api.logoutOpenResearch();
+    await ws.call("account.openresearch.logout", null, null);
   },
   optimistic({ helpers, args: [ws], onSuccess }) {
     helpers(ws.queryClient).set(ws.queries.getOpenResearchAccountQuery(), { loggedIn: false, apiUrl: null, user: null });
@@ -667,7 +687,7 @@ export const mutSignOutOpenResearch = mutations.define({
 export const mutAddOpenResearchSshKey = mutations.define({
   id: "openresearch/ssh-key",
   async mutate(ws: Workspace) {
-    await ws.api.addOpenResearchSshKey();
+    await ws.call("settings.addOpenresearchSshKey", null, null);
     await ws.queryClient.invalidateQueries(ws.queries.getOpenResearchSettingsQuery());
   },
   optimistic: () => {},
@@ -686,7 +706,7 @@ export const mutCompleteOnboarding = mutations.define({
 
 export const mutInstallGit = mutations.define({
   id: "onboarding/install-git",
-  mutate: (ws: Workspace) => ws.api.installGit(),
+  mutate: (ws: Workspace) => ws.call("git.install", null, null),
   optimistic: () => {},
   describe: "install Git",
   describeResult: null,
@@ -694,7 +714,7 @@ export const mutInstallGit = mutations.define({
 
 export const mutCreateRemoteSession = mutations.define({
   id: "remote/create",
-  mutate: (ws: Workspace, host: string, uiPreferences: Parameters<Api["createRemoteSession"]>[1]) => ws.api.createRemoteSession(host, uiPreferences),
+  mutate: (ws: Workspace, host: string, uiPreferences: { theme: string | null; locale: string | null }) => ws.call("remote.createSession", null, { host, uiPreferences }),
   optimistic: () => {},
   describe: "connect to the machine",
   describeResult: null,
@@ -757,7 +777,7 @@ export const mutStopRemoteHost = mutations.define({
 export async function reportLocale(ws: Workspace, locale: string, signal: AbortSignal) {
   for (let retries = 3; ; retries--) {
     try {
-      await ws.api.reportLocale(locale, signal);
+      await ws.call("telemetry.locale", null, { locale }, signal);
       return;
     } catch (error) {
       if (signal.aborted) return;

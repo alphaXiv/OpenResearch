@@ -1,4 +1,4 @@
-import type { AgentSelection, Api, ChatSession, ChatSessionPatch, HarnessId, NativeChat, TurnOptions } from "@/api/api";
+import type { AgentSelection, ChatSession, ChatSessionPatch, HarnessId, NativeChat, TurnOptions } from "@/api/api";
 import type { RespondReq } from "@/api/api.gen";
 import { markLiveUpdate } from "@/queries/live";
 import { mutations } from "./client";
@@ -37,7 +37,7 @@ export const mutPatchChatSession = mutations.define({
   id: "chat/session",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, changes: ChatSessionPatch | "stop-and-archive") =>
     inChatTurn("chat/session", ws, session.id, () =>
-      changes === "stop-and-archive" ? ws.api.stopAndArchiveChat(session.id) : ws.api.patchChatSession(session.id, changes)),
+      changes === "stop-and-archive" ? ws.call("chats.stopAndArchive", { id: session.id }, null) : ws.call("chats.update", { id: session.id }, changes).then((r) => r.session)),
   optimistic({ helpers, args: [ws, session, changes], onSuccess, onRestore }) {
     holdChatTurn("chat/session", ws, session.id, onRestore);
     const cache = helpers(ws.queryClient);
@@ -90,7 +90,8 @@ export const mutPatchChatSession = mutations.define({
 
 export const mutDeleteChatSession = mutations.define({
   id: "chat/session/delete",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">) => ws.api.deleteChatSession(session.id),
+  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">) =>
+    ws.call("chats.delete", { id: session.id }, null).then((result) => { ws.invalidation.removeSession(session.id); return result; }),
   optimistic({ helpers, args: [ws, session], onRestore }) {
     const cache = helpers(ws.queryClient);
     cache.arrayRemove(ws.queries.listChatSessionsQuery(session.projectId), (row) => row.id === session.id);
@@ -110,8 +111,8 @@ export const mutDeleteChatSession = mutations.define({
 
 export const mutCreateChatSession = mutations.define({
   id: "chat/session/create",
-  mutate: (ws: Workspace, projectId: string, harness: HarnessId, options: NonNullable<Parameters<Api["createChatSession"]>[2]>) =>
-    ws.api.createChatSession(projectId, harness, options),
+  mutate: (ws: Workspace, projectId: string, harness: HarnessId, options: TurnOptions & { profile?: string | null; disabledLitSources?: string[] }) =>
+    ws.call("chats.create", null, { projectId, harness, ...options }).then((r) => r.session),
   optimistic: () => {},
   key: ({ args: [ws, projectId] }) => [ws.identity, projectId],
   describe: "start the chat",
@@ -120,7 +121,7 @@ export const mutCreateChatSession = mutations.define({
 
 export const mutOpenSideChat = mutations.define({
   id: "chat/session/side",
-  mutate: (ws: Workspace, parentSessionId: string, agent: AgentSelection) => ws.api.openSideChat(parentSessionId, agent),
+  mutate: (ws: Workspace, parentSessionId: string, agent: AgentSelection) => ws.call("chats.openSide", { id: parentSessionId }, { agent }).then((r) => r.session),
   optimistic: () => {},
   key: ({ args: [ws, parentSessionId] }) => [ws.identity, parentSessionId],
   describe: "open a side chat",
@@ -129,7 +130,7 @@ export const mutOpenSideChat = mutations.define({
 
 export const mutImportNativeChat = mutations.define({
   id: "chat/session/import",
-  mutate: (ws: Workspace, projectId: string, chat: NativeChat) => ws.api.importNativeChat(projectId, chat),
+  mutate: (ws: Workspace, projectId: string, chat: NativeChat) => ws.call("chats.native.import", null, { projectId, harness: chat.harness, nativeId: chat.nativeId, title: chat.title }).then((r) => r.session),
   optimistic({ helpers, args: [ws, , chat] }) {
     helpers(ws.queryClient).arrayRemove(ws.queries.listNativeChatsQuery(), (row) => row.harness === chat.harness && row.nativeId === chat.nativeId);
   },
@@ -155,7 +156,7 @@ function withNativeValue(configuration: unknown, optionId: string, value: string
 export const mutSetChatConfiguration = mutations.define({
   id: "chat/session/configuration",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, optionId: string, value: string) =>
-    inChatTurn("chat/session/configuration", ws, session.id, () => ws.api.setChatConfiguration(session.id, optionId, value)),
+    inChatTurn("chat/session/configuration", ws, session.id, () => ws.call("chats.configure", { id: session.id }, { optionId, value })),
   optimistic({ helpers, args: [ws, session, optionId, value], onSuccess, onRestore }) {
     holdChatTurn("chat/session/configuration", ws, session.id, onRestore);
     const options = ws.queries.listChatSessionsQuery(session.projectId);
@@ -194,7 +195,7 @@ export const mutRunShellCommand = mutations.define({
 
 export const mutInterruptChat = mutations.define({
   id: "chat/interrupt",
-  mutate: (ws: Workspace, sessionId: string) => ws.api.interruptChat(sessionId),
+  mutate: (ws: Workspace, sessionId: string) => ws.call("chats.interrupt", { id: sessionId }, null),
   optimistic: () => {},
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
   describe: "stop the turn",
@@ -203,7 +204,7 @@ export const mutInterruptChat = mutations.define({
 
 export const mutStopResearch = mutations.define({
   id: "chat/research/stop",
-  mutate: (ws: Workspace, sessionId: string) => ws.api.stopResearch(sessionId),
+  mutate: (ws: Workspace, sessionId: string) => ws.call("chats.stopResearch", { id: sessionId }, null),
   optimistic: () => {},
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
   describe: "stop researching",
@@ -212,7 +213,7 @@ export const mutStopResearch = mutations.define({
 
 export const mutStopBackgroundTask = mutations.define({
   id: "chat/background/stop",
-  mutate: (ws: Workspace, sessionId: string, taskId: string) => ws.api.stopBackgroundTask(sessionId, taskId),
+  mutate: (ws: Workspace, sessionId: string, taskId: string) => ws.call("chats.stopBackground", { id: sessionId, task: taskId }, null),
   optimistic: () => {},
   key: ({ args: [ws, sessionId, taskId] }) => [ws.identity, sessionId, taskId],
   describe: "stop the background task",
@@ -221,7 +222,7 @@ export const mutStopBackgroundTask = mutations.define({
 
 export const mutSetChatLimitTimer = mutations.define({
   id: "chat/limit-timer",
-  mutate: (ws: Workspace, sessionId: string, stopped: boolean) => ws.api.setChatLimitTimer(sessionId, stopped),
+  mutate: (ws: Workspace, sessionId: string, stopped: boolean) => ws.call("chats.setLimitTimer", { id: sessionId }, { stopped }),
   optimistic: () => {},
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
   describe: "change the usage reset timer",
@@ -241,7 +242,7 @@ export const mutRecoverChatTurn = mutations.define({
 export const mutResumeChat = mutations.define({
   id: "chat/resume",
   mutate: (ws: Workspace, sessionId: string, options: TurnOptions) =>
-    ws.api.resumeChat(sessionId, options),
+    ws.call("chats.resume", { id: sessionId }, options),
   optimistic: () => {},
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
   describe: "resume the chat",
@@ -251,7 +252,7 @@ export const mutResumeChat = mutations.define({
 export const mutForkChatTurn = mutations.define({
   id: "chat/turn/fork",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, messageId: string, text: string) =>
-    inChatTurn("chat/turn/fork", ws, session.id, () => ws.api.forkChatTurn(session.id, messageId, text)),
+    inChatTurn("chat/turn/fork", ws, session.id, () => ws.call("chats.fork", { id: session.id }, { messageId, text })),
   optimistic({ helpers, args: [ws, session], onRestore }) {
     holdChatTurn("chat/turn/fork", ws, session.id, onRestore);
     helpers(ws.queryClient).arrayUpdate(ws.queries.listChatSessionsQuery(session.projectId), {
@@ -268,7 +269,7 @@ export const mutForkChatTurn = mutations.define({
 export const mutSelectChatBranch = mutations.define({
   id: "chat/branch",
   mutate: (ws: Workspace, sessionId: string, leafId: string) =>
-    inChatTurn("chat/branch", ws, sessionId, () => ws.api.selectChatBranch(sessionId, leafId)),
+    inChatTurn("chat/branch", ws, sessionId, () => ws.call("chats.selectBranch", { id: sessionId }, { leafId })),
   optimistic({ helpers, args: [ws, sessionId, leafId], onRestore }) {
     holdChatTurn("chat/branch", ws, sessionId, onRestore);
     helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({ ...snapshot, activeLeafId: leafId }));
@@ -281,7 +282,7 @@ export const mutSelectChatBranch = mutations.define({
 
 export const mutCancelQueuedMessage = mutations.define({
   id: "chat/queue/cancel",
-  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.cancelQueuedMessage(sessionId, itemId),
+  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.call("chats.queue.cancel", { id: sessionId, itemId }, null),
   optimistic({ helpers, args: [ws, sessionId, itemId] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
       ...snapshot,
@@ -295,7 +296,7 @@ export const mutCancelQueuedMessage = mutations.define({
 
 export const mutRetryQueuedMessage = mutations.define({
   id: "chat/queue/retry",
-  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.retryQueuedMessage(sessionId, itemId),
+  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.call("chats.queue.retry", { id: sessionId, itemId }, null),
   optimistic({ helpers, args: [ws, sessionId, itemId] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
       ...snapshot,
@@ -309,7 +310,7 @@ export const mutRetryQueuedMessage = mutations.define({
 
 export const mutEditQueuedMessage = mutations.define({
   id: "chat/queue/edit",
-  mutate: (ws: Workspace, sessionId: string, itemId: string, text: string) => ws.api.editQueuedMessage(sessionId, itemId, text),
+  mutate: (ws: Workspace, sessionId: string, itemId: string, text: string) => ws.call("chats.queue.edit", { id: sessionId, itemId }, { text }),
   optimistic({ helpers, args: [ws, sessionId, itemId, text] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
       ...snapshot,
@@ -323,7 +324,7 @@ export const mutEditQueuedMessage = mutations.define({
 
 export const mutSteerQueuedMessage = mutations.define({
   id: "chat/queue/steer",
-  mutate: (ws: Workspace, sessionId: string, itemId: string, _steerLive: boolean) => ws.api.steerQueuedMessage(sessionId, itemId),
+  mutate: (ws: Workspace, sessionId: string, itemId: string, _steerLive: boolean) => ws.call("chats.queue.steer", { id: sessionId, itemId }, null),
   optimistic({ helpers, args: [ws, sessionId, itemId, steerLive] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => {
       const target = snapshot.queued.find((item) => item.id === itemId);
@@ -345,7 +346,7 @@ export const mutSteerQueuedMessage = mutations.define({
 export const mutRespondChat = mutations.define({
   id: "chat/respond",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: RespondReq) =>
-    inChatTurn("chat/respond", ws, session.id, () => ws.api.respondChat(session.id, answer)),
+    inChatTurn("chat/respond", ws, session.id, () => ws.call("chats.respond", { id: session.id }, answer)),
   optimistic({ helpers, args: [ws, session], onRestore }) {
     holdChatTurn("chat/respond", ws, session.id, onRestore);
     const cache = helpers(ws.queryClient);

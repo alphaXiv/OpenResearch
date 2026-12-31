@@ -10,7 +10,7 @@ const VERCEL_NEW_PROJECT = "openresearch";
 
 export function useVercelSetup() {
   const workspace = useWorkspace();
-  const { getVercelScopes } = workspace.api;
+  const { call } = workspace;
 
   const settingsQuery = useQuery(workspace.queries.getVercelSettingsQuery());
   const settings = settingsQuery.data ?? null;
@@ -27,7 +27,7 @@ export function useVercelSetup() {
     : null;
   const lookupQuery = useQuery({
     queryKey: workspace.workspaceKey("vercelScopes", lookup?.token, lookup?.teamId),
-    queryFn: lookup ? () => getVercelScopes(lookup.token, lookup.teamId) : skipToken,
+    queryFn: lookup ? () => call("settings.vercelScopes", null, { token: lookup.token, teamId: lookup.teamId }) : skipToken,
     retry: false,
     gcTime: 0,
   });

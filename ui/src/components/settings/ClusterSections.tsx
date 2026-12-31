@@ -4,11 +4,12 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
 import { mutSaveSlurmSettings, mutSaveRaySettings, mutSaveK8sSettings } from "@/mutations/settings";
 import { RefreshCw } from "lucide-react";
-import { type SlurmSettings, FieldErrors } from "@/api/api";
+import type { SlurmSettings } from "@/api/api";
+import { FieldErrors } from "@/api/apiErrors";
 import type { K8sSettings, RayPreflight, RaySettings, SlurmPreflight } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { SshConnectTerminal } from "./SshConnectTerminal";
 import { Badge, Button, DialogActions, Input, LoadingRow, Spinner, Switch, Textarea } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
@@ -96,8 +97,6 @@ export function K8sSection({ onEditState }: { onEditState?: (state: { dirty: boo
                   ...settings.contexts.map((item) => ({ id: item, label: item })),
                 ]}
                 value={context}
-                variant="field"
-                dropDown
                 disabled={saving || checking}
                 onSelect={(id) => change("context", id)}
               />
@@ -248,8 +247,6 @@ export function SlurmSection() {
                     ...settings.hosts.map((item) => ({ id: item.host, label: item.host })),
                   ]}
                   value={host}
-                  variant="field"
-                  dropDown
                   disabled={saving || connecting}
                   onSelect={(id) => {
                     change("host", id);
@@ -458,7 +455,7 @@ const rayDraft = (saved: RaySettings | null) => ({ address: saved?.address ?? ""
 export function RaySection() {
   const formId = useId();
   const workspace = useWorkspace();
-  const { rayPreflight } = workspace.api;
+  const { call } = workspace;
 
   const { settings, loadError, draft: { address }, unchanged, change, show, busy, error, run } =
     useSettingsForm(workspace.queries.getRaySettingsQuery(), rayDraft);
@@ -475,7 +472,7 @@ export function RaySection() {
   async function runPreflight() {
     setTest("testing");
     try {
-      setTest(await rayPreflight(address.trim() || undefined));
+      setTest(await call("settings.rayPreflight", null, { address: address.trim() || null }));
     } catch (err) {
       setTest({
         reachable: false,

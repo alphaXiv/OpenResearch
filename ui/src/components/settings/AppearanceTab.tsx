@@ -5,7 +5,7 @@ import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type Working
 import { m } from "@/paraglide/messages.js";
 import { setLocale, useLocale } from "@/utils/locale";
 import { isLocale, type Locale } from "@/paraglide/runtime.js";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { SEGMENTED_CLASS_NAME, Switch } from "@/components/ui";
 import { SettingsCard } from "./SettingsCard";
 import { SettingsRow } from "./SettingsRow";
@@ -140,8 +140,6 @@ export function AppearanceTab() {
               <OptionPicker
                 choices={LOCALE_CHOICES}
                 value={locale}
-                variant="field"
-                dropDown
                 onSelect={(next) => {
                   if (isLocale(next)) setLocale(next);
                 }}

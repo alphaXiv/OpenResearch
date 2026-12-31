@@ -118,7 +118,7 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
   onComplete: () => void;
   onRetry: () => void;
 }) {
-  const { getOpenCodeSignIn, sendOpenCodeSignInCode } = useWorkspace().api;
+  const { call } = useWorkspace();
   const codeId = useId();
   const [status, setStatus] = useState<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>({ status: "pending" });
   const [code, setCode] = useState("");
@@ -132,7 +132,7 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
     if (status.status !== "pending") return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void getOpenCodeSignIn(signIn.attempt, controller.signal).then((next) => {
+      void call("opencode.signIn.status", { attempt: signIn.attempt }, null, controller.signal).then((next) => {
         setMisses(0);
         setStatus(next);
         if (next.status === "complete") completeRef.current();
@@ -143,13 +143,13 @@ export function OAuthPanel({ signIn, disabled, onComplete, onRetry }: {
       });
     }, 1500 * 2 ** misses);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [signIn.attempt, status, misses, getOpenCodeSignIn]);
+  }, [signIn.attempt, status, misses, call]);
 
   const send = async () => {
     if (!code.trim() || sending) return;
     setSending(true);
     try {
-      await sendOpenCodeSignInCode(signIn.attempt, code.trim());
+      await call("opencode.signIn.code", { attempt: signIn.attempt }, { code: code.trim() });
       setSent(true);
     } catch (cause) {
       setStatus({ status: "failed", message: errorText(cause) });
@@ -188,7 +188,7 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
   first: OpenCodeSignIn;
   start: () => Promise<OpenCodeSignIn>;
 }) {
-  const { cancelOpenCodeSignIn } = useWorkspace().api;
+  const { call } = useWorkspace();
   const [signIn, setSignIn] = useState(first);
   const [error, setError] = useState<string | null>(null);
   return <DialogContent className="w-140 p-5 text-text">
@@ -202,7 +202,7 @@ export function OpenCodeSignInDialog({ name, first, start, confirm, cancel, isDi
     />
     {error && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{error}</p>}
     <div className="mt-5 flex justify-end">
-      <Button onClick={() => { void cancelOpenCodeSignIn(signIn.attempt).catch(() => {}); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
+      <Button onClick={() => { void call("opencode.signIn.cancel", { attempt: signIn.attempt }, null).catch(() => {}); cancel(); }} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
     </div>
   </DialogContent>;
 }

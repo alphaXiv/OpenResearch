@@ -14,7 +14,7 @@ function askedFields(fields: OpenCodeFormField[], answers: Partial<Record<string
 }
 
 export function useOpenCodeOAuth(record: ReturnType<typeof useNewAgentRecord>, integrations: Integration[] | undefined) {
-  const { api } = useWorkspace();
+  const { call } = useWorkspace();
   const [signIn, setSignIn] = useState<(OpenCodeSignIn & { replaced: boolean }) | null>(null);
   const [questions, setQuestions] = useState<{ method: OAuthSignIn; from: AgentTile; fields: OpenCodeFormField[] } | null>(null);
   const [answers, setAnswers] = useState<Partial<Record<string, OpenCodeAnswer>>>({});
@@ -25,7 +25,7 @@ export function useOpenCodeOAuth(record: ReturnType<typeof useNewAgentRecord>, i
   }));
 
   const start = (method: OAuthSignIn, from: AgentTile, answer?: Record<string, OpenCodeAnswer>) => record.run("oauth", async () => {
-    const known = integrations ?? await api.getOpenCodeIntegrations();
+    const known = integrations ?? await call("opencode.integrations", null, null);
     const target = known.find((item) => item.id === method.integration);
     const found = target?.methods.find((item) => item.type === "oauth" && (!method.method || item.id === method.method));
     const methodId = method.method ?? (found?.type === "oauth" ? found.id : undefined);
@@ -37,7 +37,7 @@ export function useOpenCodeOAuth(record: ReturnType<typeof useNewAgentRecord>, i
       return;
     }
     const recordName = record.freeName(from.name, method.integration);
-    setSignIn({ ...await api.startOpenCodeSignIn({ integration: method.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
+    setSignIn({ ...await call("opencode.signIn.start", null, { integration: method.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
     record.setName(recordName);
   });
 

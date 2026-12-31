@@ -9,7 +9,7 @@ import type { AcpDefinition } from "@/api/api";
 import { formatAcpCommand, parseAcpCommand, validAcpLaunch } from "@/utils/chat/acp";
 import { m } from "@/paraglide/messages.js";
 import { mutSaveAcpHarness } from "@/mutations/settings";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { Button, DialogContent, DialogTitle, Input } from "@/components/ui";
 import { errorText } from "@/utils/errorText";
 
@@ -21,7 +21,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
-  const { testAcpHarness } = workspace.api;
+  const { call } = workspace;
 
   const cancelled = useRef(false);
   if (isDisabled && !isPending) cancelled.current = true;
@@ -63,11 +63,11 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     setError(null);
     try {
       if (test) {
-        const result = await testAcpHarness(launch);
+        const result = await call("harnesses.acp.test", null, launch);
         if (!cancelled.current) setConnected(result.agentInfo?.version ?? "");
       } else {
         if (preset !== "custom") {
-          const result = await testAcpHarness(launch);
+          const result = await call("harnesses.acp.test", null, launch);
           const selected = presets.data?.find((option) => option.id === preset);
           if (!selected) return;
           const unchanged = selected.name === launch.name && selected.executable === launch.executable && (selected.arguments ?? []).length === launch.arguments.length && (selected.arguments ?? []).every((argument, index) => argument === launch.arguments[index]);
@@ -88,7 +88,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
       <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (!busy && valid && !isDisabled) confirm(() => run(false)); }}>
         <div className="text-sm leading-snug text-subtext">{m.acp_description()}</div>
         {!customOnly && <label className="flex flex-col gap-1 text-sm text-subtext">{m.acp_preset()}
-          <OptionPicker variant="field" floating dropDown disabled={busy || isDisabled} choices={[...(presets.data ?? []).map((option) => ({ id: option.id, label: option.name })), { id: "custom", label: m.acp_custom() }]} value={preset} onSelect={changePreset} />
+          <OptionPicker floating disabled={busy || isDisabled} choices={[...(presets.data ?? []).map((option) => ({ id: option.id, label: option.name })), { id: "custom", label: m.acp_custom() }]} value={preset} onSelect={changePreset} />
         </label>}
         {!customOnly && presets.isError && <div role="alert" className="text-sm text-accent-red">{m.harness_setup_load_failed()} <Button type="button" variant="ghost" onClick={() => void presets.refetch()}>{m.app_retry()}</Button></div>}
         {preset !== null && <details open={preset === "custom"} key={preset} className="text-sm">

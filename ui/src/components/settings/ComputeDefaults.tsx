@@ -5,7 +5,7 @@ import { ChevronDown } from "lucide-react";
 import type { ComputeSettings, ComputeDefault, ComputeTargetId, Project } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { SettingsCard } from "./SettingsCard";
 import { SettingsRow, SettingsRowDescription } from "./SettingsRow";
 import { SettingsNote } from "./SettingsNote";
@@ -189,8 +189,6 @@ function DestinationPicker({ settings, value, fallback, label, onSave }: {
           <OptionPicker
             choices={choices}
             value={backend}
-            variant="field"
-            dropDown
             disabled={saving}
             renderIcon={(choice) => {
               const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : settings.targets.find((target) => target.id === choice.id)?.id;
@@ -251,8 +249,6 @@ function DestinationPicker({ settings, value, fallback, label, onSave }: {
                     { id: CUSTOM_FLAVOR_ID, label: m.settings_page_custom_flavor_1c8a207() },
                   ]}
                   value={flavor}
-                  variant="field"
-                  dropDown
                   disabled={saving}
                   onSelect={changeFlavor}
                 />

@@ -25,7 +25,7 @@ import { AgentIconTile } from "@/components/settings/AgentIcon";
 import { CARD_FADE_MS, SessionHoverCard } from "./SessionHoverCard";
 import type { SidebarMachine } from "@/utils/sidebarLayout";
 import { sessionAcpHarness } from "@/utils/chat/acp";
-import { selectionHarness } from "@/utils/chat/modelSelection";
+import { harnessLabel, selectionHarness } from "@/utils/chat/modelSelection";
 import { noop, useQuery } from "@tanstack/react-query";
 import { m } from "@/paraglide/messages.js";
 import { useLocale } from "@/utils/locale";
@@ -57,7 +57,7 @@ import {
 } from "@/api/api";
 import { sessionRunMark } from "@/utils/runs/monitor/model";
 import type { ShownRun } from "@/api/runMonitorTypes";
-import { harnessLabel, usePopover } from "@/components/chat/ModelPicker";
+import { usePopover } from "@/hooks/usePopover";
 import { useModelName } from "@/components/chat/pickerAgents";
 import { Button, IconButton, MENU_LABEL, MENU_SEPARATOR, MenuItem, Tooltip } from "@/components/ui";
 import type { Swarm } from "@/api/api";
@@ -869,7 +869,6 @@ export interface SidebarActions {
   openProjectSettings: (project: Project, machine: string | null) => void;
   openSession: (session: ChatSession, project: Project, machine: string | null) => void;
   openExperiment: (session: ChatSession, projectId: string, experimentId: string, machine: string | null) => void;
-  openChatProjectSettings: (project: Project, machine: string | null) => void;
   rename: (session: ChatSession, title: string, machine: string | null) => void;
   setArchived: (session: ChatSession, archived: boolean, working: boolean, machine: string | null) => void;
   markBelowDone: (session: ChatSession, machine: string | null) => void;
@@ -953,7 +952,7 @@ export const SidebarSessionRow = memo(({
         run: () => actions.current.moveToProject(session, project, machine),
       }}
       onDelete={() => actions.current.remove(session, machine)}
-      onProjectSettings={() => actions.current.openChatProjectSettings(project, machine)}
+      onProjectSettings={() => actions.current.openProjectSettings(project, machine)}
     />
   );
 });

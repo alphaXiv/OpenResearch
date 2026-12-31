@@ -171,11 +171,11 @@ export function EndpointRow({ connection, harnessReady, availableModels, checkin
   onSave: (changes: RecordChanges) => Promise<void>;
   onRemove: () => void;
 }) {
-  const { checkLocalModel } = useWorkspace().api;
+  const { call } = useWorkspace();
   const { refreshHarnesses } = useWorkspace().queries;
 
   const probe = useMutation({ mutationFn: async () => {
-    try { await checkLocalModel(connection.id); }
+    try { await call("localModels.check", { id: connection.id }, null); }
     finally { await refreshHarnesses(true); }
   } });
   const modelIds = Object.keys(connection.models);

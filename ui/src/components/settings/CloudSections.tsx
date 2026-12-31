@@ -8,11 +8,12 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { useQuery } from "@tanstack/react-query";
 import { mutSignOutOpenResearch, mutSaveTinkerKey, mutSaveModalToken, mutSaveHfNamespace, mutSaveHfToken } from "@/mutations/settings";
 import { ExternalLink, Info, RefreshCw } from "lucide-react";
-import { type ComputeTargetSummary, type HfSettings, AlphaXivNotConnectedError } from "@/api/api";
+import type { ComputeTargetSummary, HfSettings } from "@/api/api";
+import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import type { TeamPlan } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { Badge, Button, ButtonLink, DialogActions, Input, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { SettingsNote } from "./SettingsNote";
 import { ComputeDiagnostic } from "./ComputeDiagnostic";
@@ -161,9 +162,7 @@ export function VercelSection() {
               <OptionPicker
                 choices={scopes.teams.map((item) => ({ id: item.id, label: item.name }))}
                 value={teamId}
-                variant="field"
                 floating
-                dropDown
                 disabled={locked || saving}
                 onSelect={setup.pickTeam}
               />
@@ -174,9 +173,7 @@ export function VercelSection() {
               <OptionPicker
                 choices={setup.projectChoices}
                 value={setup.projectId}
-                variant="field"
                 floating
-                dropDown
                 disabled={locked || saving || finding}
                 onSelect={setup.pickProject}
               />
@@ -483,9 +480,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                     value={settings.namespaceError ? null : (settings.namespace ?? settings.username)}
                     placeholder={m.settings_hf_namespace_choose()}
                     ariaLabelledBy={namespaceLabelId}
-                    variant="field"
                     floating
-                    dropDown
                     disabled={settings.namespaceSource === "env" || locked}
                     onSelect={(id) => void chooseNamespace(id)}
                   />

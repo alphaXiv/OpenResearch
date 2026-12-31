@@ -18,7 +18,7 @@ import { getLocale } from "@/paraglide/runtime.js";
 import { autoDir, ltr } from "@/utils/i18n";
 import { Button, ButtonLink, IconButton, Input, Spinner } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
-import { usePopover } from "@/components/chat/ModelPicker";
+import { usePopover } from "@/hooks/usePopover";
 
 export function OverleafButton({ overleaf }: { overleaf: OverleafSync }) {
   const { portalContainer } = useContext(WorkspaceDomContext);

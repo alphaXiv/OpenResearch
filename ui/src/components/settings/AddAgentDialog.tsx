@@ -44,7 +44,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
 }) {
   const workspace = useWorkspace();
   const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, listAcpPresetsQuery, refreshHarness } = workspace.queries;
-  const { workspaceKey, api } = workspace;
+  const { workspaceKey, call } = workspace;
   const { showCustomDialog } = workspace.dialogs;
 
   const seedTile = fromEnv ? providerTile({ id: fromEnv.provider, name: fromEnv.provider }).tile : null;
@@ -85,7 +85,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const opencodeReady = opencodeMajor(opencode) >= 2;
   const integrations = useQuery({
     queryKey: workspaceKey("getOpenCodeIntegrations", opencode?.version),
-    queryFn: ({ signal }) => api.getOpenCodeIntegrations(signal),
+    queryFn: ({ signal }) => call("opencode.integrations", null, null, signal),
     enabled: opencodeReady && (expanded || method?.kind === "opencode" || method?.kind === "oauth"),
     staleTime: 60_000,
   });
@@ -203,7 +203,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   };
   useLayoutEffect(() => { chooseOnlyWay.current(); }, [method, ways.length]);
   const discard = async () => {
-    if (oauth.signIn && !signedIn) await api.cancelOpenCodeSignIn(oauth.signIn.attempt).catch(() => {});
+    if (oauth.signIn && !signedIn) await call("opencode.signIn.cancel", { attempt: oauth.signIn.attempt }, null).catch(() => {});
     await record.discard();
     oauth.setSignIn(null);
   };

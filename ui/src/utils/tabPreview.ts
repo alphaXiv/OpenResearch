@@ -11,10 +11,6 @@ export interface TabOpenTransition extends TabPreviewState {
   replacedKey: string | null;
 }
 
-export interface TabCloseTransition extends TabPreviewState {
-  fallbackKey: string | null;
-}
-
 export function openTab(
   state: TabPreviewState,
   key: string,
@@ -49,19 +45,6 @@ export function openTab(
     order: [...state.order, key],
     previewKey: key,
     replacedKey: null,
-  };
-}
-
-export function closeTab(
-  state: TabPreviewState,
-  key: string,
-  history: readonly string[] = [],
-): TabCloseTransition {
-  const remainingHistory = history.filter((item) => item !== key);
-  return {
-    order: state.order.filter((item) => item !== key),
-    previewKey: state.previewKey === key ? null : state.previewKey,
-    fallbackKey: remainingHistory[remainingHistory.length - 1] ?? null,
   };
 }
 

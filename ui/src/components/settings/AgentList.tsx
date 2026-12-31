@@ -72,7 +72,7 @@ export function AgentList({ remote, host, onboarding }: {
   const workspace = useWorkspace();
   const { showCustomDialog, showConfirmDialog } = workspace.dialogs;
   const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, listAcpPresetsQuery, refreshHarnesses, refreshHarness } = workspace.queries;
-  const { queryClient, api } = workspace;
+  const { queryClient, api, call } = workspace;
 
   const harnessesOptions = getHarnessesQuery();
   const { data: harnesses = null, error: harnessesError } = useQuery(harnessesOptions);
@@ -152,7 +152,7 @@ export function AgentList({ remote, host, onboarding }: {
   const openReplaceKey = (provider: OpenCodeProvider) => {
     const { tile, key } = providerTile(provider);
     const save = async (apiKey: string) => {
-      await api.replaceOpenCodeProviderKey(provider.id, apiKey);
+      await call("opencode.providers.replaceKey", { id: provider.id }, { apiKey });
       void refreshHarness("opencode").catch(() => {});
     };
     showCustomDialog({
@@ -163,7 +163,7 @@ export function AgentList({ remote, host, onboarding }: {
     });
   };
   const openCodexKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">, adding = false) => {
-    const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
+    const save = async (apiKey: string) => { await call("agentProfiles.setKey", { id: profile.id }, { apiKey }); };
     showCustomDialog({
       component: KeyDialog,
       props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, adding, save },
@@ -173,9 +173,9 @@ export function AgentList({ remote, host, onboarding }: {
   };
   const signInAgain = async (provider: OpenCodeProvider) => {
     const start = async () => {
-      const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
+      const method = (await call("opencode.integrations", null, null)).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
       if (!method?.id) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
-      return api.startOpenCodeSignIn({ integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
+      return call("opencode.signIn.start", null, { integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
     };
     await withAlert(async () => {
       const first = await start();
@@ -244,7 +244,7 @@ export function AgentList({ remote, host, onboarding }: {
       ...(icon ? { icon } : {}),
       ...(logo !== undefined ? { logo } : {}),
     };
-    if (Object.keys(label).length) await api.updateAgent(key, label);
+    if (Object.keys(label).length) await call("agents.edit", { key }, label);
   }, queryKey);
 
   const harnessRow = (h: Harness) => {
@@ -258,7 +258,7 @@ export function AgentList({ remote, host, onboarding }: {
     );
     if (h.profile) {
       const { profile } = h;
-      const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
+      const remove = () => confirmRemove(profile.name, () => call("agentProfiles.delete", { id: profile.id }, null));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
@@ -272,7 +272,7 @@ export function AgentList({ remote, host, onboarding }: {
           action={<>{signInButton}{agentSwitch(profile.id, profile.name)}</>}
           logo={profile.logo}
           onRemove={remove}
-          onSave={saver((changes) => api.updateAgent(profile.id, changes), harnessesOptions.queryKey)}
+          onSave={saver((changes) => call("agents.edit", { key: profile.id }, changes), harnessesOptions.queryKey)}
         >
           <KeyValueList className="text-sm">
             {h.account && <KeyValue label={m.settings_page_account()}>{h.account}</KeyValue>}
@@ -380,7 +380,7 @@ export function AgentList({ remote, host, onboarding }: {
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const missing = Boolean(opencode?.installed && !opencode.catalogPending && models.length === 0);
     const lineCount = agentModelLines("opencode", models).length;
-    const remove = () => confirmRemove(provider.name, () => api.removeOpenCodeProvider(provider.id));
+    const remove = () => confirmRemove(provider.name, () => call("opencode.providers.remove", { id: provider.id }, null));
     const detail = !opencode?.installed ? m.settings_needs_opencode()
       : opencode.catalogPending ? m.common_checking()
         : lineCount > 0 ? modelsAvailable(lineCount)
@@ -400,7 +400,7 @@ export function AgentList({ remote, host, onboarding }: {
         </>}
         logo={provider.logo ?? undefined}
         onRemove={remove}
-        onSave={saver((changes) => api.updateAgent(`opencode:${provider.id}`, changes), providersOptions.queryKey)}
+        onSave={saver((changes) => call("agents.edit", { key: `opencode:${provider.id}` }, changes), providersOptions.queryKey)}
       >
         <KeyValueList className="text-sm">
           {provider.keyEnding && <KeyValue label={m.onboarding_api_key()}>{m.settings_key_ending({ ending: provider.keyEnding })}</KeyValue>}
@@ -428,7 +428,7 @@ export function AgentList({ remote, host, onboarding }: {
       disabled={remote}
       off={turnedOff.has(`opencode:${connection.id}`)}
       action={agentSwitch(`opencode:${connection.id}`, connection.name)}
-      onSave={saver((changes) => api.updateAgent(`opencode:${connection.id}`, changes), endpointsOptions.queryKey)}
+      onSave={saver((changes) => call("agents.edit", { key: `opencode:${connection.id}` }, changes), endpointsOptions.queryKey)}
       onRemove={() => confirmRemove(connection.name, () => mutRemoveLocalModel.runAsHeadlessPromise(workspace, connection.id, {}))}
     />
   );
@@ -446,7 +446,7 @@ export function AgentList({ remote, host, onboarding }: {
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
     const remove = provider.removable && !remote && !opencode?.catalogPending
-      ? () => confirmRemove(look.name, () => api.removeFoundProvider(provider.id), m.settings_remove_found_description())
+      ? () => confirmRemove(look.name, () => call("opencode.foundProviders.remove", { id: provider.id }, null), m.settings_remove_found_description())
       : undefined;
     return (
       <RecordRow

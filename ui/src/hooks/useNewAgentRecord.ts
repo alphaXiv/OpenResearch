@@ -19,7 +19,7 @@ export function useNewAgentRecord({ harnesses, providers = [], endpoints = [], f
   endpoints?: LocalModelConnection[];
   fromEnv?: EnvAgentSeed;
 }) {
-  const { api } = useWorkspace();
+  const { call } = useWorkspace();
   const [saved, setSaved] = useState<Saved | null>(null);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<AgentIcon | null>(null);
@@ -44,37 +44,37 @@ export function useNewAgentRecord({ harnesses, providers = [], endpoints = [], f
 
   const addProfile = async (harness: "claude-code" | "codex", fallbackName: string) => {
     const profileName = freeName(harnesses.find((h) => h.id === harness && !h.profile)?.name ?? fallbackName);
-    const { id } = await api.createAgentProfile({ harness, name: profileName });
+    const { id } = await call("agentProfiles.create", null, { harness, name: profileName });
     show({ kind: "profile", id, name: profileName });
     return id;
   };
 
   const saveKey = (signIn: KeySignIn, key: string, baseName: string, onSaved: () => void) => run("key", async () => {
     if (!signIn.harness && saved?.kind === "profile") {
-      await api.removeAgentProfile(saved.id);
+      await call("agentProfiles.delete", { id: saved.id }, null);
       setSaved(null);
     }
     const envSource = fromEnv && { envKey: fromEnv.envKey, projectId: fromEnv.projectId };
     if (signIn.harness) {
       const id = saved?.kind === "profile" ? saved.id : await addProfile(signIn.harness, baseName);
-      await (envSource ? api.setAgentProfileKeyFromEnv(id, envSource) : api.setAgentProfileKey(id, key.trim()));
-    } else if (saved?.kind === "provider") await api.replaceOpenCodeProviderKey(saved.id, key.trim());
+      await (envSource ? call("agentProfiles.setKeyFromEnv", { id }, envSource) : call("agentProfiles.setKey", { id }, { apiKey: key.trim() }));
+    } else if (saved?.kind === "provider") await call("opencode.providers.replaceKey", { id: saved.id }, { apiKey: key.trim() });
     else {
       const recordName = freeName(baseName);
       const { id } = await (envSource
-        ? api.addOpenCodeProviderFromEnv({ provider: signIn.id, ...envSource, name: recordName })
-        : api.addOpenCodeProvider({ provider: signIn.id, apiKey: key.trim(), name: recordName }));
+        ? call("opencode.providers.addFromEnv", null, { provider: signIn.id, ...envSource, name: recordName })
+        : call("opencode.providers.add", null, { provider: signIn.id, apiKey: key.trim(), name: recordName }));
       show({ kind: "provider", id, name: recordName });
     }
     onSaved();
   });
 
   const connectEndpoint = (request: Connect, onSaved: () => void) => run("endpoint", async () => {
-    const { model, created } = await api.connectLocalModel(request);
+    const { model, created } = await call("localModels.connect", null, request);
     const id = model.slice(0, model.indexOf("/"));
     const previous = saved?.kind === "endpoint" ? saved : null;
     const same = previous?.id === id && previous.model === request.model;
-    if (previous && !same && !previous.replaced) await api.removeLocalModel(previous.id, previous.model);
+    if (previous && !same && !previous.replaced) await call("localModels.remove", { id: previous.id }, { model: previous.model });
     const connectionName = endpoints.find((connection) => connection.id === id)?.name ?? request.name;
     const replaced = previous && same ? previous.replaced : !created;
     show({ kind: "endpoint", id, model: request.model, name: connectionName, replaced }, previous?.id === id ? name : freeName(connectionName, id));
@@ -85,13 +85,13 @@ export function useNewAgentRecord({ harnesses, providers = [], endpoints = [], f
     const trimmed = name.trim();
     if (!saved || (trimmed === saved.name && !icon && !pinnedLogo)) return;
     const changes = { ...(trimmed !== saved.name ? { name: trimmed } : {}), ...(icon ? { icon } : {}), ...(pinnedLogo ? { logo: pinnedLogo } : {}) };
-    await api.updateAgent(saved.kind === "profile" ? saved.id : saved.kind === "own" ? ownHarness : `opencode:${saved.id}`, changes);
+    await call("agents.edit", { key: saved.kind === "profile" ? saved.id : saved.kind === "own" ? ownHarness : `opencode:${saved.id}` }, changes);
   };
 
   const discard = async () => {
-    if (saved?.kind === "profile") await api.removeAgentProfile(saved.id);
-    if (saved?.kind === "provider" && !saved.replaced) await api.removeOpenCodeProvider(saved.id);
-    if (saved?.kind === "endpoint" && !saved.replaced) await api.removeLocalModel(saved.id, saved.model);
+    if (saved?.kind === "profile") await call("agentProfiles.delete", { id: saved.id }, null);
+    if (saved?.kind === "provider" && !saved.replaced) await call("opencode.providers.remove", { id: saved.id }, null);
+    if (saved?.kind === "endpoint" && !saved.replaced) await call("localModels.remove", { id: saved.id }, { model: saved.model });
     setSaved(null);
     setIcon(null);
     setPinnedLogo(null);
