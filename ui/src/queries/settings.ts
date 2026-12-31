@@ -482,9 +482,6 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
     },
     "datadir.move.error": ({ error }) => showMove({ kind: "error", message: error }),
     "harness.auth": ({ harness }) => { void refreshHarness(harness).catch(() => {}); },
-    // The catalog fill already ran server-side; a plain read serves the
-    // updated cache — forcing a refresh here would spawn a second sweep. The
-    // query's 5-minute staleTime would swallow a bare query, so bypass it.
     "harness.catalog": () => invalidateFamilies(["getHarnesses"], scope, undefined, true),
     "update.status": (status) => {
       const { queryKey } = getUpdateStatusQuery();
