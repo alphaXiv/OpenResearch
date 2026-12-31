@@ -23,10 +23,10 @@ use compute::adapters::{local::Local, ssh::Ssh};
 use compute::backend::{Ledger, Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use compute::StoredRun;
-use orx_host_proto::LogInfo;
-use remote::ssh::SshTarget;
-use remote::transport::{Auth, Config, HostConn, Prompt, Status};
+use ssh::transport::{Auth, Config, HostConn, Prompt, Status};
+use ssh::SshTarget;
 use store::Store;
+use supervisor_shared::messages::LogInfo;
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
@@ -173,7 +173,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: remote::ssh::sharing::home(),
+                    sharing_home: ssh::sharing::home(),
                     askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
@@ -303,8 +303,8 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = remote::ssh::sharing::home() {
-            if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
+        if let Some(home) = ssh::sharing::home() {
+            if let Err(error) = ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
         }
@@ -458,11 +458,11 @@ impl Runtime {
             needed.extend(RunsDb(&store).get_run(&run_id)?.as_ref().and_then(box_of));
         }
         retired.extend(
-            remote::transport::host_roots(&store)?
+            ssh::transport::host_roots(&store)?
                 .into_iter()
                 .map(|(alias, ..)| alias),
         );
-        retired.retain(|alias| remote::transport::managed(alias) && !needed.contains(alias));
+        retired.retain(|alias| ssh::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
             return Ok(());
@@ -472,7 +472,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            remote::transport::forget_host(&store, alias)?;
+            ssh::transport::forget_host(&store, alias)?;
         }
         Ok(())
     }
@@ -1163,9 +1163,12 @@ impl Runtime {
             .join(format!("{run}.json"))
     }
 
-    fn held_signals(&self, run: &str) -> Result<Option<orx_signals::Snapshot>, String> {
+    fn held_signals(
+        &self,
+        run: &str,
+    ) -> Result<Option<supervisor_shared::signals::Snapshot>, String> {
         let path = self.signals_path(run);
-        let held = compute::adapters::local::signals::load(&path)
+        let held = supervisor_shared::signals::load(&path)
             .map_err(|error| format!("Run {run}'s signal checkpoint cannot be read: {error}"))?;
         if held.is_some() {
             return Ok(held);
@@ -1188,7 +1191,7 @@ impl Runtime {
     fn signal_progress(&self, run: &str) -> [Option<(String, u64)>; 2] {
         let path = self.signals_path(run);
         [path.with_extension("replay"), path].map(|path| {
-            compute::adapters::local::signals::load(&path)
+            supervisor_shared::signals::load(&path)
                 .ok()
                 .flatten()
                 .map(|s| (s.generation, s.rev))
@@ -1313,7 +1316,7 @@ impl Runtime {
             loop {
                 let range = ByteRange {
                     start: cursor,
-                    end: end.min(cursor + orx_host_proto::MAX_PAGE_LEN),
+                    end: end.min(cursor + supervisor_shared::messages::MAX_PAGE_LEN),
                 };
                 match backend
                     .read_log(run, LogFile::Log, range, Some(&ident))
@@ -1437,20 +1440,17 @@ impl super::Runs {
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
                     let target = self.runtime.target(&key)?;
-                    let container = remote::ssh::resolve_container(&target, &reference).await?;
+                    let container = ssh::resolve_container(&target, &reference).await?;
                     options.container = Some(container.for_run(&submission.run_id));
                     submission.launch.options = serde_json::to_value(options)?;
                 }
             }
             let backend = self.runtime.backend_for(&key)?;
-            let mut metadata =
-                compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
-            submission.source.apply_to_descriptor(&mut metadata);
             let digest = hex(&Sha256::digest(
                 serde_json::to_vec(&json!([
                     submission.launch,
                     submission.command,
-                    submission.source.digest,
+                    submission.source.commit_sha,
                 ]))?
                 .as_slice(),
             ));
@@ -1458,10 +1458,10 @@ impl super::Runs {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
                 project_id: &submission.experiment.project_id,
-                backend_json: compute::handle::backend_json(&submission.run_id, None, &metadata)?,
+                backend_json: compute::handle::backend_json(&submission.run_id, None)?,
                 command: &submission.command,
                 created_at: system::now_ms(),
-                commit_sha: Some(&submission.source.revision),
+                commit_sha: Some(&submission.source.commit_sha),
                 chat_session_id: chat_session.as_deref(),
                 spec_digest: &digest,
                 monitor_config: submission.monitor_config.as_ref(),
@@ -1523,16 +1523,21 @@ impl super::Runs {
         Ok(())
     }
 
-    pub(crate) async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
+    pub(crate) async fn cleanup(
+        &self,
+        run: &WatchedRun,
+    ) -> Result<supervisor_shared::messages::CleanupAck> {
         if run.handle.is_local() {
             return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
         if run.handle.is_rental() {
             let backend = self.runtime.backend_for(&Key::of_handle(&run.handle)?)?;
             return match backend.stop(run, Stop::Leftovers).await {
-                super::StopProof::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
+                super::StopProof::Verified => {
+                    Ok(supervisor_shared::messages::CleanupAck::NothingLingering)
+                }
                 super::StopProof::Undelivered { detail } => bail!("{detail}"),
-                _ => Ok(orx_host_proto::CleanupAck::Accepted),
+                _ => Ok(supervisor_shared::messages::CleanupAck::Accepted),
             };
         }
         let key = Key::of_handle(&run.handle)?;
@@ -1581,7 +1586,7 @@ impl super::Runs {
                     }
                 }
             }
-            if let Err(error) = remote::ssh::service::reset_existing_backoff(&target).await {
+            if let Err(error) = ssh::service::reset_existing_backoff(&target).await {
                 eprintln!("Host {host}: could not reset SSH service backoff: {error:#}");
             }
             if let Some((_, error)) = worst {
@@ -1600,7 +1605,7 @@ impl super::Runs {
         .await
     }
 
-    pub fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
+    pub fn host_states(&self, alias: &str) -> Vec<(String, ssh::transport::HostState)> {
         let mut states: Vec<_> = lock(&self.runtime.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
@@ -1630,8 +1635,8 @@ impl super::Runs {
     pub(crate) async fn request_live(
         &self,
         host: LiveHost,
-        body: orx_host_proto::Request,
-    ) -> Result<Option<orx_host_proto::Response>> {
+        body: supervisor_shared::messages::Request,
+    ) -> Result<Option<supervisor_shared::messages::Response>> {
         let key = match host {
             LiveHost::Rental(run) => {
                 let alias = RunsDb(&*self.runtime.store()?)
@@ -1667,12 +1672,8 @@ impl super::Runs {
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
             .collect();
-        futures::future::join_all(
-            connections
-                .iter()
-                .map(remote::transport::HostConn::retry_key),
-        )
-        .await;
+        futures::future::join_all(connections.iter().map(ssh::transport::HostConn::retry_key))
+            .await;
     }
 
     pub fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {

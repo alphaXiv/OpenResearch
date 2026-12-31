@@ -1,0 +1,137 @@
+import { useQuery } from "@tanstack/react-query";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { mutAbandonRun, mutCancelRun, mutCleanupRun } from "@/mutations/projects";
+import { mutRetryEngineHost } from "@/mutations/settings";
+import { CircleStop, Plug, RefreshCw, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import type { Run } from "@/api/api";
+import { hostForRun } from "@/queries/engineHosts";
+import { m } from "@/paraglide/messages.js";
+import { runAbandonable, runActive, runApiProvider, runConnectHost, runNotice } from "@/utils/runs/runDisplay";
+import { runNoticeCopy } from "@/utils/runs/runText";
+import { Button } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { confirmStop } from "@/utils/runs/confirmStop";
+
+type NoticeRun = Parameters<typeof runNotice>[0] & Pick<Run, "id" | "projectId" | "experimentId" | "host">;
+
+const TONES = {
+  warning: "text-ink-amber",
+  caution: "text-accent-orange",
+  quiet: "text-subtext",
+};
+
+export interface ContactAction {
+  key: string;
+  label: string;
+  icon?: LucideIcon;
+  tone: "primary" | "ghost" | "danger";
+  dialog?: boolean;
+  disabled?: boolean;
+  run: () => void;
+}
+
+export function useRunContact(run: NoticeRun) {
+  const workspace = useWorkspace();
+  const { showConfirmDialog } = workspace.dialogs;
+  const { hostConnect } = workspace.requests;
+  const { useEngineHosts, listExperimentsQuery } = workspace.queries;
+
+  const hosts = useEngineHosts();
+  const experiment = useQuery(listExperimentsQuery(run.projectId)).data?.find((row) => row.id === run.experimentId);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ notice: string; message: string } | null>(null);
+  const notice = runNotice(run);
+  if (!notice) return null;
+
+  const noticeKey = `${notice.kind}:${"since" in notice ? notice.since : ""}`;
+  const error = failure?.notice === noticeKey ? failure.message : null;
+
+  const engineHost = hostForRun(hosts, run);
+  const nextRetryMs = engineHost?.status === "backoff" ? engineHost.nextRetryMs : null;
+  const copy = runNoticeCopy(notice, nextRetryMs, runApiProvider(run));
+  const rentalBilling = run.backend?.kind === "openresearch_job"
+    && runActive(run.status)
+    && (run.contact?.type === "needs_auth" || run.contact?.type === "unreachable");
+  const killPending = notice.kind === "not_fully_stopped";
+  const connectHost = killPending
+    ? runConnectHost(run) ?? (engineHost?.status === "needs_auth" ? run.host ?? null : null)
+    : runActive(run.status) ? runConnectHost(run) : null;
+  const waitsOnUnreachable = notice.kind === "unreachable" || (notice.kind === "cancel_pending" && notice.contact === "unreachable") || (killPending && engineHost?.status === "backoff");
+  const retryHost = waitsOnUnreachable && engineHost?.status === "backoff" && engineHost.class === "key" ? engineHost.alias : null;
+  const stopAgain = notice.kind === "cancel_unconfirmed";
+  const abandonable = runAbandonable(run);
+
+  const stop = () => confirmStop(
+    workspace.dialogs,
+    experiment?.title || experiment?.slug || run.experimentId,
+    () => mutCancelRun.runAsHeadlessPromise(workspace, run, {}),
+  );
+
+  async function act(action: () => Promise<void>) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await action();
+    } catch (err) {
+      setFailure({ notice: noticeKey, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const abandon = () => showConfirmDialog({
+    title: m.run_abandon_title(),
+    description: <>{run.contact?.type === "unreachable" && <>{m.run_abandon_unreachable()} </>}{m.run_abandon_effect()}</>,
+    destructive: true,
+    confirmLabel: m.run_abandon_confirm(),
+    cancelLabel: m.run_abandon_keep(),
+    onCancel: "close",
+    onConfirm: async () => { await mutAbandonRun.runAsHeadlessPromise(workspace, run.id, {}); },
+  });
+  const offered: (ContactAction | false | null | "")[] = [
+    connectHost && { key: "connect", label: m.settings_connect(), icon: Plug, tone: "primary", run: () => hostConnect.send(connectHost) },
+    retryHost && { key: "retry", label: m.app_retry(), icon: RefreshCw, tone: "ghost", disabled: busy, run: () => void act(async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, retryHost, {}); }) },
+    rentalBilling && { key: "stop-box", label: m.run_stop_box(), icon: CircleStop, tone: "ghost", dialog: true, disabled: busy, run: stop },
+    stopAgain && { key: "stop-again", label: m.run_stop_again(), icon: CircleStop, tone: "ghost", dialog: true, disabled: busy, run: stop },
+    killPending && { key: "stop-now", label: m.run_stop_now(), icon: CircleStop, tone: "ghost", disabled: busy, run: () => void act(async () => { await mutCleanupRun.runAsHeadlessPromise(workspace, run.id, {}); }) },
+    abandonable && { key: "abandon", label: m.run_abandon(), tone: "danger", dialog: true, run: abandon },
+  ];
+  const actions = offered.filter((action): action is ContactAction => Boolean(action));
+
+  return { notice, ...copy, rentalBilling, error, actions };
+}
+
+export function RunContactDetails({ contact, cause = true }: { contact: NonNullable<ReturnType<typeof useRunContact>>; cause?: boolean }) {
+  const { rentalBilling, detail, next } = contact;
+  return <>
+    {rentalBilling && <p className="m-0 mt-0.5 text-xs text-subtext wrap-anywhere">{m.run_notice_rental_billing()}</p>}
+    {cause && detail && <p className="m-0 mt-0.5 text-xs text-subtext wrap-anywhere">{detail}</p>}
+    {next && <p className="m-0 mt-0.5 text-xs text-subtext wrap-anywhere">{next}</p>}
+  </>;
+}
+
+export function RunContactNotice({ run, className }: { run: NoticeRun; className?: string }) {
+  const contact = useRunContact(run);
+  if (!contact) return null;
+
+  return (
+    <div className={cn("run-contact-notice flex flex-col gap-1.5 text-sm", className)}>
+      <div role="status" className="min-w-0">
+        <p className={cn("m-0 wrap-anywhere font-medium", TONES[contact.tone])}>{contact.lead}</p>
+        <RunContactDetails contact={contact} />
+        {contact.error && <p role="alert" className="m-0 mt-0.5 text-xs text-accent-red wrap-anywhere">{contact.error}</p>}
+      </div>
+      {contact.actions.length > 0 && (
+        <div className="run-contact-actions flex flex-wrap items-center gap-1">
+          {contact.actions.map(({ key, label, icon: Icon, tone, dialog, disabled, run: onClick }) => (
+            <Button key={key} size="small" variant={tone === "primary" ? "primary" : "ghost"} className={tone === "danger" ? "text-primary" : undefined}
+              disabled={disabled} aria-haspopup={dialog ? "dialog" : undefined} onClick={onClick}>
+              {Icon && <Icon size={14} />}{label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

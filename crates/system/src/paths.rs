@@ -6,6 +6,8 @@
 use std::path::{Component, Prefix};
 use std::path::{Path, PathBuf};
 
+use crate::error::Context as _;
+
 pub fn absolute(path: &Path) -> std::io::Result<PathBuf> {
     std::path::absolute(path).map(plain)
 }
@@ -239,6 +241,10 @@ pub fn relative_base() -> crate::error::Result<PathBuf> {
     })
 }
 
+pub fn remote_sessions_dir() -> PathBuf {
+    data_dir().join("remote-sessions")
+}
+
 /// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
 #[cfg(unix)]
 pub fn ssh_control_dir() -> PathBuf {
@@ -270,6 +276,9 @@ pub use crate::data_dir::{
     canonical_data_dir, data_dir, data_dir_source, default_data_dir, DataDirSource,
 };
 
+const UNFINISHED_WRITE_PREFIX: &str = ".openresearch-";
+const UNFINISHED_WRITE_SUFFIX: &str = ".tmp";
+
 pub fn atomic_write_with_mode(
     path: &Path,
     contents: &[u8],
@@ -278,7 +287,10 @@ pub fn atomic_write_with_mode(
     let parent = path
         .parent()
         .ok_or_else(|| crate::error::anyhow!("{} has no parent directory", path.display()))?;
-    let temporary = parent.join(format!(".openresearch-{}.tmp", uuid::Uuid::new_v4()));
+    let temporary = parent.join(format!(
+        "{UNFINISHED_WRITE_PREFIX}{}{UNFINISHED_WRITE_SUFFIX}",
+        uuid::Uuid::new_v4()
+    ));
     let result = (|| -> crate::error::Result<()> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -310,6 +322,56 @@ pub fn atomic_write_with_mode(
         let _ = std::fs::remove_file(temporary);
     }
     result
+}
+
+pub fn make_folder_contain_only(
+    folder: &Path,
+    files: &[(&str, &[u8])],
+    mode: Option<u32>,
+) -> crate::error::Result<()> {
+    std::fs::create_dir_all(folder)
+        .with_context(|| format!("could not create {}", folder.display()))?;
+
+    for (name, contents) in files {
+        let path = folder.join(name);
+        let unchanged = std::fs::read(&path).is_ok_and(|current| current == *contents);
+        if !unchanged {
+            atomic_write_with_mode(&path, contents, mode)
+                .with_context(|| format!("could not write {}", path.display()))?;
+        }
+    }
+
+    let entries = std::fs::read_dir(folder)
+        .with_context(|| format!("could not list {}", folder.display()))?;
+    for entry in entries {
+        let entry = entry.with_context(|| format!("could not list {}", folder.display()))?;
+        let name = entry.file_name();
+        let wanted = files.iter().any(|(file, _)| name == *file);
+        if wanted || is_unfinished_write(&name) {
+            continue;
+        }
+
+        let path = entry.path();
+        let deleted = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(error) = deleted {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(crate::error::anyhow!(
+                    "could not delete {}, which this version of OpenResearch no longer uses: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_unfinished_write(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with(UNFINISHED_WRITE_PREFIX) && name.ends_with(UNFINISHED_WRITE_SUFFIX)
 }
 
 pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {

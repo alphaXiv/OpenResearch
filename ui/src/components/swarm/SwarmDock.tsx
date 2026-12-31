@@ -2,21 +2,21 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, ChevronDown, ChevronUp, Cpu, MessageCircleQuestion, Play, Square, Timer, X } from "lucide-react";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { AgentSelection, Harness, SwarmDetail, SwarmMember } from "../../api";
-import type { ControlSwarmBody } from "../../api.gen";
-import { autoDir, fmtClock } from "../../i18n";
-import { m } from "../../paraglide/messages.js";
-import { getLocale } from "../../paraglide/runtime.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { ModelMark } from "../HarnessLogo";
-import { ModelPicker } from "../ModelPicker";
-import { Button, Input, Tooltip } from "../ui";
-import { cn } from "../ui/cn";
-import { fmtMoney } from "../Usage";
+import type { AgentSelection, Harness, SwarmDetail, SwarmMember } from "@/api/api";
+import type { ControlSwarmBody } from "@/api/api.gen";
+import { autoDir, fmtClock } from "@/utils/i18n";
+import { m } from "@/paraglide/messages.js";
+import { getLocale } from "@/paraglide/runtime.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { ModelMark } from "@/components/settings/HarnessLogo";
+import { ModelPicker } from "@/components/chat/ModelPicker";
+import { Button, Input, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { fmtMoney } from "@/components/settings/Usage";
 import { AgentShapeMark } from "./AgentShapeMark";
 import { isBreakthrough, mentionsOperator } from "./SwarmBoardContext";
-import { asAgentShape, formatRemainingMs, jobKind, memberModelName, memberToneClasses, swarmReasoningFor } from "./swarmConfig";
+import { asAgentShape, formatRemainingMs, jobKind, memberModelName, memberToneClasses, swarmReasoningFor } from "@/utils/swarmConfig";
 import { SwarmComputePill } from "./SwarmComputePill";
 import { SwarmIcon } from "./SwarmIcon";
 import { SystemMetricsPill } from "./SystemMetricsPill";
@@ -158,7 +158,7 @@ export function SwarmDock({
     setControlling(true);
     setControlError(null);
     try {
-      await workspace.api.controlSwarm(swarm.id, action, options);
+      await workspace.call("swarms.control", { id: swarm.id }, { action, ...options });
     } catch (err) {
       setControlError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -171,7 +171,7 @@ export function SwarmDock({
     setControlling(true);
     setControlError(null);
     try {
-      await workspace.api.switchSwarmMemberAgent(swarm.id, member.id, agent);
+      await workspace.call("swarms.switchMemberAgent", { id: swarm.id, member_id: member.id }, { agent });
     } catch (err) {
       setControlError(err instanceof Error ? err.message : String(err));
     } finally {

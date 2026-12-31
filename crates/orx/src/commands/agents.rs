@@ -152,7 +152,11 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
     let off_providers: Vec<String> = opencode
         .and_then(|entry| serde_json::from_value(entry["offProviders"].clone()).ok())
         .unwrap_or_default();
-    let provider_on = |id: &Value| !off_providers.iter().any(|off| id == off.as_str());
+    let opencode_on = !off_providers
+        .iter()
+        .any(|off| off == agents::models::routes::FREE_PROVIDER);
+    let provider_on =
+        |id: &Value| opencode_on && !off_providers.iter().any(|off| id == off.as_str());
 
     let mut rows = Vec::new();
     for entry in &harnesses {
@@ -171,7 +175,7 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
             let name = entry["label"]["name"]
                 .as_str()
                 .unwrap_or("OpenCode free models");
-            let free = ui["opencodeFreeModels"] != false;
+            let free = opencode_on && ui["opencodeFreeModels"] != false;
             rows.push(row(
                 &json!(id),
                 "free-models",

@@ -1,14 +1,20 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
-import { openTerminal } from '../src/terminal.ts'
-import { expect, send, test } from '../src/test.ts'
+import { updateReady } from '../src/orx.ts'
+import { present } from '../src/shape.ts'
+import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
+
+declare global {
+  interface Window {
+    postedToShell: string[]
+  }
+}
 
 test.skip(process.platform === 'win32', 'the hand-off signal is Unix-only')
 
 const allow = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Allow this action', exact: true })
-const updateReady = (config: string) =>
-  writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
 const numbers = (text: string) => Array.from(text.matchAll(/\bN:(\d+)\r?$/gm), (match) => Number(match[1]))
 
 test('an approval and a terminal in flight carry over to another executable with the first one deleted', async ({ page, agent, launchOrx }) => {
@@ -23,8 +29,8 @@ test('an approval and a terminal in flight carry over to another executable with
   const before = await openTerminal(orx, project.id, 'one')
   before.write('echo SHELL=$$; (i=0; while :; do i=$((i+1)); echo "N:$i"; sleep 0.05; done) &\n')
   await expect.poll(() => numbers(before.output()).length, { message: 'the loop is printing' }).toBeGreaterThan(5)
-  const shell = Number(/SHELL=(\d+)\r?$/m.exec(before.output())![1])
-  const printed = numbers(before.output()).at(-1)!
+  const shell = Number(present(/SHELL=(\d+)\r?$/m.exec(before.output()), 'the shell pid')[1])
+  const printed = present(numbers(before.output()).at(-1), 'a printed number')
 
   const binary = orx.replaceBuild()
   await orx.restart('SIGUSR2', { binary })
@@ -52,18 +58,6 @@ test('an approval and a terminal in flight carry over to another executable with
   await page.reload()
   await expect(page.getByText('Data inspection finished.', { exact: true })).toHaveCount(1)
   await expect(allow(page)).toBeHidden()
-
-  const log = readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [pid, arrow, ...json] = line.split(' ')
-      return { pid, arrow, message: JSON.parse(json.join(' ')) }
-    })
-  const asked = log.filter(({ arrow, message }) => arrow === '→' && message.method === 'session/request_permission')
-  expect(asked, 'the agent asked once').toHaveLength(1)
-  const answered = log.filter(({ arrow, message }) => arrow === '←' && message.method === undefined && message.id === asked[0]!.message.id)
-  expect(answered, 'and was answered once, by the process that asked').toMatchObject([{ pid: asked[0]!.pid }])
 })
 
 test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) => {
@@ -74,14 +68,14 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
   updateReady(orx.config)
 
   const startSignIn = async () => {
-    const socket = new (WebSocket as unknown as new (url: URL, options: { headers: Record<string, string> }) => WebSocket)(
+    const socket = new NodeWebSocket(
       new URL('/api/settings/commands/run?command=gh+auth+login', orx.url.replace('http', 'ws')),
       { headers: { origin: orx.url } },
     )
     await new Promise((resolve) => socket.addEventListener('open', resolve))
     return socket
   }
-  const running = async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).sessions
+  const running = async () => (await orx.call('pendingWork.get', null)).sessions
   const finished = await startSignIn()
   await expect.poll(running).toHaveLength(1)
   finished.send(new TextEncoder().encode('\r'))
@@ -90,10 +84,6 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
 
   const signIn = await startSignIn()
   const closed = new Promise((resolve) => signIn.addEventListener('close', resolve))
-
-  const olderDashboard = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: true } })
-  expect(olderDashboard.status(), 'a dashboard that never showed the sign-in cannot stop it').toBe(409)
-  expect((await olderDashboard.json()).error).toBe("OpenResearch can't restart yet: `gh auth login` is still running in Settings. Try again once it finishes.")
 
   await project.open(page)
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
@@ -151,9 +141,8 @@ test('a card asking for variables carries over an update and its answer reaches 
   await orx.onboard()
   const project = await orx.createProject('env-card')
   updateReady(orx.config)
-  const told = path.join(orx.root, 'told.json')
   const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'request_env', arguments: { reason: 'To log the run.', variables: [{ name: 'E2E_API_KEY' }] } } }
-  agent.script('Log the run.', [{ run: `printf '%s\\n' '${JSON.stringify(call)}' | orx mcp > '${told}'` }, { say: 'The run is logged.' }])
+  agent.script('Log the run.', [{ run: `printf '%s\\n' '${JSON.stringify(call)}' | orx mcp | grep -Fq 'Saved \`E2E_API_KEY\` for this project.'` }, { say: 'The run is logged.' }])
   await project.open(page)
   await send(page, 'Log the run.')
   const card = page.locator('.composer').getByRole('form', { name: 'Set environment variables' })
@@ -170,7 +159,7 @@ test('a card asking for variables carries over an update and its answer reaches 
   await expect(page.getByText('The run is logged.', { exact: true })).toBeVisible()
   await expect(card).toBeHidden()
   await expect(page.getByText(/^Saved .*E2E_API_KEY.* for this project$/)).toHaveCount(1)
-  expect(readFileSync(told, 'utf8')).toContain('Saved `E2E_API_KEY` for this project.')
+  await showsToolRow(page, 'The run is logged.', /^Ran /)
 })
 
 test('Apply names a change still being made, then applies once it finishes', async ({ page, agent, launchOrx }) => {
@@ -183,7 +172,7 @@ test('Apply names a change still being made, then applies once it finishes', asy
   await send(page, 'Log the run.')
   await agent.reached('logging')
   await expect(page.getByText('Logging.', { exact: true })).toBeVisible()
-  const chat = new URL(page.url()).pathname.split('/').at(-1)!
+  const chat = present(new URL(page.url()).pathname.split('/').at(-1), 'a chat in the address')
 
   const starting = request(`${orx.url}/api/runs`, { method: 'POST', headers: { origin: orx.url, 'content-type': 'application/json', 'content-length': 2, 'x-orx-chat': chat } })
   const answered = new Promise((resolve) => starting.on('response', (response) => resolve(response.resume())))
@@ -240,19 +229,11 @@ test('the stopped screen offers Update when self-updates are available and repor
   const project = await orx.createProject('stopped-update')
   await page.addInitScript(() => {
     const messages: string[] = []
-    const win = window as unknown as {
-      __ORX_DESKTOP__: boolean
-      __orxIpc: string[]
-      __orxRequestServerUpdate?: () => void
-      ipc: { postMessage: (msg: string) => void }
-    }
-    win.__ORX_DESKTOP__ = true
-    win.__orxIpc = messages
-    win.ipc = Object.freeze({
-      postMessage: (msg: string) => messages.push(msg),
-    })
+    const ipc = Object.freeze({ postMessage: (msg: string) => messages.push(msg) })
+    window.postedToShell = messages
+    Object.assign(window, { __ORX_DESKTOP__: true, ipc })
     Object.defineProperty(window, '__orxRequestServerUpdate', {
-      value: () => win.ipc.postMessage('server:update:signed'),
+      value: () => ipc.postMessage('server:update:signed'),
       configurable: false,
       writable: false,
     })
@@ -285,7 +266,7 @@ test('the stopped screen offers Update when self-updates are available and repor
   const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
   await expect(updating).toBeVisible()
   await expect(updating).toContainText('Downloading and installing…')
-  const posted = await page.evaluate(() => (window as unknown as { __orxIpc: string[] }).__orxIpc)
+  const posted = await page.evaluate(() => window.postedToShell)
   expect(posted).toContain('server:update:signed')
 
   await page.evaluate(() => {

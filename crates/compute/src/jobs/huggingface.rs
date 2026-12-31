@@ -1,6 +1,5 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -14,8 +13,8 @@ use crate::backend::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
-import contextlib, json, sys
-from huggingface_hub import HfApi
+import io, json, sys
+from huggingface_hub import HfApi, Volume
 
 def attempt(step, call):
     try:
@@ -23,31 +22,33 @@ def attempt(step, call):
     except Exception as error:
         status = getattr(getattr(error, "response", None), "status_code", None)
         failure = {"failed": step, "status": status, "message": str(error)}
-        sys.__stdout__.write(json.dumps(failure))
+        print(json.dumps(failure))
         sys.exit(1)
 
 spec = json.load(sys.stdin)
 api = HfApi(endpoint=spec["endpoint"], token=spec["token"])
-# sync_job_volume prints its sync plan to stdout, which must carry only the job JSON.
-with contextlib.redirect_stdout(sys.stderr):
-    volume = attempt("staging", lambda: api.sync_job_volume(
-        spec["sourceDir"],
-        "/orx-source",
-        namespace=spec["namespace"],
-        remote_name="orx-" + spec["digest"],
-        read_only=True,
-    ))
-    job = attempt("job", lambda: api.run_job(
-        image=spec["image"],
-        command=spec["command"],
-        env=spec["environment"],
-        secrets=spec["secrets"],
-        flavor=spec["flavor"],
-        timeout=spec["timeoutSeconds"],
-        labels=spec["labels"],
-        volumes=[volume],
-        namespace=spec["namespace"],
-    ))
+def stage():
+    archive = io.BytesIO()
+    for chunk in _source(spec):
+        archive.write(chunk)
+    bucket = spec["namespace"] + "/" + spec["bucket"]
+    folder = "orx-" + spec["commitSha"]
+    api.create_bucket(bucket, private=True, exist_ok=True)
+    api.batch_bucket_files(bucket, add=[(archive.getvalue(), folder + "/source.tar")])
+    return Volume(type="bucket", source=bucket, path=folder, mount_path="/orx-source", read_only=True)
+
+volume = attempt("staging", stage)
+job = attempt("job", lambda: api.run_job(
+    image=spec["image"],
+    command=spec["command"],
+    env=spec["environment"],
+    secrets=spec["secrets"],
+    flavor=spec["flavor"],
+    timeout=spec["timeoutSeconds"],
+    labels=spec["labels"],
+    volumes=[volume],
+    namespace=spec["namespace"],
+))
 print(json.dumps({"id": job.id}))
 "#;
 
@@ -417,26 +418,17 @@ pub async fn run_job_with_source(
     token: &str,
     namespace: &str,
     spec: &JobSubmission,
-    archive: &Path,
-    digest: &str,
+    source: &crate::CommitSource,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
-    let source_dir = archive
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!("{digest}.hf"));
-    std::fs::create_dir_all(&source_dir)?;
-    let staged = source_dir.join("source.tar");
-    if !staged.exists() && std::fs::hard_link(archive, &staged).is_err() {
-        std::fs::copy(archive, &staged)?;
-    }
     let body = json!({
         "endpoint": endpoint(),
         "token": token,
         "namespace": namespace,
-        "sourceDir": source_dir,
-        "digest": digest,
+        "source": source.command("tar"),
+        "commitSha": source.commit_sha,
+        "bucket": STAGING_BUCKET,
         "image": spec.docker_image,
         "command": spec.command,
         "environment": super::default_python_env(&spec.environment),
@@ -446,7 +438,8 @@ pub async fn run_job_with_source(
         "labels": spec.labels,
     });
     let mut child = system::process::tokio_command(python)
-        .args(["-c", SOURCE_LAUNCHER])
+        .arg("-c")
+        .arg(format!("{}{SOURCE_LAUNCHER}", super::SOURCE_PY))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -548,7 +541,7 @@ pub async fn job_usage(
     token: &str,
     namespace: &str,
     job_id: &str,
-) -> Result<Option<orx_usage::MachineUsage>> {
+) -> Result<Option<supervisor_shared::usage::MachineUsage>> {
     #[derive(Deserialize)]
     struct Sample {
         cpu_usage_pct: f64,
@@ -605,7 +598,7 @@ pub async fn job_usage(
             (used as f64 / total as f64 * 1000.0).round() / 10.0
         }
     };
-    Ok(Some(orx_usage::MachineUsage {
+    Ok(Some(supervisor_shared::usage::MachineUsage {
         sampled_at: system::now_ms(),
         cpu_percent: sample.cpu_usage_pct.clamp(0.0, 100.0),
         cpu_cores: sample.cpu_millicores.map_or(1, |millicores| {
@@ -618,7 +611,7 @@ pub async fn job_usage(
             .gpus
             .into_values()
             .enumerate()
-            .map(|(index, gpu)| orx_usage::GpuUsage {
+            .map(|(index, gpu)| supervisor_shared::usage::GpuUsage {
                 index: index as u32,
                 name: String::new(),
                 uuid: None,
@@ -632,7 +625,7 @@ pub async fn job_usage(
                 processes: None,
             })
             .collect(),
-        ..orx_usage::MachineUsage::default()
+        ..supervisor_shared::usage::MachineUsage::default()
     }))
 }
 
@@ -856,7 +849,7 @@ pub async fn find_run(token: &str, namespace: &str, run: &str) -> Result<Vec<Job
     let base = reqwest::Url::parse(&endpoint())?;
     let mut url = base.join(&format!("/api/jobs/{namespace}"))?;
     url.query_pairs_mut()
-        .append_pair("labels", &format!("or_run={run}"));
+        .append_pair("label", &format!("or_run={run}"));
     let mut visited = std::collections::HashSet::new();
     let mut found = Vec::new();
     loop {

@@ -1,9 +1,12 @@
 use async_trait::async_trait;
 
+use crate::process::native::{user_executable_path, COPIES};
+use agents_shared::accounts::installs::{installed, parse};
 use agents_shared::accounts::releases::{
     archive, field, get_json, platform, text, version, Format, Install, Release,
 };
-use system::error::Result;
+use agents_shared::detect::{select_working_from, BinProbe};
+use system::error::{anyhow, Result};
 
 pub(crate) struct Kimi;
 pub(crate) struct Devin;
@@ -89,20 +92,59 @@ impl Install for Omp {
     }
 }
 
+async fn installed_major(key: &str) -> Result<Option<u64>> {
+    let copy = COPIES.iter().find(|copy| copy.key == key);
+    if let Some((_, version)) = copy.and_then(installed) {
+        return Ok(Some(version.major));
+    }
+    let candidates = user_executable_path(key).into_iter().collect();
+    match select_working_from(candidates, None, copy, None).await {
+        None | Some((_, BinProbe::Broken(_))) => Ok(None),
+        Some((bin, probe)) => match probe {
+            BinProbe::Answered(Some(line)) => parse(&line),
+            _ => None,
+        }
+        .map(|version| Some(version.major))
+        .ok_or_else(|| {
+            anyhow!(
+                "Could not read the version of {}. Try again.",
+                bin.display()
+            )
+        }),
+    }
+}
+
 #[async_trait]
 impl Install for Grok {
     async fn latest(&self, client: &reqwest::Client) -> Result<Release> {
         let base = "https://storage.googleapis.com/grok-build-public-artifacts/cli";
-        let tag = text(client, &format!("{base}/stable")).await?;
-        let target = named_platform("aarch64");
+        let target = format!(
+            "{}{}",
+            named_platform("aarch64"),
+            std::env::consts::EXE_SUFFIX
+        );
+        if installed_major("grok").await? == Some(1) {
+            let tag = text(client, &format!("{base}/stable")).await?;
+            return Ok(Release {
+                version: version(&tag)?,
+                url: format!("{base}/grok-{tag}-{target}"),
+                sha256: String::new(),
+                format: Format::Raw,
+            });
+        }
+        let base = format!("{base}/unified");
+        let tag = text(client, &format!("{base}/latest")).await?;
+        let url = format!("{base}/agent-host-{tag}-{target}");
+        let checksum = text(client, &format!("{url}.sha256")).await?;
+        let sha256 = checksum
+            .split_whitespace()
+            .next()
+            .ok_or_else(|| anyhow!("Grok Build {tag} has no published SHA-256."))?;
         Ok(Release {
             version: version(&tag)?,
-            url: format!(
-                "{base}/grok-{tag}-{target}{}",
-                if cfg!(windows) { ".exe" } else { "" }
-            ),
+            url: format!("{url}.zst"),
             sha256: String::new(),
-            format: Format::Raw,
+            format: Format::Zstd(sha256.into()),
         })
     }
 }

@@ -1,0 +1,650 @@
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { mutUpdateUiState } from "@/mutations/settings";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ChevronDown, CircleCheck, CreditCard, KeyRound, Search } from "lucide-react";
+import { harnessModelLabel, tidyModelName, type AcpDefinition, type HarnessId, type HarnessModel } from "@/api/api";
+import type { DialogContentProps } from "@/components/ui/dialogs";
+import { fmtNumber } from "@/utils/i18n";
+import { m } from "@/paraglide/messages.js";
+import { agentModelLines, modelsAvailable } from "@/utils/chat/modelSelection";
+import { AgentIconButton, BRAND_ICON } from "./AgentIcon";
+import { HarnessLogo, logoMark, ModelMark } from "./HarnessLogo";
+import { HarnessSetup } from "./HarnessSetupDialog";
+import { EndpointMark, LocalModelGuide, useLocalModelForm } from "./LocalModelSetup";
+import { renderNote } from "@/components/chat/agentNote";
+import { useAgentRefresh } from "./useAgentRefresh";
+import { useNewAgentRecord, type EnvAgentSeed } from "./useNewAgentRecord";
+import { useOpenCodeOAuth } from "./useOpenCodeOAuth";
+import { RefreshAgents } from "./RefreshAgents";
+import { Button, DialogActions, DialogActionsSlot, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { sortHarnesses, opencodeVersion, opencodeMajor } from "@/utils/harnesses";
+import { type KeySignIn, type OAuthSignIn, type SignIn, type AgentTile, ANTIGRAVITY, CODEX_KEY, CODEX, LABS, LISTED_PRESETS, OPENCODE, OPENCODE_GO, OPENCODE_OFF, OPENROUTER, MORE_PROVIDERS, RECOMMENDED_TILES, providerIds, providerTile, keyKind } from "@/utils/agentProviders";
+import { errorText } from "@/utils/errorText";
+import { KeyField, SignedIn, MethodList, SignInQuestions, OAuthPanel, AgentSignIn } from "./AgentSignInPanels";
+import { TileMark, type Choice, ChoiceGrid } from "./AgentTiles";
+import { useDatacenterWarning } from "./ClaudeDatacenterWarning";
+import { StepBar } from "./StepBar";
+
+type Step = "provider" | "signin" | "name";
+const STEPS: Step[] = ["provider", "signin", "name"];
+
+export type AddScope = "agents" | "providers";
+export type AddedAgent = { harness: HarnessId; profile?: string; provider?: string; name?: string };
+
+export function AddAgentDialog({ remote, host, scope: openingScope = "agents", tile: opening, fromEnv, hideRecommended = false, confirm, cancel, isDisabled, onCustomAcp, onEditAcp, onAdding }: DialogContentProps<AddedAgent> & {
+  remote: boolean;
+  scope?: AddScope;
+  tile?: string;
+  fromEnv?: EnvAgentSeed;
+  hideRecommended?: boolean;
+  host?: string;
+  onCustomAcp: () => void;
+  onEditAcp: (definition: AcpDefinition) => void;
+  onAdding?: (key: string | null) => void;
+}) {
+  const workspace = useWorkspace();
+  const { getHarnessesQuery, getHarnessSetupCommandsQuery, getOpenCodeProvidersQuery, getLocalModelsQuery, getUiStateQuery, listAcpHarnessesQuery, listAcpPresetsQuery, refreshHarness } = workspace.queries;
+  const { workspaceKey, call } = workspace;
+  const { showCustomDialog } = workspace.dialogs;
+
+  const seedTile = fromEnv ? providerTile({ id: fromEnv.provider, name: fromEnv.provider }).tile : null;
+  const seedMethod: KeySignIn | null = fromEnv && seedTile ? { kind: "key", id: fromEnv.provider, platform: seedTile.name } : null;
+
+  const harnessQuery = useQuery(getHarnessesQuery());
+  const definitions = useQuery(listAcpHarnessesQuery());
+  const presets = useQuery(listAcpPresetsQuery());
+  const setupCommands = useQuery(getHarnessSetupCommandsQuery());
+  const providers = useQuery(getOpenCodeProvidersQuery());
+  const endpoints = useQuery(getLocalModelsQuery());
+  const uiState = useQuery(getUiStateQuery());
+  const [scope, setScope] = useState<AddScope>(fromEnv ? "providers" : openingScope);
+  const [step, setStep] = useState<Step>(fromEnv ? "signin" : "provider");
+  const [tile, setTile] = useState<AgentTile | null>(seedTile);
+  const [method, setMethod] = useState<SignIn | null>(seedMethod);
+  const [key, setKey] = useState("");
+  const [signedIn, setSignedIn] = useState(false);
+  const [held, setHeld] = useState(Boolean(fromEnv));
+  const [runner, setRunner] = useState<"codex" | "opencode" | null>(null);
+  const [hideFreeModels, setHideFreeModels] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [localFound, setLocalFound] = useState(false);
+  const warnFirst = useDatacenterWarning(host);
+  const endpoint = useLocalModelForm(isDisabled);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const formId = useId();
+  const moreId = useId();
+  const harnesses = sortHarnesses(harnessQuery.data ?? []);
+  const opencode = harnesses.find((h) => h.id === "opencode");
+  const acpAvailable = definitions.data !== undefined && !definitions.isError;
+  const record = useNewAgentRecord({ harnesses, providers: providers.data, endpoints: endpoints.data, fromEnv });
+  const { saved, show, name, busy, error, setError, icon, pinnedLogo } = record;
+  const disabled = busy || isDisabled;
+
+  const opencodeReady = opencodeMajor(opencode) >= 2;
+  const integrations = useQuery({
+    queryKey: workspaceKey("getOpenCodeIntegrations", opencode?.version),
+    queryFn: ({ signal }) => call("opencode.integrations", null, null, signal),
+    enabled: opencodeReady && ((expanded && scope === "providers") || method?.kind === "opencode" || method?.kind === "oauth"),
+    staleTime: 60_000,
+  });
+  const oauth = useOpenCodeOAuth(record, integrations.data);
+  const listing = tile?.methods.find((signIn) => signIn.kind === "opencode");
+  const entry = listing && integrations.data?.find((item) => item.id === listing.id);
+  const ways: (OAuthSignIn | KeySignIn)[] = entry && tile ? [
+    ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && item.id != null && item.label != null && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
+    ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing.keyUrl }] : []),
+  ] : [];
+
+  const harnessFor = (signIn: SignIn) =>
+    signIn.kind === "agent" || signIn.kind === "profile" || (signIn.kind === "key" && signIn.harness) ? harnesses.find((h) => h.id === signIn.harness && !h.profile)
+      : undefined;
+  const offered = (candidate: AgentTile): AgentTile | null => {
+    const methods = candidate.methods.filter((signIn) => !(signIn.kind === "agent" || signIn.kind === "profile" || (signIn.kind === "key" && signIn.harness)) || harnessFor(signIn));
+    return methods.length || candidate === OPENCODE ? { ...candidate, methods } : null;
+  };
+  const shelf: AgentTile[] = (presets.data ?? []).flatMap((preset) => {
+    const harness = harnesses.find((h) => h.setupUrl === preset.setupUrl);
+    if (!harness) return [];
+    return [{ id: harness.id, name: preset.name, mark: { harness: harness.id, logo: harness.logo }, methods: [{ kind: "agent", harness: harness.id }] }];
+  });
+  const endpointTile: AgentTile = {
+    id: "endpoint", name: m.local_models_custom_endpoint(), mark: { icon: "endpoint" }, blurb: m.add_agent_endpoint_blurb, methods: [{ kind: "endpoint" }],
+  };
+  const localTile: AgentTile = {
+    id: "local", name: m.local_models_guide_name(), mark: { icon: "local" }, blurb: m.local_models_guide_blurb, methods: [{ kind: "endpoint", guide: true }],
+  };
+  const customAcp: AgentTile = { id: "custom-acp", name: m.harness_custom_acp(), mark: { icon: "custom" }, methods: [] };
+
+  const runsInCodex = Boolean(fromEnv) && method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
+  const running: SignIn | null = runsInCodex && runner === "codex" ? CODEX_KEY : method;
+  const methodHarness = running ? harnessFor(running) : undefined;
+  const recheck = useAgentRefresh(methodHarness?.id ?? "opencode", step);
+  const workingAtStart = useRef(new Map<string, boolean>());
+  if (methodHarness && !workingAtStart.current.has(methodHarness.id)) workingAtStart.current.set(methodHarness.id, methodHarness.agentReady && !methodHarness.authCheckFailed);
+  const adding = saved?.kind === "profile" ? saved.id
+    : saved?.kind === "own" ? methodHarness?.id ?? null
+    : saved && !saved.replaced ? `opencode:${saved.id}`
+    : method?.kind === "agent" && methodHarness && !workingAtStart.current.get(methodHarness.id) ? methodHarness.id : null;
+  const onAddingRef = useRef(onAdding);
+  onAddingRef.current = onAdding;
+  useEffect(() => { onAddingRef.current?.(adding); }, [adding]);
+  useEffect(() => () => { onAddingRef.current?.(null); }, []);
+  const backedByOpenCode = (running?.kind === "key" && !running.harness) || method?.kind === "oauth" || method?.kind === "opencode" || method?.kind === "endpoint";
+  const profileEntry = saved?.kind === "profile" ? harnesses.find((h) => h.profile?.id === saved.id) : undefined;
+  const agentEntry = saved?.kind === "profile" ? profileEntry : methodHarness;
+  const modelsReady = !checking && (backedByOpenCode ? opencodeReady && !opencode?.catalogPending : Boolean(agentEntry?.agentReady));
+
+  useEffect(() => {
+    const target = bodyRef.current?.querySelector<HTMLElement>("input:not([type=hidden]), [data-autofocus]") ?? bodyRef.current;
+    target?.focus();
+  }, [step, method, ways.length, held]);
+
+  const backedByOpenCodeRef = useRef(backedByOpenCode);
+  backedByOpenCodeRef.current = backedByOpenCode;
+  useLayoutEffect(() => {
+    if (step !== "name" || !backedByOpenCodeRef.current || !opencodeReady) return undefined;
+    let current = true;
+    setChecking(true);
+    void refreshHarness("opencode").catch(() => {}).finally(() => { if (current) setChecking(false); });
+    return () => { current = false; };
+  }, [step, opencodeReady, refreshHarness]);
+
+  const createProfile = (signIn: Extract<SignIn, { kind: "profile" }>, from: AgentTile) => record.run("profile", () => record.addProfile(signIn.harness, from.name));
+  const completeSignIn = () => {
+    setSignedIn(true);
+    setHeld(false);
+    setStep("name");
+  };
+  const begin = (signIn: SignIn | null, from: AgentTile, canSignIn = opencodeReady) => {
+    if (signIn?.kind === "profile") {
+      const own = harnesses.find((h) => h.id === signIn.harness && !h.profile);
+      const ownSignIn = own && !own.authenticated && (!own.installed || own.id !== "claude-code" || own.loginEligible);
+      const start = ownSignIn
+        ? () => show({ kind: "own", name: own.label?.name ?? own.name })
+        : () => createProfile(signIn, from);
+      if (signIn.harness === "claude-code") void warnFirst(start, () => leave("provider"));
+      else start();
+    }
+    if (signIn?.kind === "oauth" && canSignIn) void oauth.start(signIn, from);
+  };
+  const choose = (signIn: SignIn | null, from = tile) => {
+    setMethod(signIn);
+    setLocalFound(false);
+    setKey("");
+    setSignedIn(false);
+    setHeld(false);
+    setRunner(null);
+    oauth.reset();
+    setError(null);
+    if (from) begin(signIn, from);
+  };
+  const pick = (next: AgentTile) => {
+    if (next.id === "custom-acp") { cancel(); onCustomAcp(); return; }
+    if (next.id === OPENCODE.id) { setScope("providers"); setQuery(""); setExpanded(false); return; }
+    setTile(next);
+    choose(next.methods.length === 1 ? next.methods[0] : null, next);
+    setStep("signin");
+  };
+  const opened = useRef(false);
+  const openTile = useRef(() => {});
+  openTile.current = () => {
+    const start = opening && (openingScope === "providers" ? [...LABS, localTile, endpointTile] : [...RECOMMENDED_TILES, endpointTile]).find((candidate) => candidate.id === opening);
+    const shown = start && offered(start);
+    if (opened.current || !shown) return;
+    opened.current = true;
+    if (step === "provider") pick(shown);
+  };
+  useEffect(() => { openTile.current(); }, [harnessQuery.data]);
+  const chooseOnlyWay = useRef(() => {});
+  chooseOnlyWay.current = () => {
+    if (method?.kind === "opencode" && ways.length === 1) choose(ways[0]);
+  };
+  useLayoutEffect(() => { chooseOnlyWay.current(); }, [method, ways.length]);
+  const discard = async () => {
+    if (oauth.signIn && !signedIn) await call("opencode.signIn.cancel", { attempt: oauth.signIn.attempt }, null).catch(() => {});
+    await record.discard();
+    oauth.setSignIn(null);
+  };
+  const discards = (target: Step | "choices" | "close") => target !== "name" && target !== "signin";
+  const go = async (target: Step | "choices" | "close") => {
+    setError(null);
+    if (discards(target)) await discard();
+    if (target === "close" || (target === "provider" && opening)) { cancel(); return; }
+    if (target === "choices") { choose(listing ?? null); return; }
+    if (target === "provider") { setTile(null); choose(null); }
+    setHeld(false);
+    setStep(target);
+  };
+  const leave = (target: Step | "choices" | "close") => {
+    if (fromEnv || !signedIn || !saved || !discards(target)) { go(target).catch((cause: unknown) => setError(errorText(cause))); return; }
+    showCustomDialog({ component: DiscardDialog, props: { trigger: target === "close" ? "close" : "back" }, onConfirm: () => go(target), onCancel: "close" });
+  };
+  const back = () => {
+    if (step === "signin" && method?.kind === "endpoint" && endpoint.back()) return;
+    if (step === "provider") setScope(openingScope);
+    else if (step === "name") leave("signin");
+    else if (held) { setHeld(false); setRunner(null); }
+    else if (method && method.kind !== "opencode" && (listing ? ways : tile?.methods ?? []).length > 1) leave("choices");
+    else leave("provider");
+  };
+
+  const saveKey = (signIn: KeySignIn) => record.saveKey(signIn, key, tile?.name ?? signIn.platform, completeSignIn);
+  const finish = () => record.run("finish", async () => {
+    const trimmed = name.trim();
+    await record.saveLabel(methodHarness?.id ?? "");
+    const hiddenAgents = uiState.data?.hiddenAgents ?? [];
+    const turnedOn = method?.kind === "agent" || saved?.kind === "own" ? methodHarness?.id : backedByOpenCode ? OPENCODE_OFF : undefined;
+    if (turnedOn && hiddenAgents.includes(turnedOn)) mutUpdateUiState.run(workspace, { hiddenAgents: hiddenAgents.filter((id) => id !== turnedOn) });
+    if (tile?.id === "opencode-go" && uiState.data?.opencodeFreeModels && hideFreeModels)
+      mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: false }, { onSuccessData: () => void refreshHarness("opencode").catch(() => {}) });
+    confirm(saved?.kind === "profile" && methodHarness ? { harness: methodHarness.id, profile: saved.id, name: trimmed }
+      : backedByOpenCode ? { harness: "opencode", ...(saved && saved.kind !== "own" ? { provider: saved.id } : {}), name: trimmed }
+        : { harness: methodHarness?.id ?? "opencode", name: trimmed });
+  });
+
+  const search = query.trim().toLowerCase();
+  const forProviders = scope === "providers";
+  const recommended = forProviders ? [OPENCODE_GO, OPENROUTER, localTile] : RECOMMENDED_TILES.flatMap((candidate) => offered(candidate) ?? []);
+  const listedShelf = LISTED_PRESETS.flatMap((name) => shelf.find((candidate) => candidate.name === name) ?? []);
+  const others = forProviders ? [...LABS, endpointTile] : [offered(ANTIGRAVITY) ?? [], listedShelf, customAcp].flat();
+  const moreAgents = shelf.filter((candidate) => !listedShelf.includes(candidate));
+  const matches = (candidate: AgentTile) => [
+    candidate.id,
+    candidate.name,
+    ...candidate.methods.flatMap((signIn) => signIn.kind === "key" ? [signIn.platform] : []),
+    ...providerIds(candidate).flatMap((id) => [id, integrations.data?.find((item) => item.id === id)?.name ?? ""]),
+  ].some((term) => term.toLowerCase().includes(search));
+  const known = [...recommended, ...others, ...MORE_PROVIDERS];
+  const later = (candidate: AgentTile) => Number(!candidate.name.toLowerCase().startsWith(search));
+  const providerMatches = search ? [
+    ...known.filter(matches),
+    ...(integrations.data ?? [])
+      .filter((item) => !known.some((candidate) => providerIds(candidate).includes(item.id)))
+      .map((item) => providerTile(item).tile)
+      .filter(matches)
+      .sort((a, b) => later(a) - later(b) || a.name.localeCompare(b.name)),
+  ] : MORE_PROVIDERS;
+  const choice = (candidate: AgentTile, featured = false): Choice => ({
+    key: candidate.id,
+    name: candidate.name,
+    blurb: featured ? candidate.blurb?.() : undefined,
+    mark: <TileMark tile={candidate} size={24} />,
+    unavailable: (candidate.id === "custom-acp" || candidate.id.startsWith("acp:")) && !acpAvailable,
+    select: () => pick(candidate),
+  });
+
+  const recordless = method?.kind === "agent";
+  const stepLabels = [
+    forProviders ? m.add_agent_step_provider() : m.add_agent_step_agent(),
+    tile?.methods[0]?.kind === "endpoint" ? m.add_agent_step_endpoint() : m.add_agent_step_sign_in(),
+    recordless ? m.add_agent_step_models() : m.add_agent_step_name(),
+  ];
+  const logo = (size: number) => tile?.id === "endpoint" || (tile?.id === "local" && localFound) ? <EndpointMark server={endpoint.server} size={size} /> : tile && <TileMark tile={tile} size={size} />;
+
+  const opencodeGate = (): ReactNode => {
+    if (opencodeReady || (fromEnv && !harnessQuery.data)) return null;
+    const commands = setupCommands.data?.opencode;
+    if (remote || !opencode || !commands) return <p className="m-0 text-sm text-subtext">{m.settings_needs_opencode()}</p>;
+    const ready = () => { if (tile && !fromEnv) begin(method, tile, true); };
+    return <HarnessSetup key="opencode-install" harness={opencode} commands={commands} action="install" disabled={isDisabled} onReady={ready} />;
+  };
+
+  const harnessGate = (): ReactNode => {
+    const commands = methodHarness && setupCommands.data?.[methodHarness.id];
+    if (!methodHarness || (methodHarness.installed && !methodHarness.installBroken && methodHarness.authState !== "unsupported")) return null;
+    if (remote || !commands) return <AgentSignIn harness={methodHarness} remote={remote} disabled={isDisabled} onReady={() => {}} onEdit={() => {}} />;
+    return <HarnessSetup key={`${methodHarness.id}-install`} harness={methodHarness} commands={commands} disabled={isDisabled} installOnly onReady={() => {}} />;
+  };
+
+  const gate = step !== "signin" || (runsInCodex && !runner) ? null : backedByOpenCode ? opencodeGate() : method?.kind === "key" ? harnessGate() : null;
+  const gated = Boolean(gate);
+  const picking = step === "signin" && held && runsInCodex && !gate;
+  const envSaving = Boolean(fromEnv) && step === "signin" && !gate && !picking;
+  const loaded = !fromEnv || Boolean(harnessQuery.data && providers.data && endpoints.data);
+  const loadFailed = loaded ? undefined : [harnessQuery, providers, endpoints].find((query) => query.isError && !query.data);
+  const shownError = error ?? loadFailed?.error.message ?? null;
+  const resumeSave = useRef(() => {});
+  resumeSave.current = () => {
+    if (held && (runner || !runsInCodex) && loaded && !gated && !signedIn && !busy && running?.kind === "key") void saveKey(running);
+  };
+  useEffect(() => { resumeSave.current(); }, [runner, gated, loaded]);
+  const pickRunner = (next: "codex" | "opencode") => {
+    if (next === runner) resumeSave.current();
+    else setRunner(next);
+  };
+  const title = step === "provider" || !tile ? forProviders ? m.add_provider_title() : m.harness_add()
+    : step === "name" || envSaving ? (recordless ? m.add_agent_models_title({ name: tile.name })
+      : forProviders && backedByOpenCode ? m.add_provider_name_title() : m.add_agent_name_title())
+      : tile.id === "local" ? m.local_models_guide_title()
+      : tile.id === "endpoint" ? m.local_models_add()
+        : m.add_agent_sign_in_title({ name: tile.name });
+  let body: ReactNode;
+  let primary: ReactNode = null;
+  let retry: (() => void) | null = null;
+  if (step === "provider" || !tile) {
+    body = <>
+      {(definitions.isError || presets.isError) && (
+        <p role="alert" className="mt-0 mb-4 text-sm text-subtext">
+          {m.acp_definitions_load_failed()}{" "}
+          <Button variant="ghost" onClick={() => { void definitions.refetch(); void presets.refetch(); }}>{m.app_retry()}</Button>
+        </p>
+      )}
+      {(forProviders || !hideRecommended) && <>
+        <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.add_agent_recommended()}</h3>
+        <ChoiceGrid choices={recommended.map((candidate) => choice(candidate, true))} columns={3} featured />
+      </>}
+      <h3 className={cn("mb-2 text-sm font-medium text-subtext", !forProviders && hideRecommended ? "mt-0" : "mt-5")}>{forProviders ? m.add_agent_other_providers() : m.add_agent_other_agents()}</h3>
+      <ChoiceGrid choices={others.map((candidate) => choice(candidate))} columns={forProviders ? 4 : 3} />
+      {(forProviders || moreAgents.length > 0) && <>
+        <h3 className="mt-5 mb-0">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={moreId}
+            onClick={() => setExpanded((open) => !open)}
+            className="flex w-full items-center gap-2 rounded-md py-1 text-start text-sm font-medium text-subtext outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <ChevronDown size={14} className={cn("transition-transform", !expanded && "-rotate-90")} aria-hidden="true" />
+            {m.common_show_more()}
+          </button>
+        </h3>
+        <div id={moreId} hidden={!expanded} className="mt-2">
+          {expanded && !forProviders && <ChoiceGrid choices={moreAgents.map((candidate) => choice(candidate))} columns={3} />}
+          {expanded && forProviders && <>
+            <SearchField label={m.add_provider_search()} value={query} onChange={setQuery} />
+            <div className="grid gap-4">
+              {providerMatches.length > 0 && <ChoiceGrid choices={providerMatches.map((candidate) => choice(candidate))} columns={3} />}
+              {search && integrations.isLoading && (
+                <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.add_agent_providers_loading()}</p>
+              )}
+              {search && integrations.isError && !integrations.data && (
+                <p role="alert" className="m-0 text-sm text-subtext">
+                  {m.add_agent_providers_failed()}{" "}
+                  <Button variant="ghost" onClick={() => void integrations.refetch()}>{m.app_retry()}</Button>
+                </p>
+              )}
+              {!providerMatches.length && !integrations.isLoading && (
+                <p role="status" className="m-0 text-sm text-subtext">{m.add_agent_no_matches({ query: query.trim() })}</p>
+              )}
+            </div>
+          </>}
+        </div>
+      </>}
+    </>;
+  } else if (step === "signin" && !method) {
+    body = <MethodList methods={tile.methods.map((signIn) => {
+      if (signIn.kind === "key") return { label: keyKind(signIn), detail: signIn.plan ?? m.add_agent_api_key_detail({ platform: signIn.platform }), mark: signIn.plan ? <CreditCard size={20} /> : <KeyRound size={20} />, select: () => choose(signIn) };
+      const plan = signIn.kind === "oauth" || signIn.kind === "profile" ? signIn.plan : undefined;
+      return { label: plan ? m.add_agent_subscription() : harnessFor(signIn)?.name ?? "", detail: plan ?? "", mark: plan ? <CreditCard size={20} /> : null, select: () => choose(signIn) };
+    })} disabled={disabled} />;
+  } else if (picking) {
+    const codex = harnessFor(CODEX_KEY);
+    body = <>
+      <p className="mt-0 mb-3 text-sm text-subtext">{m.add_agent_key_runner()}</p>
+      <MethodList methods={[
+      { label: codex?.name ?? CODEX.name, detail: m.add_agent_native_detail({ lab: tile.name }), mark: <HarnessLogo harness="codex" size={20} />, select: () => pickRunner("codex") },
+      { label: opencode?.name ?? "OpenCode", detail: m.add_agent_opencode_detail({ lab: tile.name }), mark: <HarnessLogo harness="opencode" size={20} />, select: () => pickRunner("opencode") },
+      ]} disabled={disabled} />
+    </>;
+  } else if (gate) {
+    body = gate;
+  } else if (step === "signin" && method?.kind === "opencode") {
+    body = integrations.isError && !integrations.data ? (
+      <p role="alert" className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-accent-red">
+        {integrations.error.message}
+        <Button size="small" onClick={() => void integrations.refetch()} disabled={disabled}>{m.app_retry()}</Button>
+      </p>
+    ) : ways.length > 1 ? (
+      <MethodList methods={ways.map((way) => way.kind === "oauth"
+        ? { label: way.label ?? "", detail: "", mark: <CreditCard size={20} />, select: () => choose(way) }
+        : { label: m.add_agent_api_key(), detail: m.add_agent_api_key_detail({ platform: way.platform }), mark: <KeyRound size={20} />, select: () => choose(way) })} disabled={disabled} />
+    ) : (
+      <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext">
+        {!integrations.data || ways.length ? <><Spinner />{m.harness_setup_signin_starting()}</> : m.add_agent_provider_missing({ name: tile.name })}
+      </p>
+    );
+  } else if (envSaving) {
+    body = !shownError ? (
+      <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.add_agent_models_loading()}</p>
+    ) : null;
+    retry = error && running?.kind === "key" ? () => void saveKey(running) : null;
+  } else if (step === "signin" && method?.kind === "key") {
+    body = <form id={formId} className="flex flex-col gap-4" onSubmit={(event) => {
+      event.preventDefault();
+      if (disabled) return;
+      if (key.trim() && running?.kind === "key") void saveKey(running);
+      else if (signedIn) setStep("name");
+    }}>
+      {signedIn && <SignedIn />}
+      <KeyField method={method} name={tile.name} value={key} disabled={disabled} onChange={setKey} />
+    </form>;
+    primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !signedIn) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
+  } else if (step === "signin" && method?.kind === "oauth" && oauth.questions && !oauth.signIn) {
+    const { fields, answers, complete, answer, submit } = oauth.questions;
+    body = <SignInQuestions formId={formId} fields={fields} answers={answers} disabled={disabled} onAnswer={answer} onSubmit={() => void submit()} />;
+    primary = <Button type="submit" form={formId} variant="primary" disabled={!complete || disabled}>
+      {busy && <Spinner />}{m.onboarding_continue()}
+    </Button>;
+  } else if (step === "signin" && method?.kind === "oauth") {
+    const { signIn } = oauth;
+    body = signedIn ? <SignedIn /> : signIn ? (
+      <OAuthPanel
+        key={signIn.attempt}
+        signIn={signIn}
+        disabled={disabled}
+        onComplete={() => {
+          show({ kind: "provider", id: method.integration, name, replaced: signIn.replaced });
+          completeSignIn();
+        }}
+        onRetry={() => void oauth.start(method, tile)}
+      />
+    ) : busy ? (
+      <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.harness_setup_signin_starting()}</p>
+    ) : null;
+    retry = signIn || signedIn ? null : () => void oauth.start(method, tile);
+    primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
+  } else if (step === "signin" && method?.kind === "endpoint" && method.guide && !localFound) {
+    body = <LocalModelGuide disabled={disabled} onFound={(found) => { endpoint.adopt(found); setLocalFound(true); }} />;
+  } else if (step === "signin" && method?.kind === "endpoint") {
+    body = <form id={formId} onSubmit={(event) => {
+      event.preventDefault();
+      if (!endpoint.canSubmit || disabled) return;
+      if (!endpoint.found) void endpoint.check();
+      else if (endpoint.request) void record.connectEndpoint(endpoint.request, completeSignIn);
+    }}>
+      {endpoint.fields}
+      {endpoint.error && <p className="mt-4 mb-0 text-sm text-accent-red" role="alert">{endpoint.error}</p>}
+    </form>;
+    primary = <Button type="submit" form={formId} variant="primary" disabled={!endpoint.canSubmit || disabled}>
+      {(busy || endpoint.busy) && <Spinner />}{endpoint.found ? m.onboarding_continue() : m.local_models_check()}
+    </Button>;
+  } else if (step === "signin" && method?.kind === "profile" && methodHarness) {
+    const commands = setupCommands.data?.[methodHarness.id];
+    const starting = <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.harness_setup_signin_starting()}</p>;
+    body = signedIn ? <SignedIn />
+      : setupCommands.isError || (remote && !methodHarness.installed) ? <AgentSignIn harness={methodHarness} remote={remote} disabled={isDisabled} onReady={() => {}} onEdit={() => {}} />
+        : !commands ? starting
+        : saved?.kind === "profile" || saved?.kind === "own" ? (
+          <HarnessSetup
+            key={saved.kind === "profile" ? saved.id : saved.kind}
+            harness={methodHarness}
+            commands={commands}
+            action={methodHarness.installed && !methodHarness.installBroken && methodHarness.authState !== "unsupported" ? "login" : undefined}
+            profile={saved.kind === "profile" ? saved.id : undefined}
+            disabled={isDisabled}
+            onReady={completeSignIn}
+          />
+        ) : busy ? starting : null;
+    retry = saved ? null : () => void createProfile(method, tile);
+    primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
+  } else if (step === "signin" && method && methodHarness) {
+    const ready = signedIn || (methodHarness.agentReady && !methodHarness.authCheckFailed);
+    body = ready
+      ? <SignedIn />
+      : <AgentSignIn
+          key={methodHarness.id}
+          harness={methodHarness}
+          commands={setupCommands.data?.[methodHarness.id]}
+          remote={remote}
+          disabled={isDisabled}
+          definition={definitions.data?.find((item) => item.id === methodHarness.id)}
+          formId={formId}
+          onReady={completeSignIn}
+          onEdit={(definition) => { cancel(); onEditAcp(definition); }}
+        />;
+    const keyForm = !ready && !remote && methodHarness.id.startsWith("acp:") && methodHarness.installed && !methodHarness.adapterMissing && Boolean(methodHarness.authEnvKey);
+    primary = keyForm
+      ? <Button type="submit" form={formId} variant="primary" disabled={disabled}>{m.onboarding_continue()}</Button>
+      : <Button variant="primary" disabled={!ready || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
+  } else if (step === "name") {
+    const listed: HarnessModel[] =
+      saved?.kind === "provider" ? opencode?.models.filter((model) => model.id.startsWith(`${saved.id}/`)) ?? []
+        : saved?.kind === "endpoint" ? opencode?.models.filter((model) => model.id === `${saved.id}/${saved.model}`) ?? []
+          : agentEntry?.models ?? [];
+    const noModels = modelsReady && listed.length === 0;
+    const recheckLabel = noModels || recheck.isPending || recheck.error ? m.onboarding_re_check() : null;
+    body = <div className="space-y-5">
+      {saved && (
+        <div className="flex items-end gap-3">
+          <AgentIconButton
+            value={icon ?? BRAND_ICON}
+            brand={logoMark(pinnedLogo ?? undefined) ?? logo}
+            logo={pinnedLogo ?? undefined}
+            onChange={(next, nextLogo) => {
+              record.setIcon(next);
+              if (nextLogo !== undefined) record.setPinnedLogo(nextLogo);
+            }}
+            disabled={disabled}
+          />
+          <label className="grid flex-1 gap-1 text-sm text-subtext">
+            <span>{m.agent_name()}</span>
+            <Input value={name} disabled={disabled} maxLength={80} onChange={(event) => record.setName(event.target.value)} />
+          </label>
+        </div>
+      )}
+      <div className="space-y-2">
+        {backedByOpenCode && !opencodeReady ? (
+          <p className="m-0 text-sm text-subtext">{m.settings_needs_opencode()}</p>
+        ) : !modelsReady ? (
+          <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.add_agent_models_loading()}</p>
+        ) : noModels ? (
+          <p role="status" className="m-0 text-sm text-accent-amber">
+            {saved?.kind === "endpoint" ? m.local_models_config_restricted() : backedByOpenCode ? m.add_agent_models_none() : m.settings_no_models()}
+          </p>
+        ) : (
+          <ModelList models={listed} harness={methodHarness?.id} owner={saved?.kind === "provider" ? saved.name : undefined} />
+        )}
+        <DialogActions>
+          <RefreshAgents refresh={recheck} disabled={disabled} label={recheckLabel} />
+        </DialogActions>
+      </div>
+      {tile.id === "opencode-go" && uiState.data?.opencodeFreeModels && (
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm">{m.add_agent_hide_free_models()}</div>
+            <p className="m-0 text-sm text-subtext">{m.add_agent_hide_free_models_detail()}</p>
+          </div>
+          <Switch type="button" checked={hideFreeModels} aria-label={m.add_agent_hide_free_models()} disabled={disabled} onClick={() => setHideFreeModels(!hideFreeModels)} />
+        </div>
+      )}
+      {backedByOpenCode && opencodeReady && <p className="m-0 text-xs text-subtext">{m.settings_runs_on_opencode({ version: opencodeVersion(opencode) ?? "2" })}</p>}
+    </div>;
+    const label = saved ? name.trim() : tile.name;
+    primary = <Button variant="primary" disabled={!modelsReady || !label || disabled || recheck.isPending} onClick={() => void finish()}>
+      {busy && <Spinner />}{m.add_agent_finish({ name: label })}
+    </Button>;
+  }
+  if (!error && loadFailed) retry = () => void loadFailed.refetch();
+
+  const index = STEPS.indexOf(step);
+  const canGoBack = (index > 0 || scope !== openingScope) && !fromEnv;
+
+  return (
+    <DialogContent
+      initialFocus={() => bodyRef.current?.querySelector<HTMLElement>("input:not([type=hidden]), [data-autofocus]") ?? bodyRef.current}
+      className="flex max-h-[calc(100vh_-_40px)] w-180 flex-col p-0 text-text"
+    >
+      <div className="shrink-0 border-b border-border px-5 pt-5 pb-4">
+        <DialogTitle className="m-0 flex items-center gap-2.5 text-xl font-medium">
+          {step === "signin" && !envSaving && logo(22)}
+          {title}
+        </DialogTitle>
+        {step !== "provider" && !fromEnv && <StepBar labels={stepLabels} current={index} disabled={disabled} onStep={(target) => leave(STEPS[target])} />}
+      </div>
+      <div ref={bodyRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 outline-none">
+        <DialogActionsSlot value={actions}>{body}</DialogActionsSlot>
+        {shownError && (
+          <p role="alert" className="mt-4 mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-accent-red first:mt-0">
+            {renderNote(shownError)}
+            {retry && <Button size="small" onClick={retry} disabled={disabled}>{m.app_retry()}</Button>}
+          </p>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
+        {canGoBack && <Button variant="ghost" onClick={back} disabled={disabled}><ArrowLeft size={14} />{m.onboarding_back()}</Button>}
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <div ref={setActions} className="contents" />
+          <Button onClick={() => leave("close")} disabled={disabled}>{m.settings_page_cancel()}</Button>
+          {primary}
+        </div>
+      </div>
+    </DialogContent>
+  );
+}
+
+function SearchField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="relative mb-3 block">
+      <span className="sr-only">{label}</span>
+      <Search size={14} className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
+      <Input
+        type="search"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="ps-8 [&::-webkit-search-cancel-button]:hidden"
+      />
+    </label>
+  );
+}
+
+function ModelList({ models, harness, owner }: { models: HarnessModel[]; harness?: HarnessId; owner?: string }) {
+  const own = (model: HarnessModel) => owner && model.displayName?.endsWith(` · ${owner}`) ? { ...model, displayName: model.displayName.slice(0, -` · ${owner}`.length) } : model;
+  const lines = agentModelLines(harness ?? "opencode", models.map(own));
+  if (lines.length <= 1) {
+    const { model } = lines[0].offers[0];
+    return <p className="m-0 flex items-center gap-2 text-sm wrap-anywhere"><ModelMark model={model} harness={harness} size={16} />{models.length === 1 ? harnessModelLabel(model) : tidyModelName(lines[0].label)}</p>;
+  }
+  const shown = lines.slice(0, 10);
+  return <div>
+    <p className="m-0 mb-2 flex items-center gap-2 text-sm"><CircleCheck size={16} className="text-accent-green" />{modelsAvailable(lines.length)}</p>
+    <ul className="m-0 grid list-none grid-cols-2 gap-x-6 gap-y-1.5 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-subtext">
+      {shown.map((line) => <li key={line.key} className="flex min-w-0 items-center gap-2 wrap-anywhere"><ModelMark model={line.offers[0].model} harness={harness} size={14} />{tidyModelName(line.label)}</li>)}
+    </ul>
+    {lines.length > shown.length && <p className="m-0 mt-2 text-xs text-subtext">{m.add_agent_models_more({ count: fmtNumber(lines.length - shown.length) })}</p>}
+  </div>;
+}
+
+function DiscardDialog({ trigger, confirm, cancel, isDisabled, isPending, errorMessage }: DialogContentProps<void> & { trigger: "back" | "close" }) {
+  const keepRef = useRef<HTMLButtonElement>(null);
+  return <DialogContent initialFocus={keepRef}>
+    <DialogHeader>
+      <DialogTitle>{trigger === "back" ? m.add_agent_discard_back_title() : m.add_agent_discard_close_title()}</DialogTitle>
+      <DialogDescription>{m.add_agent_discard_description()}</DialogDescription>
+    </DialogHeader>
+    {errorMessage && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{errorMessage}</p>}
+    <DialogFooter>
+      <Button variant="danger" onClick={() => confirm()} disabled={isDisabled}>
+        {isPending && <Spinner />}{trigger === "back" ? m.add_agent_discard_back() : m.add_agent_discard_close()}
+      </Button>
+      <Button ref={keepRef} variant="primary" onClick={cancel} disabled={isDisabled}>{m.add_agent_continue_setup()}</Button>
+    </DialogFooter>
+  </DialogContent>;
+}

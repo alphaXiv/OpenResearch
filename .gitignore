@@ -21,6 +21,8 @@ Claude.local.md
 /orx.db-shm
 /store.db*
 
+/node_modules/
+
 # This repo uses pnpm; ignore an accidental npm lockfile
 ui/package-lock.json
 # Paraglide / Inlang local plugin cache

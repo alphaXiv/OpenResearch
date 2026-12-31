@@ -1,18 +1,53 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Delegate, Fault, SteerFault, Step } from './agent.ts'
+import { askTest, control, fillIn } from './control.ts'
+import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, requestFault, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
+import { type Checked, checked, object, parse, present, string } from './shape.ts'
 
-type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
-type Turn = { request: Message; abort: AbortController; replying: boolean; tool?: Promise<void>; onCancel?: 'exit' }
+type Id = number | string
+type Outgoing = { id?: Id; method?: string; params?: object; result?: object; error?: { code: number; message: string } }
+type Turn = { request: AgentPrompt; abort: AbortController; replying: boolean; tool?: Promise<undefined>; onCancel?: 'exit' }
 
-const control = process.env.ORX_E2E_AGENT
+const configOption = object({ configId: string, value: string })
+const terminalCreated = object({ result: object({ terminalId: string }) })
+const terminalOutput = object({ result: object({ output: string }) })
 const log = process.env.ORX_E2E_AGENT_LOG
-const reverse = new Map<string, (message: Message) => void>()
+const reverse = new Map<string, (message: AgentMessage) => void>()
 let nextReverse = 0
 let turn: Turn | undefined
 const oneShots = new Set<string>()
+const session = object({ model: string, mode: string, earlier: string, permission: string })
+const sessions = new Map<string, Checked<typeof session>>()
+const sessionFile = (id: string) => path.join(homedir(), '.e2e-agent', `${id}.json`)
 
-function send(message: Omit<Message, 'jsonrpc'>) {
+function saveSession(id: string, change: Partial<Checked<typeof session>> = {}) {
+  const saved = { model: 'e2e', mode: 'build', earlier: 'nothing', permission: 'nothing', ...sessions.get(id), ...change }
+  sessions.set(id, saved)
+  const file = sessionFile(id)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify(saved))
+}
+
+function openSession({ id, params }: AgentMessage) {
+  const sessionId = params?.sessionId
+  if (sessionId && sessions.has(sessionId)) return sessionId
+  send({ id, error: { code: -32002, message: `Session ${sessionId} is not open` } })
+  return undefined
+}
+
+function load({ id, params }: AgentMessage) {
+  const sessionId = params?.sessionId
+  if (!sessionId || !existsSync(sessionFile(sessionId))) {
+    send({ id, error: { code: -32002, message: `Session ${sessionId} not found` } })
+    return
+  }
+  sessions.set(sessionId, parse(session, readFileSync(sessionFile(sessionId), 'utf8')))
+  send({ id, result: {} })
+}
+
+function send(message: Outgoing) {
   const line = JSON.stringify({ jsonrpc: '2.0', ...message })
   if (log) appendFileSync(log, `${process.pid} → ${line}\n`)
   process.stdout.write(`${line}\n`)
@@ -22,7 +57,7 @@ function update(sessionId: string, value: object) {
   send({ method: 'session/update', params: { sessionId, update: value } })
 }
 
-function ask(method: string, params: object): Promise<Message> {
+function ask(method: string, params: object): Promise<AgentMessage> {
   const id = `agent-${nextReverse++}`
   send({ id, method, params })
   return new Promise((resolve) => reverse.set(id, resolve))
@@ -30,8 +65,7 @@ function ask(method: string, params: object): Promise<Message> {
 
 async function script(text: string): Promise<Step[]> {
   if (!control) return [{ say: 'ORX_E2E_AGENT is not set' }]
-  const response = await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })
-  return (await response.json()) as Step[]
+  return askTest(steps, '/turn', { text })
 }
 
 async function run(sessionId: string, step: Extract<Step, { run: string } | { shell: string }>) {
@@ -39,11 +73,11 @@ async function run(sessionId: string, step: Extract<Step, { run: string } | { sh
   const title = 'run' in step ? step.run : step.shell
   update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'in_progress' })
   const command = 'run' in step ? { command: '/bin/sh', args: ['-c', step.run] } : { command: step.shell }
-  const created = await ask('terminal/create', { sessionId, ...command })
-  const terminalId = created.result.terminalId
+  const created = checked(terminalCreated, await ask('terminal/create', { sessionId, ...command }))
+  const { terminalId } = created.result
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, content: [{ type: 'terminal', terminalId }] })
   const exit = await ask('terminal/wait_for_exit', { sessionId, terminalId })
-  const output = await ask('terminal/output', { sessionId, terminalId })
+  const output = checked(terminalOutput, await ask('terminal/output', { sessionId, terminalId }))
   await ask('terminal/release', { sessionId, terminalId })
   const failed = exit.result?.exitCode !== 0
   update(sessionId, {
@@ -90,21 +124,24 @@ function configOptions(sessionId: string) {
   return missing ? controls.filter((option) => option.category !== 'thought_level') : controls
 }
 
-async function prompt(request: Message) {
+async function prompt(request: AgentPrompt) {
   const { sessionId, prompt: blocks } = request.params
-  const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
+  const text = blocks.map((block) => block.text ?? '').join('\n')
   if (oneShots.has(sessionId)) {
-    const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+    const reply = control ? await askTest(oneShotReply, '/one-shot', { text }) : {}
     if (reply.say) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.say } })
-    return send({ id: request.id, result: { stopReason: 'end_turn' } })
+    send({ id: request.id, result: { stopReason: 'end_turn' } })
+    return
   }
   if (turn) return steer(request, sessionId, text)
   const abort = new AbortController()
   const running: Turn = { request, abort, replying: true }
   turn = running
+  const given = present(sessions.get(sessionId), 'an open session')
+  saveSession(sessionId, { earlier: text.trim().split('\n').at(-1) })
   try {
     for (const step of await script(text)) {
-      if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say } })
+      if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: fillIn(step.say, { ...given, permission: present(sessions.get(sessionId), 'an open session').permission }) } })
       else if ('effort' in step) {
         effort = step.effort
         update(sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions(sessionId) })
@@ -112,7 +149,7 @@ async function prompt(request: Message) {
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
         running.onCancel = step.onCancel
-        const finished = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<undefined>()
         const tool = { toolCallId: `hold-${step.hold}`, title: step.hold, kind: 'execute' }
         if (step.tool) {
           modelReplied(sessionId)
@@ -123,7 +160,7 @@ async function prompt(request: Message) {
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: abort.signal })
         if (step.tool) {
           update(sessionId, { sessionUpdate: 'tool_call_update', ...tool, status: 'completed' })
-          finished.resolve()
+          finished.resolve(undefined)
         }
       } else if ('run' in step || 'shell' in step) await run(sessionId, step)
       else if ('plan' in step) {
@@ -153,6 +190,7 @@ async function prompt(request: Message) {
         ]
         const response = await ask('session/request_permission', { sessionId, toolCall, options })
         const selected = response.result?.outcome?.optionId ?? response.result?.outcome?.outcome
+        saveSession(sessionId, { permission: selected })
         update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: selected === 'opaque-allow' ? 'completed' : 'failed', rawOutput: selected })
       }
       else if ('exit' in step) process.exit(step.exit)
@@ -170,12 +208,18 @@ function modelReplied(sessionId: string) {
   update(sessionId, { sessionUpdate: 'usage_update', used: 1200, size: 1048576, _meta: { antigravity: { turnUsage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 } } } })
 }
 
-async function steer(request: Message, sessionId: string, text: string) {
-  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+async function steer(request: AgentPrompt, sessionId: string, text: string) {
+  const fault: SteerFault = control ? await askTest(steerFault, '/steer', { text }) : {}
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
-  if (fault.reject) return send({ id: request.id, error: { code: -32602, message: fault.reject } })
+  if (fault.reject) {
+    send({ id: request.id, error: { code: -32602, message: fault.reject } })
+    return
+  }
   const running = turn
-  if (!running) return send({ id: request.id, result: { stopReason: 'end_turn' } })
+  if (!running) {
+    send({ id: request.id, result: { stopReason: 'end_turn' } })
+    return
+  }
   send({ id: running.request.id, result: { stopReason: 'end_turn' } })
   running.request = request
   if (running.replying) modelReplied(sessionId)
@@ -187,34 +231,43 @@ async function steer(request: Message, sessionId: string, text: string) {
   modelReplied(sessionId)
 }
 
-async function start(request: Message) {
+async function start(request: AgentMessage) {
   const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
-  if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
+  if (errorCode) {
+    send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
+    return
+  }
   const sessionId = `e2e-${crypto.randomUUID()}`
+  saveSession(sessionId)
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
   else if (control) {
-    const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
+    const { hold } = await askTest(sessionStart, '/session')
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
   if (process.env.ORX_E2E_AGENT_EFFORT) {
-    return send({ id: request.id, result: { sessionId, configOptions: configOptions(sessionId) } })
+    send({ id: request.id, result: { sessionId, configOptions: configOptions(sessionId) } })
+    return
   }
   const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   const modes = process.env.ORX_E2E_AGENT_MODES && { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] }
   send({ id: request.id, result: { sessionId, models, ...(modes && { modes }) } })
 }
 
-async function configure(message: Message) {
-  const fault: Fault = control ? await (await fetch(`${control}/fault`, { method: 'POST', body: JSON.stringify({ method: message.method }) })).json() : {}
-  if (fault.error) return send({ id: message.id, error: fault.error })
-  if (message.params.configId === 'engine') {
-    model = message.params.value
+async function configure(message: AgentMessage, sessionId: string) {
+  const fault = control ? await askTest(requestFault, '/fault', { method: 'session/set_config_option' }) : {}
+  if (fault.error) {
+    send({ id: message.id, error: fault.error })
+    return
+  }
+  const { configId, value } = checked(configOption, message.params)
+  if (configId === 'engine') {
+    model = value
     effort = model === 'e2e' ? 'quick' : 'balanced'
-  } else if (message.params.configId === 'budget') effort = message.params.value
-  return send({ id: message.id, result: { configOptions: configOptions(message.params.sessionId) } })
+  } else if (configId === 'budget') effort = value
+  send({ id: message.id, result: { configOptions: configOptions(sessionId) } })
 }
 
-function handle(message: Message) {
+function handle(message: AgentMessage) {
   if (message.method === undefined) {
     reverse.get(String(message.id))?.(message)
     reverse.delete(String(message.id))
@@ -222,20 +275,33 @@ function handle(message: Message) {
   }
   switch (message.method) {
     case 'initialize':
-      return send({
+      send({
         id: message.id,
-        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: !process.env.ORX_E2E_AGENT_NO_SYSTEM_PROMPT } } } } },
+        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: true } } } } },
       })
+      return
     case 'session/new':
       return void start(message)
-    case 'session/set_config_option':
-      return void configure(message)
+    case 'session/set_config_option': {
+      const sessionId = openSession(message)
+      if (sessionId) void configure(message, sessionId)
+      return
+    }
     case 'session/load':
+      load(message)
+      return
     case 'session/set_model':
-    case 'session/set_mode':
-      return send({ id: message.id, result: {} })
+    case 'session/set_mode': {
+      const sessionId = openSession(message)
+      if (!sessionId) return
+      const { modelId, modeId } = message.params ?? {}
+      saveSession(sessionId, { ...(modelId && { model: modelId }), ...(modeId && { mode: modeId }) })
+      send({ id: message.id, result: {} })
+      return
+    }
     case 'session/prompt':
-      return void prompt(message)
+      if (openSession(message)) void prompt(checked(agentPrompt, message))
+      return
     case 'session/cancel':
       if (turn?.onCancel === 'exit') process.exit(0)
       return turn?.abort.abort()
@@ -247,6 +313,6 @@ function handle(message: Message) {
 const input = createInterface({ input: process.stdin })
 input.on('line', (line) => {
   if (log) appendFileSync(log, `${process.pid} ← ${line}\n`)
-  handle(JSON.parse(line))
+  handle(parse(agentMessage, line))
 })
 input.on('close', () => process.exit(0))

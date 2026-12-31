@@ -150,9 +150,11 @@ pub struct ChatProjectReq {
 pub enum ChatProjectMove {
     Moved {
         project: Box<ProjectView>,
+        #[schemars(schema_with = "system::schema::always_false")]
         pending: bool,
     },
     Pending {
+        #[schemars(schema_with = "system::schema::always_true")]
         pending: bool,
     },
 }

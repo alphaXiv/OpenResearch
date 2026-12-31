@@ -1,30 +1,30 @@
-import { useMachines } from "../../machineSelection";
+import { useMachines } from "@/hooks/useMachines";
 import { useContext, useRef, useState } from "react";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { useWorkspace } from "../../workspace";
-import { AgentMessageCard } from "../AgentMessageCard";
-import { EnvRequestRecord } from "../EnvRequestCard";
-import { InstructionsProposalCard } from "../InstructionsProposalCard";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { AgentMessageCard } from "./AgentMessageCard";
+import { EnvRequestRecord } from "./EnvRequestCard";
+import { InstructionsProposalCard } from "./InstructionsProposalCard";
 import { useQueries } from "@tanstack/react-query";
-import { m } from "../../paraglide/messages.js";
-import { ltr } from "../../i18n";
+import { m } from "@/paraglide/messages.js";
+import { ltr } from "@/utils/i18n";
 import { ArrowUpRight, Check, ChevronRight, FileText, Pencil, TriangleAlert, X } from "lucide-react";
-import type { ChatPart } from "../../api";
-import type { RespondReq } from "../../api.gen";
-import type { ComposerAnnotation } from "../../composerStash";
-import { LitSourceLogo, paperUrl } from "../LitSourceLogo";
+import type { ChatPart } from "@/api/api";
+import type { RespondReq } from "@/api/api.gen";
+import type { ComposerAnnotation } from "@/utils/chat/composerStash";
+import { LitSourceLogo, paperUrl } from "@/components/projects/LitSourceLogo";
 import {
   ALPHAXIV_TOOL,
   alphaxivApprovalLabel,
   exactInputStringArray,
   inputString,
   permissionActivityLabel,
-} from "../../worklog/activity";
-import type { OpenTranscriptFile } from "../../worklog/ActivityLabel";
-import { Md } from "../Md";
-import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
-import { Button } from "../ui";
-import { SwarmIcon } from "../swarm/SwarmIcon";
+} from "@/utils/chat/worklog/activity";
+import type { OpenTranscriptFile } from "./ActivityLabel";
+import { Md } from "@/components/files/Md";
+import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
+import { Button, InlineLink } from "@/components/ui";
+import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import { AnnotationsPopover } from "./Annotations";
 import { Disclosure } from "./Disclosure";
 
@@ -66,7 +66,7 @@ function AlphaXivApproval({ tool, input }: { tool: string; input: Record<string,
                 <LitSourceLogo source="alphaxiv" size={14} className="shrink-0" />
                 <span className="flex min-w-0 items-center">
                   <span className="min-w-0 truncate" dir="auto" title={title}>
-                    <a className="tool-target" href={paperUrl("alphaxiv", paper)} target="_blank" rel="noopener noreferrer">{title || ltr(paper)}</a>
+                    <InlineLink as="a" href={paperUrl("alphaxiv", paper)} target="_blank" rel="noopener noreferrer">{title || ltr(paper)}</InlineLink>
                   </span>
                   <ArrowUpRight className="ms-1 shrink-0 opacity-50" size={14} aria-hidden="true" />
                 </span>

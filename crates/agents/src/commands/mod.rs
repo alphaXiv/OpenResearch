@@ -287,6 +287,15 @@ impl Command for ListHarnesses {
                 );
             }
         }
+        if let Some(entries) = payload["harnesses"].as_array_mut() {
+            entries.retain(|entry| {
+                let is_grok_build = entry["id"] == "cursor"
+                    && entry["version"]
+                        .as_str()
+                        .is_some_and(|version| version.starts_with("grok "));
+                !is_grok_build || entry["hasChats"] == true
+            });
+        }
         Ok(serde_json::from_value(payload).map_err(system::error::Error::from)?)
     }
 }

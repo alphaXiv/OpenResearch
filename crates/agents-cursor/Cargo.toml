@@ -11,10 +11,11 @@ dist = false
 workspace = true
 
 [dependencies]
+account = { path = "../account" }
 agents-contract = { path = "../agents-contract" }
 agents-shared = { path = "../agents-shared" }
 async-trait.workspace = true
-keep = { path = "../keep" }
+keeper-client = { path = "../keeper-client" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

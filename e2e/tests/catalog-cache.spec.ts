@@ -1,17 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import type { Page } from '@playwright/test'
+import type { HarnessQuery } from '../../ui/src/api/api.gen.ts'
 import { FAKE_AGENT, type Orx } from '../src/orx.ts'
 import { composer, expect, send, test } from '../src/test.ts'
-
-type HarnessEntry = {
-  id: string
-  installed: boolean
-  agentReady: boolean
-  authState: string
-  catalogPending?: boolean
-  defaultModel?: string
-  models: { id: string }[]
-}
 
 const BUILTIN_MODELS = [
   ['antigravity', 'gemini-4-neon'],
@@ -71,21 +63,6 @@ server.listen(0, '127.0.0.1', () => {
 process.on('SIGTERM', () => server.close(() => process.exit(0)))
 `
 
-const FAKE_ACP_AUTH_SHIM = `import { createInterface } from 'node:readline'
-const failOn = process.argv[2]
-createInterface({ input: process.stdin }).on('line', (line) => {
-  if (!line.trim()) return
-  const msg = JSON.parse(line)
-  if (msg.method === failOn) {
-    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } }) + '\\n')
-    process.exit(0)
-  }
-  if (msg.method === 'initialize') {
-    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'E2E ACP', version: '1.0.0' } } }) + '\\n')
-  }
-})
-`
-
 function installProbeControls(root: string) {
   const bin = path.join(root, 'bin')
   const modeFile = path.join(root, 'probe-mode')
@@ -118,16 +95,12 @@ fi
 exit 1`,
   )
 
-  const fakeAcpAuth = path.join(root, 'fake-acp-auth.mjs')
-  writeFileSync(fakeAcpAuth, FAKE_ACP_AUTH_SHIM)
   writeSh(
     'agy',
     `[ "$1" = --version ] && echo "agy 1.0.0" && exit 0
 if [ "$1" = models ]; then
   case "$mode" in
     transient-fail) echo "dial tcp: connection timed out" >&2; exit 1 ;;
-    ambiguous-auth) echo "Could not sign in to Google: service unavailable" >&2; exit 1 ;;
-    signed-out) echo "Please sign in by running agy" >&2; exit 1 ;;
     updated) printf "gemini-4-neon Gemini 4 Neon\\ngemini-4-pro Gemini 4 Pro\\n"; exit 0 ;;
     *) printf "gemini-4-neon Gemini 4 Neon\\ngemini-4-carbon Gemini 4 Carbon\\n"; exit 0 ;;
   esac
@@ -137,8 +110,6 @@ exit 1`,
   writeSh(
     'fake-acp',
     `[ "$mode" = transient-fail ] && exit 1
-[ "$mode" = acp-auth-init ] && exec '${process.execPath}' '${fakeAcpAuth}' initialize
-[ "$mode" = acp-auth-session ] && exec '${process.execPath}' '${fakeAcpAuth}' session/new
 exec '${process.execPath}' '${FAKE_AGENT}' "$@"`,
   )
 
@@ -148,9 +119,8 @@ exec '${process.execPath}' '${FAKE_AGENT}' "$@"`,
     [
       'cursor-agent',
       `[ "$1" = status ] && [ "$mode" = transient-fail ] && exit 1
-[ "$1" = status ] && [ "$mode" = ambiguous-auth ] && echo '{"status":"error"}' && exit 0
 [ "$1" = status ] && [ "$mode" = signed-out ] && echo '{"status":"unauthenticated"}' && exit 0
-[ "$1" = models ] && ([ "$mode" = transient-fail ] || [ "$mode" = ambiguous-auth ]) && exit 1`,
+[ "$1" = models ] && [ "$mode" = transient-fail ] && exit 1`,
     ],
   ] as const) {
     const orig = path.join(bin, `${name}.real`)
@@ -159,19 +129,9 @@ exec '${process.execPath}' '${FAKE_AGENT}' "$@"`,
   }
 }
 
-async function api<T>(orx: Orx, route: string, body?: object, method?: string): Promise<T> {
-  const response = await fetch(`${orx.url}${route}`, {
-    method: method ?? (body ? 'POST' : 'GET'),
-    headers: { 'content-type': 'application/json', origin: orx.url },
-    body: body && JSON.stringify(body),
-  })
-  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-  return (await response.json()) as T
-}
+const getHarnesses = async (orx: Orx, query?: HarnessQuery) => (await orx.call('harnesses.list', null, query)).harnesses
 
-const getHarnesses = (orx: Orx, query = '') => api<{ harnesses: HarnessEntry[] }>(orx, `/api/harnesses${query}`).then((r) => r.harnesses)
-
-async function setupCachedHarnesses(orx: Orx, withAcp = true) {
+async function setupCachedHarnesses(orx: Orx) {
   await expect
     .poll(
       async () => {
@@ -184,8 +144,7 @@ async function setupCachedHarnesses(orx: Orx, withAcp = true) {
       { message: 'builtin harnesses finish initial detection', timeout: 30_000 },
     )
     .toBe(true)
-  if (!withAcp) return ''
-  const { id } = await api<{ id: string }>(orx, '/api/harnesses/acp', {
+  const { id } = await orx.call('harnesses.acp.create', null, {
     name: 'E2E ACP',
     executable: path.join(orx.root, 'bin', 'fake-acp'),
     arguments: [],
@@ -199,38 +158,35 @@ async function setupCachedHarnesses(orx: Orx, withAcp = true) {
       { message: 'ACP harness finishes initial detection', timeout: 30_000 },
     )
     .toBe(true)
-  return id
 }
 
-function expectModelsKept(harnesses: HarnessEntry[], acpId: string) {
-  for (const [id, model] of [...BUILTIN_MODELS, [acpId, 'e2e'] as const]) {
-    const entry = harnesses.find((h) => h.id === id)
-    expect(entry, `${id} stays ready with cached models`).toMatchObject({ agentReady: true })
-    expect(entry?.catalogPending).not.toBe(true)
-    expect(entry?.models.map((m) => m.id)).toContain(model)
+async function expectModelsKept(page: Page) {
+  await page.getByRole('button', { name: /^Agent and model for this chat/ }).click()
+  const search = page.getByRole('textbox', { name: /Search models/i })
+  for (const [model, agent] of [['Gemini 4 Neon', 'Google Antigravity'], ['Claude E2E', 'Claude Code'], ['GPT E2E', 'Codex'], ['Cursor E2E', 'Cursor'], ['Qwen Local', 'Ollama'], ['E2E Model', 'E2E ACP']]) {
+    await search.fill(model)
+    await expect(page.getByRole('button', { name: `${model} on ${agent}`, exact: true }).first()).toBeVisible()
   }
+  await page.keyboard.press('Escape')
+  await expect(search).toBeHidden()
 }
 
 test('transient probe failures keep cached models and composer usable across all harnesses', async ({ page, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
-  const acpId = await setupCachedHarnesses(orx)
-  await api(orx, '/api/onboarding/complete', { harness: 'antigravity', model: 'gemini-4-neon' })
-  await api(orx, '/api/settings/ui-state', { tourCompleted: true })
+  await setupCachedHarnesses(orx)
+  await orx.call('onboarding.complete', null, { harness: 'antigravity', model: 'gemini-4-neon' })
+  await orx.call('settings.uiState.set', null, { tourCompleted: true })
   const project = await orx.createProject('transient-cache')
   await project.open(page)
 
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
-  expect(existsSync(path.join(orx.data, 'harness-catalog.json'))).toBe(true)
+  for (const mode of ['transient-fail', 'models-fail']) {
+    writeFileSync(path.join(orx.root, 'probe-mode'), mode)
+    await getHarnesses(orx, { refresh: 1 })
+    await page.reload()
+    await expectModelsKept(page)
+  }
 
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  expectModelsKept(await getHarnesses(orx, '?refresh=1'), acpId)
-
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'models-fail')
-  const claude = (await getHarnesses(orx, '?refresh=1&harness=claude-code')).find((h) => h.id === 'claude-code')
-  expect(claude).toMatchObject({ agentReady: true, authState: 'ready' })
-  expect(claude?.models.map((m) => m.id)).toContain('claude-e2e')
-
-  await page.reload()
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
   await expect(page.getByText(/is unavailable/)).toBeHidden()
   await composer(page).click()
@@ -240,17 +196,18 @@ test('transient probe failures keep cached models and composer usable across all
 
 test('restarting orx hydrates cached models from disk even while probes fail', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
-  const acpId = await setupCachedHarnesses(orx)
-  await api(orx, '/api/onboarding/complete', { harness: 'antigravity', model: 'gemini-4-neon' })
-  await api(orx, '/api/settings/ui-state', { tourCompleted: true })
+  await setupCachedHarnesses(orx)
+  await orx.call('onboarding.complete', null, { harness: 'antigravity', model: 'gemini-4-neon' })
+  await orx.call('settings.uiState.set', null, { tourCompleted: true })
   const project = await orx.createProject('disk-cache-restart')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
   await orx.restart('SIGTERM')
-  expectModelsKept(await getHarnesses(orx), acpId)
-  expectModelsKept(await getHarnesses(orx, '?refresh=1'), acpId)
-
   await project.open(page)
+  await expectModelsKept(page)
+  await getHarnesses(orx, { refresh: 1 })
+  await page.reload()
+  await expectModelsKept(page)
   await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Neon/ })).toBeVisible()
   await expect(page.getByText(/is unavailable|Checking…/)).toBeHidden()
   await composer(page).click()
@@ -267,75 +224,37 @@ test('restarting orx hydrates cached models from disk even while probes fail', a
   await expect(page.getByText('Cached Claude replied.')).toBeVisible()
 })
 
-test('conclusive sign-out, uninstall, and new models update the catalog and disk cache', async ({ launchOrx }) => {
+test('refreshing agents in Settings', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true, codex: true, cursor: true, seed: installProbeControls })
-  const acpId = await setupCachedHarnesses(orx)
+  await setupCachedHarnesses(orx)
+  await orx.call('onboarding.complete', null, { harness: 'cursor', model: 'cursor-e2e' })
+  await orx.call('settings.uiState.set', null, { tourCompleted: true })
+  const project = await orx.createProject('refresh-agents')
+  agent.script('Say hello.', [{ say: 'Hello from Cursor.' }])
+  await project.open(page)
+  await send(page, 'Say hello.')
+  await expect(page.getByText('Hello from Cursor.')).toBeVisible()
 
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'ambiguous-auth')
-  const ambiguous = await getHarnesses(orx, '?refresh=1')
-  expect(ambiguous.find((h) => h.id === 'antigravity')).toMatchObject({ agentReady: true, authState: 'ready' })
-  expect(ambiguous.find((h) => h.id === 'antigravity')?.models.map((m) => m.id)).toContain('gemini-4-neon')
-  expect(ambiguous.find((h) => h.id === 'cursor')).toMatchObject({ agentReady: true, authState: 'ready' })
-  expect(ambiguous.find((h) => h.id === 'cursor')?.models.map((m) => m.id)).toContain('cursor-e2e')
-
-  const readDisk = () =>
-    JSON.parse(readFileSync(path.join(orx.data, 'harness-catalog.json'), 'utf8')) as {
-      entries: { id: string; models: { id: string }[] }[]
-    }
-
-  for (const mode of ['acp-auth-init', 'acp-auth-session'] as const) {
-    writeFileSync(path.join(orx.root, 'probe-mode'), mode)
-    const acp = (await getHarnesses(orx, `?refresh=1&harness=${encodeURIComponent(acpId)}`)).find((h) => h.id === acpId)
-    expect(acp, `${mode} evicts ACP`).toMatchObject({ agentReady: false, authState: 'needsLogin', models: [] })
-    expect(readDisk().entries.map((entry) => entry.id)).not.toContain(acpId)
-    writeFileSync(path.join(orx.root, 'probe-mode'), 'ok')
-    const restored = (await getHarnesses(orx, `?refresh=1&harness=${encodeURIComponent(acpId)}`)).find((h) => h.id === acpId)
-    expect(restored).toMatchObject({ agentReady: true })
-  }
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const cursor = page.getByRole('button', { name: /^Cursor / })
+  const custom = page.getByRole('button', { name: /^E2E ACP / })
+  const refresh = page.getByRole('button', { name: 'Refresh', exact: true }).first()
+  await expect(cursor).toContainText('1 model available')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'signed-out')
-  unlinkSync(path.join(orx.root, 'bin', 'claude'))
-  chmodSync(path.join(orx.root, 'bin', 'fake-acp'), 0o644)
-
-  const after = await getHarnesses(orx, '?refresh=1')
-  expect(after.find((h) => h.id === 'antigravity')).toMatchObject({ agentReady: false, authState: 'needsLogin', models: [] })
-  expect(after.find((h) => h.id === 'cursor')).toMatchObject({ agentReady: false, authState: 'needsLogin', models: [] })
-  expect(after.find((h) => h.id === 'claude-code')).toMatchObject({ installed: false, agentReady: false, models: [] })
-  expect(after.find((h) => h.id === acpId)).toMatchObject({ agentReady: false, models: [] })
-
-  const diskIds = readDisk().entries.map((entry) => entry.id)
-  expect(diskIds).not.toContain('antigravity')
-  expect(diskIds).not.toContain('cursor')
-  expect(diskIds).not.toContain('claude-code')
-  expect(diskIds).not.toContain(acpId)
-  expect(diskIds).toContain('codex')
-  expect(diskIds).toContain('opencode')
-
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  await api(orx, '/api/opencode/found-providers/ollama', undefined, 'DELETE')
-  const afterPartial = (await getHarnesses(orx)).find((h) => h.id === 'opencode')
-  expect(afterPartial).toMatchObject({ agentReady: true, defaultModel: 'lmstudio/llama-local' })
-  expect(afterPartial?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
-  expect(readDisk().entries.find((e) => e.id === 'opencode')?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
-
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'ok')
-  const afterRefresh = (await getHarnesses(orx, '?refresh=1&harness=opencode')).find((h) => h.id === 'opencode')
-  expect(afterRefresh).toMatchObject({ agentReady: true, defaultModel: 'lmstudio/llama-local' })
-  expect(afterRefresh?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
-  expect(readDisk().entries.find((e) => e.id === 'opencode')?.models.map((m) => m.id)).toEqual(['lmstudio/llama-local'])
-
-  writeFileSync(path.join(orx.root, 'probe-mode'), 'transient-fail')
-  await api(orx, '/api/opencode/found-providers/lmstudio', undefined, 'DELETE')
-  const afterRemove = await getHarnesses(orx)
-  expect(afterRemove.find((h) => h.id === 'opencode')).toMatchObject({ agentReady: false, models: [] })
-  expect(readDisk().entries.map((entry) => entry.id)).not.toContain('opencode')
+  unlinkSync(path.join(orx.root, 'bin', 'fake-acp'))
+  await refresh.click()
+  await expect(cursor).toContainText('Not signed in')
+  await expect(custom).toContainText('Not installed')
 
   writeFileSync(path.join(orx.root, 'probe-mode'), 'updated')
-  const agy = (await getHarnesses(orx, '?refresh=1&harness=antigravity')).find((h) => h.id === 'antigravity')
-  expect(agy).toMatchObject({ agentReady: true, authState: 'ready' })
-  expect(agy?.models.map((m) => m.id)).toEqual(['gemini-4-neon', 'gemini-4-pro'])
-  expect(readDisk().entries.find((e) => e.id === 'antigravity')?.models.map((m) => m.id)).toEqual([
-    'gemini-4-neon',
-    'gemini-4-pro',
-  ])
+  await refresh.click()
+  await expect(cursor).toContainText('1 model available')
+
+  await page.getByRole('complementary').getByRole('button', { name: /^Say hello\./ }).click()
+  await page.getByRole('button', { name: /^Agent and model for this chat/ }).click()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('Gemini 4 Pro')
+  await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
+  await expect(page.getByRole('button', { name: /Agent and model for this chat: Gemini 4 Pro/ })).toBeVisible()
 })

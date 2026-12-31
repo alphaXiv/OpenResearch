@@ -55,10 +55,13 @@ pub struct WireToolState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub title: Option<String>,
 }
 
@@ -67,6 +70,7 @@ pub struct WireToolState {
 pub struct WireQuestionOption {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub description: Option<String>,
 }
 
@@ -79,16 +83,20 @@ pub struct WirePrompt {
     #[serde(default)]
     pub resolved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub plan: Option<String>,
     #[serde(default)]
     pub synthesized: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_input: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub question: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub header: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub options: Vec<WireQuestionOption>,
@@ -97,27 +105,76 @@ pub struct WirePrompt {
     #[serde(default)]
     pub plan_exit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub native_id: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub answers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
     pub approved: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<TextAnnotation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub answered_by: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<EnvRequestVar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub instructions_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub diff: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SwarmSetupProposal")]
     pub swarm_setup: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmProposedAgent {
+    pub harness: crate::Harness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_level: Option<String>,
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmSetupProposal {
+    pub title: String,
+    pub goal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kickoff_notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<SwarmProposedAgent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_concurrent_runs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_limit_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_spend_limit_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_limit_ms: Option<i64>,
+    #[serde(default = "default_true")]
+    pub auto_post_runs: bool,
+    #[serde(default = "default_true")]
+    pub assign_reviewers: bool,
+    #[serde(default)]
+    pub revision: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -134,10 +191,12 @@ pub struct WirePart {
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<MessagePhase>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
     pub tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<WireToolState>,

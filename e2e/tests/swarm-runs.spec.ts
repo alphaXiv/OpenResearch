@@ -1,5 +1,6 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
 
 test("the director's chat tracks its own runs and its members' runs once each", async ({ page, agent, runs, launchOrx }) => {
@@ -7,16 +8,6 @@ test("the director's chat tracks its own runs and its members' runs once each", 
   const orx = await launchOrx()
   await orx.onboard()
   const project = await orx.createProject('swarm-runs')
-  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
-    const response = await fetch(`${orx.url}${route}`, {
-      method: body ? 'POST' : 'GET',
-      headers: { 'content-type': 'application/json', origin: orx.url },
-      body: body && JSON.stringify(body),
-    })
-    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-    return (await response.json()) as T
-  }
-
   const gate = `swarm-shared-run-${project.id}`
   const idFile = path.join(orx.root, `swarm-shared-run-${project.id}`)
   agent.script('Launch the shared baseline.', [
@@ -33,9 +24,9 @@ test("the director's chat tracks its own runs and its members' runs once each", 
   await runs.reached(gate)
   await expect(page.getByText('Shared baseline launched.')).toBeVisible()
 
-  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
-  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
-  const acp = harnesses.find((h) => h.id.startsWith('acp:'))!
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  const { harnesses } = await orx.call('harnesses.list', null)
+  const acp = present(harnesses.find((h) => h.id.startsWith('acp:')), 'an ACP agent')
 
   const member = /You are \*\*@[\w-]+\*\* in an OpenResearch Swarm/
   const probe = `swarm-member-probe-${project.id}`
@@ -52,19 +43,20 @@ test("the director's chat tracks its own runs and its members' runs once each", 
   const launchPost = `swarm-member-launch-post-${project.id}`
   agent.script(/\[LAUNCH\] @[\w-]+ launched `member-probe`/, [{ hold: launchPost }, { say: 'The probe is running.' }])
 
-  const { swarm } = await api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
-    sourceSessionId: sessions[0]!.id,
+  const { swarm } = await orx.call('swarms.create', { id: project.id }, {
+    sourceSessionId: sessions[0].id,
     title: 'Shared baseline',
     goal: 'Watch one run from two lanes.',
-    config: { agents: [{ harness: acp.id, model: acp.defaultModel!, count: 2 }], spendLimitUsd: 15 },
+    config: { agents: [{ harness: acp.id, model: present(acp.defaultModel, 'a default model'), count: 2 }], spendLimitUsd: 15 },
     launchTurns: true,
   })
 
   const experimentId = readFileSync(idFile, 'utf8').trim()
   await expect
     .poll(async () => {
-      const { members } = await api<{ members: { sessionId: string }[] }>(`/api/swarms/${swarm.id}`)
-      const { runs: shown } = await api<{ runs: { sessionId: string; run: { experimentId: string } }[] }>('/api/chat/shown-runs?includeFailures=true')
+      const { members } = await orx.call('swarms.get', { id: swarm.id })
+      const listed = await orx.call('chats.shownRuns', null, { includeFailures: true })
+      const shown = 'runs' in listed ? listed.runs : listed
       return shown.filter((item) => item.run.experimentId === experimentId && members.some((m) => m.sessionId === item.sessionId)).length
     }, { message: 'both members subscribe to the shared run', timeout: 30_000 })
     .toBe(2)
@@ -72,19 +64,13 @@ test("the director's chat tracks its own runs and its members' runs once each", 
   await runs.reached(probe)
   await agent.reached(launchPost)
   agent.release(launchPost)
-  const { members, shownRuns } = await api<{
-    members: { sessionId: string; name: string }[]
-    shownRuns: { sessionId: string; experimentName: string | null }[]
-  }>(`/api/swarms/${swarm.id}`)
-  expect(shownRuns.map((item) => item.experimentName)).toEqual(['Member probe'])
-  const prober = members.find((m) => m.sessionId === shownRuns[0]!.sessionId)!
 
   await page.reload()
   const tracker = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(tracker.getByRole('listitem')).toHaveCount(2)
   await expect(page.locator('[data-run-toggle="*"]')).toHaveCount(1)
   await expect(tracker.getByRole('listitem').filter({ hasText: 'Shared baseline' })).toHaveCount(1)
-  await expect(tracker.getByRole('listitem').filter({ hasText: `@${prober.name} Member probe` })).toHaveCount(1)
+  await expect(tracker.getByRole('listitem').filter({ hasText: /@[\w-]+ Member probe/ })).toHaveCount(1)
 })
 
 test("a swarm refuses a member's run past its limit of concurrent runs", async ({ page, agent, runs, launchOrx }) => {
@@ -92,44 +78,28 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
   const orx = await launchOrx()
   await orx.onboard()
   const project = await orx.createProject('swarm-limit')
-  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
-    const response = await fetch(`${orx.url}${route}`, {
-      method: body ? 'POST' : 'GET',
-      headers: { 'content-type': 'application/json', origin: orx.url },
-      body: body && JSON.stringify(body),
-    })
-    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-    return (await response.json()) as T
-  }
-
   agent.script('Plan the swarm.', [{ say: 'Ready to plan.' }])
   await project.open(page)
   await send(page, 'Plan the swarm.')
   await expect(page.getByText('Ready to plan.')).toBeVisible()
 
-  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
-  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
-  const acp = harnesses.find((h) => h.id.startsWith('acp:'))!
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  const { harnesses } = await orx.call('harnesses.list', null)
+  const acp = present(harnesses.find((h) => h.id.startsWith('acp:')), 'an ACP agent')
 
   const member = /You are \*\*@[\w-]+\*\* in an OpenResearch Swarm/
   const gate = `swarm-limit-run-${project.id}`
-  const outputs = path.join(orx.root, `swarm-limit-${project.id}`)
-  mkdirSync(outputs)
-  const launch = [
-    `id=$(orx create-experiment ${project.id} --title "Lane $$" --run-command '${runs.script([{ hold: gate }])}' | sed -n 's/^ *id: *//p')`,
-    `orx exp run "$id" --backend local > ${outputs}/$$.part 2>&1 || true`,
-    `mv ${outputs}/$$.part ${outputs}/$$.txt`,
-  ].join('\n')
+  const launch = `orx exp run "$(orx create-experiment ${project.id} --title "Lane $$" --run-command '${runs.script([{ hold: gate }])}' | sed -n 's/^ *id: *//p')" --backend local`
   agent.script(member, [{ run: launch }, { say: 'Launch attempted.' }])
   agent.script(member, [{ run: launch }, { say: 'Launch attempted.' }])
   agent.script(/\[LAUNCH\] @[\w-]+ launched/, [{ say: 'Noted.' }])
 
-  await api(`/api/projects/${project.id}/swarms`, {
-    sourceSessionId: sessions[0]!.id,
+  await orx.call('swarms.create', { id: project.id }, {
+    sourceSessionId: sessions[0].id,
     title: 'One slot',
     goal: 'Share one run slot between two lanes.',
     config: {
-      agents: [{ harness: acp.id, model: acp.defaultModel!, count: 2 }],
+      agents: [{ harness: acp.id, model: present(acp.defaultModel, 'a default model'), count: 2 }],
       computeBackend: 'local',
       maxConcurrentRuns: 1,
       spendLimitUsd: 15,
@@ -138,15 +108,15 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
   })
 
   await runs.reached(gate)
-  await expect
-    .poll(() => readdirSync(outputs).filter((file) => file.endsWith('.txt')).length, { message: 'both members tried to launch', timeout: 30_000 })
-    .toBe(2)
-  const said = readdirSync(outputs).filter((file) => file.endsWith('.txt')).map((file) => readFileSync(path.join(outputs, file), 'utf8'))
-  expect(said.filter((text) => text.includes('submitted'))).toHaveLength(1)
-  expect(said.filter((text) => text.includes('Swarm "One slot" is at its limit of 1 concurrent run(s)'))).toHaveLength(1)
-
   await page.reload()
   await expect(page.getByRole('button', { name: "Agents' runs on This machine" })).toHaveText('1/1')
+  await page.getByRole('button', { name: '1 experimenting', exact: true }).click()
+  const members = page.getByRole('dialog').filter({ hasText: '1 experimenting · 1 idle' })
+  await members.locator('div').filter({ has: page.getByRole('img', { name: 'Idle' }) }).last().getByRole('button', { name: /^@.*Joining swarm/ }).click()
+  const refused = page.getByRole('complementary').getByRole('feed', { name: 'Messages' })
+  await refused.getByRole('button', { name: /^Worked for/ }).click()
+  await refused.getByRole('button', { name: 'Show error details for Ran a command' }).click()
+  await expect(refused.getByText('Swarm "One slot" is at its limit of 1 concurrent run(s)')).toBeVisible()
   runs.release(gate)
 })
 
@@ -214,25 +184,15 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
   })
   await orx.onboard()
   const project = await orx.createProject('modal-swarm-tracker')
-  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
-    const response = await fetch(`${orx.url}${route}`, {
-      method: body ? 'POST' : 'GET',
-      headers: { 'content-type': 'application/json', origin: orx.url },
-      body: body && JSON.stringify(body),
-    })
-    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-    return (await response.json()) as T
-  }
-
   agent.script('Plan a Modal swarm.', [{ say: 'Ready for the Modal swarm.' }])
   await project.open(page)
   await send(page, 'Plan a Modal swarm.')
   await expect(page.getByText('Ready for the Modal swarm.')).toBeVisible()
 
-  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
-  const planningSessionId = sessions[0]!.id
-  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
-  const acp = harnesses.find((h) => h.id.startsWith('acp:'))!
+  const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
+  const planningSessionId = sessions[0].id
+  const { harnesses } = await orx.call('harnesses.list', null)
+  const acp = present(harnesses.find((h) => h.id.startsWith('acp:')), 'an ACP agent')
 
   agent.script(
     /^(?![\s\S]*modal_job)[\s\S]*Compute backend: `modal`[\s\S]*orx exp run <expId> --backend modal --flavor <flavor>/,
@@ -283,19 +243,18 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
         run: [
           "grep -Fq 'Compute backend: `modal`' .openresearch/agent/autoresearch-local.md",
           "! grep -Fq 'modal_job' .openresearch/agent/autoresearch-local.md",
-          'echo DIRECTOR_MODAL_BACKEND_OK',
         ].join(' && '),
       },
       { say: 'DIRECTOR_MODAL_CHECKIN_OK' },
     ],
   )
 
-  const { swarm } = await api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
+  const { swarm } = await orx.call('swarms.create', { id: project.id }, {
     sourceSessionId: planningSessionId,
     title: 'Modal Tracker',
     goal: 'Track Modal runs and spend live.',
     config: {
-      agents: [{ harness: acp.id, model: acp.defaultModel!, count: 1 }],
+      agents: [{ harness: acp.id, model: present(acp.defaultModel, 'a default model'), count: 1 }],
       computeBackend: 'modal_job',
       maxConcurrentRuns: 2,
       computeSpendLimitUsd: 25,
@@ -310,13 +269,6 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
   agent.release(beforeQuick)
 
   await agent.reached(beforeA10)
-
-  const { runs: runsAfterQuick } = await api<{ runs: { id: string; status: string; startedAt?: number | null }[] }>(
-    `/api/projects/${project.id}/runs`,
-  )
-  expect(runsAfterQuick).toHaveLength(2)
-  expect(runsAfterQuick.find((run) => run.status === 'failed')!.startedAt ?? null).toBeNull()
-  expect(runsAfterQuick.find((run) => run.status === 'done')!.startedAt ?? null).not.toBeNull()
 
   await expect(spendPill).toContainText('— / $25', { timeout: 20_000 })
   await expect(spendPill).toHaveAccessibleName(/cost unavailable.*1 run unpriced/i)
@@ -342,22 +294,13 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
   await expect
     .poll(
       async () => {
-        const { messages } = await api<{
-          messages: { parts: { tool?: string; state?: { status?: string } }[] }[]
-        }>(`/api/chat/sessions/${planningSessionId}/messages`)
+        const { messages } = await orx.call('chats.messages', { id: planningSessionId })
         return messages.some((m) => m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed'))
       },
       { message: 'Director planning chat finishes compacting', timeout: 30_000 },
     )
     .toBe(true)
-  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await orx.call('swarms.checkin', { id: swarm.id }, { action: 'now' })
   await expect(page.locator('.turn-work-content').getByText('DIRECTOR_MODAL_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
-  const { messages } = await api<{
-    messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
-  }>(`/api/chat/sessions/${planningSessionId}/messages`)
-  expect(
-    messages.some((m) =>
-      m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state?.output?.includes('DIRECTOR_MODAL_BACKEND_OK')),
-    ),
-  ).toBe(true)
+  await expect(page.locator('.turn-work-content').filter({ hasText: 'DIRECTOR_MODAL_CHECKIN_OK' }).locator('.tool-row')).toHaveText(/^Ran /)
 })

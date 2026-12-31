@@ -1,5 +1,7 @@
 import { createServer, request } from 'node:http'
-import { connect, type AddressInfo, type Socket } from 'node:net'
+import { connect, type Socket } from 'node:net'
+import { listen } from './listen.ts'
+import { present } from './shape.ts'
 
 export type UpgradeFault = 'refuse' | 'close' | 'hold' | 'mute' | 'mute-page'
 export type PageFaults = { upgrades?: UpgradeFault; times?: number; streamDelayMs?: number; streamType?: string; health?: 403 }
@@ -15,7 +17,8 @@ export async function startPageProxy(target: string, { assets = target }: { asse
   let faults: PageFaults = {}
 
   const server = createServer((page, answer) => {
-    const { pathname } = new URL(page.url!, 'http://page')
+    const pageUrl = present(page.url, 'a request URL')
+    const { pathname } = new URL(pageUrl, 'http://page')
     if (faults.health && pathname === '/api/health') {
       answer.writeHead(faults.health).end()
       return
@@ -23,9 +26,9 @@ export async function startPageProxy(target: string, { assets = target }: { asse
 
     const forward = () => {
       const from = /^\/(api|_orx)\//.test(pathname) ? target : assets
-      const upstream = request(new URL(page.url!, from), { method: page.method, headers: page.headers }, (reply) => {
+      const upstream = request(new URL(pageUrl, from), { method: page.method, headers: page.headers }, (reply) => {
         const type = pathname.endsWith('/api/events') && faults.streamType
-        answer.writeHead(reply.statusCode!, { ...reply.headers, ...(type && { 'content-type': type }) })
+        answer.writeHead(present(reply.statusCode, 'a status code'), { ...reply.headers, ...(type && { 'content-type': type }) })
         answer.flushHeaders()
         reply.on('error', () => answer.destroy()).pipe(answer)
       })
@@ -48,7 +51,8 @@ export async function startPageProxy(target: string, { assets = target }: { asse
   })
 
   server.on('upgrade', (page, socket: Socket, head) => {
-    upgrades.push(page.url!)
+    const pageUrl = present(page.url, 'a request URL')
+    upgrades.push(pageUrl)
     sockets.add(socket)
     socket.on('error', () => socket.destroy())
     socket.on('end', () => socket.destroy())
@@ -69,7 +73,7 @@ export async function startPageProxy(target: string, { assets = target }: { asse
     upstream.on('close', () => socket.destroy())
     socket.on('close', () => upstream.destroy())
     const headers = page.rawHeaders.flatMap((name, index) => (index % 2 ? [] : [`${name}: ${page.rawHeaders[index + 1]}`]))
-    upstream.write([`GET ${page.url} HTTP/1.1`, ...headers, '', ''].join('\r\n'))
+    upstream.write([`GET ${pageUrl} HTTP/1.1`, ...headers, '', ''].join('\r\n'))
     upstream.write(head)
 
     if (fault === 'close' || fault === 'mute') {
@@ -94,9 +98,9 @@ export async function startPageProxy(target: string, { assets = target }: { asse
     for (const socket of sockets) socket.destroy()
   }
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const url = await listen(server)
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url,
     upgrades,
     streams,
     openSockets: () => sockets.size,

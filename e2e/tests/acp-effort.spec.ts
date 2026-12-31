@@ -1,14 +1,20 @@
+import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { agentLog, composer, expect, send, test } from '../src/test.ts'
+import { agentMessage } from '../src/messages.ts'
+import { parse } from '../src/shape.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 function requests(orx: Orx) {
-  const lines = agentLog(orx).filter(({ direction }) => direction === '←')
-  const chats = new Set(lines.filter(({ message }) => message.method === 'session/new' && message.params.mcpServers?.length).map(({ pid }) => pid))
+  const lines = readFileSync(orx.agentLog, 'utf8').split('\n').flatMap((line) => {
+    const match = /^(\d+) ← (.*)$/.exec(line)
+    return match ? [{ pid: Number(match[1]), message: parse(agentMessage, match[2]) }] : []
+  })
+  const chats = new Set(lines.filter(({ message }) => message.method === 'session/new' && message.params?.mcpServers?.length).map(({ pid }) => pid))
   return lines.flatMap(({ pid, message: { method, params } }) => {
     if (!chats.has(pid)) return []
     if (method === 'session/prompt') return ['prompt']
-    return method === 'session/set_config_option' ? [`${params.configId}=${params.value}`] : []
+    return method === 'session/set_config_option' && params?.configId && params.value ? [`${params.configId}=${params.value}`] : []
   })
 }
 

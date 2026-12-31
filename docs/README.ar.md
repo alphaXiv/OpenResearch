@@ -70,7 +70,7 @@ orx up
 **استخدم وكيل البرمجة المفضل لديك.** يعمل OpenResearch مباشرةً مع <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code
 و<img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex
 و<img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode
-و<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor
+و<img src="../.github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build
 و<img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravity.
 يمكنك أيضًا [استخدام نموذج محلي](https://openresearch.sh/docs/agents) مع OpenCode عبر
 <img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio

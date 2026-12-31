@@ -68,7 +68,7 @@ Settings → Updates → **Install the `orx` command** 中为终端安装 `orx`�
 **使用你喜欢的编程智能体。** OpenResearch 原生兼容 <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
 <img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
 <img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor，以及
+<img src="../.github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build，以及
 <img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravity.
 你也可以通过以下工具在 OpenCode 中[使用本地模型](https://openresearch.sh/docs/agents)：
 <img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,

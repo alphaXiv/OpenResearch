@@ -44,6 +44,19 @@ pub struct Refused {
     pub message: String,
 }
 
+const SOURCE_PY: &str = r#"
+def _source(spec):
+    import subprocess, tempfile
+    with tempfile.TemporaryFile() as errors:
+        git = subprocess.Popen(spec["source"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=errors)
+        for chunk in iter(lambda: git.stdout.read(1 << 20), b""):
+            yield chunk
+        if git.wait() != 0:
+            errors.seek(0)
+            raise RuntimeError("git archive failed: " + errors.read().decode(errors="replace").strip())
+"#;
+
 const LAUNCHER_REFUSED: i32 = 6;
 
 fn launcher_refusal(code: Option<i32>, stderr: &str) -> Option<Refused> {
@@ -65,7 +78,7 @@ impl std::error::Error for Refused {}
 #[serde(rename_all = "camelCase")]
 pub struct BackendDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_container: Option<remote::ssh::ContainerRun>,
+    pub ssh_container: Option<::ssh::ContainerRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rental_lease: Option<account::rental::Rental>,
     pub kind: String,
@@ -97,12 +110,6 @@ pub struct BackendDescriptor {
     pub cpus_per_task: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_size: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root: Option<String>,
     /// Fields a newer orx wrote, kept so an older supervisor's rewrite doesn't drop them.
@@ -179,17 +186,17 @@ impl BackendDescriptor {
         }
     }
 
-    pub fn openresearch_ssh_target(&self) -> Option<remote::ssh::SshTarget> {
+    pub fn openresearch_ssh_target(&self) -> Option<::ssh::SshTarget> {
         if self.kind != "openresearch_job" {
             return None;
         }
         let host = self.ssh_host.as_deref()?;
         let user = self.ssh_user.as_deref()?;
         let port = u16::try_from(self.ssh_port?).ok()?;
-        let mut target = remote::ssh::SshTarget::host_port(
+        let mut target = ::ssh::SshTarget::host_port(
             format!("{user}@{host}"),
             port,
-            remote::ssh::HostKeyPolicy::Ephemeral,
+            ::ssh::HostKeyPolicy::Ephemeral,
         );
         target.managed_generation = Some(self.job_id.clone()?);
         Some(target)

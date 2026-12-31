@@ -12,10 +12,10 @@ description: Decide how a path through the OpenResearch app behaves before build
 
    | Adding | Copy |
    | --- | --- |
-   | a compute backend | another backend's `TargetTile`, `QuickSetupDialog` and `BackendDetailPage` in `ui/src/components/SettingsPage.tsx` |
+   | a compute backend | another backend's `TargetTile`, `QuickSetupDialog` and `BackendDetailPage` in `ui/src/components/settings/SettingsPage.tsx` |
    | an agent or model provider | `HarnessSetupDialog`, `AcpAuthDialog`, `LocalModelSetup` |
    | a question, a name, a confirmation | the dialog system (below) |
-   | a setup step | the nearest setup of the same kind: `ui/src/components/Onboarding.tsx` for the first run, the backend and agent dialogs above for the rest |
+   | a setup step | the nearest setup of the same kind: `ui/src/components/projects/Onboarding.tsx` for the first run, the backend and agent dialogs above for the rest |
    | a status on an object | `StatusIndicator`, `Badge`, `StatusBadge` |
 
 3. **Walk it as a stranger**, from the entry point (a tile, a menu item, a setup step) to the result. At each step write down the first question a newcomer would have. The screen answers it, or the step goes.
@@ -24,7 +24,7 @@ description: Decide how a path through the OpenResearch app behaves before build
 
 ## The onboarding and other setup
 
-**The onboarding** is the few steps a new user sees on first opening the app (`ui/src/components/Onboarding.tsx`): what the first chat needs, then what is optional. A new step there needs the maintainers' yes. Every other setup window (a backend, an agent, a model, a remote machine) is an onboarding too, and follows the same rules.
+**The onboarding** is the few steps a new user sees on first opening the app (`ui/src/components/projects/Onboarding.tsx`): what the first chat needs, then what is optional. A new step there needs the maintainers' yes. Every other setup window (a backend, an agent, a model, a remote machine) is an onboarding too, and follows the same rules.
 
 - **Ask when it's needed.** Anything the first chat can start without waits for the moment it applies, and makes its case there.
 - **A required step blocks; an optional one has Skip.** Never make an optional step look required.
@@ -46,7 +46,7 @@ A step that names the thing and offers a button answers none of them. orx-copy h
 
 ## Dialogs
 
-**There is one dialog system:** `useWorkspace().dialogs` from `ui/src/dialog.tsx`. Never a raw `<Dialog>` for a question, form or flow, nor a native `<dialog>`, `window.confirm`, `alert` or `prompt`. A full-screen viewer or a drawer is the exception.
+**There is one dialog system:** `useWorkspace().dialogs` from `ui/src/components/ui/dialogs.tsx`. Never a raw `<Dialog>` for a question, form or flow, nor a native `<dialog>`, `window.confirm`, `alert` or `prompt`. A full-screen viewer or a drawer is the exception.
 
 | Need | Call |
 | --- | --- |
@@ -86,7 +86,7 @@ A step that names the thing and offers a button answers none of them. orx-copy h
 ## Opening things
 
 - **Anything that names something opens it:** a sub-agent's message opens that sub-agent, a run card its logs, a reference what it points at.
-- **Open through `tabOpenGestureHandlers`** (`ui/src/tabPreview.ts`): a click previews in the reusable preview tab, and a double-click or Enter keeps it open, as files, runs and artifacts already do.
+- **Open through `tabOpenGestureHandlers`** (`ui/src/utils/tabPreview.ts`): a click previews in the reusable preview tab, and a double-click or Enter keeps it open, as files, runs and artifacts already do.
 
 ## Chats
 

@@ -50,6 +50,7 @@ pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
     let spawned = system::process::command(exe)
         .args(args)
         .env(RELAUNCH_WAIT_PID_ENV, std::process::id().to_string())
+        .stdin(std::process::Stdio::inherit())
         .stderr(crate::commands::up::successor_stderr())
         .spawn();
     match spawned {
@@ -178,7 +179,6 @@ fn new_scratch(installed: &Path) -> Result<PathBuf> {
 fn launch_check(exe: &Path) -> Result<()> {
     let mut child = system::process::command(exe)
         .args(["--no-telemetry", "version", "--build-id"])
-        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()

@@ -1,13 +1,13 @@
 import { Popover } from "@base-ui/react/popover";
 import { ChevronUp, Clock, Pause, Play, RefreshCw } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
-import type { SwarmDetail } from "../../api";
-import { m } from "../../paraglide/messages.js";
-import { useWorkspace } from "../../workspace";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { Button } from "../ui";
-import { cn } from "../ui/cn";
-import { formatRemainingMs } from "./swarmConfig";
+import type { SwarmDetail } from "@/api/api";
+import { m } from "@/paraglide/messages.js";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { Button } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { formatRemainingMs } from "@/utils/swarmConfig";
 
 const INTERVAL_OPTIONS: readonly { label: string; ms: number }[] = [
   { label: "30m", ms: 30 * 60_000 },
@@ -47,7 +47,7 @@ export function DirectorCheckinBar({ detail }: { detail: SwarmDetail }) {
     setBusy(true);
     setError(null);
     try {
-      await workspace.api.controlSwarmCheckin(swarm.id, action, intervalMs);
+      await workspace.call("swarms.checkin", { id: swarm.id }, { action, intervalMs });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

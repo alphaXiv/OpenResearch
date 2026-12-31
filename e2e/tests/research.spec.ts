@@ -42,7 +42,7 @@ test('a chat stops after its turn unless the agent starts research, and Stop end
 
   await test.step('Stop between turns ends research without pausing the chat', async () => {
     agent.release('reviewing')
-    await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).agents).toEqual([])
+    await expect.poll(async () => (await orx.call('pendingWork.get', null)).agents).toEqual([])
     await expect(page.getByText('Reviewed its progress')).toHaveCount(1)
     await stop.click()
     await expect(stop).toBeHidden()
@@ -59,7 +59,7 @@ test('a chat stops after its turn unless the agent starts research, and Stop end
     await edit.press('Enter')
     await agent.reached('scheduling')
     agent.release('scheduling')
-    await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).agents).toEqual([])
+    await expect.poll(async () => (await orx.call('pendingWork.get', null)).agents).toEqual([])
     await stop.click()
     await expect(stop).toBeHidden()
   })
@@ -118,9 +118,9 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
     { delegate: { task: 'Judge the runs.', title: 'Progress review', review: true } },
     { say: 'A reviewer is reading the runs.' },
   ])
-  agent.script('Judge the runs.', [{ hold: 'judging' }, { say: 'The gain is one seed.' }])
-  agent.script('The gain is one seed.', [{ run: 'orx research stop "Needs more seeds"' }, { say: 'Stopping: it needs more seeds.' }])
-  const chats = async () => (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()).sessions
+  agent.script('Judge the runs.', [{ hold: 'judging' }, { say: '{model} says the gain is one seed.' }])
+  agent.script('e2e-large says the gain is one seed.', [{ run: 'orx research stop "Needs more seeds"' }, { say: 'Stopping: it needs more seeds.' }])
+  const chats = async () => (await orx.call('chats.list', null, { projectId: project.id })).sessions
   await send(page, 'Lower the loss.')
   await agent.reached('training')
   const [main] = await chats()
@@ -132,7 +132,7 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
   const reviewing = page.getByRole('button', { name: 'Reviewing its progress' })
   await expect(reviewing).toBeVisible()
   await expect(card).toHaveCount(0)
-  expect((await chats()).map((chat: { model: string }) => chat.model), 'the reviewer runs on the model the chat switched to').toEqual(['e2e-large', 'e2e-large'])
+  await expect(page.getByRole('button', { name: 'Agent and model for this chat: E2E Large' })).toBeVisible()
 
   agent.release('judging')
   await expect(page.getByText('Stopping: it needs more seeds.')).toBeVisible()
@@ -148,9 +148,13 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
     await expect(card).toHaveCount(1)
     agent.release('counting')
     await expect(page.getByText('There are three.')).toBeVisible()
+    const finished = page.getByRole('button', { name: 'Run count Finished Three runs.' })
+    await expect(finished).toBeHidden()
+    await page.getByRole('article').filter({ hasText: 'Counting.' }).getByRole('button', { name: /^Worked for/ }).click()
+    await expect(finished).toBeVisible()
   })
 
   await page.getByRole('button', { name: 'Reviewed its progress' }).click()
-  await expect(page.getByText('The gain is one seed.', { exact: true }).last()).toBeVisible()
+  await expect(page.getByText('e2e-large says the gain is one seed.', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('Judge the runs.', { exact: true }).first()).toBeVisible()
 })

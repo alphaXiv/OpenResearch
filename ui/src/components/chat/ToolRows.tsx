@@ -1,39 +1,39 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { WorkspaceDomContext } from "../../WorkspaceDom";
-import { harnessDisplayName } from "../../modelSelection";
-import { LOCAL_ERROR_PART_ID } from "../../queries/chatState";
-import { m } from "../../paraglide/messages.js";
-import { autoDir } from "../../i18n";
+import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { harnessDisplayName } from "@/utils/chat/modelSelection";
+import { LOCAL_ERROR_PART_ID } from "@/queries/chatState";
+import { m } from "@/paraglide/messages.js";
+import { autoDir, pluralMessage } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
-import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "../../api";
-import type { FailureCause } from "../../api.gen";
-import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "../../chatRendering";
-import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "../../chatRecovery";
-import { parseOrxLit } from "../LitSourceLogo";
+import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
+import type { FailureCause } from "@/api/api.gen";
+import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart, isSignInFailure } from "@/utils/chat/chatRendering";
+import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
+import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {
   activityInProgress,
   inputString,
   plainActivity,
   toolActivity,
   type ToolActivity,
-} from "../../worklog/activity";
+} from "@/utils/chat/worklog/activity";
 import {
   MoreSteps,
   ToolActivityLabel,
   type OpenTranscriptFile,
   type OpenTranscriptTarget,
-} from "../../worklog/ActivityLabel";
-import { ToolActivityIcon } from "../../worklog/glyphs";
-import { baseName } from "../../worklog/steps";
-import { codeSummary, leadActivity, mixedSummary } from "../../worklog/summary";
-import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "../ResearchCards";
-import type { PaperMeta } from "../../researchActivity";
-import { Md } from "../Md";
-import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
-import { Button, Spinner } from "../ui";
+} from "./ActivityLabel";
+import { ToolActivityIcon } from "./glyphs";
+import { baseName } from "@/utils/chat/worklog/stepTargets";
+import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
+import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
+import type { PaperMeta } from "@/utils/chat/researchActivity";
+import { Md } from "@/components/files/Md";
+import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
+import { Button, Collapse, Spinner } from "@/components/ui";
 import { Disclosure } from "./Disclosure";
 
-const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
+const TOOL_LINE_CLASS_NAME = "flex-1 min-w-0 line-clamp-2 break-words text-base leading-6 in-[.tool-group-rows]:text-sm";
 export const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
 
 export type OpenSubagent = (
@@ -65,18 +65,18 @@ function useDwelledActivity(activity: ToolActivity | null, provisional: boolean)
   const latest = useRef(activity);
   useEffect(() => {
     latest.current = activity;
-    if (activity?.label === shown?.label) return;
-    if (provisional && activity != null && shown != null) return;
+    if (activity?.label === shown?.label) return undefined;
+    if (provisional && activity != null && shown != null) return undefined;
     if (activity == null || shown == null) {
       shownAt.current = Date.now();
       setShown(activity);
-      return;
+      return undefined;
     }
     const remaining = TOOL_LABEL_DWELL_MS - (Date.now() - shownAt.current);
     if (remaining <= 0) {
       shownAt.current = Date.now();
       setShown(activity);
-      return;
+      return undefined;
     }
     const timeout = window.setTimeout(() => {
       shownAt.current = Date.now();
@@ -94,7 +94,7 @@ function useDelayedToolShimmer(active: boolean): boolean {
   useEffect(() => {
     if (!active) {
       setVisible(false);
-      return;
+      return undefined;
     }
     const timeout = window.setTimeout(
       () => setVisible(true),
@@ -169,10 +169,6 @@ const FIX_LABEL: Partial<Record<FailureCause, () => string>> = {
   context_full: () => m.usage_compact(),
 };
 
-export function isSignInFailure(part: ChatPart) {
-  return part.state?.input?.cause === "sign_in";
-}
-
 export function TurnStatusRow({
   part,
   busy,
@@ -194,9 +190,9 @@ export function TurnStatusRow({
   const nextRetryAt = input?.nextRetryAt ?? null;
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    if (typeof nextRetryAt !== "number") return;
+    if (typeof nextRetryAt !== "number") return undefined;
     setNow(Date.now());
-    if (nextRetryAt <= Date.now()) return;
+    if (nextRetryAt <= Date.now()) return undefined;
     const timer = window.setInterval(() => {
       const current = Date.now();
       setNow(current);
@@ -348,7 +344,7 @@ function ToolRow({
       {failed && <span className="sr-only">{m.chat_panel_failed()} </span>}
       {failed ? (
         <span className="flex h-6 shrink-0 items-center text-accent-red">
-          <CircleX size={16} strokeWidth={1.5} className="tool-kind-icon" aria-hidden="true" />
+          <CircleX size={16} strokeWidth={1.5} aria-hidden="true" />
         </span>
       ) : (
         <ToolActivityIcon activity={activity} className="text-muted" />
@@ -407,7 +403,7 @@ function ToolRow({
 
 function toggleUnlessControl(toggle: () => void) {
   return (event: React.MouseEvent<HTMLElement>) => {
-    const control = (event.target as Element).closest("a, button, [role='button']");
+    const control = event.target instanceof Element && event.target.closest("a, button, [role='button']");
     if (control && !control.hasAttribute("data-row-toggle")) return;
     toggle();
   };
@@ -537,13 +533,13 @@ function ToolGroup({
   return (
     <div className="tool-group my-3.5 mx-0">
       <div
-        className={`tool-group-summary flex items-start gap-2 w-fit max-w-full py-1 px-1 text-base leading-6 text-start cursor-pointer ${quiet && !pendingActivity ? "text-muted" : "text-subtext"}`}
+        className={`group/summary flex items-start gap-2 w-fit max-w-full py-1 px-1 text-base leading-6 text-start cursor-pointer ${quiet && !pendingActivity ? "text-muted" : "text-subtext"}`}
         onClick={toggleUnlessControl(toggle)}
       >
-        <ToolActivityIcon activity={iconActivity} className={shimmering ? "tool-running-shimmer-icon" : "text-muted"} />
+        <ToolActivityIcon activity={iconActivity} className={`*:transition-colors *:duration-120 *:ease-standard group-hover/summary:*:text-text ${shimmering ? "tool-running-shimmer-icon" : "text-muted"}`} />
         {pendingActivity ? (
           <span
-            className={`tool-group-label min-w-0 line-clamp-2 break-words ${shimmering ? "tool-running-shimmer" : ""}`}
+            className={`min-w-0 line-clamp-2 break-words transition-colors duration-120 ease-standard group-hover/summary:text-text ${shimmering ? "tool-running-shimmer" : ""}`}
             title={pendingActivity.command ?? summaryLabel}
           >
             <ToolActivityLabel
@@ -559,7 +555,7 @@ function ToolGroup({
         ) : (
           <button
             type="button"
-            className="tool-group-label min-w-0 whitespace-normal break-words cursor-pointer text-start"
+            className="min-w-0 whitespace-normal break-words cursor-pointer text-start transition-colors duration-120 ease-standard group-hover/summary:text-text"
             data-row-toggle
             aria-expanded={open}
           >
@@ -574,44 +570,38 @@ function ToolGroup({
           aria-expanded={open}
           aria-label={open ? m.chat_collapse_tool_activity() : m.chat_expand_tool_activity()}
         >
-          <ChevronRight size={16} className={`tool-chevron text-muted transition-[transform,color] duration-120 ease-standard [&.open]:rotate-90 ${open ? "open" : ""}`} />
+          <ChevronRight size={16} className={`text-muted transition-[transform,color] duration-120 ease-standard group-hover/summary:text-text ${open ? "rotate-90" : ""}`} />
         </button>
       </div>
-      <div
-        className={`tool-group-disclosure ${open ? "open" : ""}`}
-        aria-hidden={!open}
-        inert={!open}
-      >
-        <div className="tool-group-disclosure-inner">
-          <div className="tool-group-rows flex flex-col gap-px mt-0.5 me-0 mb-1 ms-6">
-            {hasOpened && displayParts.map(({ part, count, activity }) => isSubagentPart(part) ? (
-              <SubagentBlock
-                key={part.id}
-                part={part}
-                pendingTail={(streaming && part.state?.status === "running") || (pendingTail && part.id === tailPart?.id)}
-                onOpenSubagent={onOpenSubagent}
-              />
-            ) : (
-              <ToolRow
-                key={part.id}
-                part={part}
-                expansionState={expansionState}
-                revealNonce={revealNonce}
-                revealPartId={revealPartId}
-                repeatCount={count}
-                activity={activity}
-                quiet={quiet}
-                onOpenFile={onOpenFile}
-                onOpenRun={onOpenRun}
-                onOpenSpawnedSession={onOpenSpawnedSession}
-                runExperimentName={runExperimentName}
-                onOpenExperiment={onOpenExperiment}
-                experimentName={experimentName}
-              />
-            ))}
-          </div>
+      <Collapse open={open}>
+        <div className="tool-group-rows flex flex-col gap-px mt-0.5 me-0 mb-1 ms-6">
+          {hasOpened && displayParts.map(({ part, count, activity }) => isSubagentPart(part) ? (
+            <SubagentBlock
+              key={part.id}
+              part={part}
+              pendingTail={(streaming && part.state?.status === "running") || (pendingTail && part.id === tailPart?.id)}
+              onOpenSubagent={onOpenSubagent}
+            />
+          ) : (
+            <ToolRow
+              key={part.id}
+              part={part}
+              expansionState={expansionState}
+              revealNonce={revealNonce}
+              revealPartId={revealPartId}
+              repeatCount={count}
+              activity={activity}
+              quiet={quiet}
+              onOpenFile={onOpenFile}
+              onOpenRun={onOpenRun}
+              onOpenSpawnedSession={onOpenSpawnedSession}
+              runExperimentName={runExperimentName}
+              onOpenExperiment={onOpenExperiment}
+              experimentName={experimentName}
+            />
+          ))}
         </div>
-      </div>
+      </Collapse>
     </div>
   );
 }
@@ -736,7 +726,7 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
           if (runIds.length === 0) rows.push(part);
         }
         const runCards = [...cards].map(([runId, runParts]) => {
-          const part = runParts.at(-1)!;
+          const part = runParts[runParts.length - 1];
           const pending = part.id === pendingId && part.state?.status === "running";
           const activity = pending ? activityInProgress(toolActivity(part)) : toolActivity(part);
           const name = autoDir(props.runExperimentName?.(runId) || m.tree_experiment());
@@ -825,6 +815,8 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
         return group(facetParts, { quiet: true, summary: codeSummary(activities) });
       case "other":
         return group(facetParts, mixedSummary(activities));
+      default:
+        return facet satisfies never;
     }
   });
 }

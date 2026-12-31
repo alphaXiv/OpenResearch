@@ -1,16 +1,21 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomInt } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, existsSync, readFileSync, copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
+import { version } from '../compat.ts'
 import type { Agent } from './agent.ts'
-import type { RemoteSessionInfo } from '../../ui/src/api.gen.ts'
+import type { Commands, RemoteSessionInfo } from '../../ui/src/api/api.gen.ts'
+import { call as callCommand, type Command } from './api.ts'
+import { remoteSession, sshEvents } from './messages.ts'
 import type { Outside } from './outside.ts'
+import { type Check, checked, either, number, object, parse, present, record, string } from './shape.ts'
 
-const ORX = process.env.ORX_E2E_BINARY!
+export const ORX = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
 export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
 const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.ts')
 const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.ts')
@@ -22,27 +27,19 @@ export const SPEEDUP = 20
 type Peer = {
   reports?: string
   protocol?: number
-  identity?: 'partial' | 'extra' | 'fails'
-  legacy?: boolean
   runningAs?: { version: string; build: string; protocol: number }
-  restartTakes?: boolean
   script?: string
   binary?: string
 }
 
 export function sshLog(home: string) {
   const log = path.join(home, 'ssh.log')
-  const events: { event: string; pid: number; operation: string; args: string[]; forward?: string; line: string; controlPath: string; seconds: number }[] =
-    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+  const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []
+  const events = <T>(name: string, check: Check<T>) => lines.filter((line) => parse(sshEvents.any, line).event === name).map((line) => parse(check, line))
   return {
-    channels: events.filter((e) => e.event === 'channel'),
-    connections: events.filter((e) => e.event === 'connection'),
-    controls: events.filter((e) => e.event === 'control'),
-    records: events.filter((e) => e.event === 'record').map((e) => e.line),
-    jumps: events.filter((e) => e.event === 'jump'),
-    prompts: events.filter((e) => e.event === 'asked'),
-    signIns: events.filter((e) => e.event === 'sign-in'),
-    wrongAnswers: events.filter((e) => e.event === 'wrong-answer'),
+    channels: events('channel', sshEvents.channel),
+    connections: events('connection', sshEvents.any),
+    prompts: events('asked', sshEvents.any),
   }
 }
 
@@ -56,8 +53,52 @@ export function chatGptLogin(name: string) {
 
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
-  for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name), constants.COPYFILE_FICLONE)
+  for (const name of ['orx', 'orx-host']) {
+    const file = path.join(path.dirname(from), name)
+    if (name === 'orx' || existsSync(file)) copyFileSync(file, path.join(to, name), constants.COPYFILE_FICLONE)
+  }
   return path.join(to, 'orx')
+}
+
+export const updateReady = (config: string) =>
+  writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+
+export async function updateApplied(page: Page, from: string) {
+  await expect(page.getByRole('alertdialog', { name: 'Updating OpenResearch' })).toBeHidden({ timeout: 60_000 })
+  const unchanged = page.getByRole('alertdialog', { name: 'Update not installed' })
+  if (from === version) await unchanged.getByRole('button', { name: 'Close' }).click()
+  await expect(unchanged).toBeHidden()
+  await page.getByRole('button', { name: 'New Chat' }).click()
+}
+
+async function callApi(url: string, route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<unknown> {
+  const response = await fetch(`${url}${route}`, {
+    method,
+    headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+    body: body && JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+  return response.json()
+}
+
+type NativeHarness = 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode'
+
+export async function onboard(url: string, native?: NativeHarness) {
+  const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
+  const harness = native ?? (await callCommand(url, 'harnesses.acp.create', null, agent)).id
+  let model: string | null | undefined
+  await expect
+    .poll(
+      async () => {
+        const { harnesses } = await callCommand(url, 'harnesses.list', null)
+        model = harnesses.find((h) => h.id === harness)?.defaultModel
+        return model
+      },
+      { message: `${harness} reports its default model`, timeout: 30_000 },
+    )
+    .toBeTruthy()
+  await callApi(url, '/api/onboarding/complete', { harness, model })
+  await callApi(url, '/api/settings/ui-state', { tourCompleted: true, keepResearching: false })
 }
 
 export async function freePort(): Promise<number> {
@@ -67,7 +108,7 @@ export async function freePort(): Promise<number> {
   try {
     await once(server, 'listening')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') return freePort()
+    if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') return freePort()
     throw error
   }
 
@@ -75,7 +116,7 @@ export async function freePort(): Promise<number> {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, headless, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; headless?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -152,13 +193,13 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   let serves = 0
   const start = async () => {
     if (port === 0) port = await freePort()
-    const args = ['up', appWindow ? '--app-window' : headless ? '--headless' : '--no-browser', '--port', String(port)]
+    const args = ['up', appWindow ? '--app-window' : '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
-    started.stdout!.pipe(output, { end: false })
+    present(started.stdout, 'orx stdout').pipe(output, { end: false })
     started.once('close', () => output.end())
-    const lines = createInterface({ input: started.stderr! })
+    const lines = createInterface({ input: present(started.stderr, 'orx stderr') })
     const stderr: string[] = []
     const exited = new Promise<never>((_, reject) =>
       started.once('close', (code, signal) => reject(new Error(`orx up exited (${signal ?? code}) before serving:\n${stderr.join('\n')}`))),
@@ -179,7 +220,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   const stop = async (signal: NodeJS.Signals = 'SIGTERM') => {
     const running = child
     child = undefined
-    if (!running || running.exitCode !== null) return
+    if (running?.exitCode !== null) return
     const exited = new Promise((resolve) => running.once('exit', resolve))
     running.kill(signal)
     await exited
@@ -189,20 +230,14 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   await start()
   const url = `http://127.0.0.1:${port}`
 
-  const api = async <T = unknown>(route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> => {
-    const response = await fetch(`${url}${route}`, {
-      method,
-      headers: { 'content-type': 'application/json', origin: url },
-      body: body && JSON.stringify(body),
-    })
-    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-    return (await response.json()) as T
-  }
+  const call = <K extends Command>(name: K, params: Commands[K]['params'], input?: Commands[K]['input']) => callCommand(url, name, params, input)
+  const api = (route: string, body?: object, method?: string) => callApi(url, route, body, method)
   await api('/api/settings/ui-state', { keepResearching: false })
 
   return {
     url,
     api,
+    call,
     root,
     log,
     env,
@@ -212,46 +247,32 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode' } = {}) {
-      const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
-      const harness = native ?? (await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)).id
-      let model: string | undefined
-      await expect
-        .poll(
-          async () => {
-            const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>(`${prefix}/api/harnesses`)
-            model = harnesses.find((h) => h.id === harness)?.defaultModel
-            return model
-          },
-          { message: `${harness} reports its default model`, timeout: 30_000 },
-        )
-        .toBeTruthy()
-      await api(`${prefix}/api/onboarding/complete`, { harness, model })
-      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true, keepResearching: false })
-    },
+    onboard: (prefix = '', { harness }: { harness?: NativeHarness } = {}) => onboard(`${url}${prefix}`, harness),
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`
       const body = { name, path, createFolder: true, requireNewFolder: true, initializeGit: true }
-      const { project } = await api<{ project: { id: string } }>('/api/projects', body)
-      return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
+      const { project } = await call('projects.create', null, body)
+      return { id: project.id, open: async (page) => { await page.goto(`${url}/projects/${project.id}`) } }
     },
+    cli: async (args: string[], executable = binary) => (await promisify(execFile)(executable, args, { env, cwd: home })).stdout,
     stop,
     async close() {
       await stop()
       spawnSync('pkill', ['-f', `${remotes}/`])
       await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
-    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
+    async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, env: changed, meanwhile }: { binary?: string; env?: Record<string, string>; meanwhile?: () => unknown } = {}) {
       await stop(signal)
       if (next) binary = next
+      Object.assign(env, changed)
       await meanwhile?.()
       await start()
     },
     async connect(host: string, keepMatched = false) {
       await api('/api/remote/hosts', { command: `ssh ${host}`, keepMatched })
-      const { id } = await api<RemoteSessionInfo>('/api/remote/sessions', { host })
+      const { id } = await call('remote.createSession', null, { host })
       const base = `/_orx/workspaces/${id}/_orx`
-      const status = async () => (await api<{ session: RemoteSessionInfo }>(`${base}/runtime`)).session
+      const status = async () => checked(object({ session: remoteSession }), await api(`${base}/runtime`)).session
       return {
         id,
         status,
@@ -262,15 +283,15 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
           }, { message: `${host} becomes ${state}`, timeout: 15_000 }).toBe(state)
           return status()
         },
-        post: (operation: string, body: object = {}) => api<RemoteSessionInfo>(`${base}/${operation}`, body),
-        preview: () => api<Record<string, number | string>>(`${base}/stop-host`),
+        post: (operation: string, body: object = {}) => api(`${base}/${operation}`, body),
+        preview: async () => checked(record(either(string, number)), await api(`${base}/stop-host`)),
       }
     },
-    addRemote(alias: string, { reports, protocol, identity, legacy, runningAs, restartTakes = true, script, binary: build = ORX }: Peer = {}) {
+    addRemote(alias: string, { reports, protocol, runningAs, script, binary: build = ORX }: Peer = {}) {
       const home = path.join(remotes, alias)
       const bin = path.join(home, '.cargo', 'bin')
       const orx = copyBuild(build, bin)
-      if (reports || identity || legacy || runningAs || script) {
+      if (reports || runningAs || script) {
         const real = path.join(home, '.real', 'orx')
         mkdirSync(path.dirname(real), { recursive: true })
         renameSync(orx, real)
@@ -280,15 +301,11 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
           `echo "$*" >> "$HOME/calls"`,
           `real='${real}'`,
           script,
-          legacy && `case "$*" in *--identity*|*--require-dashboard-protocol*|*--channel*) echo "$*" >> "$HOME/rejected"; echo "Usage: orx $*" >&2; exit 2;; esac`,
-          identity === 'fails' && `case "$*" in *--identity|--version) exit 1;; esac`,
-          identity === 'partial' && `[ "$*" = '--no-telemetry version --identity' ] && echo 'ORX_VERSION=99.0.0' && echo 'ORX_BUILD_ID=99.0.0' && exit 0`,
-          identity === 'extra' && `[ "$*" = '--no-telemetry version --identity' ] && echo 'ORX_FUTURE=a b *'`,
           reports && `[ "$*" = '--no-telemetry version --identity' ] && printf 'ORX_VERSION=${reports}\nORX_BUILD_ID=${reports}\nORX_DASHBOARD_PROTOCOL=${protocol ?? 10}\n' && exit 0`,
           reports && `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0`,
           reports && `[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0`,
           protocol && `[ "$*" = '--no-telemetry version --dashboard-protocol' ] && echo 'ORX_DASHBOARD_PROTOCOL=${protocol}' && exit 0`,
-          runningAs && restartTakes && `[ "$2" = restart ] && touch "$HOME/restarted"`,
+          runningAs && `[ "$2" = restart ] && touch "$HOME/restarted"`,
           runningAs && `if [ ! -f "$HOME/restarted" ] && { [ "$2" = status ] || [ "$2" = ensure ]; }; then
   out=$("$real" "$@") || exit $?
   printf '%s\\n' "$out" | sed -E 's/"version":"[^"]*"/"version":"${runningAs.version}"/;s/"buildId":"[^"]*"/"buildId":"${runningAs.build}"/;s/"dashboardProtocol":[0-9]+/"dashboardProtocol":${runningAs.protocol}/'
@@ -296,7 +313,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
 fi`,
           'exec "$real" "$@"',
         ]
-        writeFileSync(orx, answers.filter(Boolean).join('\n') + '\n', { mode: 0o755 })
+        writeFileSync(orx, `${answers.filter(Boolean).join('\n')}\n`, { mode: 0o755 })
       }
       return home
     },

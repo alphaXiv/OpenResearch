@@ -1,22 +1,13 @@
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { test as base, expect, type Page } from '@playwright/test'
+import type { ChatMessages } from '../../ui/src/api/api.gen.ts'
 import { startAgentScripts, type Agent } from './agent.ts'
+import { output } from './api.ts'
 import { startOrx, type Orx, type Project } from './orx.ts'
 import { listedEgress, startOutside, type Outside } from './outside.ts'
 import { startRunScripts, type Runs } from './run.ts'
 
 export { expect }
-
-export type Logged = { pid: number; direction: '→' | '←'; message: { id?: number | string; method?: string; params?: any; result?: any; error?: any } }
-
-export function agentLog(orx: Orx): Logged[] {
-  return readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
-    .flatMap((line) => {
-      const match = /^(\d+) (→|←) (.*)$/.exec(line)
-      return match ? [{ pid: Number(match[1]), direction: match[2] as Logged['direction'], message: JSON.parse(match[3]!) }] : []
-    })
-}
 
 export const openChatRow = (page: Page, name: RegExp) => page.getByRole('complementary').getByRole('button', { name }).and(page.locator('[aria-current="page"]'))
 
@@ -28,22 +19,39 @@ export async function send(page: Page, text: string) {
   await composer(page).press('Enter')
 }
 
-export type ChatState = {
-  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string }; prompt?: { plan?: string } }[] }[]
-  queued: { text: string; dispatchState: string; error?: string }[]
-}
+export type ChatState = ChatMessages
 
 export async function chatState(page: Page, id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]): Promise<ChatState> {
   if (!id) throw new Error(`No chat is open at ${page.url()}`)
   const response = await page.request.get(new URL(`/api/chat/sessions/${id}/messages`, page.url()).toString())
-  if (!response.ok()) throw new Error(`Reading chat ${id} failed: ${response.status()}`)
-  return (await response.json()) as ChatState
+  return output('chats.messages', response)
 }
 
-export const told = (state: ChatState, text: string) => ({
-  sent: state.messages.filter(({ role, parts }) => role === 'user' && parts.some((part) => part.text?.includes(text))).length,
-  steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
-})
+export async function showsSteerOnce(page: Page, text: string) {
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toHaveText(text)
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Steering…', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+}
+
+export async function showsTurnOnce(page: Page, text: string, reply: string) {
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.reload()
+  await expect(page.getByText(reply, { exact: true })).toHaveCount(1)
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('note', { name: 'You, mid-task' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
+}
+
+export async function showsReplyOnce(page: Page, reply: string) {
+  await expect.poll(async () => (await page.getByRole('feed', { name: 'Messages' }).innerText()).split(reply).length - 1).toBe(1)
+}
+
+export async function showsToolRow(page: Page, reply: string, text: string | RegExp) {
+  const article = page.getByRole('article').filter({ hasText: reply })
+  await article.locator('[data-work-toggle]').click()
+  await expect(article.locator('.tool-row')).toHaveText(text)
+}
 
 const RESIZE_NOTICE = 'ResizeObserver loop completed with undelivered notifications.'
 
@@ -52,44 +60,44 @@ const since = (file: string, offset: number) => (size(file) ? readFileSync(file)
 
 export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof startOrx>[0], 'agent' | 'outside'>) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
   agent: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const agent = await startAgentScripts()
-      await use(agent)
+      await provide(agent)
       await agent.close()
     },
     { scope: 'worker' },
   ],
   runs: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const runs = await startRunScripts()
-      await use(runs)
+      await provide(runs)
       await runs.close()
     },
     { scope: 'worker' },
   ],
   outside: [
-    async ({}, use) => {
+    async ({ playwright: _ }, provide) => {
       const outside = await startOutside()
-      await use(outside)
+      await provide(outside)
       await outside.close()
     },
     { scope: 'worker' },
   ],
   orx: [
-    async ({ agent, outside }, use) => {
+    async ({ agent, outside }, provide) => {
       const orx = await startOrx({ agent, outside })
       await orx.onboard()
-      await use(orx)
+      await provide(orx)
       await orx.close()
       if (!process.env.ORX_E2E_KEEP) rmSync(orx.root, { recursive: true, force: true })
     },
     { scope: 'worker', timeout: 60_000 },
   ],
-  baseURL: async ({ orx }, use) => use(orx.url),
+  baseURL: async ({ orx }, provide) => provide(orx.url),
 
-  launchOrx: async ({ agent, outside }, use, info) => {
+  launchOrx: async ({ agent, outside }, provide, info) => {
     const launched: Orx[] = []
-    await use(async (options) => {
+    await provide(async (options) => {
       const orx = await startOrx({ agent, outside, ...options })
       launched.push(orx)
       return orx
@@ -102,9 +110,9 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
     }
   },
 
-  project: async ({ orx }, use, info) => use(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
+  project: async ({ orx }, provide, info) => provide(await orx.createProject(`e2e-${info.testId.slice(-8)}-${info.repeatEachIndex}`)),
 
-  page: async ({ page, context, browser, agent, runs, outside, orx }, use, info) => {
+  page: async ({ page, context, browser, agent, runs, outside, orx }, provide, info) => {
     const offsets = { log: size(orx.log), agent: size(orx.agentLog), outside: outside.requests.length }
     const browserLog: string[] = []
     const pageErrors: string[] = []
@@ -129,7 +137,7 @@ export const test = base.extend<{ launchOrx: (options?: Omit<Parameters<typeof s
     }
 
     try {
-      await use(page)
+      await provide(page)
     } finally {
       browser.newContext = originalNewContext
     }

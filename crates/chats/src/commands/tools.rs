@@ -1687,7 +1687,7 @@ async fn propose_swarm(state: &Cx, caller: &StoredChatSession, args: &Value) -> 
             total_count = total_count.saturating_add(count);
             let effort = swarm_route_effort(&route, optional_text(item, "effort"))?;
             let role = optional_text(item, "role").map(str::to_string);
-            resolved.push(crate::swarm::SwarmProposedAgent {
+            resolved.push(agents::transcript::SwarmProposedAgent {
                 harness: route.harness,
                 profile_id: route.profile,
                 model: route.model,
@@ -1707,7 +1707,7 @@ async fn propose_swarm(state: &Cx, caller: &StoredChatSession, args: &Value) -> 
     crate::swarm::propose_swarm_setup(
         &state.chat,
         &caller.id,
-        crate::swarm::SwarmSetupProposal {
+        agents::transcript::SwarmSetupProposal {
             title,
             goal,
             kickoff_notes,

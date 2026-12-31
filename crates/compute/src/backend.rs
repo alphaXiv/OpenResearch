@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
 pub use super::handle::Handle;
-use super::SourceSnapshot;
+use super::CommitSource;
 pub(crate) use crate::{Contact, EngineRunState, LaunchSpec, Phase, StoredRun};
-pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 pub(crate) use store::{LocalExperiment, LocalProject, SlurmDefaults};
+pub use supervisor_shared::messages::{ByteRange, FileIdent, LogFile, LogPage};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +367,7 @@ type Env = HashMap<String, String>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RunEnv {
+    pub source: fn(&StoredRun) -> Result<CommitSource>,
     pub saved: fn(&StoredRun) -> Result<Env>,
     pub context: fn(&StoredRun, &Env) -> Vec<(String, String)>,
 }
@@ -448,6 +449,7 @@ pub trait Ledger: Send + Sync {
     fn set_backend_json(&self, run_id: &str, backend_json: &serde_json::Value) -> Result<()>;
     fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool>;
     fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>>;
+    fn source(&self, run_id: &str) -> Result<CommitSource>;
     fn observe(&self, run_id: &str, observation: Observation) -> Result<()>;
     async fn cancel(&self, backend: &dyn Backend, run_id: &str, reason: &str) -> Result<bool>;
     async fn collect_signals(
@@ -492,14 +494,14 @@ pub enum Release<'a> {
 
 #[derive(Clone, Copy)]
 pub enum Fold<'a> {
-    Configure(&'a orx_signals::Config),
+    Configure(&'a supervisor_shared::signals::Config),
     Read {
         terminal: bool,
-        previous: Option<&'a orx_signals::Snapshot>,
+        previous: Option<&'a supervisor_shared::signals::Snapshot>,
     },
 }
 
-pub type Folded = (orx_signals::Snapshot, Option<(i64, i64)>);
+pub type Folded = (supervisor_shared::signals::Snapshot, Option<(i64, i64)>);
 
 #[async_trait]
 pub trait Backend: Send + Sync {
@@ -525,15 +527,12 @@ pub trait Backend: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Capabilities {
     pub id: &'static str,
     pub label: &'static str,
     pub remote: bool,
-    pub flavors: bool,
     pub requires_flavor: bool,
-    pub source_transport: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -547,15 +546,10 @@ pub struct Preflight {
 pub(crate) trait ComputeBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     async fn preflight(&self, spec: &RunSpec) -> Result<Preflight>;
-    async fn stage_source(
-        &self,
-        project: &LocalProject,
-        experiment: &LocalExperiment,
-    ) -> Result<SourceSnapshot>;
     async fn prepare(
         &self,
         spec: &RunSpec,
-        source: &SourceSnapshot,
+        source: &CommitSource,
         run_id: &str,
         command: &str,
     ) -> Result<LaunchSpec>;

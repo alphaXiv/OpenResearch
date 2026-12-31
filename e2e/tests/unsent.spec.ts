@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs'
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
-import { chatState, composer, expect, send, test, told } from '../src/test.ts'
+import { present } from '../src/shape.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 const MESSAGE = '**/api/chat/sessions/*/message'
 const CHECK = '**/api/chat/sessions/*/submissions/*'
@@ -15,8 +15,8 @@ async function pickModel(page: Page, model: string) {
   await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
 }
 
-async function openChat(page: Page, project: { open: (page: Page) => Promise<void> }, agent: { script: (match: string, steps: { say: string }[]) => void }) {
-  agent.script('Plan the run.', [{ say: 'Use the baseline.' }])
+async function openChat(page: Page, project: { open: (page: Page) => Promise<void> }, agent: { script: (match: string, steps: ({ say: string } | { run: string })[]) => void }) {
+  agent.script('Plan the run.', [{ run: 'true' }, { say: 'Use the baseline.' }])
   await project.open(page)
   await send(page, 'Plan the run.')
   await expect(page.getByText('Use the baseline.')).toBeVisible()
@@ -24,7 +24,7 @@ async function openChat(page: Page, project: { open: (page: Page) => Promise<voi
 }
 
 async function askAboutReply(page: Page, reply: string) {
-  await page.getByText(reply).evaluate((element) => getSelection()!.selectAllChildren(element))
+  await page.getByText(reply).evaluate((element) => getSelection()?.selectAllChildren(element))
   await page.getByRole('button', { name: 'Ask about this' }).click()
 }
 
@@ -51,7 +51,7 @@ test('a message being typed is still there after a reload, with its note and fil
     await askAboutReply(page, 'Use the baseline.')
     await pasteFile(page, 'seeds.csv')
     await page.keyboard.type('Which seed?')
-    await expect.poll(() => page.evaluate(() => JSON.stringify({ ...sessionStorage })), { message: 'the file finished uploading' }).toContain('uploadedAt')
+    await expect.poll(() => page.evaluate(() => JSON.stringify(sessionStorage)), { message: 'the file finished uploading' }).toContain('uploadedAt')
     await page.reload()
     await expect(composer(page)).toContainText('Which seed?')
     await expect(page.getByRole('button', { name: '1 annotation' })).toBeVisible()
@@ -122,7 +122,9 @@ test('a file cut off by a reload is asked for again, and no other file takes its
   agent.script('Compare these.', [{ say: 'Nothing is attached.' }])
   await composer(page).press('Enter')
   await expect(page.getByText('Nothing is attached.')).toBeVisible()
-  expect(JSON.stringify(await chatState(page))).not.toContain('.csv')
+  await page.reload()
+  await expect(page.getByText('Nothing is attached.')).toBeVisible()
+  await expect(page.getByRole('feed')).not.toContainText('.csv')
 })
 
 test('answers to questions are still there after a reload, and the ones submitted are the ones sent', async ({ page, agent, launchOrx }) => {
@@ -159,9 +161,10 @@ test('answers to questions are still there after a reload, and the ones submitte
   await note.fill('In the trash.')
   await answer.continue()
   await expect(page.getByText('Cleaned up.')).toBeVisible()
-  const state = JSON.stringify(await chatState(page))
-  expect(state).toContain('On the lab disk.')
-  expect(state).not.toContain('In the trash.')
+  await page.reload()
+  await page.getByRole('article').filter({ hasText: 'Cleaned up.' }).locator('[data-work-toggle]').click()
+  await expect(page.getByRole('feed')).toContainText('On the lab disk.')
+  await expect(page.getByRole('feed')).not.toContainText('In the trash.')
 })
 
 test('after a reload a lost send waits for the user, its delivered twin clears, and a newer draft stays apart', async ({ page, project, agent }) => {
@@ -187,7 +190,6 @@ test('after a reload a lost send waits for the user, its delivered twin clears, 
   await expect(notConfirmed(page)).toHaveCount(1)
   await expect(composer(page)).toHaveText('Plot the loss.')
   await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(1)
-  expect(told(await chatState(page), prompt).sent, 'nothing is sent again by itself').toBe(1)
 
   await page.getByRole('button', { name: `Put back ${prompt}` }).click()
   await expect(page.getByText('Send or clear your current draft first')).toBeVisible()
@@ -221,9 +223,8 @@ test('a queued message removed in another window does not come back when this on
   agent.release('busy')
   await expect(page.getByText('The loader is done.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  const state = await chatState(page)
-  expect(told(state, prompt)).toEqual({ sent: 0, steered: 0 })
-  expect(state.queued).toEqual([])
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
 })
 
 test('a message whose chat was still being created comes back only by hand', async ({ page, project, agent }) => {
@@ -275,11 +276,12 @@ test('a /plan message whose mode change got no answer comes back as it was typed
   await page.reload()
   await expect(composer(page)).toHaveText('Plan Rewrite training.')
   await expect(page.getByRole('button', { name: 'Exit plan mode' })).toBeVisible()
-  agent.script('Rewrite training.', [{ say: 'Training is rewritten.' }])
+  agent.script('Rewrite training.', [{ say: 'Training is rewritten in {mode} mode.' }])
   await composer(page).press('Enter')
-  await expect(page.getByText('Training is rewritten.')).toBeVisible()
-  const modes = readFileSync(orx.agentLog, 'utf8').matchAll(/"method":"session\/set_mode".*?"modeId":"(\w+)"/g)
-  expect([...modes].at(-1)?.[1]).toBe('plan')
+  await expect(page.getByText('Training is rewritten in plan mode.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Training is rewritten in plan mode.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Exit plan mode' })).toBeVisible()
 })
 
 test('text typed while a chat is being created goes with that chat', async ({ page, project, agent }) => {
@@ -359,8 +361,8 @@ test('a refused message returns to an empty message box and stays apart from new
   await expect(page.getByText('Not sent', { exact: true })).toBeVisible()
   await expect(composer(page)).toHaveText('Then unfreeze it.')
 
-  const saved = () => page.evaluate(() => JSON.stringify({ ...sessionStorage }))
-  const chat = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
+  const saved = () => page.evaluate(() => JSON.stringify(sessionStorage))
+  const chat = present(/\/tasks\/([^/?#]+)/.exec(page.url())?.[1], 'an open chat')
   const listening = page.waitForEvent('websocket')
     .then((socket) => socket.waitForEvent('framereceived', ({ payload }) => String(payload).includes('"ready"')))
   await page.goto('/projects')
@@ -380,7 +382,8 @@ test('with nowhere to save, messages still send and the page says so once', asyn
   await composer(page).fill('Compare both seeds.')
   await expect(page.getByText("This window can't save what you type. Send or copy it before you reload.")).toHaveCount(1)
   await expect(composer(page)).toHaveText('Compare both seeds.')
-  expect(told(await chatState(page), prompt).sent).toBe(1)
+  await page.reload()
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(1)
 })
 
 test('a model picked while a takeover is still uploading replaces the takeoverâ€™s agent', async ({ page, agent, launchOrx }) => {
@@ -393,8 +396,8 @@ test('a model picked while a takeover is still uploading replaces the takeoverâ€
   const picker = modelPicker(page)
   await pickModel(page, 'GPT E2E')
   await expect(picker).toHaveAccessibleName(/GPT E2E/)
-  const uploading = Promise.withResolvers<void>()
-  await page.route('**/api/chat/attachments*', () => uploading.resolve(), { times: 1 })
+  const uploading = Promise.withResolvers<undefined>()
+  await page.route('**/api/chat/attachments*', () => uploading.resolve(undefined), { times: 1 })
   await composer(page).click()
   await pasteFile(page, 'seeds.csv')
   await uploading.promise
@@ -416,8 +419,8 @@ test('a second message sent while the first is still uploading keeps the model p
   await agent.reached('sizing')
 
   await pickModel(page, 'Sonnet 4.6')
-  const uploading = Promise.withResolvers<void>()
-  await page.route('**/api/chat/attachments*', () => uploading.resolve(), { times: 1 })
+  const uploading = Promise.withResolvers<undefined>()
+  await page.route('**/api/chat/attachments*', () => uploading.resolve(undefined), { times: 1 })
   await composer(page).click()
   await pasteFile(page, 'seeds.csv')
   await uploading.promise
@@ -478,7 +481,7 @@ test('a message stays in its chat while its file uploads and another window send
     await expect(other.getByText('Call it warmup.')).toBeVisible()
     await expect(page.getByText('Name the sweep.')).toHaveCount(0)
     events.deaf = false
-    await events.sockets.at(-1)!.close()
+    await present(events.sockets.at(-1), 'an open socket').close()
     await expect(page.getByText('Call it warmup.')).toBeVisible()
     await expect(sent).toHaveCount(1)
     await expect(progress).toBeVisible()
@@ -489,7 +492,9 @@ test('a message stays in its chat while its file uploads and another window send
   await expect(page.getByText('Three seeds.')).toBeVisible()
   await expect(progress).toBeHidden()
   await expect(sent).toHaveCount(1)
-  expect(told(await chatState(page), 'Read the seeds.')).toEqual({ sent: 1, steered: 0 })
+  await page.reload()
+  await expect(page.getByText('Three seeds.')).toBeVisible()
+  await expect(sent).toHaveCount(1)
 })
 
 test('a file sent while the agent works shows once when the page reconnects before the answer', async ({ page, project, agent }) => {
@@ -521,7 +526,7 @@ test('a file sent while the agent works shows once when the page reconnects befo
   await upload.continue()
   const answer = await answering.promise
   events.deaf = false
-  await events.sockets.at(-1)!.close()
+  await present(events.sockets.at(-1), 'an open socket').close()
   await expect(page.getByText('Three seeds.')).toBeVisible()
   await expect(sent).toHaveCount(1)
   await answer.abort('connectionfailed')

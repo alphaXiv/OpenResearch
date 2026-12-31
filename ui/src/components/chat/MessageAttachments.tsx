@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Play } from "lucide-react";
-import { useWorkspace } from "../../workspace";
-import { m } from "../../paraglide/messages.js";
-import { ltr } from "../../i18n";
-import type { ChatPart } from "../../api";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { m } from "@/paraglide/messages.js";
+import { ltr } from "@/utils/i18n";
+import type { ChatPart } from "@/api/api";
 import {
   AUDIO_FILE,
   isAudioType,
@@ -15,13 +15,13 @@ import {
   VIDEO_FILE,
   withoutAttachmentTokens,
   type ComposerAnnotation,
-} from "../../composerStash";
-import { AttachmentModal } from "../AttachmentModal";
-import type { MediaPreviewKind } from "../MediaPreview";
-import { mediaUnavailable } from "../MediaUnavailable";
-import { FILE_CARD_CLASS, FileCardContent } from "../FileTypeIcon";
-import { ImageMenu } from "../ImageMenu";
-import { Picture } from "../Picture";
+} from "@/utils/chat/composerStash";
+import { AttachmentModal } from "./AttachmentModal";
+import type { MediaPreviewKind } from "@/components/files/MediaPreview";
+import { mediaUnavailable } from "@/components/files/MediaUnavailable";
+import { FILE_CARD_CLASS, FileCardContent } from "@/components/files/FileTypeIcon";
+import { ImageMenu } from "@/components/files/ImageMenu";
+import { Picture } from "@/components/files/Picture";
 import { AnnotationsPopover } from "./Annotations";
 
 export type SentAttachmentView = {
