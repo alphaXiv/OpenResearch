@@ -78,7 +78,7 @@ export function SshSection() {
   const workspace = useWorkspace();
   const { useEngineHosts, getSshSettingsQuery } = workspace.queries;
   const { hostConnect } = workspace.requests;
-  const { testSshExecution } = workspace.api;
+  const { call } = workspace;
   const { dialogs } = workspace;
 
   const hostsOptions = getSshSettingsQuery();
@@ -139,7 +139,7 @@ export function SshSection() {
   const retry = (host: string) => hostAction(host, async () => { await mutRetryEngineHost.runAsHeadlessPromise(workspace, host, {}); });
 
   const test = (host: string, reference: string | null) => hostAction(host, async () => {
-    const result = await testSshExecution(host, reference?.trim() || null);
+    const result = await call("settings.sshPreflight", null, { host, container: reference?.trim() || null });
     setTests((tests) => ({ ...tests, [host]: result }));
   });
 
@@ -293,7 +293,7 @@ export function SshSection() {
                             return;
                           }
                           setProbing(true);
-                          void testSshExecution(h.host, reference.trim()).then((result) => {
+                          void call("settings.sshPreflight", null, { host: h.host, container: reference.trim() }).then((result) => {
                             if (activeAttempt.current !== attempt) return;
                             setTests((tests) => ({ ...tests, [h.host]: {
                               ...result,

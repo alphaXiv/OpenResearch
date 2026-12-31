@@ -5,7 +5,8 @@ import { cn } from "@/components/ui/cn";
 import { useQuery } from "@tanstack/react-query";
 import { mutSaveSlurmSettings, mutSaveRaySettings, mutSaveK8sSettings } from "@/mutations/settings";
 import { RefreshCw } from "lucide-react";
-import { type SlurmSettings, FieldErrors } from "@/api/api";
+import type { SlurmSettings } from "@/api/api";
+import { FieldErrors } from "@/api/apiErrors";
 import type { K8sSettings, RayPreflight, RaySettings, SlurmPreflight } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
@@ -534,7 +535,7 @@ export function SlurmSection() {
 export function RaySection() {
   const formId = useId();
   const workspace = useWorkspace();
-  const { rayPreflight } = workspace.api;
+  const { call } = workspace;
 
   const settingsQuery = useQuery(workspace.queries.getRaySettingsQuery());
   const settings = settingsQuery.data ?? null;
@@ -574,7 +575,7 @@ export function RaySection() {
   async function runPreflight() {
     setTest("testing");
     try {
-      setTest(await rayPreflight(address.trim() || undefined));
+      setTest(await call("settings.rayPreflight", null, { address: address.trim() || null }));
     } catch (err) {
       setTest({
         reachable: false,

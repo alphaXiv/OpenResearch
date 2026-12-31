@@ -8,7 +8,8 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { mutSignOutOpenResearch, mutSaveVercelSetup, mutSaveTinkerKey, mutSaveModalToken, mutSaveHfNamespace, mutSaveHfToken } from "@/mutations/settings";
 import { ExternalLink, Info, RefreshCw } from "lucide-react";
-import { type ComputeTargetSummary, type HfSettings, AlphaXivNotConnectedError } from "@/api/api";
+import type { ComputeTargetSummary, HfSettings } from "@/api/api";
+import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import type { TeamPlan } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
@@ -128,7 +129,7 @@ const VERCEL_PLAN_LIMITS: Record<TeamPlan, () => string> = {
 
 export function VercelSection() {
   const workspace = useWorkspace();
-  const { getVercelScopes } = workspace.api;
+  const { call } = workspace;
   const { getVercelSettingsQuery } = workspace.queries;
   const formId = useId();
 
@@ -147,7 +148,7 @@ export function VercelSection() {
     : null;
   const lookupQuery = useQuery({
     queryKey: workspace.workspaceKey("vercelScopes", lookup?.token, lookup?.teamId),
-    queryFn: lookup ? () => getVercelScopes(lookup.token, lookup.teamId) : skipToken,
+    queryFn: lookup ? () => call("settings.vercelScopes", null, { token: lookup.token, teamId: lookup.teamId }) : skipToken,
     retry: false,
     gcTime: 0,
   });

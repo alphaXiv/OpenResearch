@@ -32,7 +32,7 @@ export function StorageTab() {
   const workspace = useWorkspace();
   const { showConfirmDialog } = workspace.dialogs;
   const { getDataDirQuery, dataDirMoveQuery } = workspace.queries;
-  const { validateDataDir } = workspace.api;
+  const { call } = workspace;
 
   const settingsOptions = getDataDirQuery();
   const settingsQuery = useQuery(settingsOptions);
@@ -65,7 +65,7 @@ export function StorageTab() {
     setError(null);
     setValidation(null);
     try {
-      setValidation(await validateDataDir(trimmed));
+      setValidation(await call("settings.dataDir.validate", null, { path: trimmed }));
     } catch (err) {
       setError(errorText(err));
     } finally {

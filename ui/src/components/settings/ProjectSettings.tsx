@@ -198,7 +198,7 @@ export function ProjectSettings({ project, onRemoved, onOpenAgents }: { project:
     });
   };
   const reveal = () => {
-    void workspace.api.revealFileInManager(project.id, ".").catch((err: unknown) => showAlert(errorText(err), "error"));
+    void workspace.call("files.reveal", { id: project.id }, { path: "." }).catch((err: unknown) => showAlert(errorText(err), "error"));
   };
 
   return (

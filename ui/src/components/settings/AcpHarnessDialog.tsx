@@ -21,7 +21,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
-  const { testAcpHarness } = workspace.api;
+  const { call } = workspace;
 
   const cancelled = useRef(false);
   if (isDisabled && !isPending) cancelled.current = true;
@@ -63,11 +63,11 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     setError(null);
     try {
       if (test) {
-        const result = await testAcpHarness(launch);
+        const result = await call("harnesses.acp.test", null, launch);
         if (!cancelled.current) setConnected(result.agentInfo?.version ?? "");
       } else {
         if (preset !== "custom") {
-          const result = await testAcpHarness(launch);
+          const result = await call("harnesses.acp.test", null, launch);
           const selected = presets.data?.find((option) => option.id === preset);
           if (!selected) return;
           const unchanged = selected.name === launch.name && selected.executable === launch.executable && (selected.arguments ?? []).length === launch.arguments.length && (selected.arguments ?? []).every((argument, index) => argument === launch.arguments[index]);

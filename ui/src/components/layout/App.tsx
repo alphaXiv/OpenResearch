@@ -88,8 +88,6 @@ import {
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
   isDemoProjectId,
-  RejectedResponseError,
-  UnconfirmedSendError,
   type FirstAction,
   type AgentSelection,
   type Project,
@@ -97,6 +95,7 @@ import {
   type Run,
   type SwarmDetail,
 } from "@/api/api";
+import { RejectedResponseError, UnconfirmedSendError } from "@/api/apiErrors";
 import type { SearchHit } from "@/api/api.gen";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { ProjectTerminal } from "./ProjectTerminal";
@@ -250,14 +249,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
   const workspace = useWorkspace();
+  const { call } = workspace;
   const {
     captureUiEvent,
     createSwarm,
-    controlSwarmCheckin,
-    openSideChat,
     sendChatMessage,
-    citedMessage,
-    closeProjectTerminal,
   } = workspace.api;
   const {
     listChatSessionsQuery,
@@ -1287,13 +1283,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [focusedMessage, rightTab]);
   const openMessage = useCallback((cited: string) => {
     const missing = () => showAlert(m.chat_cited_message_missing(), "error");
-    void citedMessage(cited).then(({ projectId: owner, sessionId, messageId }) => {
+    void call("chats.citedMessage", { cited }, null).then(({ projectId: owner, sessionId, messageId }) => {
       const here = !owner || owner === projectId;
       if (here && !sessionsQuery.data?.some((session) => session.id === sessionId)) { missing(); return; }
       openChat(sessionId, owner ?? undefined);
       setRequestedFocus({ sessionId, messageId, nonce: Date.now() });
     }, missing);
-  }, [projectId, sessionsQuery.data, openChat, citedMessage]);
+  }, [projectId, sessionsQuery.data, openChat, call]);
 
   const forgetSideTab = useCallback(
     (tab: SideChatViewDef) => {
@@ -1376,11 +1372,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   useEffect(() => {
     if (!routeSwarm || routeSwarm.companionSessionId) return;
     const scope = workspaceScope();
-    controlSwarmCheckin(routeSwarm.id, "ensure").then(
+    call("swarms.checkin", { id: routeSwarm.id }, { action: "ensure" }).then(
       () => { if (isCurrentScope(scope)) void queryClient.invalidateQueries({ queryKey: listProjectSwarmsQuery(routeSwarm.projectId).queryKey }); },
       (error: unknown) => showAlert(errorText(error), "error"),
     );
-  }, [routeSwarm, controlSwarmCheckin, isCurrentScope, listProjectSwarmsQuery, queryClient, workspaceScope]);
+  }, [routeSwarm, call, isCurrentScope, listProjectSwarmsQuery, queryClient, workspaceScope]);
 
   useEffect(() => {
     if (destination?.kind !== "task" || !routeSwarm?.companionSessionId || activeSessionId === routeSwarm.companionSessionId) return;
@@ -1475,7 +1471,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     }, { ...composers.stashOf(parentSessionId), draft: "" });
     let session;
     try {
-      session = await openSideChat(parentSessionId);
+      session = await call("chats.openSide", { id: parentSessionId }, {}).then((r) => r.session);
     } catch (error) {
       const returned = composers.fail(clientTurnId, error instanceof RejectedResponseError ? "refused" : "unconfirmed", errorText(error));
       if (returned) showAlert(m.side_chat_open_failed({ error: errorText(error) }), "error");
@@ -1524,7 +1520,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         workspace.chat.dispatchChat(projectId, { type: "localError", sessionId, text: m.chat_message_not_sent({ error: errorText(error) }) });
       }
     }
-  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, loadChatMessages, sendChatMessage, workspace, refreshChatMessages]);
+  }, [focusSideTab, workspaceScope, call, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, loadChatMessages, sendChatMessage, workspace, refreshChatMessages]);
 
   const closeSideTab = forgetSideTab;
 
@@ -1580,9 +1576,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [selectRightTab]);
 
   const endTerminal = useCallback((id: string) => {
-    closeProjectTerminal(projectId, id).catch((error: unknown) =>
+    call("projects.terminals.close", { id: projectId, terminal_id: id }, null).catch((error: unknown) =>
       showAlert(m.workspace_terminal_close_failed({ error: errorText(error) }), "error"));
-  }, [closeProjectTerminal, projectId]);
+  }, [call, projectId]);
   const restartTerminal = useCallback(() => {
     if (terminalId) endTerminal(terminalId);
     setTerminalId(crypto.randomUUID());

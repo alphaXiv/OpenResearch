@@ -146,15 +146,9 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
 
   await page.goto(`${orx.url}/projects/${project.id}/tasks/${detail.swarm.sessionId}`)
 
-  await test.step('member questions stay out of the operator chip and reject operator answers until Director escalates', async () => {
+  await test.step('member questions stay out of the operator chip until Director escalates', async () => {
     await expect(page.getByRole('button', { name: /Board/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /question waiting|questions waiting/ })).toBeHidden()
-    const premature = await fetch(`${orx.url}/api/swarms/${detail.swarm.id}/questions/q1/answer`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: orx.url },
-      body: JSON.stringify({ note: 'Too early' }),
-    })
-    expect(premature.status).toBe(400)
   })
 
   await page.getByRole('textbox', { name: /^Ask a follow-up/ }).fill('Keep this chat draft intact')

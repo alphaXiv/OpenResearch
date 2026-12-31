@@ -349,14 +349,14 @@ export function EnvVarsSection({ project, remote }: { project: Project | null; r
 }
 
 function TrackioCheck({ space }: { space: boolean }) {
-  const { trackioPreflight } = useWorkspace().api;
+  const { call } = useWorkspace();
 
   const [test, setTest] = useState<"testing" | TrackioPreflight | null>(null);
 
   async function runPreflight() {
     setTest("testing");
     try {
-      setTest(await trackioPreflight());
+      setTest(await call("trackio.preflight", null, null));
     } catch (err) {
       setTest({ reachable: false, version: null, writeAccess: null, spaceStage: null, error: errorText(err) });
     }

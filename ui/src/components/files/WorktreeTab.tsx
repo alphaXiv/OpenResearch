@@ -58,7 +58,7 @@ export function WorktreeTab({
   const { listChatSessionsQuery, getSessionWorktreeQuery, getCodeTreeQuery } = useWorkspace().queries;
   const workspace = useWorkspace();
   const { queryClient, workspaceKey } = workspace;
-  const { revealFileInManager } = workspace.api;
+  const { call } = workspace;
 
   const projectId = project.id;
   const sessions = useQuery(listChatSessionsQuery(projectId));
@@ -115,7 +115,7 @@ export function WorktreeTab({
   };
   const reveal = async (path: string) => {
     try {
-      await revealFileInManager(projectId, path, { sessionId });
+      await call("files.reveal", { id: projectId }, { path, sessionId });
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
