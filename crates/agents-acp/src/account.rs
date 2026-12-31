@@ -232,7 +232,7 @@ async fn native_output(
 ) -> Option<std::process::Output> {
     let mut command =
         crate::process::native::command(&executable_path(executable, copies)?, copies);
-    command.args(args).stdin(std::process::Stdio::null());
+    command.args(args);
     command.env("NO_COLOR", "1");
     let output = detect_spawn_output_timed(command, Duration::from_secs(20))
         .await?
@@ -254,7 +254,6 @@ async fn deepseek(definition: &Definition, copies: Copies) -> Status {
     command
         .arg(&executable)
         .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
-    command.stdin(std::process::Stdio::null());
     agents_shared::prepare_env(&mut command);
     crate::process::native::environment(&mut command, &executable, copies);
     if apply_key(&mut command, definition).is_err() {
@@ -286,7 +285,6 @@ async fn zcode(definition: &Definition, copies: Copies) -> Status {
         include_str!("account/zcode-auth.cjs")
     );
     command.args(["-e", &script]).arg(&executable);
-    command.stdin(std::process::Stdio::null());
     agents_shared::prepare_env(&mut command);
     crate::process::native::environment(&mut command, &executable, copies);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
@@ -322,7 +320,7 @@ async fn kimi_keyring(definition: &Definition, context: &Context, copies: Copies
     };
     let mut command = system::process::tokio_command(interpreter);
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
-    command.arg(key).stdin(std::process::Stdio::null());
+    command.arg(key);
     agents_shared::prepare_env(&mut command);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)

@@ -292,7 +292,7 @@ if (shipped) {
     for (const problem of problems) console.error(`api-gen: ${problem}`);
     if (!bumped) {
       console.error(
-        `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility, list a removal in deprecations in ui/scripts/api-gen.ts once every shipped dashboard on this protocol is known to cope without it, or for a deliberate break bump DASHBOARD_PROTOCOL in crates/remote/src/gateway.rs so laptops and remotes on either side of it stop connecting.`,
+        `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility, list a removal in deprecations in ui/scripts/api-gen.ts once every shipped dashboard on this protocol is known to cope without it, or for a deliberate break bump DASHBOARD_PROTOCOL in crates/remote-app/src/gateway.rs so laptops and remotes on either side of it stop connecting.`,
       );
       process.exit(1);
     }

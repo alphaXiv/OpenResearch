@@ -14,7 +14,7 @@ import { remoteSession, sshEvents } from './messages.ts'
 import type { Outside } from './outside.ts'
 import { type Check, checked, either, number, object, parse, present, record, string } from './shape.ts'
 
-const ORX = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
+export const ORX = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
 export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
 const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.ts')
 const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.ts')
@@ -26,10 +26,7 @@ export const SPEEDUP = 20
 type Peer = {
   reports?: string
   protocol?: number
-  identity?: 'partial' | 'extra' | 'fails'
-  legacy?: boolean
   runningAs?: { version: string; build: string; protocol: number }
-  restartTakes?: boolean
   script?: string
   binary?: string
 }
@@ -43,12 +40,7 @@ export function sshLog(home: string) {
   return {
     channels: events('channel', sshEvents.channel),
     connections: events('connection', sshEvents.any),
-    controls: events('control', sshEvents.control),
-    records: events('record', sshEvents.record).map((e) => e.line),
-    jumps: events('jump', sshEvents.jump),
     prompts: events('asked', sshEvents.any),
-    signIns: events('sign-in', sshEvents.any),
-    wrongAnswers: events('wrong-answer', sshEvents.any),
   }
 }
 
@@ -62,7 +54,10 @@ export function chatGptLogin(name: string) {
 
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
-  for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name), constants.COPYFILE_FICLONE)
+  for (const name of ['orx', 'orx-host']) {
+    const file = path.join(path.dirname(from), name)
+    if (name === 'orx' || existsSync(file)) copyFileSync(file, path.join(to, name), constants.COPYFILE_FICLONE)
+  }
   return path.join(to, 'orx')
 }
 
@@ -81,7 +76,7 @@ export async function freePort(): Promise<number> {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, headless, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; headless?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -158,7 +153,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   let serves = 0
   const start = async () => {
     if (port === 0) port = await freePort()
-    const args = ['up', appWindow ? '--app-window' : headless ? '--headless' : '--no-browser', '--port', String(port)]
+    const args = ['up', appWindow ? '--app-window' : '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
@@ -276,11 +271,11 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
         preview: async () => checked(record(either(string, number)), await api(`${base}/stop-host`)),
       }
     },
-    addRemote(alias: string, { reports, protocol, identity, legacy, runningAs, restartTakes = true, script, binary: build = ORX }: Peer = {}) {
+    addRemote(alias: string, { reports, protocol, runningAs, script, binary: build = ORX }: Peer = {}) {
       const home = path.join(remotes, alias)
       const bin = path.join(home, '.cargo', 'bin')
       const orx = copyBuild(build, bin)
-      if (reports || identity || legacy || runningAs || script) {
+      if (reports || runningAs || script) {
         const real = path.join(home, '.real', 'orx')
         mkdirSync(path.dirname(real), { recursive: true })
         renameSync(orx, real)
@@ -290,15 +285,11 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
           `echo "$*" >> "$HOME/calls"`,
           `real='${real}'`,
           script,
-          legacy && `case "$*" in *--identity*|*--require-dashboard-protocol*|*--channel*) echo "$*" >> "$HOME/rejected"; echo "Usage: orx $*" >&2; exit 2;; esac`,
-          identity === 'fails' && `case "$*" in *--identity|--version) exit 1;; esac`,
-          identity === 'partial' && `[ "$*" = '--no-telemetry version --identity' ] && echo 'ORX_VERSION=99.0.0' && echo 'ORX_BUILD_ID=99.0.0' && exit 0`,
-          identity === 'extra' && `[ "$*" = '--no-telemetry version --identity' ] && echo 'ORX_FUTURE=a b *'`,
           reports && `[ "$*" = '--no-telemetry version --identity' ] && printf 'ORX_VERSION=${reports}\nORX_BUILD_ID=${reports}\nORX_DASHBOARD_PROTOCOL=${protocol ?? 10}\n' && exit 0`,
           reports && `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0`,
           reports && `[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0`,
           protocol && `[ "$*" = '--no-telemetry version --dashboard-protocol' ] && echo 'ORX_DASHBOARD_PROTOCOL=${protocol}' && exit 0`,
-          runningAs && restartTakes && `[ "$2" = restart ] && touch "$HOME/restarted"`,
+          runningAs && `[ "$2" = restart ] && touch "$HOME/restarted"`,
           runningAs && `if [ ! -f "$HOME/restarted" ] && { [ "$2" = status ] || [ "$2" = ensure ]; }; then
   out=$("$real" "$@") || exit $?
   printf '%s\\n' "$out" | sed -E 's/"version":"[^"]*"/"version":"${runningAs.version}"/;s/"buildId":"[^"]*"/"buildId":"${runningAs.build}"/;s/"dashboardProtocol":[0-9]+/"dashboardProtocol":${runningAs.protocol}/'

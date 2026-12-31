@@ -11,7 +11,7 @@ pub enum RunEvent {
     Host {
         alias: String,
         root: String,
-        state: remote::transport::HostState,
+        state: ssh::transport::HostState,
     },
     Changed {
         run_id: String,

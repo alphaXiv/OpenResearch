@@ -52,7 +52,7 @@ impl Output {
 
 struct Terminal {
     output: Arc<Mutex<Output>>,
-    keeper: keep::KeptHandle,
+    keeper: keeper_client::KeptHandle,
     exit: watch::Receiver<Option<TerminalExitStatus>>,
 }
 
@@ -75,7 +75,9 @@ impl Terminal {
         Ok(())
     }
     async fn release(&self) -> Result<()> {
-        let retired = self.keeper.set_owner(&keep::Owner::Unknown.to_value());
+        let retired = self
+            .keeper
+            .set_owner(&keeper_client::Owner::Unknown.to_value());
         self.kill().await?;
         retired
     }
@@ -246,13 +248,13 @@ impl Delegated {
             .as_ref()
             .map(|(session, harness, _)| (session.clone(), harness.clone()))
             .unwrap_or_else(|| ("one-shot".into(), "acp".into()));
-        let kept = keep::spawn(keep::Keep {
+        let kept = keeper_client::spawn(keeper_client::Keep {
             command: command.as_std(),
-            io: keep::Io::Merged,
-            retain: keep::Retain::Tail {
+            io: keeper_client::Io::Merged,
+            retain: keeper_client::Retain::Tail {
                 bytes: limit.max(1) as u64,
             },
-            owner: keep::Owner::AgentCommand {
+            owner: keeper_client::Owner::AgentCommand {
                 harness,
                 session_id,
                 command_id: id.clone(),
@@ -267,12 +269,12 @@ impl Delegated {
 
     pub async fn adopt(&self, keep_id: &str, id: String, state: Value) -> Result<()> {
         let limit: usize = serde_json::from_value(state["limit"].clone())?;
-        let kept = keep::attach(keep_id).await?;
+        let kept = keeper_client::attach(keep_id).await?;
         self.register(id, kept, limit);
         Ok(())
     }
 
-    fn register(&self, id: String, mut kept: keep::Kept, limit: usize) {
+    fn register(&self, id: String, mut kept: keeper_client::Kept, limit: usize) {
         let keeper = kept.handle();
         keeper.close_stdin();
         let output = Arc::new(Mutex::new(Output {
@@ -313,7 +315,7 @@ impl Delegated {
     }
 
     pub async fn shutdown(&self) {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return;
         }
         let terminals = std::mem::take(&mut *self.terminals.lock().unwrap());

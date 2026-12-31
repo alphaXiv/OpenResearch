@@ -60,7 +60,6 @@ pub(crate) async fn default_key_fingerprint() -> Option<String> {
 }
 
 async fn ensure_default_public_key(ssh_dir: &std::path::Path) -> Result<String> {
-    use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
 
     let private = ssh_dir.join("id_ed25519");
@@ -76,11 +75,7 @@ async fn ensure_default_public_key(ssh_dir: &std::path::Path) -> Result<String> 
                 .args(["-q", "-t", "ed25519", "-N", "", "-f"])
                 .arg(&private);
         }
-        let output = command
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await?;
+        let output = command.kill_on_drop(true).output().await?;
         if !output.status.success() {
             return Err(anyhow!("Couldn't prepare ~/.ssh/id_ed25519.pub. Existing keys were preserved. If the private key is passphrase-protected, restore its public-key file manually."));
         }

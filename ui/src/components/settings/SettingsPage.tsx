@@ -130,10 +130,9 @@ import {
   type Run,
   type SlurmSettings,
   type InstallChannel,
-  AlphaXivNotConnectedError,
-  FieldErrors,
   reasoningFor,
 } from "@/api/api";
+import { AlphaXivNotConnectedError, FieldErrors } from "@/api/apiErrors";
 import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight, DataDirValidation, HostView, K8sSettings, TeamPlan, RayPreflight, RaySettings, SlurmPreflight, SshPreflight } from "@/api/api.gen";
 import { selectionHarness } from "@/utils/chat/modelSelection";
 

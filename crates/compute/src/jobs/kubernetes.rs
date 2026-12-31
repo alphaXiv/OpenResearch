@@ -183,7 +183,6 @@ async fn can_i(context: Option<&str>, verb: &str, namespace: &str) -> Result<boo
     let mut cmd = command(context);
     let out = cmd
         .args(["auth", "can-i", verb, "jobs", "-n", namespace])
-        .stdin(Stdio::null())
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -1172,7 +1171,6 @@ pub async fn stream_logs(
         cmd.arg(format!("--since-time={}", resume.key));
     }
     let mut child = cmd
-        .stdin(Stdio::null())
         .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
