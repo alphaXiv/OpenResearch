@@ -14,6 +14,7 @@ import csv
 import json
 import logging
 import math
+import os
 from pathlib import Path
 import time
 import sys
@@ -109,8 +110,7 @@ def main():
     progress.flush()
     results = orx_run.progress(total=1, unit="reports", phase="eval")
     assert rows[0]["val_loss"] == rows[1]["val_loss"], "Comparison must start from identical weights"
-    output = Path("artifacts")
-    output.mkdir(exist_ok=True)
+    output = Path(os.environ["ORX_OUTPUT_DIR"])
     with (output / "tiny-nanochat-loss.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=rows[0].keys())
         writer.writeheader()
