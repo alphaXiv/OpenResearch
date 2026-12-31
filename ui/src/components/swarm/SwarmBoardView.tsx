@@ -127,7 +127,7 @@ export function SwarmBoardView({
     feedRef,
     feedInnerRef,
     virtualizer,
-    atBottom,
+    nearBottom,
     pendingBelow,
     highlightedId,
     handleFeedScroll,
@@ -223,7 +223,7 @@ export function SwarmBoardView({
           </div>
         </ChatImageScope>
 
-        {!atBottom && (
+        {(!nearBottom || pendingBelow > 0) && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
             <Button
               type="button"

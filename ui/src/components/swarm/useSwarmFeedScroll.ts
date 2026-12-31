@@ -1,4 +1,4 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SwarmPost } from "@/api/api";
 import { useStableCallback } from "@/hooks/useStableCallback";
@@ -9,10 +9,9 @@ export function useSwarmFeedScroll({ swarmId, posts, focusedPost }: {
   focusedPost?: { postId: number; nonce: number } | null;
 }) {
   const [highlighted, setHighlighted] = useState<{ postId: number } | null>(null);
-  const [atBottom, setAtBottom] = useState(true);
-  const atBottomRef = useRef(true);
-  const prevScroll = useRef({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
-  const programmaticScrollUntilRef = useRef(0);
+  const [nearBottom, setNearBottom] = useState(true);
+  const following = useRef(true);
+  const prevScroll = useRef({ scrollTop: 0, clientWidth: 0, clientHeight: 0 });
   const [pendingBelow, setPendingBelow] = useState(0);
 
   const feedRef = useRef<HTMLDivElement>(null);
@@ -51,43 +50,46 @@ export function useSwarmFeedScroll({ swarmId, posts, focusedPost }: {
     estimateSize: estimatePostSize,
     overscan: 8,
     useFlushSync: false,
+    scrollToFn: (offset, options, instance) => {
+      const el = instance.scrollElement;
+      if (el && options.adjustments !== undefined) {
+        const top = el.scrollTop;
+        elementScroll(top, options, instance);
+        prevScroll.current.scrollTop += el.scrollTop - top;
+      } else {
+        elementScroll(offset, options, instance);
+      }
+    },
     initialOffset: () => {
       const total = posts.reduce((sum, _, idx) => sum + estimatePostSize(idx), 0);
       return Math.max(0, total - (feedRef.current?.clientHeight ?? 0));
     },
   });
 
-  const rememberScroll = ({ scrollTop, scrollHeight, clientHeight }: HTMLDivElement) => {
-    prevScroll.current = { scrollTop, scrollHeight, clientHeight };
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    !following.current && item.end <= (instance.scrollElement?.scrollTop ?? 0);
+
+  const rememberScroll = ({ scrollTop, clientWidth, clientHeight }: HTMLDivElement) => {
+    prevScroll.current = { scrollTop, clientWidth, clientHeight };
   };
   const stickToBottom = () => {
-    atBottomRef.current = true;
-    setAtBottom(true);
+    following.current = true;
+    setNearBottom(true);
     setPendingBelow(0);
-  };
-  const leaveBottom = () => {
-    atBottomRef.current = false;
-    setAtBottom(false);
   };
 
   const pinToBottom = useStableCallback(() => {
     const el = feedRef.current;
     if (!el) return;
-    programmaticScrollUntilRef.current = performance.now() + 140;
-    const total = virtualizer.getTotalSize();
-    if (total > 0) virtualizer.scrollToOffset(total);
     el.scrollTop = el.scrollHeight;
     rememberScroll(el);
-    atBottomRef.current = true;
+    stickToBottom();
   });
 
   const scrollToBottom = useStableCallback(() => {
-    const el = feedRef.current;
-    if (!el) return;
     stickToBottom();
-    programmaticScrollUntilRef.current = performance.now() + 500;
-    if (posts.length > 0) virtualizer.scrollToIndex(posts.length - 1, { align: "end", behavior: "auto" });
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    const el = feedRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   });
 
   useLayoutEffect(() => {
@@ -96,7 +98,7 @@ export function useSwarmFeedScroll({ swarmId, posts, focusedPost }: {
     if (!el) return undefined;
     pinToBottom();
     const pinIfAtBottom = () => {
-      if (atBottomRef.current) pinToBottom();
+      if (following.current) pinToBottom();
     };
     const ro = new ResizeObserver(pinIfAtBottom);
     ro.observe(el);
@@ -108,7 +110,7 @@ export function useSwarmFeedScroll({ swarmId, posts, focusedPost }: {
     const delta = posts.length - prevPostCount.current;
     prevPostCount.current = posts.length;
     if (delta <= 0) return;
-    if (atBottomRef.current) {
+    if (following.current) {
       pinToBottom();
     } else {
       setPendingBelow((prev) => prev + delta);
@@ -120,26 +122,28 @@ export function useSwarmFeedScroll({ swarmId, posts, focusedPost }: {
     if (!el) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const prev = prevScroll.current;
-    const sizeChanged = el.scrollHeight !== prev.scrollHeight || el.clientHeight !== prev.clientHeight;
+    const resized = el.clientWidth !== prev.clientWidth || el.clientHeight !== prev.clientHeight;
     rememberScroll(el);
 
-    if (distFromBottom <= 64) {
-      stickToBottom();
-      return;
-    }
-    if (performance.now() < programmaticScrollUntilRef.current) return;
-    if (sizeChanged && atBottomRef.current) {
+    if (resized && following.current) {
       pinToBottom();
       return;
     }
-    if (el.scrollTop < prev.scrollTop - 4) leaveBottom();
+    const near = distFromBottom <= 64;
+    if (distFromBottom <= 1 || (near && el.scrollTop > prev.scrollTop)) {
+      following.current = true;
+      setPendingBelow(0);
+    } else if (el.scrollTop < prev.scrollTop) {
+      following.current = false;
+    }
+    setNearBottom(near || following.current);
   }
 
   const scrollToMessage = useStableCallback((id: number) => {
     const idx = posts.findIndex((post) => post.id === id);
     if (idx === -1) return;
-    leaveBottom();
-    programmaticScrollUntilRef.current = performance.now() + 500;
+    following.current = false;
+    setNearBottom(false);
     virtualizer.scrollToIndex(idx, { align: "center", behavior: "auto" });
     window.requestAnimationFrame(() => {
       const target = feedRef.current?.querySelector<HTMLElement>(`[data-swarm-msg="${id}"]`);
@@ -166,7 +170,7 @@ export function useSwarmFeedScroll({ swarmId, posts, focusedPost }: {
     feedRef,
     feedInnerRef,
     virtualizer,
-    atBottom,
+    nearBottom,
     pendingBelow,
     highlightedId: highlighted?.postId,
     handleFeedScroll,

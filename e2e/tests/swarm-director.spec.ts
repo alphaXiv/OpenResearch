@@ -73,7 +73,44 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     await board.click()
     await expect(feed).toContainText('Cut Own WER below 120')
     const expand = page.getByRole('button', { name: 'Expand panel' })
-    await expand.click()
+
+    await test.step('The board follows new posts across a resize, but pauses while reading older ones', async () => {
+      const post = (body: string) => orx.call('swarms.post', { id: swarm.id }, { body })
+      for (let i = 1; i <= 24; i++) {
+        await post(`Batch ${i}. Check the latest validation results against the original baseline before starting another run.`)
+      }
+      const distance = () => feed.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+      await expect(feed.getByText('Batch 24.')).toBeInViewport()
+      await expand.click()
+      await expect.poll(distance).toBeLessThanOrEqual(1)
+      const reading = await feed.evaluate(async (el) => {
+        for (let i = 0; i < 32; i++) {
+          el.scrollBy(0, -3)
+          await new Promise(requestAnimationFrame)
+        }
+        return el.scrollTop
+      })
+      await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
+      await post('The next batch is ready.')
+      const latest = page.getByRole('button', { name: '1 new below' })
+      await expect(latest).toBeVisible()
+      expect(await feed.evaluate((el) => el.scrollTop)).toBe(reading)
+      await latest.click()
+      await expect.poll(distance).toBeLessThanOrEqual(1)
+
+      await feed.evaluate((el) => new Promise<void>((resolve) => {
+        el.addEventListener('scroll', () => resolve(), { once: true })
+        el.scrollBy(0, -24)
+      }))
+      await expect.poll(distance).toBe(24)
+      await post('The batch finished.')
+      await expect(latest).toBeVisible()
+      await feed.evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await expect(latest).toBeHidden()
+      await post('All batches are complete.')
+      await expect(feed.getByText('All batches are complete.')).toBeInViewport({ ratio: 1 })
+    })
+
     await page.keyboard.press('ControlOrMeta+w')
     await expect(feed).toBeHidden()
 
