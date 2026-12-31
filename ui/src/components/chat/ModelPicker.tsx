@@ -53,7 +53,7 @@ import { harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness } 
 import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "@/utils/chat/modelLines";
 import { AgentIconTile } from "@/components/settings/AgentIcon";
 import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, sectionName, type PickedFrom, type PickerLine } from "./ModelList";
-import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
+import { agentOff, harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { isImeKey } from "@/utils/imeKey";
 
@@ -73,7 +73,7 @@ export type ModelSelection = AgentSelection;
 
 const HARNESS_LABELS: Record<HarnessId, string> = {
   "claude-code": "Claude Code",
-  codex: "OpenAI Codex",
+  codex: "Codex",
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Google Antigravity",
@@ -88,7 +88,7 @@ export function harnessLabel(id: HarnessId, name?: string | null): string {
 }
 
 export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
-  const ready = harnesses.find((h) => h.defaultModel);
+  const ready = harnesses.find((h) => h.defaultModel && !agentOff(h));
   const model = ready?.defaultModel;
   if (!ready || !model) return null;
   return {

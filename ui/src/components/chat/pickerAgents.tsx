@@ -61,6 +61,10 @@ export function foundProviderMark(provider: FoundProvider): AgentMark & { name: 
   return foundProviderLook(provider, known);
 }
 
+export function agentOff(h: Harness) {
+  return h.id === "opencode" ? Boolean(h.offProviders?.includes(FREE_PROVIDER)) : Boolean(h.off);
+}
+
 export function listedSignedOut(h: Harness) {
   return h.id !== "opencode" && h.installed && !h.installBroken && h.authState === "needsLogin" && Boolean(h.profile || h.hasChats);
 }
@@ -80,7 +84,7 @@ export function pickerAgents(harnesses: Harness[], providers: OpenCodeProvider[]
     return [
       ...records.map((provider) => ({ key: `opencode:${provider.id}`, name: provider.name, ...providerMark(provider), harness: h, provider: provider.id })),
       ...connections.map((connection) => ({ key: `opencode:${connection.id}`, name: connection.name, ...endpointMark(connection), harness: h, provider: connection.id })),
-      ...(used.has(FREE_PROVIDER) ? [{ key: `opencode:${FREE_PROVIDER}`, name: m.settings_free_models(), ...FREE_MODELS_MARK, harness: h, provider: FREE_PROVIDER }] : []),
+      ...(shown(FREE_PROVIDER) ? [{ key: `opencode:${FREE_PROVIDER}`, name: m.settings_free_models(), ...FREE_MODELS_MARK, harness: h, provider: FREE_PROVIDER }] : []),
       ...found.filter((provider) => shown(provider.id)).map((provider) => ({ key: `opencode:${provider.id}`, ...foundProviderMark(provider), harness: h, provider: provider.id })),
     ];
   });

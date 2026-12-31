@@ -2,7 +2,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutUpdateUiState } from "@/mutations/settings";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, CircleCheck, CreditCard, KeyRound, Laptop, Link2, Plus, Search, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, CircleCheck, CreditCard, KeyRound, Laptop, Link2, Plus, Search, TriangleAlert } from "lucide-react";
 import {
   harnessModelLabel,
   tidyModelName,
@@ -77,14 +77,13 @@ const CLAUDE: AgentTile = { id: "claude-code", name: "Claude Code", mark: { harn
 const OPENAI_KEY: KeySignIn = { kind: "key", id: "openai", platform: "OpenAI", keyUrl: "https://platform.openai.com/api-keys" };
 export const CODEX_KEY: KeySignIn = { ...OPENAI_KEY, harness: "codex" };
 const CODEX: AgentTile = {
-  id: "codex", name: "OpenAI Codex", mark: { harness: "codex" }, blurb: m.add_agent_codex_plan_or_key,
+  id: "codex", name: "Codex", mark: { harness: "codex" }, blurb: m.add_agent_codex_plan_or_key,
   methods: [{ kind: "profile", harness: "codex", plan: "ChatGPT" }, CODEX_KEY],
 };
 const OPENCODE: AgentTile = { id: "opencode", name: "OpenCode", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_blurb, methods: [] };
-const OTHER_AGENTS: AgentTile[] = [
-  { id: "cursor", name: "Cursor", mark: { harness: "cursor" }, methods: [{ kind: "agent", harness: "cursor" }] },
-  { id: "antigravity", name: "Antigravity", mark: { harness: "antigravity" }, methods: [{ kind: "agent", harness: "antigravity" }] },
-];
+const CURSOR: AgentTile = { id: "cursor", name: "Cursor", mark: { harness: "cursor" }, methods: [{ kind: "agent", harness: "cursor" }] };
+const ANTIGRAVITY: AgentTile = { id: "antigravity", name: "Antigravity", mark: { harness: "antigravity" }, methods: [{ kind: "agent", harness: "antigravity" }] };
+const LISTED_PRESETS = ["Grok Build", "Pi", "DeepSeek Harness", "ZCode"];
 const OPENCODE_GO: AgentTile = {
   id: "opencode-go", name: "OpenCode Go", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_go_blurb,
   methods: [
@@ -164,7 +163,6 @@ const MORE_PROVIDERS = [
     methods: [{ kind: "key", id: "thinkingmachines", platform: "Tinker", keyUrl: "https://tinker-console.thinkingmachines.ai/keys" }],
   } satisfies AgentTile,
 ];
-const LAB_AGENTS: Record<string, string> = { "Grok Build": "grok", "Kimi Code": "kimi", "DeepSeek Harness": "deepseek", "MiniMax Code": "minimax", ZCode: "glm" };
 export const NAMED_LABS = ["grok", "deepseek", "kimi"].flatMap((id) => LABS.find((tile) => tile.id === id) ?? []);
 const PROVIDER_TILES = [OPENCODE_GO, ...LABS, OPENROUTER, ...MORE_PROVIDERS];
 export const RECOMMENDED_TILES = [CLAUDE, CODEX, OPENCODE];
@@ -283,6 +281,7 @@ export function envVarProvider(envKey: string): string | undefined {
   return ENV_VAR_PROVIDERS[envKey];
 }
 
+export const OPENCODE_OFF = "opencode:*";
 export type AddScope = "agents" | "providers";
 export type AddedAgent = { harness: HarnessId; profile?: string; provider?: string; name?: string };
 
@@ -349,7 +348,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   const integrations = useQuery({
     queryKey: workspaceKey("getOpenCodeIntegrations", opencode?.version),
     queryFn: ({ signal }) => call("opencode.integrations", null, null, signal),
-    enabled: opencodeReady && (expanded || method?.kind === "opencode" || method?.kind === "oauth"),
+    enabled: opencodeReady && ((expanded && scope === "providers") || method?.kind === "opencode" || method?.kind === "oauth"),
     staleTime: 60_000,
   });
   const listing = tile?.methods.find((signIn) => signIn.kind === "opencode");
@@ -580,7 +579,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
       await call("agents.edit", { key: saved.kind === "profile" ? saved.id : saved.kind === "own" ? methodHarness?.id ?? "" : `opencode:${saved.id}` }, changes);
     }
     const hiddenAgents = uiState.data?.hiddenAgents ?? [];
-    const turnedOn = method?.kind === "agent" || saved?.kind === "own" ? methodHarness?.id : undefined;
+    const turnedOn = method?.kind === "agent" || saved?.kind === "own" ? methodHarness?.id : backedByOpenCode ? OPENCODE_OFF : undefined;
     if (turnedOn && hiddenAgents.includes(turnedOn)) mutUpdateUiState.run(workspace, { hiddenAgents: hiddenAgents.filter((id) => id !== turnedOn) });
     if (tile?.id === "opencode-go" && uiState.data?.opencodeFreeModels && hideFreeModels)
       mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: false }, { onSuccessData: () => void refreshHarness("opencode").catch(() => {}) });
@@ -592,7 +591,9 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   const search = query.trim().toLowerCase();
   const forProviders = scope === "providers";
   const recommended = forProviders ? [OPENCODE_GO, OPENROUTER, localTile] : RECOMMENDED_TILES.flatMap((candidate) => offered(candidate) ?? []);
-  const others = forProviders ? [...LABS, endpointTile] : [...OTHER_AGENTS.flatMap((candidate) => offered(candidate) ?? []), ...shelf, customAcp];
+  const listedShelf = LISTED_PRESETS.flatMap((name) => shelf.find((candidate) => candidate.name === name) ?? []);
+  const others = forProviders ? [...LABS, endpointTile] : [offered(ANTIGRAVITY) ?? [], listedShelf, customAcp].flat();
+  const moreAgents = [shelf.filter((candidate) => !listedShelf.includes(candidate)), offered(CURSOR) ?? []].flat();
   const matches = (candidate: AgentTile) => [
     candidate.id,
     candidate.name,
@@ -659,7 +660,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   };
   const title = step === "provider" || !tile ? forProviders ? m.add_provider_title() : m.harness_add()
     : step === "name" || envSaving ? (recordless ? m.add_agent_models_title({ name: tile.name }) 
-      : forProviders ? m.add_provider_name_title() : m.add_agent_name_title())
+      : forProviders && backedByOpenCode ? m.add_provider_name_title() : m.add_agent_name_title())
       : tile.id === "local" ? m.local_models_guide_title()
       : tile.id === "endpoint" ? m.local_models_add()
         : m.add_agent_sign_in_title({ name: tile.name });
@@ -680,7 +681,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
       </>}
       <h3 className={cn("mb-2 text-sm font-medium text-subtext", !forProviders && hideRecommended ? "mt-0" : "mt-5")}>{forProviders ? m.add_agent_other_providers() : m.add_agent_other_agents()}</h3>
       <ChoiceGrid choices={others.map((candidate) => choice(candidate))} columns={forProviders ? 4 : 3} />
-      {forProviders && <>
+      {(forProviders || moreAgents.length > 0) && <>
         <h3 className="mt-5 mb-0">
           <button
             type="button"
@@ -690,11 +691,12 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
             className="flex w-full items-center gap-2 rounded-md py-1 text-start text-sm font-medium text-subtext outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
           >
             <ChevronDown size={14} className={cn("transition-transform", !expanded && "-rotate-90")} aria-hidden="true" />
-            {m.add_provider_more()}
+            {m.common_show_more()}
           </button>
         </h3>
         <div id={moreId} hidden={!expanded} className="mt-2">
-          {expanded && <>
+          {expanded && !forProviders && <ChoiceGrid choices={moreAgents.map((candidate) => choice(candidate))} columns={3} />}
+          {expanded && forProviders && <>
             <SearchField label={m.add_provider_search()} value={query} onChange={setQuery} />
             <div className="grid gap-4">
               {providerMatches.length > 0 && <ChoiceGrid choices={providerMatches.map((candidate) => choice(candidate))} columns={3} />}
@@ -827,8 +829,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
     primary = <Button variant="primary" disabled={!signedIn || disabled} onClick={() => setStep("name")}>{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method && methodHarness) {
     const ready = signedIn || (methodHarness.agentReady && !methodHarness.authCheckFailed);
-    const lab = LABS.find((candidate) => candidate.id === LAB_AGENTS[tile.name]);
-    const agentSignIn = ready
+    body = ready
       ? <SignedIn />
       : <AgentSignIn
           key={methodHarness.id}
@@ -841,19 +842,6 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
           onReady={() => { setSignedIn(true); setStep("name"); }}
           onEdit={(definition) => { cancel(); onEditAcp(definition); }}
         />;
-    body = <>
-      {agentSignIn}
-      {lab && (
-        <button type="button" disabled={disabled} onClick={() => { setScope("providers"); pick(lab); }} className="mt-5 flex w-full items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-start text-sm text-text outline-none hover:bg-background focus-visible:outline-2 focus-visible:outline-focus">
-          <HarnessLogo harness="opencode" size={20} />
-          <span className="grid flex-1">
-            <span className="font-medium">{m.add_agent_only_models({ lab: lab.name })}</span>
-            <span className="text-xs text-subtext">{m.add_agent_only_models_detail({ agent: tile.name })}</span>
-          </span>
-          <ArrowRight size={16} className="shrink-0 text-subtext" aria-hidden="true" />
-        </button>
-      )}
-    </>;
     const keyForm = !ready && !remote && methodHarness.id.startsWith("acp:") && methodHarness.installed && !methodHarness.adapterMissing && Boolean(methodHarness.authEnvKey);
     primary = keyForm
       ? <Button type="submit" form={formId} variant="primary" disabled={disabled}>{m.onboarding_continue()}</Button>

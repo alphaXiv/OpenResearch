@@ -16,6 +16,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Collapse } from "@/components/ui/Collapse";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace, WorkspaceContext, type Workspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
@@ -34,7 +35,7 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
-import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, NAMED_LABS, envVarProvider, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent, type AddScope } from "./AddAgentDialog";
+import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, NAMED_LABS, OPENCODE_OFF, envVarProvider, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent, type AddScope } from "./AddAgentDialog";
 import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "@/utils/harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
@@ -165,7 +166,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { endpointMark, foundProviderMark, FREE_MODELS_MARK, harnessMark, listedSignedOut, pickerAgents, providerMark } from "@/components/chat/pickerAgents";
-import { HarnessLogo, logoMark, ModelMark, modelLab } from "./HarnessLogo";
+import { BrandMark, HarnessLogo, logoMark, ModelMark, modelLab } from "./HarnessLogo";
 import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
 import { ModelSettings } from "./ModelSettings";
 import { StatusBadge } from "@/components/runs/StatusBadge";
@@ -556,20 +557,24 @@ export function AgentList({ remote, host, onboarding }: {
   const hidden = uiState?.hiddenAgents ?? [];
   const legacyFound = hidden.includes("opencode") ? found.map((provider) => `opencode:${provider.id}`) : [];
   const turnedOff = new Set([...hidden, ...legacyFound]);
+  const opencodeOff = turnedOff.has(OPENCODE_OFF);
   const othersOn = (turningOff?: string) => {
     const agents = pickerAgents((harnesses ?? []).map((h) => ({ ...h, off: false, offProviders: [] })), records, endpoints.data ?? []);
-    return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key));
+    return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key)
+      && (agent.harness.id !== "opencode" || (!opencodeOff && turningOff !== OPENCODE_OFF)));
   };
   const switchAgent = (key: string, on: boolean) => {
     if (!uiState) return;
     const current = [...hidden.filter((id) => id !== "opencode" || !key.startsWith("opencode:")), ...(key.startsWith("opencode:") ? legacyFound : [])];
-    const hiddenAgents = on ? current.filter((id) => id !== key) : [...new Set([...current, key])];
-
-    const freeModelsBack = !on && !othersOn(key) && !uiState.opencodeFreeModels;
+    const switched = on ? current.filter((id) => id !== key) : [...new Set([...current, key])];
+    const lastOff = !on && !othersOn(key);
+    const hiddenAgents = lastOff ? switched.filter((id) => id !== OPENCODE_OFF) : switched;
+    const freeModelsBack = lastOff && !uiState.opencodeFreeModels;
     const reload = freeModelsBack ? () => load() : () => void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
     mutUpdateUiState.runWithOptions(workspace, { hiddenAgents, ...(freeModelsBack ? { opencodeFreeModels: true } : {}) }, { onSuccessData: reload });
   };
   const freeModelsLocked = !othersOn();
+  const opencodeLocked = !opencodeOff && !othersOn(OPENCODE_OFF);
   const agentSwitch = (key: string, name: string) => uiState && (
     <Switch type="button" checked={!turnedOff.has(key)} aria-label={m.settings_agent_use({ name })} onClick={() => switchAgent(key, turnedOff.has(key))} />
   );
@@ -856,9 +861,9 @@ export function AgentList({ remote, host, onboarding }: {
   const addButton = <Button onClick={() => openAdd()} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.harness_add()}</Button>;
   const otherAgents = (
     <span aria-hidden="true" className="flex shrink-0">
-      {(["cursor", "antigravity"] as const).map((harness) => (
+      {(["grok", "antigravity"] as const).map((harness) => (
         <span key={harness} className="-ms-2 grid size-6 place-items-center rounded-full border border-border bg-background first:ms-0">
-          <HarnessLogo harness={harness} size={14} />
+          {harness === "grok" ? <BrandMark brand="grok" size={14} /> : <HarnessLogo harness={harness} size={14} />}
         </span>
       ))}
     </span>
@@ -877,9 +882,14 @@ export function AgentList({ remote, host, onboarding }: {
           <p className={cn("m-0 text-sm", brokenOpenCode ? "text-accent-amber" : "text-subtext")}>{brokenOpenCode ? harnessStatus(brokenOpenCode).label : m.settings_opencode_description()}</p>
         </div>
         {opencodeInstalls && !onboarding && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
-        {!onboarding && <Button size="small" onClick={() => openAdd(undefined, "providers")} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.settings_add_provider()}</Button>}
+        {!onboarding && !opencodeOff && <Button size="small" onClick={() => openAdd(undefined, "providers")} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.settings_add_provider()}</Button>}
+        {opencode?.installed && uiState && (opencodeLocked ? (
+          <Tooltip interactive content={m.settings_opencode_locked()} className="rounded-full">
+            <Switch type="button" className="cursor-default opacity-45" checked aria-disabled aria-label={m.settings_agent_use({ name: "OpenCode" })} aria-description={m.settings_opencode_locked()} />
+          </Tooltip>
+        ) : agentSwitch(OPENCODE_OFF, "OpenCode"))}
       </div>
-      <div className="px-2 pb-2 [&>*]:mb-2 [&>*:last-child]:mb-0">
+      <Collapse open={!opencodeOff}><div className="px-2 pb-2 [&>*]:mb-2 [&>*:last-child]:mb-0">
         {freeModelsRow}
         {records.filter((provider) => listed(provider.id)).map(providerRow)}
         {found.filter((provider) => listed(provider.id)).map(foundRow)}
@@ -893,7 +903,7 @@ export function AgentList({ remote, host, onboarding }: {
             { key: "more", name: m.add_provider_more(), mark: <Plus size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd(undefined, "providers") },
           ]} />
         </div>}
-      </div>
+      </div></Collapse>
     </section>
   );
   const agentRows = rows.filter((h) => h !== brokenOpenCode).map(harnessRow);

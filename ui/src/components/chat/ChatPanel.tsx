@@ -58,6 +58,7 @@ import {
 } from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
+import { agentOff } from "./pickerAgents";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "@/utils/chat/modelSelection";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
@@ -948,7 +949,8 @@ export function ChatPanel({
   const queueTarget = queued[0]?.dispatchState === "queued" ? queued[0].target : null;
   const waitingTarget = !busy && !limitTurn && queueTarget && (limitTimerStopped || limitFor(queueTarget)) ? queueTarget : null;
 
-  const savedSelection = selection ?? defaultSelection(harnesses);
+  const savedHarness = selectionHarness(harnesses, selection);
+  const savedSelection = (savedHarness && agentOff(savedHarness) ? defaultSelection(harnesses) : null) ?? selection ?? defaultSelection(harnesses);
   const pickedFor = openSession ? `${openSession.harness}:${openSession.profile ?? ""}` : "new";
   const picks = () => [composers.stashOf(stashKey), attempts.filter((attempt) => attempt.status === "sending").at(-1)?.stash]
     .find((stash) => stash?.settings.pickedFor === pickedFor)?.settings;
