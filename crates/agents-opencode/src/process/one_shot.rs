@@ -39,7 +39,8 @@ async fn generate(
         .ok_or_else(|| anyhow!("OpenCode V2 needs a model in provider/model form."))?;
     let body = json!({"prompt":prompt,"model":{"providerID":provider,"id":id}});
     let deadline = tokio::time::Instant::now() + timeout;
-    let result = tokio::time::timeout_at(deadline, async move {
+    let mut child = None;
+    let result = tokio::time::timeout_at(deadline, async {
         let db = super::home::prepare_opencode(AgentHome::Isolated)?;
         let lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
@@ -47,12 +48,9 @@ async fn generate(
         cmd.env("OPENCODE_DB", lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(std::env::temp_dir());
-        let (mut child, endpoint) = start_server(&binary, cmd).await?;
-        if let Err(error) = verify_generation_models_with_timeout(&endpoint, &model, timeout).await
-        {
-            let _ = child.kill().await;
-            return Err(error);
-        }
+        let (spawned, endpoint) = start_server(&binary, cmd).await?;
+        child = Some(spawned);
+        verify_generation_models_with_timeout(&endpoint, &model, timeout).await?;
         let result = async {
             let mut cold = 0;
             let response = loop {
@@ -89,10 +87,12 @@ async fn generate(
                 .ok_or_else(|| anyhow!("returned no reply"))
         }
         .await;
-        let _ = child.kill().await;
         result
     })
     .await;
+    if let Some(mut child) = child {
+        let _ = child.kill().await;
+    }
     match result {
         Ok(result) => result,
         Err(_) => Err(anyhow!("timed out after {}s", timeout.as_secs())),
