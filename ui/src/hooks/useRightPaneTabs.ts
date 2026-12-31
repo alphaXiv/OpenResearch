@@ -48,7 +48,7 @@ const DEMO_OVERVIEW_TAB: FileViewDef = { path: DEMO_OVERVIEW_ARTIFACT, source: "
 
 export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, setPanelWidth: Dispatch<SetStateAction<number>>) {
   const { projectId, activeSessionId, routeSessionId, pane, mainView, isTask, sessionsQuery, navigatePane } = route;
-  const { api: { captureUiEvent, closeProjectTerminal }, queries: { listExperimentsQuery, listProjectsQuery, listRunsQuery }, queryClient } = useWorkspace();
+  const { call, api: { captureUiEvent }, queries: { listExperimentsQuery, listProjectsQuery, listRunsQuery }, queryClient } = useWorkspace();
   const project = useQuery(listProjectsQuery()).data?.find((item) => item.id === projectId);
   const files = useFileViews(route);
 
@@ -226,7 +226,7 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
   });
 
   const endTerminal = (id: string) => {
-    closeProjectTerminal(projectId, id).catch((error: unknown) =>
+    call("projects.terminals.close", { id: projectId, terminal_id: id }, null).catch((error: unknown) =>
       showAlert(m.workspace_terminal_close_failed({ error: ltr(errorText(error)) }), "error"));
   };
   const restartTerminal = () => {

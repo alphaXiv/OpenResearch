@@ -264,7 +264,7 @@ export function usageQuery(machine: AgentMachine, enabled: boolean) {
   return queryOptions({
     queryKey: [...machine.workspace.workspaceScope(), "machineUsage"],
     queryFn: async ({ signal }) => {
-      const usage = { ...await machine.workspace.api.getSystemMetrics(signal), sampledAt: Date.now() };
+      const usage = { ...await machine.workspace.call("system.metrics", null, null, signal), sampledAt: Date.now() };
       recordUsage(machine.id, usage);
       return usage;
     },

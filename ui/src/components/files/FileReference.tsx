@@ -47,7 +47,7 @@ function useChipFileActions(path: string, exp: string | undefined) {
   const workspace = useWorkspace();
   const { queryClient } = workspace;
   const { getCodeTreeQuery, getArtifactsQuery } = workspace.queries;
-  const { revealFileInManager, revealArtifactInManager } = workspace.api;
+  const { call } = workspace;
   const scope = useContext(FileScopeContext);
   const runtime = useContext(RuntimeContext);
   const location = chipLocation(path, exp);
@@ -70,8 +70,8 @@ function useChipFileActions(path: string, exp: string | undefined) {
     reveal: runtime?.kind === "local"
       ? () => {
         void (location.kind === "artifact"
-          ? revealArtifactInManager(projectId, location.path)
-          : revealFileInManager(projectId, location.path, { sessionId })
+          ? call("artifacts.reveal", { id: projectId }, { path: location.path })
+          : call("files.reveal", { id: projectId }, { path: location.path, sessionId })
         ).catch(fail);
       }
       : undefined,

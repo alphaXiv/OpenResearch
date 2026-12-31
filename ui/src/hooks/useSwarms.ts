@@ -47,7 +47,8 @@ export function useSwarms(
 ) {
   const { swarm, detail, shown, setPending } = taskSwarm;
   const {
-    api: { controlSwarmCheckin, createSwarm },
+    call,
+    api: { createSwarm },
     queries: { getChatMessagesQuery, getSessionSwarmQuery, listChatSessionsQuery, listProjectSwarmsQuery },
     queryClient, workspaceScope, isCurrentScope,
   } = useWorkspace();
@@ -94,11 +95,11 @@ export function useSwarms(
   useEffect(() => {
     if (!swarm || swarm.companionSessionId) return;
     const scope = workspaceScope();
-    controlSwarmCheckin(swarm.id, "ensure").then(
+    call("swarms.checkin", { id: swarm.id }, { action: "ensure" }).then(
       () => { if (isCurrentScope(scope)) void queryClient.invalidateQueries({ queryKey: listProjectSwarmsQuery(swarm.projectId).queryKey }); },
       (error: unknown) => showAlert(ltr(errorText(error)), "error"),
     );
-  }, [swarm, controlSwarmCheckin, isCurrentScope, listProjectSwarmsQuery, queryClient, workspaceScope]);
+  }, [swarm, call, isCurrentScope, listProjectSwarmsQuery, queryClient, workspaceScope]);
 
   useEffect(() => {
     if (!isTask || !swarm?.companionSessionId || activeSessionId === swarm.companionSessionId) return;

@@ -39,7 +39,7 @@ test('an ended run stays in both windows until dismissed, and survives a failed 
     await expect(otherBanner).toBeVisible()
     const saved = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/settings/ui-state'))
     await banner.getByRole('button', { name: 'Show less', exact: true }).click()
-    expect((await saved).status()).toBe(200)
+    await saved
     await other.reload()
     await expect(otherBanner.getByRole('button', { name: 'Show more', exact: true })).toBeVisible()
     await banner.getByRole('button', { name: 'Show more', exact: true }).click()

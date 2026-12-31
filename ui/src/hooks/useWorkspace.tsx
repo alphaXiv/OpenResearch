@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { createApi } from "@/api/api";
 import { createAppRequests } from "@/utils/appRequests";
+import { createRequests } from "@/api/requests";
 import { createEvents } from "@/api/events";
 import { createQueryClient, createWorkspaceClient } from "@/api/client";
 import { createInvalidation } from "@/queries/invalidation";
@@ -18,13 +19,15 @@ import { createUnreadChats } from "@/utils/chat/unreadChats";
 export function createWorkspace(dialogs: ReturnType<typeof createDialogs>, identity: string, basePath = "", queryClient = createQueryClient(), machine = "local") {
   const client = createWorkspaceClient(queryClient, identity, basePath);
   const invalidation = createInvalidation(client);
-  const api = createApi(client, invalidation);
+  const requests = createRequests(client, invalidation);
+  const { call } = requests;
+  const api = createApi(client, requests, invalidation);
   const events = createEvents(client, machine);
   const queries = {
-    ...createProjectQueries(client, api),
-    ...createFileQueries(client, api),
-    ...createSettingsQueries(client, api),
-    ...createChatQueries(client, api, events),
+    ...createProjectQueries(client, api, call),
+    ...createFileQueries(client, api, call),
+    ...createSettingsQueries(client, api, call),
+    ...createChatQueries(client, api, call, events),
   };
   const chat = createChatStore(client, queries);
   const persistence = createGlobalPersistence(client, api, queries);
@@ -42,6 +45,7 @@ export function createWorkspace(dialogs: ReturnType<typeof createDialogs>, ident
   const workspace = {
     ...client,
     api,
+    call,
     queries,
     events,
     requests: createAppRequests(),

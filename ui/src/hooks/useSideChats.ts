@@ -1,4 +1,5 @@
-import { RejectedResponseError, UnconfirmedSendError, type ChatSession } from "@/api/api";
+import type { ChatSession } from "@/api/api";
+import { RejectedResponseError, UnconfirmedSendError } from "@/api/apiErrors";
 import type { TaskRoute } from "@/hooks/useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutDeleteChatSession, mutPatchChatSession } from "@/mutations/chat";
@@ -12,7 +13,8 @@ import { showAlert } from "@/utils/showAlert";
 export function useSideChats({ currentRef }: TaskRoute, focusSide: (sessionId: string | null) => void) {
   const workspace = useWorkspace();
   const {
-    api: { awaitChatSubmission, openSideChat, sendChatMessage },
+    call,
+    api: { awaitChatSubmission, sendChatMessage },
     queries: { listChatSessionsQuery, loadChatMessages, refreshChatMessages },
     chat: { dispatchChat },
     composers, workspaceScope, isCurrentScope, deletedSessionIds, setScopedQueryData,
@@ -46,7 +48,7 @@ export function useSideChats({ currentRef }: TaskRoute, focusSide: (sessionId: s
     }, { ...composers.stashOf(parentSessionId), draft: "" });
     let session;
     try {
-      session = await openSideChat(parentSessionId);
+      session = await call("chats.openSide", { id: parentSessionId }, {}).then((r) => r.session);
     } catch (error) {
       const returned = composers.fail(clientTurnId, error instanceof RejectedResponseError ? "refused" : "unconfirmed", ltr(errorText(error)));
       if (returned) showAlert(m.side_chat_open_failed({ error: ltr(errorText(error)) }), "error");

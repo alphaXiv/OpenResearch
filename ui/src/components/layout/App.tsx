@@ -63,7 +63,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const { id: elementId } = useContext(WorkspaceDomContext);
   const workspace = useWorkspace();
   const {
-    api: { captureUiEvent, citedMessage },
+    call,
+    api: { captureUiEvent },
     dialogs: { showCustomDialog },
     persistence: { globalWorkspaceWriter },
     projects: { useProjectWorkspace, inheritNewTaskWorkspace, getCachedProjectWorkspace },
@@ -283,7 +284,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   useRightPaneSearchHighlight(focusedMessage, rightTab);
   const openMessage = useStableCallback((cited: string) => {
     const missing = () => showAlert(m.chat_cited_message_missing(), "error");
-    void citedMessage(cited).then(({ projectId: owner, sessionId, messageId }) => {
+    void call("chats.citedMessage", { cited }, null).then(({ projectId: owner, sessionId, messageId }) => {
       const here = !owner || owner === projectId;
       if (here && !sessionsQuery.data?.some((session) => session.id === sessionId)) { missing(); return; }
       openChat(sessionId, owner ?? projectId);
