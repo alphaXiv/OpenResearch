@@ -22,6 +22,7 @@
   "projects_delete_artifacts_kept": "Артефакты сохраняются, если не выбрать вариант ниже. Пустые папки артефактов удаляются автоматически.",
   "projects_delete_artifacts_remove": "Безвозвратно удалить файлы артефактов этого проекта",
   "app_close_panel": "Закрыть панель",
+  "app_open_in_panel": "Открыть в боковой панели",
   "app_current_task": "Текущая задача",
   "app_entire_project": "Весь проект",
   "app_filter_experiments": "Фильтр экспериментов",

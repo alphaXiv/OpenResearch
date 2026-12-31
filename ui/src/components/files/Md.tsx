@@ -23,7 +23,7 @@ import { IconButton, Tooltip } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 
 import { RunFigure } from "@/components/runs/RunFigure";
-import { InlineHtmlFigure } from "./InlineHtmlFigure";
+import { isHtmlFile } from "./FileTypeIcon";
 import { ImageCarousel, ImageCarouselContext } from "./ImageCarousel";
 import { FileChip, FileReference, FileScopeContext, type OpenFile } from "./FileReference";
 import { ImageModal } from "./ImageModal";
@@ -32,10 +32,10 @@ import { Picture } from "./Picture";
 import { fileNameOf } from "@/utils/download";
 import { CITED_ID } from "@/utils/chat/agentMessages";
 import { CitedRef } from "@/components/chat/ChatLinks";
-import { chatImageTarget, chatImageTargets, citedFilePath, documentAssetTarget, encodeMarkdownPath, firstCitedLine, isFileHref, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix, type ImageCandidate } from "@/utils/files/markdownTarget";
+import { chatImageTarget, chatImageTargets, citedFilePath, encodeMarkdownPath, firstCitedLine, isFileHref, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix } from "@/utils/files/markdownTarget";
 import { writeClipboard } from "@/utils/clipboard";
 
-const ImageResolverContext = createContext<((src: string) => ImageCandidate[]) | undefined>(undefined);
+const ImageResolverContext = createContext<((src: string) => string[]) | undefined>(undefined);
 
 export const MentionContext = createContext<((token: string) => ReactNode) | null>(null);
 
@@ -44,23 +44,15 @@ export function ChatImageScope({ projectId, sessionId, children }: {
   sessionId?: string | null;
   children: ReactNode;
 }) {
-  const { absoluteFileUrl, absoluteFileViewUrl, artifactUrl, artifactViewUrl, projectFileUrl, projectFileViewUrl } = useWorkspace().api;
+  const { absoluteFileUrl, artifactUrl, projectFileUrl } = useWorkspace().api;
 
   const resolver = useMemo(() => {
     const checkout = { sessionId: sessionId ?? undefined };
-    return (src: string): ImageCandidate[] => chatImageTargets(src).map(target => ({
-      url: (target.source === "absolute" ? absoluteFileUrl(target.path)
+    return (src: string): string[] => chatImageTargets(src).map(target =>
+      (target.source === "absolute" ? absoluteFileUrl(target.path)
         : target.source === "artifact" ? artifactUrl(projectId, target.path)
-        : projectFileUrl(projectId, target.path, checkout)) + target.hash,
-      viewUrl: (target.source === "absolute" ? absoluteFileViewUrl(target.path)
-        : target.source === "artifact" ? artifactViewUrl(projectId, target.path)
-        : projectFileViewUrl(projectId, target.path, checkout)) + target.hash,
-      resolveLink: (href: string) => {
-        const linked = documentAssetTarget(target.path, href, target.source === "absolute");
-        return linked && (target.source === "artifact" ? `artifacts/${linked.path}` : linked.path);
-      },
-    }));
-  }, [projectId, sessionId, absoluteFileUrl, absoluteFileViewUrl, artifactUrl, artifactViewUrl, projectFileUrl, projectFileViewUrl]);
+        : projectFileUrl(projectId, target.path, checkout)) + target.hash);
+  }, [projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl]);
   const files = useMemo(() => ({ projectId, sessionId }), [projectId, sessionId]);
   return <ImageResolverContext value={resolver}><FileScopeContext value={files}>{children}</FileScopeContext></ImageResolverContext>;
 }
@@ -512,7 +504,7 @@ export const Md = memo(({
   onOpenFile?: OpenFile;
   onOpenRun?: (runId: string, intent: TabOpenIntent) => void;
   resolveFilePath?: (path: string) => string | null;
-  resolveImageSrc?: (src: string) => ImageCandidate[];
+  resolveImageSrc?: (src: string) => string[];
   predict?: boolean;
   partId?: string;
   className?: string;
@@ -524,11 +516,12 @@ export const Md = memo(({
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
   const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: ComponentProps<"img"> & ExtraProps) {
-    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, viewUrl: src, resolveLink: () => null }] : [], [src]);
-    const resolved = sources[0]?.url;
+    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [src] : [], [src]);
+    const resolved = sources.at(0);
     if (!resolved || !src) return null;
-    if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {
-      return <InlineHtmlFigure key={resolved} candidates={sources} name={alt || src}
+    const target = imageSrc ? chatImageTarget(src) : null;
+    if (target && isHtmlFile(target.path)) {
+      return <FileReference path={target.source === "artifact" ? `artifacts/${target.path}` : target.path} optimistic fallback={<span>{alt || src}</span>}
         onOpenFile={(...args) => onOpenFileRef.current?.(...args)} />;
     }
     return (
@@ -536,7 +529,7 @@ export const Md = memo(({
         {...rest}
         key={resolved}
         downloadName={fileNameOf(src)}
-        sources={sources.map(source => source.url)}
+        sources={sources}
         alt={alt ?? ""}
         loading="lazy"
         className={`block max-w-full h-auto my-3 rounded-sm border border-border cursor-zoom-in focus-visible:outline-2 focus-visible:outline-focus ${className ?? ""}`}

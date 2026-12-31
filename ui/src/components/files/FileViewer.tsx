@@ -17,7 +17,7 @@ import {
   GitBranch,
   Pencil,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { FILE_PREVIEW_BYTES } from "@/api/files";
 import type { ArtifactEntry } from "@/api/api.gen";
@@ -90,6 +90,7 @@ export function FileViewer({
   onRestoreActivated,
   showSource = false,
   onShowSourceChange,
+  actions,
 }: {
   projectId: string;
   path: string;
@@ -112,6 +113,7 @@ export function FileViewer({
   onRestoreActivated?: () => void;
   showSource?: boolean;
   onShowSourceChange?: (showSource: boolean) => void;
+  actions?: ReactNode;
 }) {
   const workspace = useWorkspace();
   const { call, api: { projectFileUrl } } = workspace;
@@ -474,6 +476,7 @@ export function FileViewer({
             </IconButton>
           </>
         )}
+        {actions}
       </div>
       {/* Outside the scroll body, unlike its siblings: this state can be
           editable, and the editor's `h-full` would push it out of view. */}

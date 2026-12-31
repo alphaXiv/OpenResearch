@@ -16,6 +16,8 @@ const secureClipboard = (): Pick<Clipboard, "read"> | undefined => navigator.cli
 const isEmptyMedia = (file: File) =>
   file.size === 0 && (isPictureType(file.type) || isVideoType(file.type, file.name) || isAudioType(file.type, file.name) || isPdfType(file.type, file.name));
 
+const DIALOG = "[role=dialog], [role=alertdialog]";
+
 export function useComposerAttachments(
   { embedded, scopeRef }: Chat,
   { stashKey, draft, attachments, composerRef, mountedRef }: Composer,
@@ -82,8 +84,10 @@ export function useComposerAttachments(
   const dropFiles = useRef(addDropped);
   dropFiles.current = addDropped;
   const acceptsDrops = useRef<() => boolean>(() => false);
+  const ownDialog = useRef<() => Element | null>(() => null);
+  ownDialog.current = () => composerRef.current?.dom?.closest(DIALOG) ?? null;
   acceptsDrops.current = () => accepting && composerRef.current !== null
-    && document.querySelector('[role=dialog][aria-modal="true"], [role=alertdialog]') === null;
+    && (ownDialog.current() !== null || document.querySelector('[role=dialog][aria-modal="true"], [role=alertdialog]') === null);
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
     let depth = 0;
@@ -91,7 +95,8 @@ export function useComposerAttachments(
     const claims = (e: DragEvent) => {
       if (!carriesFiles(e) || !acceptsDrops.current()) return false;
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest("[role=dialog], [role=alertdialog]")) return false;
+      const dialog = target?.closest(DIALOG) ?? null;
+      if (dialog !== ownDialog.current()) return false;
       return (target?.closest("[data-side-chat]") != null) === embedded;
     };
     const dragenter = (e: DragEvent) => {

@@ -7,6 +7,7 @@ import { isDemoProjectId, type AgentSelection, type RuntimeInfo } from "@/api/ap
 import type { SearchHit } from "@/api/api.gen";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { useModelName } from "@/components/chat/pickerAgents";
+import { HtmlPopover } from "./HtmlPopover";
 import type { FocusedMessage } from "@/components/chat/Transcript";
 import { projectLabel } from "@/components/projects/NoProject";
 import { NewProjectDialog } from "@/components/projects/ProjectsHome";
@@ -450,7 +451,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     projectName: projectLabel(activeProject),
     mainView: "chat" as const,
     onSelectMainView: selectMainView,
-    onOpenFile: tabs.openFile,
+    onOpenFile: tabs.openChatFile,
     onOpenRun: tabs.openRunLogs,
     onOpenRunPage: tabs.openRunPage,
     runExperimentName,
@@ -601,6 +602,18 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
           </aside>
         )}
       </div>
+      {tabs.htmlPopover && mainView === "chat" && workspaceReady && (
+        <HtmlPopover
+          popover={tabs.htmlPopover}
+          project={activeProject}
+          mainSessionId={activeSessionId}
+          tabs={tabs}
+          swarm={swarm}
+          chat={chat}
+          artifacts={artifacts}
+          narrow={mobile}
+        />
+      )}
     </div>
   );
 }

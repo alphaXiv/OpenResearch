@@ -210,10 +210,13 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
   await send(page, 'Build the dashboard.')
 
   const message = page.locator('.md').filter({ hasText: 'Built' })
+  const link = message.getByRole('button', { name: /dash\.html/ }).first()
+  const embed = message.getByRole('button', { name: /dash\.html/ }).last()
+  const file = page.getByRole('dialog')
+  const pane = file.frameLocator('iframe')
   const paper = page.getByText('Attention is enough.', { exact: true })
   await test.step('find from the focused HTML preview opens its source', async () => {
-    await message.getByRole('button', { name: /dash\.html/ }).click()
-    const file = page.getByRole('region', { name: /^dash\.html/ })
+    await link.click()
     const contents = file.frameLocator('iframe').getByRole('link', { name: 'contents' })
     const loaded = () => expect.poll(() => contents.evaluate((link) => link.ownerDocument.readyState)).toBe('complete')
     await loaded()
@@ -233,13 +236,11 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     await file.getByRole('button', { name: 'Rendered view' }).click()
   })
   await test.step('a page over 16 MB renders to its end', async () => {
-    await message.getByRole('button', { name: /big\.html/ }).click()
-    const pane = page.getByRole('region', { name: /^big\.html/ }).frameLocator('iframe')
+    await file.getByRole('feed').getByRole('button', { name: /big\.html/ }).click()
     await expect(pane.getByText('past 16 MB', { exact: true })).toBeAttached()
   })
-  await test.step('a relative link in the file pane opens its file', async () => {
-    await message.getByRole('button', { name: /dash\.html/ }).click()
-    const pane = page.getByRole('region', { name: /^dash\.html/ }).frameLocator('iframe')
+  await test.step('a relative link in the page opens its file', async () => {
+    await file.getByRole('feed').getByRole('button', { name: /dash\.html/ }).first().click()
     await expect(pane.getByText('script loaded', { exact: true })).toBeVisible()
     await expect(pane.getByRole('img', { name: 'dot' })).toHaveJSProperty('naturalWidth', 1)
     await expect(pane.getByText('end', { exact: true })).toBeAttached()
@@ -248,17 +249,12 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     await expect(pane.getByText('end', { exact: true })).toBeInViewport()
     await pane.getByRole('link', { name: 'paper' }).click()
     await expect(paper).toBeVisible()
+    await expect(file).toBeHidden()
   })
-  const figure = message.frameLocator('iframe')
-  await test.step('a relative link in a chat figure opens its file', async () => {
-    await message.getByRole('button', { name: /dash\.html/ }).click()
-    await expect(paper).toBeHidden()
-    await figure.getByRole('link', { name: 'paper' }).click()
-    await expect(paper).toBeVisible()
-  })
-  await test.step('an outside link opens in a tab of its own', async () => {
+  await test.step('an outside link in an embedded page opens in a tab of its own', async () => {
+    await embed.click()
     const tab = page.context().waitForEvent('page')
-    await figure.getByRole('link', { name: 'site' }).click()
+    await pane.getByRole('link', { name: 'site' }).click()
     await expect(await tab).toHaveTitle(outside)
   })
   site.close()

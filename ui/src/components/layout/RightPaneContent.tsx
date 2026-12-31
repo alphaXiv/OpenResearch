@@ -7,20 +7,19 @@ import { SideChat } from "@/components/chat/SideChat";
 import { SubagentTab } from "@/components/chat/SubagentTab";
 import { ArtifactsTab } from "@/components/files/ArtifactsTab";
 import { CodeTab } from "@/components/files/CodeTab";
-import { FileViewer } from "@/components/files/FileViewer";
 import { WorktreeTab } from "@/components/files/WorktreeTab";
 import { DetailDrawer } from "@/components/runs/DetailDrawer";
 import { ExperimentsTab, type ExperimentsViewState } from "@/components/runs/ExperimentsTab";
 import { SwarmBoardView } from "@/components/swarm/SwarmBoardView";
 import { SwarmScope } from "@/components/swarm/SwarmScope";
 import { Spinner } from "@/components/ui";
+import { FileTab } from "./FileTab";
 import type { RightPaneTabs } from "./useRightPaneTabs";
 import type { Swarms } from "./useSwarms";
 import type { TaskRoute } from "./useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
-import { fileScrollKey, rightTabKey } from "@/utils/workspaceTabs";
+import { rightTabKey } from "@/utils/workspaceTabs";
 
 export function RightPaneContent({ project, route, tabs, swarm, chat, ready, artifacts, experimentsView, onRevealMainChat }: {
   project: Project;
@@ -116,27 +115,16 @@ export function RightPaneContent({ project, route, tabs, swarm, chat, ready, art
   }
   if (rightTab === "terminal") return null;
   if ("path" in rightTab) {
-    const inArtifacts = rightTab.source === "artifacts";
-    const entry = inArtifacts && artifacts ? findArtifactEntry(artifacts.entries, rightTab.path) : null;
     return (
-      <FileViewer
-        {...files.viewerProps(rightTab)}
-        key={fileScrollKey(projectId, activeSessionId, rightTab)}
+      <FileTab
+        file={rightTab}
+        project={project}
+        sessionId={activeSessionId}
+        views={files}
+        artifacts={artifacts}
         remote={remote}
-        projectId={projectId}
-        path={rightTab.path}
-        source={rightTab.source ?? undefined}
-        sessionId={inArtifacts ? activeSessionId ?? undefined : rightTab.sessionId ?? undefined}
-        gitRef={rightTab.ref ?? undefined}
-        line={rightTab.line ?? undefined}
-        branchLabel={inArtifacts || rightTab.source === "abs" ? undefined : rightTab.ref ?? rightTab.branchLabel ?? project.baselineBranch}
-        artifactVersion={entry ? `${entry.modifiedAt}:${entry.size}` : null}
-        artifactEntries={inArtifacts ? artifacts?.entries : undefined}
         onOpenFile={keepOpenAnd((path, sessionId, ref, intent) => openFile(path, sessionId, undefined, undefined, ref, intent))}
-        lineScrollRequest={rightTab.lineScrollRequest}
-        onLineScrollRequestHandled={() => {
-          if (rightTab.lineScrollRequest !== undefined) tabs.setConsumedLine(rightTab.lineScrollRequest);
-        }}
+        onLineScrollRequestHandled={tabs.setConsumedLine}
         onEdit={() => tabs.promoteTab(rightTab)}
       />
     );
@@ -186,7 +174,7 @@ export function RightPaneContent({ project, route, tabs, swarm, chat, ready, art
     );
   }
   if (rightTab.kind === "plan") {
-    return <PlanTab tab={rightTab} route={route} plan={tabs.planTabs.find((tab) => tab.promptId === rightTab.promptId)?.plan} onOpenFile={keepOpenAnd(openFile)} />;
+    return <PlanTab tab={rightTab} route={route} plan={tabs.planTabs.find((tab) => tab.promptId === rightTab.promptId)?.plan} onOpenFile={keepOpenAnd(tabs.openChatFile)} />;
   }
   if (rightTab.kind === "side") return <SideChat {...chat} tab={rightTab} tabs={tabs} route={route} swarm={swarm} />;
   const { sessionId, spawnPartId } = rightTab;
@@ -201,7 +189,7 @@ export function RightPaneContent({ project, route, tabs, swarm, chat, ready, art
       searchQuery={isSearched ? focusedMessage.query : undefined}
       searchNonce={focusedMessage?.nonce}
       searchPartId={focusedMessage?.partId}
-      onOpenFile={keepOpenAnd((path, line, exp, ref, intent) => openFile(path, sessionId, line, exp, ref, intent))}
+      onOpenFile={keepOpenAnd((path, line, exp, ref, intent) => tabs.openChatFile(path, sessionId, line, exp, ref, intent))}
       onOpenRun={keepOpenAnd(openRunLogs)}
       runExperimentName={runExperimentName}
       onOpenExperiment={keepOpenAnd(openExperimentNotes)}

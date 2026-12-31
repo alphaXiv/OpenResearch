@@ -28,11 +28,11 @@ metric is skipped. Pass at least one finite point per metric; use matching steps
 for run comparisons. Import from the directory where you vendored the helper.
 Keep HTML self-contained: no CDN scripts, external fonts, or network dependency.
 
-Embed the result using its path from the Artifacts directory. For a chart
-at the root, the chat link looks like this.
+Link the result using its path from the Artifacts directory. The link opens the
+chart beside the chat. For a chart at the root, it looks like this.
 
 ```markdown
-![Learning-rate comparison](artifacts/loss.html)
+[Learning-rate comparison](artifacts/loss.html)
 ```
 
 ## Graph templates

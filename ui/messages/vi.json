@@ -22,6 +22,7 @@
   "projects_delete_artifacts_kept": "Tệp đầu ra sẽ được giữ lại trừ khi bạn chọn tùy chọn bên dưới. Các thư mục tệp đầu ra trống sẽ tự động bị xóa.",
   "projects_delete_artifacts_remove": "Xóa vĩnh viễn các tệp đầu ra của dự án này",
   "app_close_panel": "Đóng ngăn",
+  "app_open_in_panel": "Mở trong bảng bên",
   "app_current_task": "Nhiệm vụ hiện tại",
   "app_entire_project": "Toàn bộ dự án",
   "app_filter_experiments": "Lọc thí nghiệm",

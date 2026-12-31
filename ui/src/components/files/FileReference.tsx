@@ -3,11 +3,12 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, FileCode } from "lucide-react";
+import { ChevronDown, FileCode, Globe } from "lucide-react";
 import { createContext, useContext, useMemo, useState, type ReactNode, type ComponentProps } from "react";
 import { ltr } from "@/utils/i18n";
 import { RuntimeContext } from "@/components/layout/RemoteRuntime";
 import { ARTIFACTS_PREFIX, artifactFiles, GLOB_CHARS, resolveArtifactReference, resolveFileReference, type FileResolution } from "@/utils/files/fileReferences";
+import { isHtmlFile } from "./FileTypeIcon";
 import { splitMentionPath } from "@/utils/chat/fileMentions";
 import { isWindowsDrivePath, splitLineSuffix } from "@/utils/files/markdownTarget";
 import { m } from "@/paraglide/messages.js";
@@ -78,10 +79,11 @@ function useChipFileActions(path: string, exp: string | undefined) {
   };
 }
 
-function FileChipButton({ label, children, ...props }: { label: string } & ComponentProps<"button">) {
+function FileChipButton({ label, html = false, children, ...props }: { label: string; html?: boolean } & ComponentProps<"button">) {
+  const Icon = html ? Globe : FileCode;
   return (
     <button {...props} className="file-chip group/chip inline-flex max-w-full items-center gap-1 rounded-xs text-accent-blue-strong">
-      <FileCode size={12} className="flex-none" />
+      <Icon size={12} className="flex-none" />
       <span className="min-w-0 truncate underline decoration-(color:--link-underline) decoration-1 underline-offset-2 group-hover/chip:decoration-current group-focus-visible/chip:decoration-current group-disabled/chip:no-underline">{label}</span>
       {children}
     </button>
@@ -97,7 +99,7 @@ export function FileChip({ path, line, exp, onOpenFile }: {
   const name = path.split("/").pop() || path;
   const label = line != null ? `${name}:${line}` : name;
   if (onOpenFile) return <OpenableFileChip path={path} line={line} exp={exp} label={label} onOpenFile={onOpenFile} />;
-  return <FileChipButton label={label} title={path} disabled />;
+  return <FileChipButton label={label} html={isHtmlFile(path)} title={path} disabled />;
 }
 
 function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
@@ -113,7 +115,8 @@ function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
     <>
       <FileChipButton
         label={label}
-        title={m.a11y_open_file_in_panel({ path: ltr(path) })}
+        html={isHtmlFile(path)}
+        title={isHtmlFile(path) ? m.run_media_open({ name: ltr(path) }) : m.a11y_open_file_in_panel({ path: ltr(path) })}
         {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
           onOpenFile(path, line, exp, undefined, intent),
         )}

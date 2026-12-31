@@ -22,6 +22,7 @@
   "projects_delete_artifacts_kept": "Artifacts are kept unless you select the option below. Empty artifact folders are removed automatically.",
   "projects_delete_artifacts_remove": "Permanently delete this project's artifact files",
   "app_close_panel": "Close panel",
+  "app_open_in_panel": "Open in side panel",
   "app_current_task": "Current task",
   "app_entire_project": "Entire project",
   "app_filter_experiments": "Filter experiments",

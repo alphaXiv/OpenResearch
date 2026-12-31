@@ -10,7 +10,7 @@ import { fileMentionContext } from "@/utils/chat/fileMentions";
 
 export type Composer = ReturnType<typeof useComposer>;
 
-export function useComposer({ projectId, activeId, embedded, sideParentSessionId, sessions, sessionsLoaded }: Chat) {
+export function useComposer({ projectId, activeId, embedded, sideParentSessionId, sessions, sessionsLoaded }: Chat, sharedDraftKey?: string) {
   const { composers, deletedSessionIds } = useWorkspace();
   const composerRef = useRef<ComposerEditorHandle>(null);
   const mountedRef = useRef(false);
@@ -18,9 +18,9 @@ export function useComposer({ projectId, activeId, embedded, sideParentSessionId
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  const stashKey = embedded
+  const stashKey = sharedDraftKey ?? (embedded
     ? activeId ? `side:${activeId}` : `${projectId}:side:${sideParentSessionId ?? "new"}`
-    : activeId ?? `${projectId}:new`;
+    : activeId ?? `${projectId}:new`);
   const stash = useSyncExternalStore(composers.subscribe, () => composers.stashOf(stashKey));
   const { draft } = stash;
   const edit = useCallback((change: Partial<ComposerStash>) => composers.edit(stashKey, change), [composers, stashKey]);
@@ -64,7 +64,10 @@ export function useComposer({ projectId, activeId, embedded, sideParentSessionId
       if (composers.stashOf(stashKey).draft === prefill) composers.edit(stashKey, { draft: "" });
     };
   }, [composers, stashKey, prefill]);
-  useEffect(() => () => composers.leave(stashKey), [composers, stashKey]);
+  useEffect(() => {
+    if (sharedDraftKey) return undefined;
+    return () => composers.leave(stashKey);
+  }, [composers, stashKey, sharedDraftKey]);
 
   const shellCommand = bashCommand(draft);
   const bashMode = shellCommand !== null;

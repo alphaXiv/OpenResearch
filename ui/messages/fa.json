@@ -22,6 +22,7 @@
   "projects_delete_artifacts_kept": "فایل‌های خروجی حفظ می‌شوند مگر اینکه گزینهٔ زیر را انتخاب کنید. پوشه‌های خروجی خالی به‌طور خودکار حذف می‌شوند.",
   "projects_delete_artifacts_remove": "حذف دائمی فایل‌های خروجی این پروژه",
   "app_close_panel": "بستن پنل",
+  "app_open_in_panel": "باز کردن در پنل کناری",
   "app_current_task": "وظیفهٔ فعلی",
   "app_entire_project": "کل پروژه",
   "app_filter_experiments": "فیلتر آزمایش‌ها",

@@ -22,6 +22,7 @@
   "projects_delete_artifacts_kept": "تُحفظ الملفات الناتجة ما لم تحدد الخيار أدناه. تُحذف مجلدات الملفات الناتجة الفارغة تلقائيًا.",
   "projects_delete_artifacts_remove": "حذف ملفات النتائج لهذا المشروع نهائيًا",
   "app_close_panel": "إغلاق اللوحة",
+  "app_open_in_panel": "فتح في اللوحة الجانبية",
   "app_current_task": "المهمة الحالية",
   "app_entire_project": "المشروع بالكامل",
   "app_filter_experiments": "تصفية التجارب",

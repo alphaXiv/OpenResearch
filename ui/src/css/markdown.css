@@ -128,10 +128,6 @@
   margin-inline: auto;
 }
 
-.msg-assistant .md figure:has(.inline-html-figure) {
-  width: 100%;
-}
-
 :root[data-colored-markdown="on"] .md :is(strong, em) {
   color: var(--md-emphasis);
 }

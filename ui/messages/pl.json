@@ -22,6 +22,7 @@
   "settings_cpu_cores": "Rdzenie CPU: {count}",
   "settings_gpu_count": "GPU × {count}",
   "app_close_panel": "Zamknij panel",
+  "app_open_in_panel": "Otwórz w panelu bocznym",
   "app_current_task": "Bieżące zadanie",
   "app_entire_project": "Cały projekt",
   "app_filter_experiments": "Filtruj eksperymenty",

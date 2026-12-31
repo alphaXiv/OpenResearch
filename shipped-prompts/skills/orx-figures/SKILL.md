@@ -47,8 +47,9 @@ beside its output (`figs/loss_curve.py` → `figs/loss_curve.pdf`,
 `figs/loss_curve.svg`), so the figure can be corrected when a reviewer asks for
 one more seed.
 
-Show every new image figure inline in the handoff, SVGs and HTML charts
-included, and keep its clickable file link: `![Description](artifacts/figure.svg)`.
+Show every new image figure inline in the handoff, SVGs included, and keep its
+clickable file link: `![Description](artifacts/figure.svg)`. Link HTML charts
+with `[Description](artifacts/chart.html)`; they open beside the chat.
 Link CSV/JSON evidence alongside it, and reuse a run's ready-made chart rather
 than regenerating it.
 
