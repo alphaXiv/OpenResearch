@@ -163,7 +163,6 @@ impl Turns {
                     );
                 }
             }
-            host.cancel_pending_permissions(&session_id);
             let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
@@ -320,6 +319,7 @@ impl Turns {
                     let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
             }
+            host.cancel_pending_permissions(&session_id);
             let _ = host.permissions().resolve_stale_prompts(&session_id);
             if user {
                 host.record_interruption(&session_id);
