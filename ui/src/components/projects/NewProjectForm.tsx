@@ -13,7 +13,7 @@ import type { Project, AgentSelection } from "@/api/api";
 import type { FastPaperHit, ResolvedPaper } from "@/api/api.gen";
 import { Button, SEGMENTED_CLASS_NAME } from "@/components/ui";
 import { PaperTitle } from "./PaperTitle";
-import { defaultSelection } from "@/components/chat/ModelPicker";
+import { defaultSelection } from "@/utils/chat/modelSelection";
 
 export function useDebouncedValue(value: string, delay: number) {
   const [debounced, setDebounced] = useState(value);

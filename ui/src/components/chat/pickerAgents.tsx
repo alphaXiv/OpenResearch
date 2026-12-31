@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { AgentIcon, AgentSelection, FoundProvider, Harness, LocalModelConnection, OpenCodeProvider } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 import { groupModelLines, type ModelOffer } from "@/utils/chat/modelLines";
-import { harnessDisplayName, harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
+import { FREE_PROVIDER, harnessDisplayName, harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { BRAND_ICON, type Logo } from "@/components/settings/AgentIcon";
 import { profileTile, providerRank, providerTile } from "@/utils/agentProviders";
@@ -23,7 +23,6 @@ export interface PickerAgent {
   provider?: string;
 }
 
-const FREE_PROVIDER = "opencode";
 const HOSTED_PREFIX = "openresearch-";
 
 const modelProvider = (model: string) => {
@@ -61,10 +60,6 @@ export function foundProviderMark(provider: FoundProvider): AgentMark & { name: 
   const { tile } = providerTile({ id: provider.id, name: provider.id });
   const known = "letter" in tile.mark ? undefined : { name: tile.name, logo: (size: number) => <TileMark tile={tile} size={size} /> };
   return foundProviderLook(provider, known);
-}
-
-export function agentOff(h: Harness) {
-  return h.id === "opencode" ? Boolean(h.offProviders?.includes(FREE_PROVIDER)) : Boolean(h.off);
 }
 
 export function listedSignedOut(h: Harness) {

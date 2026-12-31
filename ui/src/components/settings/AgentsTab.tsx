@@ -4,7 +4,7 @@ import { mutUpdateUiState } from "@/mutations/settings";
 import { MessageSquare } from "lucide-react";
 import { modelLabel, tidyModelName } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { ModelMark } from "./HarnessLogo";
 import { ModelSettings } from "./ModelSettings";
 import { Switch } from "@/components/ui";
@@ -94,9 +94,7 @@ function AutoReviewerRow() {
             const model = opencode.models.find((item) => item.id === choice.id);
             return model ? <ModelMark model={model} harness="opencode" size={16} /> : <MessageSquare size={16} className="block shrink-0 text-muted" aria-hidden="true" />;
           }}
-          variant="field"
           floating
-          dropDown
           onSelect={(id) => mutUpdateUiState.run(workspace, { opencodeReviewModel: id })}
         />
       </div>

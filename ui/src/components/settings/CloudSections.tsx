@@ -13,7 +13,7 @@ import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import type { TeamPlan } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { useDebouncedValue } from "@/components/projects/NewProjectForm";
 import { Badge, Button, ButtonLink, DialogActions, Input, LoadingRow, Spinner, Tooltip } from "@/components/ui";
 import { SettingsNote } from "./SettingsNote";
@@ -250,9 +250,7 @@ export function VercelSection() {
               <OptionPicker
                 choices={scopes.teams.map((item) => ({ id: item.id, label: item.name }))}
                 value={teamId}
-                variant="field"
                 floating
-                dropDown
                 disabled={locked || saving}
                 onSelect={(id) => {
                   setPickedTeam(id);
@@ -266,9 +264,7 @@ export function VercelSection() {
               <OptionPicker
                 choices={projectChoices}
                 value={projectId}
-                variant="field"
                 floating
-                dropDown
                 disabled={locked || saving || finding}
                 onSelect={setPickedProject}
               />
@@ -623,9 +619,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                     value={settings.namespaceError ? null : (settings.namespace ?? settings.username)}
                     placeholder={m.settings_hf_namespace_choose()}
                     ariaLabelledBy={namespaceLabelId}
-                    variant="field"
                     floating
-                    dropDown
                     disabled={settings.namespaceSource === "env" || busy}
                     onSelect={(id) => void chooseNamespace(id)}
                   />
