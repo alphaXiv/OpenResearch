@@ -176,6 +176,16 @@ impl ChatsDb<'_> {
             == 1)
     }
 
+    pub fn chat_subscription_active(self, subscriber: &str, target: &str) -> Result<bool> {
+        use schema::chat_subscriptions as s;
+        Ok(diesel::select(diesel::dsl::exists(
+            s::table
+                .find((subscriber, target))
+                .filter(s::paused.eq(false)),
+        ))
+        .get_result(&mut *self.conn())?)
+    }
+
     pub fn list_chat_subscriptions(
         self,
         subscriber: Option<&str>,
