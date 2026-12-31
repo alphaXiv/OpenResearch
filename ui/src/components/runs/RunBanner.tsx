@@ -5,7 +5,7 @@ import type { Run, SwarmMember } from "@/api/api";
 import type { RunBannerLevel } from "@/api/api.gen";
 import { hostForRun } from "@/queries/engineHosts";
 import { m } from "@/paraglide/messages.js";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 import { runActive } from "@/utils/runs/runDisplay";
 import { plainSentence } from "@/utils/runs/monitor/format";
 import { runModel, statedFlag, type RunModel } from "@/utils/runs/monitor/model";

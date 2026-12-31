@@ -8,14 +8,15 @@ import { fmtClock } from "@/utils/i18n";
 import { harnessDisplayName } from "@/utils/chat/modelSelection";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
-import { mutRefreshUsage } from "@/queries/settings";
+import { mutRefreshUsage } from "@/mutations/settings";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { BRAND_ICON, AgentIconTile } from "./AgentIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { HarnessSetupDialog } from "./HarnessSetupDialog";
 import { harnessLabel } from "@/components/chat/ModelPicker";
 import { harnessMark } from "@/components/chat/pickerAgents";
-import { Button, showAlert, Tooltip } from "@/components/ui";
+import { Button, Tooltip } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { cn } from "@/components/ui/cn";
 import { errorText } from "@/utils/errorText";
 

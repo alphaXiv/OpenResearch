@@ -1,5 +1,5 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, CircleCheck, CreditCard, KeyRound, Laptop, Link2, Plus, Search, TriangleAlert } from "lucide-react";

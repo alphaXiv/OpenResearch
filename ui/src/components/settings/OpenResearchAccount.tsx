@@ -1,4 +1,4 @@
-import { OpenResearchAccountError } from "@/api/api";
+import { OpenResearchAccountError } from "@/api/apiErrors";
 import type { CurrentUser } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { useOwnName } from "@/components/swarm/YouMark";

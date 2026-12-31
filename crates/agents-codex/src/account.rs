@@ -760,7 +760,6 @@ pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
             cmd.args(["plugin", "list", "--json"])
                 .env("CODEX_HOME", login_folder.as_ref().unwrap_or(&worker_home))
                 .current_dir(std::env::temp_dir())
-                .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
             let output = tokio::time::timeout(Duration::from_secs(5), cmd.output())

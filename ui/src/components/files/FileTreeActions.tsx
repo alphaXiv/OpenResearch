@@ -12,7 +12,8 @@ import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { Input, MenuItem, showAlert } from "@/components/ui";
+import { Input, MenuItem } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 import { useFileManagerLabel } from "@/hooks/useFileManagerLabel";
 import { isWindowsDrivePath } from "@/utils/files/markdownTarget";
 

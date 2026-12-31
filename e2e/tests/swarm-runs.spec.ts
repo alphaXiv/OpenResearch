@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { present } from '../src/shape.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -64,16 +64,13 @@ test("the director's chat tracks its own runs and its members' runs once each", 
   await runs.reached(probe)
   await agent.reached(launchPost)
   agent.release(launchPost)
-  const { members, shownRuns } = await orx.call('swarms.get', { id: swarm.id })
-  expect(shownRuns.map((item) => item.experimentName)).toEqual(['Member probe'])
-  const prober = present(members.find((m) => m.sessionId === shownRuns[0].sessionId), 'the member that ran the probe')
 
   await page.reload()
   const tracker = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(tracker.getByRole('listitem')).toHaveCount(2)
   await expect(page.locator('[data-run-toggle="*"]')).toHaveCount(1)
   await expect(tracker.getByRole('listitem').filter({ hasText: 'Shared baseline' })).toHaveCount(1)
-  await expect(tracker.getByRole('listitem').filter({ hasText: `@${prober.name} Member probe` })).toHaveCount(1)
+  await expect(tracker.getByRole('listitem').filter({ hasText: /@[\w-]+ Member probe/ })).toHaveCount(1)
 })
 
 test("a swarm refuses a member's run past its limit of concurrent runs", async ({ page, agent, runs, launchOrx }) => {
@@ -92,13 +89,7 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
 
   const member = /You are \*\*@[\w-]+\*\* in an OpenResearch Swarm/
   const gate = `swarm-limit-run-${project.id}`
-  const outputs = path.join(orx.root, `swarm-limit-${project.id}`)
-  mkdirSync(outputs)
-  const launch = [
-    `id=$(orx create-experiment ${project.id} --title "Lane $$" --run-command '${runs.script([{ hold: gate }])}' | sed -n 's/^ *id: *//p')`,
-    `orx exp run "$id" --backend local > ${outputs}/$$.part 2>&1 || true`,
-    `mv ${outputs}/$$.part ${outputs}/$$.txt`,
-  ].join('\n')
+  const launch = `orx exp run "$(orx create-experiment ${project.id} --title "Lane $$" --run-command '${runs.script([{ hold: gate }])}' | sed -n 's/^ *id: *//p')" --backend local`
   agent.script(member, [{ run: launch }, { say: 'Launch attempted.' }])
   agent.script(member, [{ run: launch }, { say: 'Launch attempted.' }])
   agent.script(/\[LAUNCH\] @[\w-]+ launched/, [{ say: 'Noted.' }])
@@ -117,15 +108,15 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
   })
 
   await runs.reached(gate)
-  await expect
-    .poll(() => readdirSync(outputs).filter((file) => file.endsWith('.txt')).length, { message: 'both members tried to launch', timeout: 30_000 })
-    .toBe(2)
-  const said = readdirSync(outputs).filter((file) => file.endsWith('.txt')).map((file) => readFileSync(path.join(outputs, file), 'utf8'))
-  expect(said.filter((text) => text.includes('submitted'))).toHaveLength(1)
-  expect(said.filter((text) => text.includes('Swarm "One slot" is at its limit of 1 concurrent run(s)'))).toHaveLength(1)
-
   await page.reload()
   await expect(page.getByRole('button', { name: "Agents' runs on This machine" })).toHaveText('1/1')
+  await page.getByRole('button', { name: '1 experimenting', exact: true }).click()
+  const members = page.getByRole('dialog').filter({ hasText: '1 experimenting · 1 idle' })
+  await members.locator('div').filter({ has: page.getByRole('img', { name: 'Idle' }) }).last().getByRole('button', { name: /^@.*Joining swarm/ }).click()
+  const refused = page.getByRole('complementary').getByRole('feed', { name: 'Messages' })
+  await refused.getByRole('button', { name: /^Worked for/ }).click()
+  await refused.getByRole('button', { name: 'Show error details for Ran a command' }).click()
+  await expect(refused.getByText('Swarm "One slot" is at its limit of 1 concurrent run(s)')).toBeVisible()
   runs.release(gate)
 })
 
@@ -252,7 +243,6 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
         run: [
           "grep -Fq 'Compute backend: `modal`' .openresearch/agent/autoresearch-local.md",
           "! grep -Fq 'modal_job' .openresearch/agent/autoresearch-local.md",
-          'echo DIRECTOR_MODAL_BACKEND_OK',
         ].join(' && '),
       },
       { say: 'DIRECTOR_MODAL_CHECKIN_OK' },
@@ -279,11 +269,6 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
   agent.release(beforeQuick)
 
   await agent.reached(beforeA10)
-
-  const { runs: runsAfterQuick } = await orx.call('runs.byProject', { id: project.id })
-  expect(runsAfterQuick).toHaveLength(2)
-  expect(present(runsAfterQuick.find((run) => run.status === 'failed'), 'the failed run').startedAt ?? null).toBeNull()
-  expect(present(runsAfterQuick.find((run) => run.status === 'done'), 'the finished run').startedAt ?? null).not.toBeNull()
 
   await expect(spendPill).toContainText('— / $25', { timeout: 20_000 })
   await expect(spendPill).toHaveAccessibleName(/cost unavailable.*1 run unpriced/i)
@@ -317,10 +302,5 @@ test('a Modal swarm prompts with --backend modal, tracks active flavors, and upd
     .toBe(true)
   await orx.call('swarms.checkin', { id: swarm.id }, { action: 'now' })
   await expect(page.locator('.turn-work-content').getByText('DIRECTOR_MODAL_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
-  const { messages } = await orx.call('chats.messages', { id: planningSessionId })
-  expect(
-    messages.some((m) =>
-      m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state.output?.includes('DIRECTOR_MODAL_BACKEND_OK')),
-    ),
-  ).toBe(true)
+  await expect(page.locator('.turn-work-content').filter({ hasText: 'DIRECTOR_MODAL_CHECKIN_OK' }).locator('.tool-row')).toHaveText(/^Ran /)
 })

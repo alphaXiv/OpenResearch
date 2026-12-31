@@ -1,5 +1,5 @@
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutCancelRun } from "@/queries/projects";
+import { mutCancelRun } from "@/mutations/projects";
 import { confirmStop } from "@/utils/runs/confirmStop";
 import { m } from "@/paraglide/messages.js";
 import { ChartLine, ChevronDown, CircleStop, ExternalLink, ScrollText } from "lucide-react";

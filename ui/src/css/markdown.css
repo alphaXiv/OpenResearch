@@ -1,0 +1,159 @@
+@layer utilities {
+  .md {
+    > :first-child {
+      @apply mt-0;
+    }
+
+    > :last-child {
+      @apply mb-0;
+    }
+
+    :is(h1, h2, h3, h4) {
+      @apply mx-0 mt-3 mb-1.5 text-prose-emphasis font-semibold;
+    }
+
+    p {
+      @apply mx-0 my-2.5;
+    }
+
+    strong {
+      @apply font-semibold text-text;
+    }
+
+    :is(ul, ol) {
+      @apply mx-0 my-1.5 ps-5.5;
+    }
+
+    li::marker {
+      @apply text-text;
+    }
+
+    blockquote {
+      @apply mx-0 my-1.5 border-s-[3px] border-s-border py-0.5 ps-2.5 pe-0 text-subtext;
+    }
+
+    code {
+      @apply rounded-xs border border-border-variant bg-surface px-1 py-px font-mono font-normal text-text;
+    }
+
+    :is(code, .mention-chip) {
+      @apply text-sm;
+    }
+
+    pre {
+      @apply overflow-x-auto rounded-md border border-border-muted bg-surface px-3 py-2 text-sm text-text;
+    }
+
+    pre code {
+      @apply border-0 bg-transparent bg-none p-0 font-normal text-inherit;
+    }
+
+    table {
+      @apply mx-0 my-2.5 block w-max max-w-full border-collapse overflow-x-auto rounded-md border border-border text-sm;
+    }
+
+    :is(th, td) {
+      @apply border-b border-b-border-variant px-3.5 py-2 text-start break-normal break-words text-text;
+    }
+
+    thead th {
+      @apply border-b-border bg-surface font-medium;
+    }
+
+    tr:last-child td {
+      @apply border-b-0;
+    }
+
+    tbody tr:hover td {
+      @apply bg-surface;
+    }
+
+    .katex {
+      @apply text-prose-emphasis;
+    }
+
+    .katex-display {
+      @apply mx-0 my-3 overflow-x-auto overflow-y-hidden px-0 py-0.5;
+    }
+  }
+}
+
+.md :where(p, h1, h2, h3, h4, li, th, td, blockquote) {
+  unicode-bidi: plaintext;
+}
+
+.md .file-chip {
+  margin-inline: 1px;
+  padding-block: 0.5px;
+}
+
+.md :is(a, .file-link) {
+  font: inherit;
+  color: var(--accent-blue-strong);
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+  opacity: 1;
+  text-decoration-line: underline;
+  text-decoration-color: var(--link-underline);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.md :is(a, .file-link):is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
+
+.md :is(a, .file-link) code {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.msg-assistant .md table {
+  margin-block: 14px;
+  margin-inline: auto;
+}
+
+.msg-assistant .md th,
+.msg-assistant .md td {
+  padding-block: 10px;
+}
+
+.msg-assistant .md figure {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.msg-assistant .md figure:has(.inline-html-figure) {
+  width: 100%;
+}
+
+:root[data-colored-markdown="on"] .md :is(strong, em) {
+  color: var(--md-emphasis);
+}
+
+/* Opaque, with block padding that bridges the leading, so wrapped lines read as one block. */
+:root[data-colored-markdown="on"] .md .strong-em {
+  color: var(--md-strong-em);
+  background: var(--md-strong-em-bg);
+  padding-block: 0.25em;
+  padding-inline: 0.15em;
+  border-radius: 0.2em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.msg-assistant .md img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.md[data-streaming="true"] .katex-error {
+  visibility: hidden;
+}

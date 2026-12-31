@@ -8,6 +8,7 @@ import noSerialMode from './oxlint-rules/no-serial-mode.ts'
 import noSleep from './oxlint-rules/no-sleep.ts'
 import noToPass from './oxlint-rules/no-to-pass.ts'
 import noUnconditionalSkip from './oxlint-rules/no-unconditional-skip.ts'
+import requireOnScreenCheck from './oxlint-rules/require-on-screen-check.ts'
 import themeTokensOnly from './oxlint-rules/theme-tokens-only.ts'
 
 export default {
@@ -23,6 +24,7 @@ export default {
     'no-sleep': noSleep,
     'no-to-pass': noToPass,
     'no-unconditional-skip': noUnconditionalSkip,
+    'require-on-screen-check': requireOnScreenCheck,
     'theme-tokens-only': themeTokensOnly,
   },
 }

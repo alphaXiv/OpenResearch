@@ -52,7 +52,7 @@ async function download({ version, sha256 }: { version: string; sha256: Record<s
     await run('curl', ['--fail', '--silent', '--show-error', '--location', '--retry', '5', '--retry-all-errors', '--proto', '=https', '--output', file, archive(version)])
     const actual = createHash('sha256').update(readFileSync(file)).digest('hex')
     if (actual !== sha256[PLATFORM]) throw new Error(`${name}.tar.gz has SHA-256 ${actual}, expected ${sha256[PLATFORM]}`)
-    await run('tar', ['-xzf', file, '-C', unpacked])
+    await run('tar', ['--no-same-owner', '-xzf', file, '-C', unpacked])
     renameSync(path.join(unpacked, name, 'orx'), binary)
   } finally {
     rmSync(unpacked, { recursive: true })
@@ -75,7 +75,7 @@ if (unpinned) {
   releases.push({ version, sha256: { [PLATFORM]: unpinned } })
   process.env.ORX_E2E_UNPINNED_RELEASE = '1'
 }
-const builds: Promise<unknown>[] = [run('cargo', ['build', '--locked']), run('cargo', ['build', '--locked', '--release', '--config', 'profile.release.strip=true', '-p', 'orx-host']), ...releases.map(download)]
+const builds: Promise<unknown>[] = [run('cargo', ['build', '--locked']), run('cargo', ['build', '--locked', '--release', '--config', 'profile.release.strip=true', '-p', 'supervisor']), ...releases.map(download)]
 if (rebuildUi) builds.push(run('pnpm', ['exec', 'vite', 'build'], UI))
 
 const results = await Promise.allSettled(builds)

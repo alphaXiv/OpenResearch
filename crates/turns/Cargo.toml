@@ -19,7 +19,7 @@ diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
 projects = { path = "../projects" }
-keep = { path = "../keep" }
+keeper-client = { path = "../keeper-client" }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
