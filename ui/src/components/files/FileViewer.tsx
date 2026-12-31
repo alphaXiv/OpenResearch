@@ -21,13 +21,12 @@ import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } 
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { FILE_PREVIEW_BYTES } from "@/api/files";
 import type { ArtifactEntry } from "@/api/api.gen";
-import { useFileBuffer } from "@/hooks/useFileBuffer";
-import { useFileDiskSync } from "@/hooks/useFileDiskSync";
-import { useFileLinks, type OpenViewerFile } from "@/hooks/useFileLinks";
-import { useResolvedFile, type LoadedFile } from "@/hooks/useResolvedFile";
+import { useFileBuffer } from "./useFileBuffer";
+import { useFileDiskSync } from "./useFileDiskSync";
+import { useFileLinks, type OpenViewerFile } from "./useFileLinks";
+import { useResolvedFile, type LoadedFile } from "./useResolvedFile";
 import { confirmingFileDiscard, type FileBufferSession } from "@/utils/files/fileSync";
-import { useLatexCompile } from "@/hooks/useLatexCompile";
-import { useOsFileAction } from "@/hooks/useOsFileAction";
+import { useLatexCompile } from "./useLatexCompile";
 import { useOverleafSync } from "@/hooks/useOverleafSync";
 import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
@@ -50,6 +49,23 @@ const NO_ARTIFACT_ENTRIES: ArtifactEntry[] = [];
 export interface FileScrollPosition {
   top: number;
   left: number;
+}
+
+function useOsFileAction(run: () => Promise<unknown>) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const trigger = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await run();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, trigger };
 }
 
 export function FileViewer({

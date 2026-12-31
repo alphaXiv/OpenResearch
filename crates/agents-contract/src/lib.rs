@@ -20,6 +20,7 @@ use keeper_client::KeptHandle;
 use system::error::{Error, Result};
 
 mod harness;
+pub mod icon;
 mod info;
 pub mod native_chats;
 mod one_shot;

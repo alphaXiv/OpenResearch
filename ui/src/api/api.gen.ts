@@ -254,6 +254,8 @@ export type DismissReq = { id: string };
 
 export type Dismissed = { dismissed: boolean };
 
+export type Does = "stop" | "ask";
+
 export type Done = { ok: boolean };
 
 export type Edit = { name?: string | null; logo?: string | null; icon?: unknown };
@@ -654,6 +656,8 @@ export type ProjectGit = { path: string; gitVersion?: string | null; initialized
 
 export type ProjectGithub = { ghInstalled: boolean; authenticated: boolean; enabled: boolean; owner: string; repo: string; url?: string | null; syncStatus?: string | null };
 
+export type ProjectIcon = AgentIcon | { color?: AgentIconColor; file: string };
+
 export type ProjectIdPath = { id: string };
 
 export type ProjectLink = { signedIn: boolean; sharedProject?: PublishedProject | null };
@@ -678,7 +682,7 @@ export type ProjectSettings = { compute?: ComputeDefault | null; agent?: StoredA
 
 export type ProjectSettingsEdit = { compute?: ComputeDefault | null; agent?: StoredAgentSelectionReq | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults | null; k8sNamespace?: string | null };
 
-export type ProjectView = { id: string; name: string; slug: string; githubOwner: string; githubRepo: string; githubSyncEnabled: boolean; baselineBranch: string; repoPath: string; runCommand?: string | null; paperId?: string | null; icon?: unknown; proposal?: string | null; createdAt: number; updatedAt: number; artifactsDir: string; filesDir: string; path: string; githubEnabled: boolean; scratch: boolean; unnamed: boolean; githubUrl?: string | null };
+export type ProjectView = { id: string; name: string; slug: string; githubOwner: string; githubRepo: string; githubSyncEnabled: boolean; baselineBranch: string; repoPath: string; runCommand?: string | null; paperId?: string | null; icon?: ProjectIcon; proposal?: string | null; createdAt: number; updatedAt: number; artifactsDir: string; filesDir: string; path: string; githubEnabled: boolean; scratch: boolean; unnamed: boolean; githubUrl?: string | null };
 
 export type ProjectWithGit = { project: ProjectView; git: ProjectGit };
 
@@ -764,6 +768,8 @@ export type ReviseRequest = { experimentId: string };
 
 export type Revised = { run: ApiRun; revising: boolean };
 
+export type Rule = { name: string; text: string; does: Does };
+
 export type RunBannerLevel = "line" | "strip";
 
 export type RunDir = { host?: string | null; dir: string };
@@ -776,7 +782,7 @@ export type RunLogPage = { kind: "data"; len: number | null; ident: string; star
 
 export type RunMetrics = { run: string; project: string; dashboardUrl?: string | null; loggedSteps?: number | null; lastStep?: number | null; group?: string | null; config?: Record<string, unknown> | null; alerts: unknown[]; metrics: MetricSummary[]; otherMetrics: string[]; errors: string[] };
 
-export type RunOutcome = { by: StopBy; at: number; reason: string | null; rule?: unknown };
+export type RunOutcome = { by: StopBy; at: number; reason: string | null; rule?: Rule };
 
 export type RunPath = { id: string };
 
@@ -1024,6 +1030,8 @@ export type SwarmPath = { id: string };
 
 export type SwarmPostMeta = { kind: string; runId?: string | null; experimentId?: string | null; slug?: string | null; ownerMemberId?: string | null; ownerName?: string | null; reviewerMemberId?: string | null; reviewerName?: string | null; crossLab?: boolean; summary?: string | null; frontier?: boolean; signal?: string | null; status?: string | null; provider?: SwarmProvider | null; resetsAt?: number | null; questionId?: string | null };
 
+export type SwarmProposedAgent = { harness: HarnessId; profileId?: string | null; model: string; reasoningLevel?: string | null; count: number; role?: string | null };
+
 export type SwarmProvider = { harness: HarnessId; profile?: string | null };
 
 export type SwarmQuestionOption = { label: string; description?: string | null };
@@ -1031,6 +1039,8 @@ export type SwarmQuestionOption = { label: string; description?: string | null }
 export type SwarmQuestionPath = { id: string; question_id: string };
 
 export type SwarmQuestionStatus = "open" | "answered" | "dismissed";
+
+export type SwarmSetupProposal = { title: string; goal: string; kickoffNotes?: string | null; agents?: SwarmProposedAgent[]; computeBackend?: string | null; maxConcurrentRuns?: number | null; spendLimitUsd?: number | null; computeSpendLimitUsd?: number | null; timeLimitMs?: number | null; autoPostRuns?: boolean; assignReviewers?: boolean; revision?: number };
 
 export type SwarmShownRun = { sessionId: string; run: ApiRun; experimentName: string | null; experimentSlug: string; runNo: number; runCount: number };
 
@@ -1132,7 +1142,7 @@ export type WireMessage = { id: string; role: string; parts: WirePart[]; created
 
 export type WirePart = { id: string; type: string; text?: string; phase?: MessagePhase | null; tool?: string; state?: WireToolState | null; prompt?: WirePrompt | null; children?: WirePart[]; orx?: OrxSource | null; sentAt?: number | null };
 
-export type WirePrompt = { nativeChoices?: NativePermissionChoice[]; kind: string; resolved?: boolean; plan?: string; synthesized?: boolean; tool?: string; toolInput?: unknown; question?: string; header?: string; options?: WireQuestionOption[]; multiSelect?: boolean; planExit?: boolean; nativeId?: string; answers?: string[]; approved?: boolean; note?: string; annotations?: TextAnnotation[]; answeredBy?: string; variables?: EnvRequestVar[]; instructions?: string; instructionsVersion?: string; diff?: string; swarmSetup?: unknown };
+export type WirePrompt = { nativeChoices?: NativePermissionChoice[]; kind: string; resolved?: boolean; plan?: string; synthesized?: boolean; tool?: string; toolInput?: unknown; question?: string; header?: string; options?: WireQuestionOption[]; multiSelect?: boolean; planExit?: boolean; nativeId?: string; answers?: string[]; approved?: boolean; note?: string; annotations?: TextAnnotation[]; answeredBy?: string; variables?: EnvRequestVar[]; instructions?: string; instructionsVersion?: string; diff?: string; swarmSetup?: SwarmSetupProposal };
 
 export type WireQuestionOption = { label: string; description?: string };
 

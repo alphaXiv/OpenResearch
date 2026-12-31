@@ -29,7 +29,7 @@ import { MediaPreview, mediaPreviewKind, type MediaPreviewKind } from "./MediaPr
 import { MediaToolbarSlot } from "./mediaToolbar";
 import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
 import { documentAssetTarget, isExternalMarkdownTarget, resolveMarkdownTarget, splitLineSuffix, type ImageCandidate } from "@/utils/files/markdownTarget";
-import { useFileVersion } from "@/hooks/useFileVersion";
+import { useFileVersion } from "./useFileVersion";
 import {
   FileContextMenu,
   FileRenameInput,

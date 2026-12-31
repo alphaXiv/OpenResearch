@@ -14,9 +14,9 @@ import { ExperimentsTab, type ExperimentsViewState } from "@/components/runs/Exp
 import { SwarmBoardView } from "@/components/swarm/SwarmBoardView";
 import { SwarmScope } from "@/components/swarm/SwarmScope";
 import { Spinner } from "@/components/ui";
-import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
-import type { Swarms } from "@/hooks/useSwarms";
-import type { TaskRoute } from "@/hooks/useTaskRoute";
+import type { RightPaneTabs } from "./useRightPaneTabs";
+import type { Swarms } from "./useSwarms";
+import type { TaskRoute } from "./useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
 import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
@@ -125,10 +125,10 @@ export function RightPaneContent({ project, route, tabs, swarm, chat, ready, art
         remote={remote}
         projectId={projectId}
         path={rightTab.path}
-        source={rightTab.source}
-        sessionId={inArtifacts ? activeSessionId ?? undefined : rightTab.sessionId}
-        gitRef={rightTab.ref}
-        line={rightTab.line}
+        source={rightTab.source ?? undefined}
+        sessionId={inArtifacts ? activeSessionId ?? undefined : rightTab.sessionId ?? undefined}
+        gitRef={rightTab.ref ?? undefined}
+        line={rightTab.line ?? undefined}
         branchLabel={inArtifacts || rightTab.source === "abs" ? undefined : rightTab.ref ?? rightTab.branchLabel ?? project.baselineBranch}
         artifactVersion={entry ? `${entry.modifiedAt}:${entry.size}` : null}
         artifactEntries={inArtifacts ? artifacts?.entries : undefined}
