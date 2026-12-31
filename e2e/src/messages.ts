@@ -9,6 +9,7 @@ const question = object({ question: string, options: array(string) })
 const step = either(
   object({ say: string }),
   object({ think: string }),
+  object({ effort: string }),
   object({ plan: string }),
   object({ hold: string, onCancel: optional(literal('exit')), tool: optional(literal(true)) }),
   object({ run: string }),
@@ -93,7 +94,7 @@ export type ClaudeControl = Checked<typeof claudeControl>
 export const agentMessage = object({
   id: optional(id),
   method: optional(string),
-  params: nullish(object({ sessionId: nullish(string), cwd: nullish(string), mcpServers: nullish(array(object({}))), modelId: nullish(string), modeId: nullish(string) })),
+  params: nullish(object({ sessionId: nullish(string), cwd: nullish(string), mcpServers: nullish(array(object({}))), modelId: nullish(string), modeId: nullish(string), configId: nullish(string), value: nullish(string) })),
   result: nullish(object({ exitCode: nullish(number), outcome: nullish(object({ outcome: string, optionId: nullish(string) })) })),
 })
 export const agentPrompt = object({ id, params: object({ sessionId: string, prompt: blocks }) })

@@ -12,7 +12,7 @@ export type TurnControls = ReturnType<typeof useTurnControls>;
 
 export function useTurnControls({
   chat: { projectId, activeId, openSession, busy, serverBusy, dispatch, reseedSession },
-  agent: { composerSelection, activeHarness, pendingAgent, planActivation, recoveryOverrides, resetRecoveryOverrides },
+  agent: { composerSelection, activeHarness, pendingAgent, planActivation, recoveryOverrides, retryAcpPicks, resetRecoveryOverrides },
   setSettingsError, planOverride, pinToBottom,
 }: {
   chat: Chat;
@@ -73,7 +73,13 @@ export function useTurnControls({
     recoveringTurnRef.current = true;
     setSettingsError(null);
     setRecoveringTurnId(turnId);
-    void mutRecoverChatTurn.runAsHeadlessPromise(workspace, activeId, turnId, action, recoveryTurnOptions(recoveryOverrides), {})
+    const picked = action === "retry" ? retryAcpPicks : undefined;
+    const options = recoveryTurnOptions({
+      ...recoveryOverrides,
+      model: picked?.model !== undefined ? picked.model : recoveryOverrides.model,
+      reasoningLevel: picked?.reasoningLevel !== undefined ? picked.reasoningLevel : recoveryOverrides.reasoningLevel,
+    });
+    void mutRecoverChatTurn.runAsHeadlessPromise(workspace, activeId, turnId, action, options, {})
       .then(async (response) => {
         if (response.turn.existing) await reseedSession(activeId);
         resetRecoveryOverrides();
@@ -83,7 +89,7 @@ export function useTurnControls({
         recoveringTurnRef.current = false;
         setRecoveringTurnId(null);
       });
-  }, [workspace, activeId, recoveryOverrides, reseedSession, resetRecoveryOverrides, setSettingsError]);
+  }, [workspace, activeId, recoveryOverrides, retryAcpPicks, reseedSession, resetRecoveryOverrides, setSettingsError]);
 
   const agentReady = activeHarness?.agentReady;
   const forkTurn = useCallback((messageId: string, text: string) => {

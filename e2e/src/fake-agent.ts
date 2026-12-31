@@ -3,13 +3,14 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { askTest, control, fillIn } from './control.ts'
-import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
+import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, requestFault, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
 import { type Checked, checked, object, parse, present, string } from './shape.ts'
 
 type Id = number | string
 type Outgoing = { id?: Id; method?: string; params?: object; result?: object; error?: { code: number; message: string } }
 type Turn = { request: AgentPrompt; abort: AbortController; replying: boolean; tool?: Promise<undefined>; onCancel?: 'exit' }
 
+const configOption = object({ configId: string, value: string })
 const terminalCreated = object({ result: object({ terminalId: string }) })
 const terminalOutput = object({ result: object({ output: string }) })
 const log = process.env.ORX_E2E_AGENT_LOG
@@ -104,6 +105,25 @@ async function delegate(sessionId: string, request: Delegate) {
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: response.ok ? 'completed' : 'failed', rawOutput: await response.text() })
 }
 
+let model = 'e2e'
+let effort = 'quick'
+
+function configOptions(sessionId: string) {
+  const change = oneShots.has(sessionId) ? undefined : process.env.ORX_E2E_AGENT_EFFORT
+  const alternative = change === 'withdraw' ? { value: 'balanced', name: 'Balanced' } : { value: 'deep', name: 'Deep' }
+  const options = model === 'e2e'
+    ? [{ value: 'quick', name: 'Quick' }, alternative]
+    : [{ value: 'balanced', name: 'Balanced' }, { value: 'default', name: 'Automatic' }]
+  const controls = [
+    { id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: model,
+      options: [{ value: 'e2e', name: 'E2E Model' }, { value: 'other', name: 'Second Model' }] },
+    { id: 'budget', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: effort,
+      options: [{ group: 'levels', name: 'Levels', options }] },
+  ]
+  const missing = change === 'missing' || (change === 'model-only' && model === 'other')
+  return missing ? controls.filter((option) => option.category !== 'thought_level') : controls
+}
+
 async function prompt(request: AgentPrompt) {
   const { sessionId, prompt: blocks } = request.params
   const text = blocks.map((block) => block.text ?? '').join('\n')
@@ -122,6 +142,10 @@ async function prompt(request: AgentPrompt) {
   try {
     for (const step of await script(text)) {
       if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: fillIn(step.say, { ...given, permission: present(sessions.get(sessionId), 'an open session').permission }) } })
+      else if ('effort' in step) {
+        effort = step.effort
+        update(sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions(sessionId) })
+      }
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
         running.onCancel = step.onCancel
@@ -220,9 +244,27 @@ async function start(request: AgentMessage) {
     const { hold } = await askTest(sessionStart, '/session')
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
+  if (process.env.ORX_E2E_AGENT_EFFORT) {
+    send({ id: request.id, result: { sessionId, configOptions: configOptions(sessionId) } })
+    return
+  }
   const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   const modes = process.env.ORX_E2E_AGENT_MODES && { currentModeId: 'build', availableModes: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }] }
   send({ id: request.id, result: { sessionId, models, ...(modes && { modes }) } })
+}
+
+async function configure(message: AgentMessage, sessionId: string) {
+  const fault = control ? await askTest(requestFault, '/fault', { method: 'session/set_config_option' }) : {}
+  if (fault.error) {
+    send({ id: message.id, error: fault.error })
+    return
+  }
+  const { configId, value } = checked(configOption, message.params)
+  if (configId === 'engine') {
+    model = value
+    effort = model === 'e2e' ? 'quick' : 'balanced'
+  } else if (configId === 'budget') effort = value
+  send({ id: message.id, result: { configOptions: configOptions(sessionId) } })
 }
 
 function handle(message: AgentMessage) {
@@ -240,6 +282,11 @@ function handle(message: AgentMessage) {
       return
     case 'session/new':
       return void start(message)
+    case 'session/set_config_option': {
+      const sessionId = openSession(message)
+      if (sessionId) void configure(message, sessionId)
+      return
+    }
     case 'session/load':
       load(message)
       return

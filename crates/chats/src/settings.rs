@@ -87,9 +87,10 @@ impl Chats {
 
         let model = given(&overrides.model);
         let new_model = (overrides.clear_model || model.is_some()) && session.model != model;
-        let level = given(&overrides.reasoning_level)
-            .filter(|level| session.reasoning_level.as_ref() != Some(level));
-        if !new_model && tier.is_none() && level.is_none() {
+        let level = given(&overrides.reasoning_level);
+        let new_level = (overrides.clear_reasoning_level || level.is_some())
+            && session.reasoning_level != level;
+        if !new_model && tier.is_none() && !new_level {
             return Ok(());
         }
 
@@ -100,8 +101,8 @@ impl Chats {
         if let Some(tier) = &tier {
             ChatsDb(&store).set_chat_session_service_tier(&session.id, Some(tier))?;
         }
-        if let Some(level) = &level {
-            ChatsDb(&store).set_chat_session_reasoning_level(&session.id, level)?;
+        if new_level {
+            ChatsDb(&store).set_chat_session_reasoning_level(&session.id, level.as_deref())?;
         }
         self.emit_session(store.get_chat_session(&session.id)?)
             .await;

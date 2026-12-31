@@ -35,7 +35,7 @@ pub use agents_contract::options::{
 };
 pub use agents_contract::playbook::{CLAUDE_SKILL, CODEX_PROMPT, PLAYBOOK_REL};
 pub use agents_contract::{
-    Adoption, CompactOutcome, FailureCause, HarnessAuthState, HarnessInfo, OneShot,
+    Adoption, CompactOutcome, FailureCause, HarnessAuthState, HarnessInfo, NativeOptions, OneShot,
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
     TurnOutcome, TurnResult,
 };

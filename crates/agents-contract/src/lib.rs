@@ -385,6 +385,7 @@ pub struct DetectInput {
 #[derive(Debug, Clone, Default)]
 pub struct NativeOptions {
     pub model: Option<String>,
+    pub reasoning_level: Option<String>,
     pub models: Vec<ModelInfo>,
 }
 

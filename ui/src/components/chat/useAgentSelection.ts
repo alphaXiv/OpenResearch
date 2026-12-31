@@ -20,7 +20,7 @@ export type AgentChoice = ReturnType<typeof useAgentSelection>;
 
 export function useAgentSelection(
   { activeId, sideParentSessionId, openSession, messages, queued, busy, scopeRef }: Chat,
-  { stashKey, attempts, edit, composerRef, setSettingsError }: Composer,
+  { stashKey, attempts, edit, composerRef, setSettingsError, settings }: Composer,
   { preferredAgent, onPreferredAgentChange }: {
     preferredAgent: AgentSelection | null;
     onPreferredAgentChange: (selection: AgentSelection) => Promise<void>;
@@ -88,16 +88,24 @@ export function useAgentSelection(
       model: sessionOverride.model !== undefined ? sessionOverride.model : openSession.model,
       serviceTier: sessionOverride.serviceTier !== undefined ? sessionOverride.serviceTier : openSession.serviceTier,
       permissionMode: permissionOverride ?? openSession.permissionMode,
-      reasoningLevel: sessionOverride.reasoningLevel ?? openSession.reasoningLevel,
+      reasoningLevel: sessionOverride.reasoningLevel !== undefined ? sessionOverride.reasoningLevel : openSession.reasoningLevel,
       ...waitingTarget,
     }
     : savedSelection && skipTurnedOffAgent(harnesses, { ...savedSelection, ...sessionOverride }));
-  const nativeSession = pendingAgent ? null : openSession;
+  const waitingForAgent = waitingTarget && (!openSession || !sameAgent(waitingTarget, openSession));
+  const nativeSession = pendingAgent || waitingForAgent ? null : openSession;
   const activeHarness = sessionAcpHarness(nativeSession, selectionHarness(harnesses, rawSelection));
   const acpOptions = nativeOptions(nativeSession?.nativeConfiguration, { model: m.model_picker_model(), mode: m.model_picker_mode() });
   const acpModel = acpOptions.find((option) => option.category === "model");
+  const acpEffort = acpOptions.find((option) => option.category === "thought_level" && option.choices.some((choice) => choice.id === option.currentValue));
   const acpMode = acpOptions.find((option) => option.category === "mode" && option.choices.some((choice) => choice.id === "plan"));
-  const composerSelection = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
+  const pendingAcpSetup = nativeSession?.harness.startsWith("acp:")
+    && nativeSession.nativeModels != null && nativeSession.nativeConfiguration == null;
+  const retryAcpPicks = pendingAcpSetup && settings.pickedFor === pickedFor ? settings : undefined;
+  const selectionForModel = pendingAcpSetup
+    ? rawSelection
+    : deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
+  const composerSelection = acpEffort && selectionForModel ? { ...selectionForModel, reasoningLevel: acpEffort.currentValue } : selectionForModel;
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
   const confirmedEmpty = !!activeHarness?.agentReady && activeHarness.models.length === 0 && Boolean(activeHarness.catalogEmpty) && !acpModel;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
@@ -107,8 +115,7 @@ export function useAgentSelection(
   const selectModel = (next: Partial<AgentSelection>) => {
     const otherAgent = next.harness !== undefined && !(openSession && sameAgent({ harness: next.harness, profile: next.profile }, openSession));
     const waitingModel = waitingTarget && next.model
-      && (next.model !== waitingTarget.model || waitingTarget.harness !== openSession?.harness
-        || waitingTarget.profile !== (openSession.profile ?? null));
+      && (next.model !== waitingTarget.model || waitingForAgent);
     if (openSession && composerSelection && (otherAgent || waitingModel)) {
       const agent = { ...composerSelection, ...next };
       setSettingsError(null);
@@ -150,6 +157,13 @@ export function useAgentSelection(
       if (pendingAgent && next.harness) pick(picked, {});
       else pick(picked);
     } else pick(merged);
+  };
+  const selectReasoning = (id: string) => {
+    if (nativeSession && acpEffort) {
+      mutSetChatConfiguration.run(workspace, nativeSession, acpEffort.id, id);
+      return;
+    }
+    selectModel({ reasoningLevel: id });
   };
   const withFullAccess = (bypass: boolean, then: () => void, cancel?: () => void) => {
     if (!bypass || activeHarness?.id !== "claude-code" || !activeHarness.fullAccessNeedsRootConsent) { then(); return; }
@@ -194,12 +208,12 @@ export function useAgentSelection(
   });
 
   return {
-    harnesses, activeHarness, nativeSession, acpOptions, acpMode, composerSelection, selectedModel, pendingAgent, pickedPlanMode, pick, picks,
+    harnesses, activeHarness, nativeSession, acpOptions, acpMode, acpEffort, composerSelection, selectedModel, pendingAgent, pickedPlanMode, pick, picks,
     planActivation: acpMode ? "command" as const : activeHarness?.options?.planActivation,
     confirmedEmpty, canRun: !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel),
-    agentSwitch, switchingAgent, selectModel, setPermissionMode, withFullAccess,
+    agentSwitch, switchingAgent, selectModel, selectReasoning, setPermissionMode, withFullAccess,
     modelPickerRequest, openModelPicker: () => setModelPickerRequest((request) => request + 1),
-    recoveryOverrides, setRecoveryOverrides, resetRecoveryOverrides,
+    recoveryOverrides, retryAcpPicks, setRecoveryOverrides, resetRecoveryOverrides,
     usage, limitTurn, limitTimerStopped, usageLimit: composerSelection && limitFor(composerSelection),
   };
 }

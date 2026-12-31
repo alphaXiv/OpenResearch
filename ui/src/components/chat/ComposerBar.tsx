@@ -83,7 +83,7 @@ function ModeChip({ icon: Icon, label, tooltip, ariaLabel = tooltip, variant, cl
 export function ComposerBar({
   chat: { activeId, embedded, openSession, messages, busy }, composer,
   agent: {
-    composerSelection, activeHarness, nativeSession, acpOptions, selectedModel, switchingAgent, selectModel, setPermissionMode, modelPickerRequest,
+    composerSelection, activeHarness, nativeSession, acpOptions, acpEffort, selectedModel, switchingAgent, selectModel, selectReasoning, setPermissionMode, modelPickerRequest,
   },
   plan: { planActive, exitPlanMode }, commands: { clearGoal, compactSession }, dataSources, litSources, leading,
   swarmProposed, researching, remote, hidePermissions, lockAgentSettings, contentInert, onOpenAgentSettings,
@@ -109,7 +109,7 @@ export function ComposerBar({
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
   const options = activeHarness?.options;
   const sourcesLabel = litSources.sources?.differs ? m.lit_sources_changed_label() : m.chat_panel_data_sources();
-  const reasoning = reasoningFor(activeHarness, composerSelection?.model);
+  const reasoning = acpEffort ? { choices: acpEffort.choices, defaultId: null } : reasoningFor(activeHarness, composerSelection?.model);
   const billedPerToken = activeHarness?.authMethod === "apiKey" || activeHarness?.authMethod === "thirdParty"
     || (!activeHarness?.authMethod && selectedModel?.free === false);
   const sessionGoal = openSession?.goal?.trim() || "";
@@ -220,11 +220,11 @@ export function ComposerBar({
           onSelectPermission={setPermissionMode}
           reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
           defaultReasoningId={reasoning.defaultId}
-          onSelectReasoning={(id) => selectModel({ reasoningLevel: id })}
+          onSelectReasoning={selectReasoning}
           disabled={switchingAgent || lockAgentSettings}
           openRequest={modelPickerRequest}
           canNudge={!embedded && !contentInert && !lockAgentSettings}
-          nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model") : []}
+          nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model" && option !== acpEffort) : []}
           onSelectNativeOption={(optionId, value) => {
             if (!openSession) return;
             mutSetChatConfiguration.run(workspace, openSession, optionId, value);

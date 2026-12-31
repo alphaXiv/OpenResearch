@@ -238,15 +238,16 @@ pub(crate) fn session_json_with(
             .is_some_and(|position| position.switched);
     let native = native.as_ref();
     let native_configuration = native
-        .filter(|_| !pending_handoff)
+        .filter(|_| !pending_handoff && s.native_session_id.is_some())
         .map(|(_, configuration)| configuration);
     let native_options = native
-        .filter(|_| !pending_handoff)
+        .filter(|(_, configuration)| !pending_handoff && configuration.is_object())
         .and_then(|(agent, configuration)| Some(agent.native_config()?.options(configuration)));
     let context_usage = s.context_usage_json.clone();
-    let native_model = native_options
+    let live_options = native_options
         .as_ref()
-        .and_then(|options| options.model.as_deref());
+        .filter(|_| native_configuration.is_some());
+    let native_model = live_options.and_then(|options| options.model.as_deref());
     let native_models = native_options
         .as_ref()
         .map(|options| {
@@ -311,7 +312,10 @@ pub(crate) fn session_json_with(
         permission_mode: agents::harness_options(&s.harness)
             .and_then(|options| options.effective_permission_id(s.permission_mode.as_deref())),
         plan_mode: s.plan_mode,
-        reasoning_level: s.reasoning_level.clone(),
+        reasoning_level: live_options.map_or_else(
+            || s.reasoning_level.clone(),
+            |options| options.reasoning_level.clone(),
+        ),
         archived: s.archived,
         created_at: s.created_at,
         updated_at: s.updated_at,
@@ -328,10 +332,16 @@ pub(crate) fn session_json_with(
     }
 }
 
-pub(crate) fn native_model(store: &Store, session: &StoredChatSession) -> Result<Option<String>> {
+pub(crate) fn native_options(
+    store: &Store,
+    session: &StoredChatSession,
+) -> Result<Option<agents::NativeOptions>> {
+    if session.native_session_id.is_none() {
+        return Ok(None);
+    }
     Ok(native_harness(store, session)?
-        .and_then(|(agent, configuration)| agent.native_config()?.options(&configuration).model)
-        .filter(|model| agents::concrete_model(model)))
+        .filter(|(_, configuration)| configuration.is_object())
+        .and_then(|(agent, configuration)| Some(agent.native_config()?.options(&configuration))))
 }
 
 fn native_harness(
@@ -1597,6 +1607,7 @@ impl Chats {
                 queued.model = settings.model.clone();
                 queued.service_tier = settings.service_tier.clone();
                 queued.reasoning_level = settings.reasoning_level.clone();
+                queued.clear_reasoning_level = settings.clear_reasoning_level;
                 ChatsDb(store)
                     .update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
             }
@@ -2303,7 +2314,7 @@ impl Chats {
             && !overrides.clear_model
         {
             let payload = self.harnesses.lock().unwrap().clone();
-            let native = native_model(&store, &session)?;
+            let native = native_options(&store, &session)?.and_then(|options| options.model);
             let recovered = match (payload.as_ref(), session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
                     agents::native_chats::selection_model(
@@ -2390,11 +2401,11 @@ impl Chats {
             || (has_annotations && !has_messages);
         let project = ::projects::get_local_project(&store, &session.project_id)?
             .ok_or_else(|| anyhow!("project not found"))?;
-        if let Some(level) = overrides.reasoning_level.filter(|l| !l.is_empty()) {
-            if session.reasoning_level.as_deref() != Some(level.as_str()) {
-                ChatsDb(&store).set_chat_session_reasoning_level(&session.id, &level)?;
-                session.reasoning_level = Some(level);
-            }
+        let level = overrides.reasoning_level.filter(|level| !level.is_empty());
+        if (overrides.clear_reasoning_level || level.is_some()) && session.reasoning_level != level
+        {
+            ChatsDb(&store).set_chat_session_reasoning_level(&session.id, level.as_deref())?;
+            session.reasoning_level = level;
         }
         if session.archived && !flag_wake {
             ChatsDb(&store).set_chat_session_archived(&session.id, false)?;
@@ -2554,6 +2565,7 @@ impl Chats {
                     .then_some(session.plan_mode),
                 plan_revision: None,
                 reasoning_level: session.reasoning_level.clone(),
+                clear_reasoning_level: overrides.clear_reasoning_level,
             })?,
             state: "preparing".into(),
             delivery_state: delivery.as_str().into(),
@@ -2816,6 +2828,7 @@ impl Chats {
                     plan_mode,
                     plan_revision: None,
                     reasoning_level: None,
+                    clear_reasoning_level: false,
                 };
                 let transcript = match prompt.kind.as_str() {
                     "plan" | "permission" => Some(req.note.clone().unwrap_or_default()),
@@ -3151,6 +3164,7 @@ impl RecoveryOverrides {
             settings.plan_mode = Some(plan_mode);
         }
         if let Some(reasoning_level) = self.reasoning_level {
+            settings.clear_reasoning_level = reasoning_level.is_none();
             settings.reasoning_level = reasoning_level;
         }
     }
