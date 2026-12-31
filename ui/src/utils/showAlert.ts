@@ -1,4 +1,5 @@
 import { toast, type ExternalToast } from "sonner";
+import { errorText } from "@/utils/errorText";
 
 export type ToastVariant = "success" | "info" | "warning" | "error";
 
@@ -9,4 +10,8 @@ export function showAlert(message: string, type: ToastVariant, options?: Externa
     closeButton: true,
     ...options,
   });
+}
+
+export function showSaveError(error: unknown) {
+  showAlert(errorText(error), "error");
 }

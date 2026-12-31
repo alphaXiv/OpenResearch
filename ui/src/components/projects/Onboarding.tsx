@@ -25,12 +25,12 @@ import {
   type OnboardingStep,
   type Project,
   type UiState,
-  AlphaXivNotConnectedError,
 } from "@/api/api";
+import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import type { CurrentUser } from "@/api/api.gen";
 import type { AddedAgent } from "@/components/settings/AddAgentDialog";
 import { agentFor, agentOffers, pickerAgents, type PickerAgent } from "@/components/chat/pickerAgents";
-import { AgentList } from "@/components/settings/SettingsPage";
+import { AgentList } from "@/components/settings/AgentList";
 import { defaultOffer, groupModelLines } from "@/utils/chat/modelLines";
 import { selectionHarness } from "@/utils/chat/modelSelection";
 

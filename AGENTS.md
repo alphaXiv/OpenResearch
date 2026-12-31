@@ -22,6 +22,7 @@ OpenResearch is a desktop app, web UI and CLI (`orx`) that lets a researcher's o
 - **Name functions so a reader knows what they do** without opening them.
 - **Say what you tested and what you didn't.**
 - **Don't write or edit source comments** unless a human asks, except doc comments on clap types: they are the `orx --help` text.
+- **Don't write tests** unless a human explicitly asks. Every test must be end to end: it drives the app in a browser and checks the result on screen.
 - **For UI work,** follow the `orx-*` skills in `.agents/skills/`; read them as files if they aren't loaded.
 
 ## Where run code goes
@@ -49,7 +50,7 @@ pnpm --dir ui build && pnpm lint
 pnpm --dir e2e typecheck && node e2e/run.ts <spec>.spec.ts
 ```
 
-- **Don't add unit tests.** Tests live in `e2e/`. Run only the specs that cover your change; CI runs the full suite.
+- **Tests live in `e2e/`.** Run only the specs that cover your change; CI runs the full suite.
 - **Lint rules live in one place per language:** `oxlint.config.ts` with our own rules in `scripts/oxlint-rules/`, and `Cargo.toml` with `scripts/ast-grep-rules/` for Rust. Install the tools with `pnpm install` in the root, `ui/` and `e2e/`.
 - **Never silence, loosen or skip a lint rule or a test.**
 - **Don't run Prettier** or reformat lines you didn't change.

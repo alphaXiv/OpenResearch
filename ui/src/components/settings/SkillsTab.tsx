@@ -7,7 +7,8 @@ import { mutDeleteLatexTemplate, mutDeleteUserSkill, mutUpdateUserSkill, mutUplo
 import { fmtBytes, ltr } from "@/utils/i18n";
 import { Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FileChangedError, fmtNumber, timeAgo } from "@/api/api";
+import { fmtNumber, timeAgo } from "@/api/api";
+import { FileChangedError } from "@/api/apiErrors";
 import type { LatexTemplate, SkillDiscovery, UserSkillView } from "@/api/api.gen";
 import { Badge, Button, DialogContent, DialogTitle, IconButton, Spinner, Textarea } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
@@ -212,14 +213,14 @@ function SkillRow({
 }) {
   const workspace = useWorkspace();
   const { showCustomDialog, showConfirmDialog } = workspace.dialogs;
-  const { getUserSkillContent } = workspace.api;
+  const { call } = workspace;
 
   const [loading, setLoading] = useState(false);
 
   const edit = useCallback(async () => {
     setLoading(true);
     try {
-      const content = await getUserSkillContent(skill.name);
+      const { content } = await call("userSkills.get", { name: skill.name }, null);
       const beforeCancel = { current: () => Promise.resolve() };
       showCustomDialog({
         component: EditSkillDialog,
@@ -234,7 +235,7 @@ function SkillRow({
     } finally {
       setLoading(false);
     }
-  }, [skill.name, getUserSkillContent, workspace, showCustomDialog]);
+  }, [skill.name, call, workspace, showCustomDialog]);
 
   return (
     <div className="flex items-center gap-2 py-1 border-t border-t-border first:border-t-0">
@@ -551,7 +552,7 @@ function InstructionsCard() {
     setSaving(true);
     setError(null);
     try {
-      const next = await workspace.api.saveInstructions(edited.content, edited.base);
+      const next = await workspace.call("settings.instructions.save", null, { content: edited.content, baseVersion: edited.base });
       workspace.setScopedQueryData(workspace.queries.getInstructionsQuery().queryKey, () => next);
       if (workspace.instructionsDraft.current === edited) workspace.instructionsDraft.current = null;
       setDraft((current) => (current === edited ? null : current));

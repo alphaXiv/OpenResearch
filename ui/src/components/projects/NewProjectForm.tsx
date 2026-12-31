@@ -97,7 +97,7 @@ export function NewProjectForm({
     resolvePaperQuery,
   } = useWorkspace().queries;
   const workspace = useWorkspace();
-  const { pickProjectFolder, prewarmStarterPrompts } = workspace.api;
+  const { call } = workspace;
   const { queryClient } = workspace;
 
   const { data: harnesses = [] } = useQuery(getHarnessesQuery());
@@ -244,7 +244,7 @@ export function NewProjectForm({
     setPickingFolder(true);
     setError(null);
     try {
-      const selected = await pickProjectFolder();
+      const { path: selected } = await call("projectPath.pick", null, null);
       if (request !== folderPickSeq.current || !selected) return;
       setPathTouched(true);
       setPath(selected);
@@ -305,7 +305,7 @@ export function NewProjectForm({
   useEffect(() => {
     if (!prewarmReady) return undefined;
     const timer = window.setTimeout(() => {
-      prewarmStarterPrompts({
+      call("projects.prewarmStarterPrompts", null, {
         name: prewarmName,
         paperId: prewarmPaperId ?? undefined,
         path: prewarmPath ?? undefined,
@@ -314,7 +314,7 @@ export function NewProjectForm({
       }).catch(() => {});
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [prewarmReady, prewarmName, prewarmPaperId, prewarmPath, starterAgent, prewarmStarterPrompts]);
+  }, [prewarmReady, prewarmName, prewarmPaperId, prewarmPath, starterAgent, call]);
 
   const gitMissing = pathStatus?.gitVersion === null;
   const missingLocalFolder =

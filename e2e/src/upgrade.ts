@@ -11,11 +11,11 @@ import { startKubernetes } from './fake-kubernetes.ts'
 import { startRay } from './fake-ray.ts'
 import type { Orx } from './orx.ts'
 import type { Runs, RunStep } from './run.ts'
-import { anything, type Check, checked, nullish, number, object, parse, present, string } from './shape.ts'
+import { anything, checked, number, object, parse, present } from './shape.ts'
 import { expect as baseExpect } from './test.ts'
 
 export const expect = baseExpect.configure({ timeout: 30_000 })
-export const BUILT = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
+const BUILT = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
 export const thisBuild = { binary: BUILT, env: { ORX_HOST_BIN_DIR: path.dirname(BUILT), ORX_TEST_SPEEDUP: '4' } }
 export const releaseEnv = { ORX_TELEMETRY_ENV: 'e2e', ORX_NO_UPDATE_CHECK: '1' }
 
@@ -162,27 +162,21 @@ export type Run = Awaited<ReturnType<Awaited<ReturnType<typeof prepareLaunches>>
 export async function prepareLaunches(page: Page, orx: Orx, runs: Runs, place: Pick<Place, 'where' | 'runDir'>) {
   await orx.onboard()
   const project = await createProject(orx)
-  const get = async <T>(check: Check<T>, route: string) => {
-    const response = await page.request.get(`${orx.url}/api/runs/${route}`)
-    await expect(response).toBeOK()
-    return checked(check, await response.json())
-  }
   return async (title: string, steps: RunStep[], { where, runDir }: Pick<Place, 'where' | 'runDir'> = place) => {
     const created = await orx.cli(['create-experiment', project.id, '--title', title, '--run-command', runs.script(steps)])
     const experiment = present(/id: *(\S+)/.exec(created), 'an experiment id')[1]
     const id = present(/Run (\S+) submitted/.exec(await orx.cli(['exp', 'run', experiment, ...where])), 'a run id')[1]
-    const log = async () => Buffer.from((await get(object({ data: nullish(string) }), `${id}/log?start=0&end=65536`)).data ?? '', 'base64').toString()
     return {
       id,
       get dir() {
         return present(runDir, 'a run directory')(orx, id)
       },
-      shape: async () => shapeOf((await get(object({ run: object({ backend: object({ handle: anything }) }) }), id)).run.backend.handle, runDir?.(orx, id)),
-      ends: (status: string, exitCode?: number) => expect.poll(async () => {
-        const { run } = await get(object({ run: object({ status: string, exitCode: nullish(number) }) }), id)
-        return { status: run.status, exitCode: run.exitCode }
-      }, title).toEqual({ status, exitCode }),
-      logs: (text: string) => expect.poll(log, title).toBe(text),
+      shape: async () => {
+        const response = await page.request.get(`${orx.url}/api/runs/${id}`)
+        await expect(response).toBeOK()
+        const { run } = checked(object({ run: object({ backend: object({ handle: anything }) }) }), await response.json())
+        return shapeOf(run.backend.handle, runDir?.(orx, id))
+      },
     }
   }
 }

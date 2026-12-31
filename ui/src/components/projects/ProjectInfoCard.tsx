@@ -35,7 +35,7 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
   const { portalContainer } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
-  const { api: { revealFileInManager } } = workspace;
+  const { call } = workspace;
 
   const revealLabel = useFileManagerLabel();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -81,7 +81,7 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
                 openShareProject(workspace, project, triggerRef);
               }}><span className="flex items-center gap-2"><Share2 size={16} />{m.share_project()}</span></Menu.Item>
               <Menu.Item nativeButton render={<MenuItem className="data-highlighted:bg-surface" />} onClick={() => {
-                void revealFileInManager(project.id, ".").catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));
+                void call("files.reveal", { id: project.id }, { path: "." }).catch((err: unknown) => showAlert(err instanceof Error ? err.message : String(err), "error"));
               }}><span className="flex items-center gap-2"><FolderOpen size={16} />{revealLabel}</span></Menu.Item>
               <Menu.Separator className="my-1 border-t border-border" />
               <Menu.Item nativeButton render={<MenuItem danger className="data-highlighted:bg-surface" />} onClick={remove}><span className="flex items-center gap-2"><Trash2 size={16} />{m.projects_home_delete_project_action()}</span></Menu.Item>
