@@ -5,7 +5,7 @@ import { ConnectionLostError, type WorkspaceClient } from "./client";
 import { RejectedResponseError, UnconfirmedSendError } from "./apiErrors";
 import type { Requests } from "./requests";
 import { isRecord } from "@/utils/workspaceState";
-import { toMessage, toPart, toProject } from "./wire";
+import { toMessage, toPart } from "./wire";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 
@@ -73,7 +73,7 @@ export function createChatApi(client: WorkspaceClient, { json, call }: Requests)
     });
 
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
-    call("chats.moveToProject", { id: sessionId }, body).then((r) => r.pending ? r : { ...r, project: toProject(r.project) });
+    call("chats.moveToProject", { id: sessionId }, body);
 
   const listNativeChats = (signal?: AbortSignal) =>
     call("chats.native.list", null, null, signal).then((r): NativeChat[] => r.chats.map(({ title = null, cwd = null, ...chat }) => ({ ...chat, title, cwd })));

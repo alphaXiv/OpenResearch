@@ -9910,6 +9910,13 @@
         "dismissed"
       ]
     },
+    "Does": {
+      "type": "string",
+      "enum": [
+        "stop",
+        "ask"
+      ]
+    },
     "Done": {
       "type": "object",
       "properties": {
@@ -15494,6 +15501,27 @@
         "repo"
       ]
     },
+    "ProjectIcon": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentIcon"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/$defs/AgentIconColor"
+            },
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        }
+      ]
+    },
     "ProjectIdPath": {
       "type": "object",
       "properties": {
@@ -15796,7 +15824,9 @@
             "null"
           ]
         },
-        "icon": true,
+        "icon": {
+          "$ref": "#/$defs/ProjectIcon"
+        },
         "proposal": {
           "type": [
             "string",
@@ -16863,6 +16893,25 @@
         "revising"
       ]
     },
+    "Rule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "does": {
+          "$ref": "#/$defs/Does"
+        }
+      },
+      "required": [
+        "name",
+        "text",
+        "does"
+      ]
+    },
     "RunBannerLevel": {
       "type": "string",
       "enum": [
@@ -17092,7 +17141,9 @@
             "null"
           ]
         },
-        "rule": true
+        "rule": {
+          "$ref": "#/$defs/Rule"
+        }
       },
       "required": [
         "by",
@@ -20927,6 +20978,45 @@
         "kind"
       ]
     },
+    "SwarmProposedAgent": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness",
+        "model",
+        "count"
+      ]
+    },
     "SwarmProvider": {
       "type": "object",
       "properties": {
@@ -20982,6 +21072,82 @@
         "open",
         "answered",
         "dismissed"
+      ]
+    },
+    "SwarmSetupProposal": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "kickoffNotes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SwarmProposedAgent"
+          }
+        },
+        "computeBackend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxConcurrentRuns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "spendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "computeSpendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "timeLimitMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "autoPostRuns": {
+          "type": "boolean",
+          "default": true
+        },
+        "assignReviewers": {
+          "type": "boolean",
+          "default": true
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "required": [
+        "title",
+        "goal"
       ]
     },
     "SwarmShownRun": {
@@ -23428,7 +23594,9 @@
         "diff": {
           "type": "string"
         },
-        "swarmSetup": true
+        "swarmSetup": {
+          "$ref": "#/$defs/SwarmSetupProposal"
+        }
       },
       "required": [
         "kind"

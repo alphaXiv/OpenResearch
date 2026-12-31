@@ -1,34 +1,7 @@
+import type { Pane, TaskWorkspace, WorkspaceState as ProjectWorkspace } from "@/api/api.gen";
 import { ConnectionLostError, type WorkspaceClient } from "@/api/client";
 
-export type Pane =
-  | { kind: "home"; view: "experiments" | "files" | "artifacts" | "terminal" }
-  | { kind: "experiment"; experimentId: string; view: "overview" | "terminal" | "trackio"; runId?: string }
-  | { kind: "file"; path: string; source?: "repo" | "artifacts" | "abs"; sessionId?: string; ref?: string; line?: number; branchLabel?: string }
-  | { kind: "code"; experimentId: string; branch: string; view: "files" | "changes" }
-  | { kind: "plan"; sessionId: string; promptId: string }
-  | { kind: "subagent"; sessionId: string; spawnPartId: string }
-  | { kind: "side"; sessionId: string | null };
-
-export interface TaskWorkspace {
-  tabs: Pane[];
-  active: Pane | null;
-  previewKey: string | null;
-  history: string[];
-  expanded: Record<string, string[]>;
-  scroll: Record<string, { top: number; left: number }>;
-  sourceModes: Record<string, boolean>;
-  filesView: "files" | "changes";
-  scope: "agent" | "project";
-  panelMax: boolean;
-  terminalId?: string;
-}
-
-export interface ProjectWorkspace {
-  version: 1;
-  lastTaskId: string | null;
-  lastLocation: string | null;
-  tasks: Record<string, TaskWorkspace>;
-}
+export type { Pane, TaskWorkspace, ProjectWorkspace };
 
 export function getTaskWorkspace(workspace: ProjectWorkspace | null | undefined, key: string): TaskWorkspace | undefined {
   return workspace && Object.hasOwn(workspace.tasks, key) ? workspace.tasks[key] : undefined;

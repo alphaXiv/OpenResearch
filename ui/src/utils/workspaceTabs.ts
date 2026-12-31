@@ -25,7 +25,7 @@ export function paneTab(pane: Pane): RightTab {
     case "code": return { code: true, experimentId: pane.experimentId, branch: pane.branch, view: pane.view, toggled: new Set() };
     case "plan": return { kind: "plan", sessionId: pane.sessionId, promptId: pane.promptId, plan: "" };
     case "subagent": return { kind: "subagent", sessionId: pane.sessionId, spawnPartId: pane.spawnPartId };
-    case "side": return { kind: "side", sessionId: pane.sessionId };
+    case "side": return { kind: "side", sessionId: pane.sessionId ?? null };
     default: return pane satisfies never;
   }
 }
@@ -94,18 +94,10 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
 export interface ExpViewDef {
   id: string;
   view: ExperimentView;
-  runId?: string;
+  runId?: string | null;
 }
 
-export interface FileViewDef {
-  path: string;
-  source?: "repo" | "artifacts" | "abs";
-  sessionId?: string;
-  ref?: string;
-  branchLabel?: string;
-  line?: number;
-  lineScrollRequest?: number;
-}
+export type FileViewDef = Omit<Extract<Pane, { kind: "file" }>, "kind"> & { lineScrollRequest?: number };
 
 export const sameFileTab = (a: FileViewDef, b: FileViewDef) =>
   a.path === b.path &&

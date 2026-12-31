@@ -9,7 +9,8 @@ const MAX_SECONDS: u64 = 30 * 24 * 3600;
 const KINDS: &str =
     "nonFinite, compare, noImprovement, worseThanParent, noProgress, costAbove, projectedFinishPastLimit";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Does {
     Stop,
     Ask,
@@ -62,11 +63,12 @@ pub enum When {
     FinishPastLimit,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, schemars::JsonSchema)]
 pub struct Rule {
     pub name: String,
     pub text: String,
     pub does: Does,
+    #[schemars(skip)]
     pub when: When,
 }
 

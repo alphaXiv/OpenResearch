@@ -1,6 +1,4 @@
 import type {
-  AgentIcon,
-  AgentIconColor,
   AlphaXivFolders,
   AlphaXivPage,
   ApiRun,
@@ -9,7 +7,6 @@ import type {
   ComputeTarget,
   ConnectionView,
   Contact,
-  CreatedProject,
   FailureCause,
   FilePresentation,
   ChatActiveRun as GeneratedActiveRun,
@@ -38,7 +35,6 @@ import type {
   StoredSwarm,
   StoredSwarmPost,
   StoredSwarmQuestion,
-  SwarmAgentConfig,
   SwarmMemberRow,
   SwarmSpendView,
   WireMessage,
@@ -86,8 +82,11 @@ export type {
   PendingWrite,
   PlanUsage,
   ProcessUsage,
+  ProjectIcon,
   QueuedMessage,
   RestartReq,
+  Rule,
+  RunOutcome,
   RunStatus,
   SessionWorktree,
   SlurmSettings,
@@ -95,6 +94,7 @@ export type {
   SshSettings,
   SwarmAgentConfig,
   SwarmConfig,
+  SwarmSetupProposal,
   UiState,
   UsageLimit,
   UsageMachine,
@@ -105,7 +105,7 @@ export type {
   Cost,
   UploadedAttachment,
 } from "./api.gen";
-type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
+type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null };
 export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
 export type LogPage = RunLogPage;
 export type Swarm = StoredSwarm;
@@ -149,7 +149,7 @@ import type { WorkspaceInvalidation } from "@/queries/invalidation";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { fmtNumber } from "@/utils/i18n";
-import type { ChatShownRun, RunMonitorSummary, RunOutcome } from "./runMonitorTypes";
+import type { ChatShownRun, RunMonitorSummary } from "./runMonitorTypes";
 import type { LitSource } from "@/utils/chat/worklog/orxCommand";
 export type { LitSource };
 
@@ -175,7 +175,7 @@ export const DEMO_SEEDED_LEAF_IDS: Record<string, string> = {
 export const DEMO_RUN_EXPERIMENT_PROMPT =
   "Run the proposed learning-rate probe experiment. Summarize its results using the recorded validation metric and comparison described by the experiment. If it produces an interactive HTML loss chart, show it inline using image syntax.";
 
-export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
+export type Project = ProjectView;
 
 
 
@@ -190,8 +190,6 @@ export type AgentSelection = StoredAgentSelection;
 
 
 
-
-export type CreateProjectResult = Omit<CreatedProject, "project"> & { project: Project };
 
 
 
@@ -409,8 +407,6 @@ export function reconcileReasoning(
 }
 
 
-export type ProjectIcon = AgentIcon | { color?: AgentIconColor; file: string };
-
 
 
 export type HarnessSetupCommands = SetupCommand;
@@ -476,31 +472,7 @@ export interface ToolInput {
 
 export type ChatToolState = Omit<WireToolState, "input"> & { input?: ToolInput };
 
-export type ChatPrompt = Omit<WirePrompt, "resolved" | "toolInput" | "swarmSetup"> & {
-  resolved: boolean;
-  toolInput?: Record<string, unknown>;
-  swarmSetup?: SwarmSetupProposal;
-};
-
-export interface SwarmProposedAgent extends SwarmAgentConfig {
-  role?: string | null;
-}
-
-export interface SwarmSetupProposal {
-  title: string;
-  goal: string;
-  kickoffNotes?: string;
-  sizingNote?: string;
-  agents?: SwarmProposedAgent[];
-  computeBackend?: string | null;
-  maxConcurrentRuns?: number | null;
-  spendLimitUsd?: number | null;
-  computeSpendLimitUsd?: number | null;
-  timeLimitMs?: number | null;
-  autoPostRuns: boolean;
-  assignReviewers: boolean;
-  revision?: number;
-}
+export type ChatPrompt = Omit<WirePrompt, "toolInput"> & { toolInput?: Record<string, unknown> };
 
 
 
