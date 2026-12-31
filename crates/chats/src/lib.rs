@@ -285,10 +285,10 @@ pub(crate) fn session_json_with(
             .ok()
     });
     let paused = store.is_some_and(|store| {
-        ChatsDb(store)
-            .chat_or_swarm_paused(&s.id)
-            .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id))
-            .unwrap_or(true)
+        let paused_at = ChatsDb(store)
+            .chat_paused_at(&s.id)
+            .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id));
+        !matches!(paused_at, Ok(None))
     });
     ChatSessionView {
         id: s.id.clone(),

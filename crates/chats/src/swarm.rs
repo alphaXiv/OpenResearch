@@ -2239,18 +2239,6 @@ async fn interrupt_swarm_members(chat: &Arc<Chats>, members: &[StoredSwarmMember
             eprintln!("orx swarm: could not stop @{}: {error:#}", member.name);
         }
     }
-    emit_swarm_member_sessions(chat, members).await;
-}
-
-async fn emit_swarm_member_sessions(chat: &Chats, members: &[StoredSwarmMember]) {
-    for member in members {
-        match Store::open().and_then(|store| store.get_chat_session(&member.session_id)) {
-            Ok(session) => {
-                chat.emit_session(session).await;
-            }
-            Err(error) => eprintln!("orx swarm: could not refresh @{}: {error:#}", member.name),
-        }
-    }
 }
 
 pub async fn control_swarm(
@@ -2363,7 +2351,6 @@ async fn control_swarm_inner(
                 chat.resume_queues_where(|session_id| {
                     members.iter().any(|member| member.session_id == session_id)
                 });
-                emit_swarm_member_sessions(chat, &members).await;
                 coordinator.notify();
             }
         }
