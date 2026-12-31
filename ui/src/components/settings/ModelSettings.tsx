@@ -4,7 +4,7 @@ import { ChevronRight, GripVertical } from "lucide-react";
 import { groupModelLines } from "@/utils/chat/modelLines";
 import { m } from "@/paraglide/messages.js";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { mutUpdateUiState } from "@/queries/settings";
+import { mutUpdateUiState } from "@/mutations/settings";
 import { ModelMark } from "./HarnessLogo";
 import { bySection, lineName, lineSection, matches, OTHER, SectionMark, sectionName, type PickerLine } from "@/components/chat/ModelList";
 import { agentOffers, pickerAgents } from "@/components/chat/pickerAgents";

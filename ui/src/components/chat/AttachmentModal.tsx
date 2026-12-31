@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { FILE_PREVIEW_BYTES } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/files";
 import {
   isAudioType,
   isPdfType,

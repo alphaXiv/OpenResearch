@@ -71,7 +71,6 @@ impl ManagedEnv {
     async fn ready(&self, python: &Path) -> bool {
         system::process::tokio_command(python)
             .args(["-c", self.ready_check])
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -180,7 +179,6 @@ impl ManagedEnv {
         let venv = system::process::tokio_command(base)
             .args(["-m", "venv"])
             .arg(env_dir)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
@@ -195,7 +193,6 @@ impl ManagedEnv {
         let uv = system::process::tokio_command("uv")
             .args(["venv", "--quiet", "--python", base])
             .arg(env_dir)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
@@ -260,7 +257,6 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
                 "-c",
                 "import sys, venv; print('%d.%d' % sys.version_info[:2])",
             ])
-            .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
             .await

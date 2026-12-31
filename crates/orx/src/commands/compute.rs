@@ -644,7 +644,7 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         if !std::io::stdin().is_terminal() {
             return Err(anyhow!("connect requires a terminal for login/MFA. Use configure with --credentials-file - for unattended credential setup."));
         }
-        let prompt: remote::transport::Prompt = std::sync::Arc::new(|question| {
+        let prompt: ssh::transport::Prompt = std::sync::Arc::new(|question| {
             Box::pin(async move { Ok(Some(secret_prompt(&question).await?)) })
         });
         return crate::plane::local_plane::connect(body, prompt).await;
@@ -781,7 +781,7 @@ async fn interactive_command(program: &str, args: &[String]) -> Result<()> {
         anyhow!("{program} is not installed. Install it, then retry compute connect.")
     })?;
     let mut command = system::process::tokio_command(path);
-    command.args(args);
+    command.args(args).stdin(std::process::Stdio::inherit());
     if program == "ssh" {
         command.env("ORX_SSH_PROBE", "1");
     }

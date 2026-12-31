@@ -310,7 +310,7 @@ fn run_events(
     };
     let mut out = Vec::new();
     if event.is_none() {
-        for (alias, root, state) in remote::transport::host_roots(store)? {
+        for (alias, root, state) in ssh::transport::host_roots(store)? {
             out.push(UiEvent::HostUpdated(::runs::commands::engine::host_view(
                 store, &alias, &root, &state,
             )?));
@@ -367,7 +367,7 @@ fn push_log_delta(
 ) -> bool {
     let offset = *cursor.log_offsets.entry(run_id.to_owned()).or_insert(0);
     let expected = cursor.log_generations.get(run_id).map(String::as_str);
-    let Ok(snapshot) = remote::ssh::service::logs::read(run_id, offset, *budget, expected) else {
+    let Ok(snapshot) = ssh::service::logs::read(run_id, offset, *budget, expected) else {
         return false;
     };
     let reset = expected.is_some_and(|generation| generation != snapshot.generation)
@@ -393,5 +393,5 @@ fn push_log_delta(
 }
 
 fn log_size(run_id: &str) -> u64 {
-    remote::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
+    ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
 }

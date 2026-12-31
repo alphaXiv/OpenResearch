@@ -61,8 +61,8 @@ function processesOf({ pid }: Job) {
   return found.map(Number)
 }
 
-function end(job: Job, state: string) {
-  save({ ...job, state })
+function cancel(job: Job) {
+  save({ ...job, state: 'CANCELLED' })
   if (!job.pid) return
   appendFileSync(job.output, `slurmstepd: error: *** JOB ${job.id} ON slurmnode CANCELLED AT ${new Date().toISOString().slice(0, 19)} ***\n`)
   const processes = processesOf(job)
@@ -88,7 +88,7 @@ function squeue() {
   }
   const shown = known.filter((job) => (!ids || ids.includes(job.id)) && (!names || names.includes(job.name)) && (option('states') === 'all' || active(job)))
   for (const { id, name, state } of shown) {
-    const reason = { PENDING: 'Priority', NODE_FAIL: 'NodeDown', FAILED: 'NonZeroExitCode' }[state] ?? 'None'
+    const reason = { PENDING: 'Priority', FAILED: 'NonZeroExitCode' }[state] ?? 'None'
     const fields: Record<string, string> = { i: id, j: name, T: state, r: reason, N: state === 'PENDING' ? '' : 'slurmnode', b: 'N/A' }
     console.info(present(option('format', '-o'), '--format').replace(/%(\w)/g, (_, field: string) => fields[field]))
   }
@@ -100,7 +100,7 @@ if (program === 'sbatch') {
   save(job)
   console.info(job.id)
 } else if (program === 'scancel') {
-  for (const job of jobs().filter((job) => job.name === option('name') && active(job))) end(job, 'CANCELLED')
+  for (const job of jobs().filter((job) => job.name === option('name') && active(job))) cancel(job)
 } else if (program === 'squeue') {
   squeue()
   schedule()
@@ -114,10 +114,6 @@ if (program === 'sbatch') {
 } else if (program === 'release') {
   rmSync(held)
   schedule()
-} else if (program === 'fail') {
-  end(present(jobs().find(({ name }) => name === args[0]), args[0]), 'NODE_FAIL')
-} else if (program === 'state') {
-  process.stdout.write(present(jobs().find(({ name }) => name === args[0]), args[0]).state)
 } else {
   throw new Error(`fake slurm: ${program} is not faked`)
 }

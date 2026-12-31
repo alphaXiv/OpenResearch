@@ -4,9 +4,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orx_host_proto::{self as proto, *};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use supervisor_shared::messages::{self as proto, *};
 
 use super::hosted::interrupted;
 use crate::backend::Contact;
@@ -14,7 +14,7 @@ use crate::backend::{
     Backend, Fence, Fold, Folded, Handle, LaunchError, Observation, Recovery, Release, RunIntent,
     Stop, StopProof, WatchedRun,
 };
-use remote::transport::{HostConn, Status, Unavailable, Unsupported};
+use ::ssh::transport::{HostConn, Status, Unavailable, Unsupported};
 use system::error::{anyhow, bail, Result};
 use system::process::sh_quote;
 
@@ -30,13 +30,13 @@ pub struct LaunchOptions {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     pub cancel_sh: Option<String>,
-    pub container: Option<remote::ssh::ContainerRun>,
+    pub container: Option<::ssh::ContainerRun>,
     pub container_reference: Option<String>,
     pub root: Option<String>,
 }
 
 struct SignalTransfer {
-    summary: orx_host_proto::SignalsSummary,
+    summary: supervisor_shared::messages::SignalsSummary,
     clock: Option<(i64, i64)>,
     bytes: Vec<u8>,
 }
@@ -572,7 +572,7 @@ impl Ssh {
     async fn configure_signals(
         &self,
         run: &WatchedRun,
-        config: &orx_signals::Config,
+        config: &supervisor_shared::signals::Config,
     ) -> Result<()> {
         if matches!(run.handle, Handle::Legacy { .. }) {
             return Ok(());
@@ -594,7 +594,7 @@ impl Ssh {
         &self,
         run: &WatchedRun,
         terminal: bool,
-        previous: Option<&orx_signals::Snapshot>,
+        previous: Option<&supervisor_shared::signals::Snapshot>,
     ) -> Result<Option<Folded>> {
         if matches!(run.handle, Handle::Legacy { .. }) {
             return Ok(None);
@@ -681,7 +681,7 @@ impl Ssh {
                     if generation != signals.generation
                         || revision != signals.revision
                         || offset != bytes.len() as u64
-                        || total > orx_signals::MAX_SNAPSHOT as u64
+                        || total > supervisor_shared::signals::MAX_SNAPSHOT as u64
                         || page.len() > MAX_PAGE_LEN as usize
                         || page.is_empty()
                     {
@@ -689,7 +689,8 @@ impl Ssh {
                     }
                     bytes.extend(page);
                     if bytes.len() as u64 == total {
-                        let snapshot: orx_signals::Snapshot = serde_json::from_slice(bytes)?;
+                        let snapshot: supervisor_shared::signals::Snapshot =
+                            serde_json::from_slice(bytes)?;
                         if snapshot.run_id != run.id
                             || snapshot.generation != generation
                             || snapshot.rev != revision

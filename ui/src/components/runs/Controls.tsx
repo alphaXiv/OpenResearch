@@ -1,7 +1,7 @@
 import { useMutate } from "@clo/react-mutation";
 import { ChevronDown, ChevronUp, CircleStop, X } from "lucide-react";
 import { m } from "@/paraglide/messages.js";
-import { mutCancelRun, mutDismissShownRun } from "@/queries/projects";
+import { mutCancelRun, mutDismissShownRun } from "@/mutations/projects";
 import type { RunModel } from "@/utils/runs/monitor/model";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { IconButton, Tooltip } from "@/components/ui";

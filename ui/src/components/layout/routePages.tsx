@@ -13,7 +13,8 @@ import { m } from "@/paraglide/messages.js";
 import { Onboarding } from "@/components/projects/Onboarding";
 import { ProjectsEmptyState } from "@/components/projects/ProjectsHome";
 import { WorkspaceConnection } from "./WorkspaceConnection";
-import { Button, Spinner, showAlert } from "@/components/ui";
+import { Button, Spinner } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 export function RoutePending() {
   return <div className="flex flex-1 h-full items-center justify-center"><Spinner /></div>;

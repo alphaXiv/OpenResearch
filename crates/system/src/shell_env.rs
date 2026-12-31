@@ -52,7 +52,6 @@ pub async fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
     let lookup = async {
         let answer = crate::process::tokio_command("/bin/sh")
             .args(["-c", DESKTOP_SSH_AGENT])
-            .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output();
         let answer = tokio::time::timeout(Duration::from_secs(5), answer)

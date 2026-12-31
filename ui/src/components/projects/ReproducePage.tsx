@@ -8,7 +8,7 @@ import { m } from "@/paraglide/messages.js";
 import { useRuntime } from "@/components/layout/RemoteRuntime";
 import { RouteFailure, RoutePending } from "@/components/layout/routePages";
 import { NewProjectDialog } from "./ProjectsHome";
-import { showAlert } from "@/components/ui";
+import { showAlert } from "@/utils/showAlert";
 
 const VERSION_SUFFIX = /([^-])v\d+$/;
 const ARXIV_ID = /^\d{4}\.\d{4,5}(v\d+)?$|\//;

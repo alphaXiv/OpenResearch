@@ -40,7 +40,7 @@ WKWebView, WebKitGTK and WebView2 each break in their own ways (orx-look, "The d
 
 - **Playwright's WebKit is the closest stand-in you can script** for WKWebView and WebKitGTK: `pnpm --dir e2e exec playwright install webkit`, then drive the web URL with `webkit.launch()`. It narrows the gap; it doesn't close it.
 - **On macOS, `node scripts/dev.ts desktop` opens this worktree's app window.** Look at a visible change there before calling it done.
-- **On Windows and Linux, test the window from a canary build in a VM you own,** never by taking over the user's desktop. WebView2 can be driven over CDP (`e2e/README.md`).
+- **On Windows and Linux, test the window from a canary build in a VM you own,** never by taking over the user's desktop. WebView2 can be driven over CDP (`e2e/tests/desktop.spec.ts`).
 - **Updater, installer, window and path changes are tested on every platform they touch.**
 
 ## Evidence

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { showAlert } from "@/components/ui/Toast";
+import { showAlert } from "@/utils/showAlert";
 import { m } from "@/paraglide/messages.js";
 
 export type ChatWidth = "balanced" | "wide" | "full";

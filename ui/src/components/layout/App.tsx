@@ -17,9 +17,9 @@ import { navigateKeyboardList } from "@/utils/keyboardNavigation";
 import { chatSearchRanges } from "@/utils/chat/chatSearch";
 
 import { useQuery } from "@tanstack/react-query";
-import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/queries/projects";
-import { mutUpdateUiState } from "@/queries/settings";
-import { mutDeleteChatSession, mutPatchChatSession } from "@/queries/chat";
+import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "@/mutations/projects";
+import { mutUpdateUiState } from "@/mutations/settings";
+import { mutDeleteChatSession, mutPatchChatSession } from "@/mutations/chat";
 import { LOCAL_PREFIX } from "@/queries/chatState";
 import { EMPTY_COMPOSER_STASH } from "@/utils/chat/composerStash";
 
@@ -88,8 +88,6 @@ import {
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
   isDemoProjectId,
-  RejectedResponseError,
-  UnconfirmedSendError,
   type FirstAction,
   type AgentSelection,
   type Project,
@@ -97,6 +95,7 @@ import {
   type Run,
   type SwarmDetail,
 } from "@/api/api";
+import { RejectedResponseError, UnconfirmedSendError } from "@/api/apiErrors";
 import type { SearchHit } from "@/api/api.gen";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { ProjectTerminal } from "./ProjectTerminal";
@@ -111,7 +110,8 @@ import { OptionPicker, usePopover } from "@/components/chat/ModelPicker";
 import { SubagentTab } from "@/components/chat/SubagentTab";
 import { CodeTab, type CodeView } from "@/components/files/CodeTab";
 import { WorktreeTab, type WorktreeView } from "@/components/files/WorktreeTab";
-import { ArtifactsTab, findArtifactEntry } from "@/components/files/ArtifactsTab";
+import { ArtifactsTab } from "@/components/files/ArtifactsTab";
+import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
 import { ClosableTab } from "./ClosableTab";
 import { TabStrip } from "./TabStrip";
 import type { LogSeek } from "@/api/logWindow";
@@ -136,7 +136,9 @@ import { closeTab, openTab, type TabOpenIntent } from "@/utils/tabPreview";
 import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
 import { commandRegion, subscribeCommandRegion } from "@/utils/keyboardRegion";
 import { appHotkeys, tabJumpHotkeys } from "@/utils/hotkeys";
-import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "@/components/ui";
+import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui";
+import { cn } from "@/components/ui/cn";
+import { showAlert } from "@/utils/showAlert";
 import { TabBody } from "./TabBody";
 import { WorkspaceConnection } from "./WorkspaceConnection";
 import { useMachines } from "@/hooks/useMachines";
@@ -2013,7 +2015,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   return (
     <div className="app-pane relative flex flex-col h-full">
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${showWorkspaceTools ? "has-workspace-tools" : ""}`}>
+      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${showWorkspaceTools ? "max-md:pb-mobile-nav" : ""}`}>
         {projectId && (
           <SwarmBoardContext value={mainSwarmCtx}>
           <SwarmMentions members={mainSwarmCtx?.detail.members}>
@@ -2118,16 +2120,21 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
         )}
         {mainView === "chat" && panelOpen && (
           <aside
-            className={`right-pane relative shrink-0 min-w-0 flex flex-col bg-background [&.max]:fixed [&.max]:inset-0 [&.max]:z-40 [&.max]:border-s-0 overflow-hidden ${stackPanel ? "border-t border-t-border" : "border-s border-s-border"} ${panelMax ? "max" : ""}`}
+            className={cn(
+              "right-pane relative shrink-0 min-w-0 flex flex-col bg-background overflow-hidden",
+              stackPanel ? "border-t border-t-border" : "border-s border-s-border",
+              panelMax && "max fixed inset-0 z-40 border-s-0",
+              mobile && "fixed inset-x-0 top-[env(safe-area-inset-top)] bottom-mobile-nav z-40 w-full border-0",
+            )}
             style={mobile || panelMax ? undefined : stackPanel ? { width: "100%", height: "50%" } : { width: visiblePanelWidth }}
             data-onboarding="experiments"
           >
-            {!stackPanel && <div
-              className={`panel-resizer absolute start-0 top-0 bottom-0 w-1.5 z-30 [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover ${panelMax ? "cursor-e-resize" : "cursor-col-resize"}`}
+            {!stackPanel && !mobile && <div
+              className={`absolute start-0 top-0 bottom-0 w-1.5 z-30 [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover ${panelMax ? "cursor-e-resize" : "cursor-col-resize"}`}
               title={panelMax ? m.app_drag_to_restore_panel() : m.app_drag_to_resize_panel()}
               onPointerDown={resizePanel}
             />}
-            <div className={`tabs relative flex items-end gap-0 pt-1.5 pe-1.5 pb-0 ps-2 h-9.5 mac-titlebar:pt-2 mac-titlebar:h-[calc(2.5rem/min(1,var(--desktop-page-zoom,1)))] bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
+            <div className={`tabs relative flex items-end gap-0 pt-1.5 pe-1.5 pb-0 ps-2 h-9.5 mac-titlebar:pt-2 mac-titlebar:h-[calc(2.5rem/min(1,var(--desktop-page-zoom,1)))] bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${mobile ? "min-h-13" : ""} ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
               <TabStrip activeKey={activeTabKey}>
                 {shownSwarmTabs.map(({ key, swarmId, member }) => {
                   const session = member ? sessionsQuery.data?.find((item) => item.id === member.sessionId) : undefined;
@@ -2156,8 +2163,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                 })}
               </TabStrip>
               {showWorkspaceTools && <div className="flex h-8 shrink-0 items-center self-end ps-1"><WorkspaceTools placement={panelCoversChat ? "max" : "tabs"} {...workspaceToolProps} /></div>}
-              <div className="panel-controls ms-auto inline-flex items-center gap-0.5 self-center py-0 ps-1.5 pe-0.5 mac-titlebar:pe-1 shrink-0">
-                <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
+              <div className="ms-auto inline-flex items-center gap-0.5 self-center py-0 ps-1.5 pe-0.5 mac-titlebar:pe-1 shrink-0">
+                {!mobile && <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
                   <IconButton
                     size="small"
                     className="rounded-md"
@@ -2166,11 +2173,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   >
                     {panelMax ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                   </IconButton>
-                </Tooltip>
+                </Tooltip>}
                 <Tooltip interactive content={m.app_close_panel()}>
                   <IconButton
                     size="small"
-                    className="rounded-md"
+                    className={cn("rounded-md", mobile && "size-11")}
                     aria-label={m.app_close_panel()}
                     onClick={() => {
                       setActiveSwarmTabKey(null);
