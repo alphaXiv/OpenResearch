@@ -11,8 +11,7 @@ import {
   type SwarmSetupProposal,
 } from "@/api/api";
 import { TARGET_LABELS } from "./computeTargets";
-import { selectionHarness } from "@/utils/chat/modelSelection";
-import type { ModelSelection } from "@/components/chat/ModelPicker";
+import { selectionHarness, type ModelSelection } from "@/utils/chat/modelSelection";
 import type { SwarmShape } from "@/components/swarm/AgentShapeMark";
 
 export type SwarmTimeUnit = "min" | "h" | "d" | "w";

@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
-import { FILE_PREVIEW_BYTES } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/files";
 import type { ArtifactEntry } from "@/api/api.gen";
 import { useFileBuffer } from "@/hooks/useFileBuffer";
 import { useFileDiskSync } from "@/hooks/useFileDiskSync";
@@ -98,7 +98,7 @@ export function FileViewer({
   onShowSourceChange?: (showSource: boolean) => void;
 }) {
   const workspace = useWorkspace();
-  const { projectFileUrl, openFileInEditor, revealFileInManager } = workspace.api;
+  const { call, api: { projectFileUrl } } = workspace;
 
   const target = { projectId, path, source, sessionId, gitRef };
   const { loaded, error: loadError, isFetching, cancelRereads, refresh } =
@@ -267,11 +267,11 @@ export function FileViewer({
   };
 
   const openEditor = useOsFileAction(() =>
-    openFileInEditor(projectId, filePath, { sessionId }),
+    call("files.open", { id: projectId }, { path: filePath, sessionId }),
   );
   const revealLabel = useFileManagerLabel();
   const revealManager = useOsFileAction(() =>
-    revealFileInManager(projectId, filePath, { sessionId }),
+    call("files.reveal", { id: projectId }, { path: filePath, sessionId }),
   );
   const osActionBlocker = remote
     ? m.file_viewer_os_action_local_only()

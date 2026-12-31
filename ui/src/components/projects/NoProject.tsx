@@ -9,7 +9,8 @@ import { m } from "@/paraglide/messages.js";
 import { mutMoveChatToProject } from "@/mutations/projects";
 import { useWorkspace, type Workspace } from "@/hooks/useWorkspace";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
-import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { defaultProjectPath } from "./NewProjectForm";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 
@@ -90,14 +91,14 @@ export function showCreateProject(workspace: Workspace, project: Project, sessio
 }
 
 export function PendingProjectMove({ session }: { session: ChatSession }) {
-  const { cancelChatProjectMove } = useWorkspace().api;
+  const { call } = useWorkspace();
   if (!session.pendingProject) return null;
   return (
     <span className="flex min-w-0 items-center gap-1 rounded-md border border-border bg-surface ps-2.5 text-sm text-subtext">
       <span className="min-w-0 truncate">{m.create_project_pending({ name: autoDir(session.pendingProject.name) })}</span>
       <Tooltip interactive content={m.create_project_pending_cancel()} className="rounded-sm">
         <IconButton size="small" aria-label={m.create_project_pending_cancel()}
-          onClick={() => void cancelChatProjectMove(session.id, session.pendingProject?.requestedAt).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"))}>
+          onClick={() => void call("chats.cancelProjectMove", { id: session.id }, { requestedAt: session.pendingProject?.requestedAt }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"))}>
           <X size={14} />
         </IconButton>
       </Tooltip>

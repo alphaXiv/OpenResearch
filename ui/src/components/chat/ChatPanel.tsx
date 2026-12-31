@@ -11,7 +11,7 @@ import { mutClearUsageLimit } from "@/mutations/settings";
 import { useShell } from "@/components/sidebar/Shell";
 import { mutRespondChat } from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
-import { harnessDisplayName, sameAgent } from "@/utils/chat/modelSelection";
+import { harnessDisplayName, harnessLabel, knownHarness, sameAgent, type ModelSelection } from "@/utils/chat/modelSelection";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -35,13 +35,14 @@ import { PlanStrip } from "./PlanStrip";
 import { RunBanner } from "@/components/runs/RunBanner";
 import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
 import { LimitBanner } from "./LimitBanner";
-import { SettingsHeader, harnessSetupPath, type SettingsTab } from "@/components/settings/SettingsPage";
+import { SettingsHeader, type SettingsTab } from "@/components/settings/SettingsPage";
+import { harnessSetupPath } from "@/utils/harnesses";
 import { SkillMenu } from "./SkillMenu";
 import { MentionMenu } from "./MentionMenu";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { ComposerEditor } from "./ComposerEditor";
 import { SidebarToggle } from "@/components/layout/Header";
-import { harnessLabel, knownHarness, usePopover, type ModelSelection } from "./ModelPicker";
+import { usePopover } from "@/hooks/usePopover";
 import { renderNote } from "./agentNote";
 import { ResumeDialog } from "./ResumeDialog";
 import type { TabOpenIntent } from "@/utils/tabPreview";
@@ -148,8 +149,8 @@ export function ChatPanel({
 }) {
   const workspace = useWorkspace();
   const {
-    dialogs, composers,
-    api: { captureUiEvent, getChatSession },
+    dialogs, composers, call,
+    api: { captureUiEvent },
     queries: { listProjectsQuery, listProjectActivityQuery, listProjectSwarmsQuery, getUiStateQuery, getHarnessSetupCommandsQuery, getProjectStarterPromptsQuery },
   } = workspace;
   const machineSelection = useMachines();
@@ -323,10 +324,10 @@ export function ChatPanel({
     const visit = projectVisitRef.current;
     const scope = scopeRef.current;
     const stillHere = () => projectVisitRef.current === visit && scopeRef.current === scope;
-    getChatSession(sessionId)
-      .then((session) => { if (stillHere()) onOpenDelegate?.(sessionId, session.projectId); })
+    call("chats.get", { id: sessionId }, null)
+      .then(({ session }) => { if (stillHere()) onOpenDelegate?.(sessionId, session.projectId); })
       .catch((error: unknown) => { if (stillHere()) showAlert(errorText(error), "error"); });
-  }, [onOpenDelegate, getChatSession, projectVisitRef, scopeRef]);
+  }, [onOpenDelegate, call, projectVisitRef, scopeRef]);
 
   const dataSources = usePopover();
   const litSources = useChatLitSources(projectId, activeId, sideParentSessionId ?? null, newChat.draftLitSources, newChat.setDraftLitSources);

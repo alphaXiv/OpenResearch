@@ -1,4 +1,4 @@
-import { RejectedResponseError } from "@/api/api";
+import { RejectedResponseError } from "@/api/apiErrors";
 import type { ComposerParts } from "@/hooks/useComposerCommands";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutRunShellCommand } from "@/mutations/chat";

@@ -21,7 +21,7 @@ export function useNewChat(
   { focusNonce, focusable }: { focusNonce: number; focusable: boolean },
 ) {
   const workspace = useWorkspace();
-  const { composers, queryClient, isCurrentScope, api: { patchChatSession }, queries: { listProjectsQuery }, requests: { newChat } } = workspace;
+  const { composers, queryClient, isCurrentScope, call, queries: { listProjectsQuery }, requests: { newChat } } = workspace;
   const [litDraft, setLitDraft] = useState<{ projectId: string; disabled: string[] | null }>({ projectId, disabled: null });
   const draftLitSources = litDraft.projectId === projectId ? litDraft.disabled : null;
 
@@ -80,7 +80,7 @@ export function useNewChat(
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
-    const session = sideParentSessionId && planMode ? await patchChatSession(opened.id, { planMode }) : opened;
+    const session = sideParentSessionId && planMode ? await call("chats.update", { id: opened.id }, { planMode }).then((r) => r.session) : opened;
     const name = newProject?.trim();
     if (created && name) {
       await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})

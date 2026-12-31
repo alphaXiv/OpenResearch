@@ -10,6 +10,7 @@ import type { Chat } from "@/hooks/useChat";
 import type { Composer } from "@/hooks/useComposer";
 import type { ComposerCommands } from "@/hooks/useComposerCommands";
 import type { PlanMode } from "@/hooks/usePlanMode";
+import type { usePopover } from "@/hooks/usePopover";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
 import { mutSetChatConfiguration, mutPatchChatSession } from "@/mutations/chat";
@@ -20,7 +21,7 @@ import { autoDir } from "@/utils/i18n";
 import { BarButton } from "./BarButton";
 import { LibraryPicker } from "./LibraryPicker";
 import { ChatLitSources, type useChatLitSources } from "./LitSourcesPicker";
-import { ModelPicker, type usePopover } from "./ModelPicker";
+import { ModelPicker } from "./ModelPicker";
 import { PerTokenWarning } from "./PerTokenWarning";
 import { UsageMenu } from "./UsageMenu";
 

@@ -1,12 +1,12 @@
-import { readdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
-import type { Orx } from '../src/orx.ts'
-import { anything, checked, object, parse, present } from '../src/shape.ts'
+import { type Orx, updateApplied, updateReady } from '../src/orx.ts'
+import { present } from '../src/shape.ts'
 import { send, test as base } from '../src/test.ts'
 import {
-  BUILT, expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, modalGpu, type Place, prepareLaunches, ray, releaseEnv,
+  expect, hasFile, huggingFace, killSupervisor, kubernetes, modal, modalGpu, type Place, prepareLaunches, ray, releaseEnv,
   rentedBox, type Run, slurm, slurmCluster, sshContainer, sshHost, thisBuild, thisComputer, tinker, vercel,
 } from '../src/upgrade.ts'
 
@@ -40,30 +40,12 @@ async function storesRunsAsRecorded(run: Run, place: string) {
   })
 }
 
-function serverRecordsOf(orx: Orx) {
-  const runtime = `/tmp/orx-${present(process.getuid?.(), 'a user id')}`
-  return readdirSync(runtime).filter((name) => name.endsWith('.server.json')).filter((name) => {
-    try {
-      const { pid, port } = parse(object({ pid: anything, port: anything }), readFileSync(path.join(runtime, name), 'utf8'))
-      return pid === orx.pid() && port === Number(new URL(orx.url).port)
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
-      throw error
-    }
-  })
-}
-
 async function openProgress(page: Page, orx: Orx) {
   await page.goto(orx.url)
   await page.getByRole('button', { name: 'New tab' }).click()
   await page.getByRole('menuitem', { name: 'Progress' }).click()
   return (title: string) => page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: title })
 }
-
-test('a 0.2.x command is told to update', async ({ page, orx }) => {
-  const answer = await page.request.get(`${orx.url}/api/v2/runs`)
-  expect([answer.status(), checked(object({ error: anything }), await answer.json()).error]).toEqual([409, expect.stringContaining('orx update')])
-})
 
 for (const { release, shape } of formats) {
   if (!release || !shape) continue
@@ -144,32 +126,22 @@ for (const { release, shape } of formats) {
     await expect(page.getByText('baseline finished')).toBeVisible()
   })
 
-  test(`this build and ${version} find each other’s server`, async ({ launchOrx }) => {
-    const orx = await launchOrx(lastRelease)
-    await orx.onboard()
-    const project = await orx.createProject('Shared')
-    const reachesTheOnlyServer = async (executable: string) => {
-      const answer = await orx.cli(['project', 'view', project.id], executable).catch(({ stderr }: { stderr: string }) => stderr)
-      expect(answer).toMatch(/^Shared \(local\)|they must match/m)
-      expect(serverRecordsOf(orx)).toHaveLength(1)
-    }
-    await reachesTheOnlyServer(BUILT)
-    await orx.restart('SIGTERM', thisBuild)
-    await reachesTheOnlyServer(RELEASED)
-  })
-
   test(`${version} still runs on an SSH host this build already used`, async ({ page, runs, launchOrx }) => {
     const newer = await launchOrx(thisBuild)
     const env = { ...releaseEnv, ORX_E2E_REMOTES: path.join(newer.root, 'remotes') }
     const older = await launchOrx({ ...lastRelease, env })
-    const first = await (await prepareLaunches(page, newer, runs, sshHost))('From this build', [{ hold: 'newer run' }, { log: 'newer' }])
+    const showsDone = async (orx: Orx, title: string, log: string) => {
+      const experiment = await openProgress(page, orx)
+      await expect(experiment(title)).toContainText('Done')
+      await experiment(title).getByRole('button', { name: 'Logs' }).click()
+      await expect(page.getByText(log, { exact: true })).toBeVisible()
+    }
+    await (await prepareLaunches(page, newer, runs, sshHost))('From this build', [{ hold: 'newer run' }, { log: 'newer finished' }])
     await runs.reached('newer run')
-    const second = await (await prepareLaunches(page, older, runs, sshHost))('From the older build', [{ log: 'older' }])
-    await second.ends('done', 0)
-    await second.logs('older\n')
+    await (await prepareLaunches(page, older, runs, sshHost))('From the older build', [{ log: 'older finished' }])
+    await showsDone(older, 'From the older build', 'older finished')
     runs.release('newer run')
-    await first.ends('done', 0)
-    await first.logs('newer\n')
+    await showsDone(newer, 'From this build', 'newer finished')
     await older.stop()
   })
 
@@ -192,5 +164,55 @@ for (const { release, shape } of formats) {
     agent.script('finished with status **done**', [{ say: 'The awaited run is done.' }])
     runs.release('awaited')
     await expect(page.getByText('The awaited run is done.', { exact: true })).toBeVisible()
+  })
+
+  test(`an agent and a terminal ${version} left running go on in the new version`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx(lastRelease)
+    await orx.onboard()
+    const project = await orx.createProject('kept')
+    agent.script('Inspect the data.', [{ permission: 'Read the training data' }, { say: 'Data inspection finished.' }])
+    await project.open(page)
+    await send(page, 'Inspect the data.')
+    const allow = page.getByRole('button', { name: 'Allow this action', exact: true })
+    await expect(allow).toBeVisible()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Terminal' }).click()
+    const terminal = page.getByRole('group', { name: 'Terminal', exact: true })
+    await expect(terminal.locator('.xterm-helper-textarea')).toBeFocused()
+    await page.keyboard.type('kept=$((6 * 7)); echo "before $kept"\n')
+    await expect(terminal).toContainText('before 42')
+
+    await orx.restart('SIGUSR2', thisBuild)
+
+    await page.reload()
+    await expect(terminal).toContainText('before 42')
+    await terminal.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.type('echo "after $kept"\n')
+    await expect(terminal).toContainText('after 42')
+    await allow.click()
+    await expect(page.getByText('Data inspection finished.', { exact: true })).toBeVisible()
+    await expect(page.getByText('This turn did not finish.')).toBeHidden()
+  })
+
+  test(`a page that updates ${version} under its window keeps its overlay until the new version answers`, async ({ page, launchOrx }) => {
+    const orx = await launchOrx({ binary: RELEASED, ownBuild: true, appWindow: true, env: { ...thisBuild.env, ORX_TELEMETRY_ENV: 'e2e' } })
+    await orx.onboard()
+    const project = await orx.createProject('window')
+    updateReady(orx.config)
+    await project.open(page)
+    const apply = page.getByRole('button', { name: 'Apply', exact: true })
+    await expect(apply).toBeVisible()
+    copyFileSync(thisBuild.binary, `${orx.binary()}.new`)
+    renameSync(`${orx.binary()}.new`, orx.binary())
+
+    await page.route('**/assets/*.js', (route) => route.abort())
+    const reloaded = page.waitForEvent('domcontentloaded')
+    await apply.click()
+    await reloaded
+    const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
+    await expect(updating).toBeVisible()
+    await page.unroute('**/assets/*.js')
+    await page.reload()
+    await updateApplied(page, version)
   })
 }

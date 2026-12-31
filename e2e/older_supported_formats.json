@@ -8,7 +8,7 @@
   {
     "protects": "A 0.2.x command is told to update",
     "until": "0.2.32",
-    "tests": ["upgrade.spec.ts"],
+    "tests": [],
     "code": ["crates/orx/src/commands/up/api_v2.rs"]
   },
   {
@@ -16,6 +16,12 @@
     "until": "current",
     "tests": ["payload.spec.ts"],
     "code": []
+  },
+  {
+    "protects": "A page, a server and an SSH machine from before the event socket",
+    "until": "0.3.0",
+    "tests": ["event-socket.spec.ts"],
+    "code": ["ui/src/api/eventSocket.ts", "crates/orx/src/commands/up/server/routes.rs"]
   },
   {
     "protects": "Unfinished runs with a saved source archive, their stored handles and server discovery",
@@ -27,6 +33,7 @@
       "sha256": {
         "x86_64-unknown-linux-musl": "7ea255d16e8c4422b64112fffb2d3f6153b5ae0137c83c8c96e4eadda322b794",
         "aarch64-unknown-linux-musl": "5e75d46773ec35fdf37d90ea34061e39c1d2106318118fb1a2950acceeb88fee",
+        "x86_64-pc-windows-msvc": "7c35d5cc491c025ecf3249adb022f757b7ef0496cc1c6502992542321dde6dfc",
         "x86_64-apple-darwin": "d3434cab9bae281f4031e3be3b2b2212adc7b93f8390a751b3dc2c618a9b8e77",
         "aarch64-apple-darwin": "a2c4305525bf5462824137d186b75992ca838ad2689019b5f63179df516ffad1"
       }

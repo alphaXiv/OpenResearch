@@ -58,7 +58,7 @@ export function useOverleafSync({
 }): OverleafSync {
   const workspace = useWorkspace();
   const { getOverleafStateQuery, getOverleafStatusQuery } = workspace.queries;
-  const { startOverleafLive, stopOverleafLive, overleafUploadUrl } = workspace.api;
+  const { call, api: { overleafUploadUrl } } = workspace;
   const { listen } = workspace.events;
 
   const options = useMemo(() => getOverleafStateQuery(projectId, filePath, { sessionId }), [getOverleafStateQuery, projectId, filePath, sessionId]);
@@ -156,7 +156,7 @@ export function useOverleafSync({
       if (!retry && refusedRef.current) return;
       settling.current = settling.current.then(() => {
         if (cancelled) return undefined;
-        return startOverleafLive(projectId, filePath, { sessionId, retry })
+        return call("overleaf.startLive", { id: projectId }, { path: filePath, sessionId, retry })
           .then((result) => {
             if (cancelled) return;
             if (liveKey.current === null || result.status?.state === "stopped") {
@@ -183,10 +183,10 @@ export function useOverleafSync({
       liveKey.current = null;
       setLive(null);
       settling.current = settling.current
-        .then(() => stopOverleafLive(projectId, filePath, { sessionId }))
+        .then(() => call("overleaf.stopLive", { id: projectId }, { path: filePath, sessionId: sessionId || null }))
         .catch(() => undefined);
     };
-  }, [liveReady, liveAttempt, projectId, filePath, sessionId, startOverleafLive, stopOverleafLive]);
+  }, [liveReady, liveAttempt, projectId, filePath, sessionId, call]);
 
   useEffect(() => {
     return listen({

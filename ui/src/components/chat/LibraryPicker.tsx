@@ -4,13 +4,14 @@ import { Popover } from "@base-ui/react/popover";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowUpRight, Check, FileText, Folder, Search } from "lucide-react";
 import { useContext, useRef, useState } from "react";
-import { AlphaXivNotConnectedError, type AlphaXivPaper } from "@/api/api";
+import type { AlphaXivPaper } from "@/api/api";
+import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import { fmtNumber } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { useSignIn } from "@/components/sidebar/AccountChip";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { LitSourceLogo } from "@/components/projects/LitSourceLogo";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Button, IconButton, Input, SEGMENTED_CLASS_NAME, Spinner, Tooltip } from "@/components/ui";
 import { BarButton } from "./BarButton";
 

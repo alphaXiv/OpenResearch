@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { DEMO_PROJECT_ID, RejectedResponseError, UnconfirmedSendError } from "@/api/api";
+import { DEMO_PROJECT_ID } from "@/api/api";
+import { RejectedResponseError, UnconfirmedSendError } from "@/api/apiErrors";
 import type { AutoCompact } from "@/hooks/useAutoCompact";
 import type { ComposerAttachments } from "@/hooks/useComposerAttachments";
 import type { ComposerParts } from "@/hooks/useComposerCommands";
@@ -41,8 +42,8 @@ export function useSendMessage({
 }) {
   const workspace = useWorkspace();
   const {
-    api: { captureUiEvent, sendChatMessage, uploadChatAttachment, awaitChatSubmission, patchChatSession },
-    queries: { loadChatMessages }, composers, isCurrentScope, deletedSessionIds,
+    api: { captureUiEvent, sendChatMessage, uploadChatAttachment, awaitChatSubmission },
+    queries: { loadChatMessages }, call, composers, isCurrentScope, deletedSessionIds,
   } = workspace;
   const preparingSend = useRef(false);
 
@@ -203,7 +204,7 @@ export function useSendMessage({
             dispatch({ type: "upsertMessage", sessionId: targetSessionId, message, onlyIfMissing: true });
           }
           if (goalRequested) {
-            const session = await patchChatSession(targetSessionId, { goal: text });
+            const { session } = await call("chats.update", { id: targetSessionId }, { goal: text });
             setSessions((current) => current.map((candidate) => candidate.id === session.id ? session : candidate));
           }
           assertNotCancelled(signal);

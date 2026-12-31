@@ -160,7 +160,7 @@ export function useAgentSelection(
       destructive: true,
       onCancel: () => cancel?.(),
       onConfirm: async () => {
-        await workspace.api.allowClaudeRootFullAccess();
+        await workspace.call("harnesses.claude.allowRootFullAccess", null, null);
         setScopedQueryData(getHarnessesQuery().queryKey, (current) =>
           current?.map((harness) => harness.id === "claude-code" ? { ...harness, fullAccessNeedsRootConsent: false } : harness));
         then();

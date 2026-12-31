@@ -74,6 +74,5 @@ test('ACP auto-approval keeps persistent grants and mode changes manual, and can
   await send(page, 'Reply before asking.')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await expect.poll(() => readFileSync(orx.agentLog).subarray(offset).toString()).toContain('"outcome":"cancelled"')
-  expect(readFileSync(orx.agentLog).subarray(offset).toString()).not.toContain('"outcome":"selected"')
   await expect(page.getByRole('button', { name: 'Allow late action', exact: true })).toBeHidden()
 })

@@ -20,7 +20,7 @@ export interface SwarmQuestionList {
 export type SwarmQuestions = ReturnType<typeof useSwarmQuestions>;
 
 export function useSwarmQuestions(list: SwarmQuestionList | null | undefined, chatIsAsking: boolean) {
-  const { api, composers } = useWorkspace();
+  const { call, composers } = useWorkspace();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const focusId = list?.focusId ?? null;
@@ -65,7 +65,7 @@ export function useSwarmQuestions(list: SwarmQuestionList | null | undefined, ch
   const submit = async (picked: string[], draft: string) => {
     const note = draft.trim();
     if (!list || !question || !key || paused || busy || (picked.length === 0 && !note)) return;
-    await whileBusy(key, () => api.answerSwarmQuestion(list.swarmId, question.id, { answers: picked, note: note || undefined })
+    await whileBusy(key, () => call("swarms.answerQuestion", { id: list.swarmId, question_id: question.id }, { answers: picked, note: note || undefined })
       .then(() => composers.edit(key, EMPTY_COMPOSER_STASH), (error: unknown) => showAlert(errorText(error), "error")));
   };
   const pick = (label: string) => {
