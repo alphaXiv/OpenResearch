@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::{
-    is_client_turn_conflict, turn_request_hash, AnnotatedText, Chats, RecoveryOverrides,
+    is_client_turn_conflict, turn_request_hash, AnnotatedText, Chats, RecoverySource,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
 use store::Store;
@@ -52,9 +52,13 @@ pub async fn send_run_notice_batch(
             },
             now_ms(),
         )?;
-        guard.release().await;
         let result = chat
-            .recover_turn(session_id, &turn.id, "retry", RecoveryOverrides::default())
+            .recover_from(
+                session_id,
+                &turn.id,
+                "retry",
+                RecoverySource::RunNotice(guard),
+            )
             .await?;
         return Ok(TurnSubmission::Existing(result.turn_id));
     }

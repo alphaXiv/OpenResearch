@@ -1658,6 +1658,22 @@ impl Chats {
         action: &str,
         explicit_overrides: RecoveryOverrides,
     ) -> Result<SendMessageResult> {
+        self.recover_from(
+            session_id,
+            turn_id,
+            action,
+            RecoverySource::SavedTurn(explicit_overrides),
+        )
+        .await
+    }
+
+    async fn recover_from(
+        self: &Arc<Self>,
+        session_id: &str,
+        turn_id: &str,
+        action: &str,
+        source: RecoverySource,
+    ) -> Result<SendMessageResult> {
         let recovery_lock = self
             .recovery_locks
             .lock()
@@ -1732,7 +1748,11 @@ impl Chats {
                 .as_ref()
                 .and_then(|message| message.native_harness.as_ref())
                 .is_some_and(|harness| *harness != session.harness);
-        let mut settings: TurnOverrides = if agent_switched {
+        let (notice, explicit_overrides) = match source {
+            RecoverySource::RunNotice(guard) => (Some(guard), RecoveryOverrides::default()),
+            RecoverySource::SavedTurn(overrides) => (None, overrides),
+        };
+        let mut settings: TurnOverrides = if agent_switched || notice.is_some() {
             TurnOverrides {
                 model: session.model.clone(),
                 clear_model: session.model.is_none(),
@@ -1774,18 +1794,35 @@ impl Chats {
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
                 let started_at = now_ms();
-                let Some(guard) = self.turns.reserve(session_id, Reserve::Turn(None)).await else {
-                    return Err(anyhow!("session is busy — interrupt it first"));
+                let retrying_notice = notice.is_some();
+                let guard = match notice {
+                    Some(guard) => guard,
+                    None => self
+                        .turns
+                        .reserve(session_id, Reserve::Turn(None))
+                        .await
+                        .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?,
                 };
                 guard.bind(turn_id).await;
                 if !turns::Turns::reset_for_retry(&store, turn_id, started_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
-                let assistant = self
-                    .persist_recovery_settings(&store, &mut session, &settings, None)
+                let persist = if retrying_notice {
+                    Ok(())
+                } else {
+                    self.persist_recovery_settings(&store, &mut session, &settings, None)
+                };
+                let assistant = persist
                     .and_then(|()| {
-                        self.turns
-                            .retry_message(&store, &turn, started_at, &settings_json)
+                        let append = retrying_notice
+                            && session.active_leaf_id.as_ref() != Some(&turn.assistant_message_id);
+                        self.turns.retry_message(
+                            &store,
+                            &mut turn,
+                            started_at,
+                            &settings_json,
+                            append,
+                        )
                     })
                     .inspect_err(|error| {
                         let _ = turns::Turns::fail_turn(
@@ -1845,6 +1882,9 @@ impl Chats {
                 }
             }
             "retry" | "continue" => {
+                if let Some(guard) = notice {
+                    guard.release().await;
+                }
                 let prompt = if action == "retry" {
                     rebase_prepared_attachment_paths(&turn.prepared_input)
                 } else if interrupted {
@@ -3124,6 +3164,11 @@ fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     tokio::task::spawn_blocking(move || {
         projects::remove_checkout(&project, &session_id);
     });
+}
+
+enum RecoverySource {
+    SavedTurn(RecoveryOverrides),
+    RunNotice(Reservation),
 }
 
 #[derive(Debug, Default)]

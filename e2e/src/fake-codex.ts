@@ -253,7 +253,7 @@ async function compact(request: CodexRequest<'thread/compact/start'>) {
   notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
 }
 
-const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }
+const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000, defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'max' }] }
 
 async function handle(message: CodexMessage) {
   if (message.method === undefined) {
