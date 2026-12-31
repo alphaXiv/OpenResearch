@@ -6,7 +6,7 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { useMachines } from "@/hooks/useMachines";
 import { RAIL_DEFAULT_WIDTH, clampRailWidth, initialPanelWidth, railWidthBesidePanel, sidebarFitsWithPanel } from "@/utils/panelLayout";
 import { m } from "@/paraglide/messages.js";
-import { RuntimeContext } from "@/components/layout/RemoteRuntime";
+import { RuntimeContext, usable } from "@/components/layout/RemoteRuntime";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { parseDestination } from "@/utils/workspaceState";
 import { AnnouncementBanner } from "@/components/layout/AnnouncementBanner";
@@ -44,7 +44,9 @@ export function Shell({ runtime, children }: { runtime: RuntimeInfo | null; chil
 
   const { openRoute } = machines;
   const destination = parseDestination(openRoute.pathname);
-  const sidebarShown = runtime !== null;
+  const sidebarShown = runtime !== null && (runtime.kind === "local"
+    || usable(runtime.session.status)
+    || Boolean(destination?.projectId && !runtime.session.needsUser));
   const needsSidebarToggle = !destination?.projectId && destination?.kind !== "settings";
 
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);

@@ -281,9 +281,9 @@ function MachineWorkspaces({
 
   const openMachineSettings = useCallback((host: string | null, section: SettingsSection = "agents") => {
     setSettingsMachine(host);
-    local.workspace.requests.settingsView.send(section);
     const paneProject = (machine: Machine) => parseDestination(machine.router.state.location.pathname)?.projectId;
     const showSettings = (machine: Machine, projectId?: string) => {
+      if (projectId && machine === local) machine.workspace.requests.settingsView.send(section);
       const prefix = projectId ? `/projects/${encodeURIComponent(projectId)}` : "";
       void machine.router.navigate({ href: `${prefix}/settings/${section}` });
       setOpenId(machine.id);
