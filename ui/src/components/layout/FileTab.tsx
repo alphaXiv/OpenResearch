@@ -29,7 +29,7 @@ export function FileTab({ file, project, sessionId, views, artifacts, remote, on
       projectId={project.id}
       path={file.path}
       source={file.source ?? undefined}
-      sessionId={inArtifacts ? sessionId ?? undefined : file.sessionId ?? undefined}
+      sessionId={file.sessionId ?? (inArtifacts ? sessionId : null) ?? undefined}
       gitRef={file.ref ?? undefined}
       line={file.line ?? undefined}
       branchLabel={inArtifacts || file.source === "abs" ? undefined : file.ref ?? file.branchLabel ?? project.baselineBranch}

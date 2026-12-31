@@ -311,6 +311,7 @@ export function useRightPaneTabs(route: TaskRoute, shownSwarmId: string | null, 
       openFileTab(file, intent);
       return;
     }
+    if (file.source === "artifacts" && sessionId !== activeSessionId) file.sessionId = sessionId;
     files.open(file, isFileTabOpen(file));
     setHtmlPopover({ file, sessionId: chatId });
   });
