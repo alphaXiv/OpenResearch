@@ -453,7 +453,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
 export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient } = ws;
   const { invalidateFamilies } = ws.invalidation;
-  const { dataDirMoveQuery, getEngineHostsQuery, getHarnessesQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
+  const { dataDirMoveQuery, getEngineHostsQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
   const scope = ws.workspaceScope();
   const { queryKey: moveKey } = dataDirMoveQuery();
   const shownMove = () => queryClient.getQueryData(moveKey);
@@ -483,9 +483,8 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
     "datadir.move.error": ({ error }) => showMove({ kind: "error", message: error }),
     "harness.auth": ({ harness }) => { void refreshHarness(harness).catch(() => {}); },
     // The catalog fill already ran server-side; a plain read serves the
-    // updated cache — forcing a refresh here would spawn a second sweep. The
-    // query's 5-minute staleTime would swallow a bare query, so bypass it.
-    "harness.catalog": () => { void queryClient.query({ ...getHarnessesQuery(), staleTime: 0 }).catch(() => {}); },
+    // updated cache — forcing a refresh here would spawn a second sweep.
+    "harness.catalog": () => invalidateFamilies(["getHarnesses"], scope, undefined, true),
     "update.status": (status) => {
       const { queryKey } = getUpdateStatusQuery();
       markLiveUpdate(queryClient, queryKey);
