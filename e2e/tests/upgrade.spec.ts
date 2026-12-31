@@ -1,8 +1,8 @@
-import { rmSync } from 'node:fs'
+import { copyFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { changed, formats, releaseBinary, written } from '../compat.ts'
-import type { Orx } from '../src/orx.ts'
+import { type Orx, updateReady } from '../src/orx.ts'
 import { present } from '../src/shape.ts'
 import { send, test as base } from '../src/test.ts'
 import {
@@ -164,5 +164,56 @@ for (const { release, shape } of formats) {
     agent.script('finished with status **done**', [{ say: 'The awaited run is done.' }])
     runs.release('awaited')
     await expect(page.getByText('The awaited run is done.', { exact: true })).toBeVisible()
+  })
+
+  test(`an agent and a terminal ${version} left running go on in the new version`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx(lastRelease)
+    await orx.onboard()
+    const project = await orx.createProject('kept')
+    agent.script('Inspect the data.', [{ permission: 'Read the training data' }, { say: 'Data inspection finished.' }])
+    await project.open(page)
+    await send(page, 'Inspect the data.')
+    const allow = page.getByRole('button', { name: 'Allow this action', exact: true })
+    await expect(allow).toBeVisible()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Terminal' }).click()
+    const terminal = page.getByRole('group', { name: 'Terminal', exact: true })
+    await expect(terminal.locator('.xterm-helper-textarea')).toBeFocused()
+    await page.keyboard.type('kept=$((6 * 7)); echo "before $kept"\n')
+    await expect(terminal).toContainText('before 42')
+
+    await orx.restart('SIGUSR2', thisBuild)
+
+    await page.reload()
+    await expect(terminal).toContainText('before 42')
+    await terminal.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.type('echo "after $kept"\n')
+    await expect(terminal).toContainText('after 42')
+    await allow.click()
+    await expect(page.getByText('Data inspection finished.', { exact: true })).toBeVisible()
+    await expect(page.getByText('This turn did not finish.')).toBeHidden()
+  })
+
+  test(`a page that updates ${version} under its window keeps its overlay until the new version answers`, async ({ page, launchOrx }) => {
+    const orx = await launchOrx({ binary: RELEASED, ownBuild: true, appWindow: true, env: { ...thisBuild.env, ORX_TELEMETRY_ENV: 'e2e' } })
+    await orx.onboard()
+    const project = await orx.createProject('window')
+    updateReady(orx.config)
+    await project.open(page)
+    const apply = page.getByRole('button', { name: 'Apply', exact: true })
+    await expect(apply).toBeVisible()
+    copyFileSync(thisBuild.binary, `${orx.binary()}.new`)
+    renameSync(`${orx.binary()}.new`, orx.binary())
+
+    await page.route('**/assets/*.js', (route) => route.abort())
+    const reloaded = page.waitForEvent('domcontentloaded')
+    await apply.click()
+    await reloaded
+    const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
+    await expect(updating).toBeVisible()
+    await page.unroute('**/assets/*.js')
+    await page.reload()
+    await expect(updating).toBeHidden()
+    await expect(page.getByRole('button', { name: 'New Chat' })).toBeVisible()
   })
 }

@@ -59,6 +59,39 @@ function copyBuild(from: string, to: string) {
   return path.join(to, 'orx')
 }
 
+export const updateReady = (config: string) =>
+  writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+
+async function callApi(url: string, route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<unknown> {
+  const response = await fetch(`${url}${route}`, {
+    method,
+    headers: { 'content-type': 'application/json', origin: new URL(url).origin },
+    body: body && JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+  return response.json()
+}
+
+type NativeHarness = 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode'
+
+export async function onboard(url: string, native?: NativeHarness) {
+  const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
+  const harness = native ?? (await callCommand(url, 'harnesses.acp.create', null, agent)).id
+  let model: string | null | undefined
+  await expect
+    .poll(
+      async () => {
+        const { harnesses } = await callCommand(url, 'harnesses.list', null)
+        model = harnesses.find((h) => h.id === harness)?.defaultModel
+        return model
+      },
+      { message: `${harness} reports its default model`, timeout: 30_000 },
+    )
+    .toBeTruthy()
+  await callApi(url, '/api/onboarding/complete', { harness, model })
+  await callApi(url, '/api/settings/ui-state', { tourCompleted: true, keepResearching: false })
+}
+
 export async function freePort(): Promise<number> {
   const first = 20_000 + Number(process.env.TEST_PARALLEL_INDEX) * 1_000
   const port = randomInt(first, first + 1_000)
@@ -189,15 +222,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
   const url = `http://127.0.0.1:${port}`
 
   const call = <K extends Command>(name: K, params: Commands[K]['params'], input?: Commands[K]['input']) => callCommand(url, name, params, input)
-  const api = async (route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<unknown> => {
-    const response = await fetch(`${url}${route}`, {
-      method,
-      headers: { 'content-type': 'application/json', origin: url },
-      body: body && JSON.stringify(body),
-    })
-    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
-    return response.json()
-  }
+  const api = (route: string, body?: object, method?: string) => callApi(url, route, body, method)
   await api('/api/settings/ui-state', { keepResearching: false })
 
   return {
@@ -213,23 +238,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode' } = {}) {
-      const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
-      const harness = native ?? (await callCommand(`${url}${prefix}`, 'harnesses.acp.create', null, agent)).id
-      let model: string | null | undefined
-      await expect
-        .poll(
-          async () => {
-            const { harnesses } = await callCommand(`${url}${prefix}`, 'harnesses.list', null)
-            model = harnesses.find((h) => h.id === harness)?.defaultModel
-            return model
-          },
-          { message: `${harness} reports its default model`, timeout: 30_000 },
-        )
-        .toBeTruthy()
-      await api(`${prefix}/api/onboarding/complete`, { harness, model })
-      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true, keepResearching: false })
-    },
+    onboard: (prefix = '', { harness }: { harness?: NativeHarness } = {}) => onboard(`${url}${prefix}`, harness),
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`
       const body = { name, path, createFolder: true, requireNewFolder: true, initializeGit: true }

@@ -26,3 +26,14 @@ export const dialogText = (title: string) => inDialog(title, `$dialog.FindAll('D
 
 export const pressInDialog = (title: string, button: string) =>
   inDialog(title, `[void][Win32.User]::SendMessage([IntPtr](Named $dialog $env:ORX_E2E_BUTTON).Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)`, button)
+
+function powershell(script: string) {
+  const { stdout, stderr, status } = spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' })
+  if (status !== 0) throw new Error(`PowerShell failed on ${script}: ${stderr}`)
+  return stdout.trim()
+}
+
+export const killServerIn = (folder: string) =>
+  powershell(`$servers = @(Get-CimInstance Win32_Process -Filter "Name='orx.exe'" | Where-Object { $_.ExecutablePath -like '${folder}\\*' -and $_.CommandLine -match '--app-window' }); if ($servers.Count -ne 1) { throw "$($servers.Count) servers" }; Stop-Process -Force -Id $servers[0].ProcessId`)
+
+export const closeWindow = (pid: number) => powershell(`if (-not (Get-Process -Id ${pid}).CloseMainWindow()) { throw 'no window' }`)
