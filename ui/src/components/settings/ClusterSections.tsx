@@ -10,7 +10,7 @@ import { FieldErrors } from "@/api/apiErrors";
 import type { K8sSettings, RayPreflight, RaySettings, SlurmPreflight } from "@/api/api.gen";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
-import { OptionPicker } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
 import { SshConnectTerminal } from "./SshConnectTerminal";
 import { Badge, Button, DialogActions, Input, LoadingRow, Spinner, Switch, Textarea } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
@@ -134,8 +134,6 @@ export function K8sSection({ onEditState }: { onEditState?: (state: { dirty: boo
                   ...settings.contexts.map((item) => ({ id: item, label: item })),
                 ]}
                 value={context}
-                variant="field"
-                dropDown
                 disabled={saving || checking}
                 onSelect={setContext}
               />
@@ -321,8 +319,6 @@ export function SlurmSection() {
                     ...settings.hosts.map((item) => ({ id: item.host, label: item.host })),
                   ]}
                   value={host}
-                  variant="field"
-                  dropDown
                   disabled={saving || connecting}
                   onSelect={(id) => {
                     setHost(id);

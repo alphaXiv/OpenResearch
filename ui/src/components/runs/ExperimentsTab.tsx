@@ -1,7 +1,8 @@
 import { useContext, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, Check, Filter, GitBranch } from "lucide-react";
-import { OptionPicker, usePopover } from "@/components/chat/ModelPicker";
+import { OptionPicker } from "@/components/ui/OptionPicker";
+import { usePopover } from "@/hooks/usePopover";
 import { IconButton, MenuItem, Tooltip } from "@/components/ui";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
@@ -75,9 +76,6 @@ export function ExperimentsTab({ route: { projectId, activeSessionId, sessionsQu
               value={view.order}
               header={m.history_order()}
               title={m.history_order()}
-              variant="bare"
-              dropDown
-              align="left"
               onSelect={(id) => {
                 if (id === "lineage" || id === "oldest" || id === "newest") setView((current) => ({ ...current, order: id }));
               }}

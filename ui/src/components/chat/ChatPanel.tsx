@@ -58,7 +58,7 @@ import {
 } from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
-import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "@/utils/chat/modelSelection";
+import { defaultSelection, deriveComposerSelection, harnessDisplayName, harnessKey, harnessLabel, keepsUnlistedModel, knownHarness, selectionHarness, withAutoReviewer, type ModelSelection } from "@/utils/chat/modelSelection";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/queries/chatState";
@@ -177,14 +177,8 @@ import { MentionMenu, type MentionMatch } from "./MentionMenu";
 import { useDebouncedValue } from "@/components/projects/NewProjectForm";
 import { ComposerEditor, type ChipSource, type ComposerEditorHandle } from "./ComposerEditor";
 import { SidebarToggle } from "@/components/layout/Header";
-import {
-  defaultSelection,
-  harnessLabel,
-  knownHarness,
-  ModelPicker,
-  usePopover,
-  type ModelSelection,
-} from "./ModelPicker";
+import { ModelPicker } from "./ModelPicker";
+import { usePopover } from "@/hooks/usePopover";
 import { UsageMenu } from "./UsageMenu";
 import { renderNote } from "./agentNote";
 import {

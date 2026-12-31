@@ -1,8 +1,40 @@
-import { modelLabel, reconcileReasoning, reconcileServiceTier, tidyModelName, type AgentSelection, type Harness, type HarnessModel, type OptionChoice } from "@/api/api";
+import { modelLabel, reasoningFor, reconcileReasoning, reconcileServiceTier, tidyModelName, type AgentSelection, type Harness, type HarnessId, type HarnessModel, type OptionChoice } from "@/api/api";
 import { groupModelLines } from "./modelLines.ts";
 import { fmtNumber } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
+
+export type ModelSelection = AgentSelection;
+
+const HARNESS_LABELS: Record<HarnessId, string> = {
+  "claude-code": "Claude Code",
+  codex: "OpenAI Codex",
+  opencode: "OpenCode",
+  cursor: "Cursor",
+  antigravity: "Google Antigravity",
+};
+
+export function knownHarness(id: HarnessId): boolean {
+  return id in HARNESS_LABELS || id.startsWith("acp:");
+}
+
+export function harnessLabel(id: HarnessId, name?: string | null): string {
+  return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
+}
+
+export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
+  const ready = harnesses.find((h) => h.defaultModel);
+  const model = ready?.defaultModel;
+  if (!ready || !model) return null;
+  return {
+    harness: ready.id,
+    profile: ready.profile?.id ?? null,
+    model,
+    serviceTier: reconcileServiceTier(ready, model, null),
+    permissionMode: ready.options?.defaultPermissionMode ?? null,
+    reasoningLevel: reasoningFor(ready, model).defaultId,
+  };
+}
 
 export function selectionHarness(harnesses: Harness[], selection: Pick<AgentSelection, "harness" | "profile"> | null | undefined): Harness | undefined {
   return selection ? harnesses.find((h) => h.id === selection.harness && (h.profile?.id ?? null) === (selection.profile ?? null)) : undefined;

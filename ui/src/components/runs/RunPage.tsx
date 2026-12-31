@@ -6,7 +6,7 @@ import { runActive, runNotice } from "@/utils/runs/runDisplay";
 import { namedStages, runModel, runTone } from "@/utils/runs/monitor/model";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { RunContactNotice } from "./RunContactNotice";
-import { harnessLabel } from "@/components/chat/ModelPicker";
+import { harnessLabel } from "@/utils/chat/modelSelection";
 import { Button } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { Block, drawsAt } from "@/components/runs/blocks/Block";
