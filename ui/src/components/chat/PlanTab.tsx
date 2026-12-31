@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChatImageScope, Md } from "@/components/files/Md";
-import type { TaskRoute } from "@/hooks/useTaskRoute";
+import type { TaskRoute } from "@/components/layout/useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
+import type { RightPaneTabs } from "@/components/layout/useRightPaneTabs";
 import { m } from "@/paraglide/messages.js";
 import type { PlanViewDef } from "@/utils/workspaceTabs";
 import { findPartById } from "./ToolRows";

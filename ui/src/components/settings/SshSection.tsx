@@ -14,7 +14,7 @@ import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
 import { ConnectingBadge, NotCheckedBadge } from "./ConnectionBadge";
 import { Badge, Button, LoadingRow, Spinner } from "@/components/ui";
-import { useSshHostConnections } from "@/hooks/useSshHostConnections";
+import { useSshHostConnections } from "./useSshHostConnections";
 
 function EngineHostCell({ host }: { host: HostView }) {
   let badge = <Badge className="rounded-sm" variant="success">{m.settings_host_connected()}</Badge>;

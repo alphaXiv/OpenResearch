@@ -15,8 +15,8 @@ import { Badge, Button, ButtonLink, MenuItem, Switch } from "@/components/ui";
 import { SettingsCard } from "./SettingsCard";
 import { SettingsRow } from "./SettingsRow";
 import { KeyValueList, KeyValue } from "./KeyValueList";
-import { useCommandRun } from "@/hooks/useCommandRun";
-import { useProjectGithubSync } from "@/hooks/useProjectGithubSync";
+import { useCommandRun } from "./useCommandRun";
+import { useProjectGithubSync } from "./useProjectGithubSync";
 import { errorText } from "@/utils/errorText";
 import { RunnableNote, CommandRunTerminal } from "./RunnableNote";
 

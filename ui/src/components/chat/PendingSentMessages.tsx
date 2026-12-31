@@ -1,5 +1,5 @@
-import type { Chat } from "@/hooks/useChat";
-import type { QueuedMessageControls } from "@/hooks/useQueuedMessages";
+import type { Chat } from "./useChat";
+import type { QueuedMessageControls } from "./useQueuedMessages";
 import { m } from "@/paraglide/messages.js";
 import { AgentMessageCard } from "./AgentMessageCard";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./AssistantTurn";

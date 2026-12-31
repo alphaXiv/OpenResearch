@@ -2,17 +2,15 @@ import { useCallback, useContext, useEffect, useRef, useState, type RefObject } 
 import { Dialog } from "@base-ui/react/dialog";
 import { noop, useQueries, useQuery } from "@tanstack/react-query";
 import { FolderPlus, SquarePen } from "lucide-react";
-import { isDemoProjectId, DEMO_EXPERIMENT_LABELS, DEMO_PROJECT_ID, type ChatSession, type Project, type RuntimeInfo, type SidebarChatCursor } from "@/api/api";
+import { isDemoProjectId, DEMO_EXPERIMENT_LABELS, DEMO_PROJECT_ID, type ChatSession, type Project, type RuntimeInfo, type SidebarChatCursor, type Swarm } from "@/api/api";
 import { chatStatus, chatStatusWorking } from "@/utils/chat/chatStatus";
 import { markDemoSessionRead } from "@/utils/chat/demoSessionState";
 import { errorText } from "@/utils/errorText";
 import { useMachines } from "@/hooks/useMachines";
-import { useInboxCleanup } from "@/hooks/useInboxCleanup";
-import { useSidebarKeyboard } from "@/hooks/useSidebarKeyboard";
-import { useSidebarRail } from "@/hooks/useSidebarRail";
-import { useSidebarSessionEdits } from "@/hooks/useSidebarSessionEdits";
-import { useSidebarSwarms } from "@/hooks/useSidebarSwarms";
-import { useStoredStrings } from "@/hooks/useStoredStrings";
+import { useInboxCleanup } from "./useInboxCleanup";
+import { useSidebarKeyboard } from "./useSidebarKeyboard";
+import { useSidebarRail } from "./useSidebarRail";
+import { useSidebarSessionEdits } from "./useSidebarSessionEdits";
 import { m } from "@/paraglide/messages.js";
 import { sortsAfter, useSidebarLists } from "@/queries/chat";
 import { mutPatchChatSession } from "@/mutations/chat";
@@ -61,6 +59,44 @@ const newestFirst = (activity: Map<string, number>) => (a: Project, b: Project) 
   Math.max(activity.get(b.id) ?? 0, b.updatedAt) - Math.max(activity.get(a.id) ?? 0, a.updatedAt);
 
 const FILTER_KEY = "sidebar-project-filter";
+
+function readStrings(key: string, fallback: string): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? fallback);
+    return Array.isArray(stored) ? stored.filter((id: unknown): id is string => typeof id === "string") : [];
+  } catch { return []; }
+}
+
+function useStoredStrings(key: string, fallback = "[]") {
+  const [strings, setStrings] = useState(() => readStrings(key, fallback));
+  const toggle = (value: string) => {
+    const next = strings.includes(value) ? strings.filter((item) => item !== value) : [...strings, value];
+    setStrings(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch {}
+  };
+  return [strings, toggle] as const;
+}
+
+function useSidebarSwarms(sidebarProjects: Project[], reachableSidebarMachines: SidebarMachine[]) {
+  const workspace = useWorkspace();
+  const swarmSources = [
+    ...sidebarProjects.map((project) => ({ machine: null, project })),
+    ...reachableSidebarMachines.flatMap((machine) => machine.projects.map((project) => ({ machine, project }))),
+  ];
+  const projectSwarmsQueries = useQueries({
+    queries: swarmSources.map(({ machine, project }) => (machine?.workspace ?? workspace).queries.listProjectSwarmsQuery(project.id)),
+  });
+  const swarmsBySession = new Map<string, Swarm>();
+  const swarmCompanions = new Map<string, string>();
+  projectSwarmsQueries.forEach((query, index) => {
+    const prefix = machinePrefix(swarmSources[index].machine);
+    for (const swarm of query.data ?? []) {
+      swarmsBySession.set(`${prefix}${swarm.sessionId}`, swarm);
+      if (swarm.companionSessionId) swarmCompanions.set(`${prefix}${swarm.companionSessionId}`, swarm.sessionId);
+    }
+  });
+  return { swarmsBySession, swarmCompanions };
+}
 
 export function Sidebar({ runtime, visible, mobile, width, onResize, onCollapse, onCloseMobile, newChatRef }: {
   runtime: RuntimeInfo;
