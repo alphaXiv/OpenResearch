@@ -1157,8 +1157,6 @@ async fn codex_native_session(
     .map_err(|error| anyhow!("codex rollout lookup failed: {error}"))?
 }
 
-const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
-
 async fn resume_for_compaction(
     client: &CodexClient,
     thread_id: &str,

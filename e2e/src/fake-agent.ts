@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { askTest, control, fillIn } from './control.ts'
-import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
+import { agentMessage, type AgentMessage, agentPrompt, type AgentPrompt, type Delegate, oneShotReply, requestFault, sessionStart, steerFault, type SteerFault, type Step, steps } from './messages.ts'
 import { type Checked, checked, object, parse, present, string } from './shape.ts'
 
 type Id = number | string
@@ -36,7 +36,15 @@ function openSession({ id, params }: AgentMessage) {
   return undefined
 }
 
-function load({ id, params }: AgentMessage) {
+async function load({ id, params }: AgentMessage) {
+  if (control) {
+    const fault = await askTest(requestFault, '/fault', { method: 'session/load' })
+    if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+    if (fault.error) {
+      send({ id, error: fault.error })
+      return
+    }
+  }
   const sessionId = params?.sessionId
   if (!sessionId || !existsSync(sessionFile(sessionId))) {
     send({ id, error: { code: -32002, message: `Session ${sessionId} not found` } })
@@ -241,8 +249,7 @@ function handle(message: AgentMessage) {
     case 'session/new':
       return void start(message)
     case 'session/load':
-      load(message)
-      return
+      return void load(message)
     case 'session/set_model':
     case 'session/set_mode': {
       const sessionId = openSession(message)

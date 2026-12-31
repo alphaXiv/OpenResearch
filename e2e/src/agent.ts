@@ -40,6 +40,22 @@ export async function startAgentScripts() {
     }
     if (request.url === '/one-shot') {
       const { text } = parse(textBody, body)
+      const faultIndex = text.includes('<orx-transcript>')
+        ? faults.findIndex(({ method }) => method === 'one-shot')
+        : -1
+      if (faultIndex >= 0) {
+        const { hold: name, error } = faults.splice(faultIndex, 1)[0].fault
+        if (error) {
+          response.writeHead(error.code, { 'content-type': 'application/json' }).end(JSON.stringify({ error: error.message }))
+          return
+        }
+        if (name) {
+          const entry = hold(name)
+          entry.response = response
+          entry.reached.resolve()
+          return
+        }
+      }
       const index = answers.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
       const say = answers[index]?.say
       if (typeof say === 'string') answers.splice(index, 1)
@@ -95,7 +111,7 @@ export async function startAgentScripts() {
     release(name: string) {
       const entry = holds.get(name)
       if (!entry?.response) throw new Error(`No turn is held at ${name}`)
-      entry.response.end()
+      entry.response.writeHead(200, { 'content-type': 'application/json' }).end('{}')
       holds.delete(name)
     },
     finish() {
@@ -114,7 +130,7 @@ export async function startAgentScripts() {
       steers.length = 0
       steerFaults.length = 0
       faults.length = 0
-      for (const entry of holds.values()) entry.response?.end()
+      for (const entry of holds.values()) entry.response?.writeHead(200, { 'content-type': 'application/json' }).end('{}')
       holds.clear()
       return problems
     },

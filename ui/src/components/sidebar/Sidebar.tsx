@@ -805,7 +805,7 @@ export function Sidebar({ runtime, visible, mobile, width, onResize, onCollapse,
         </div>
       )}
       </div>
-      <StatusStrip runtime={runtime} onDetails={() => machineSelection.openMachineSettings(null, "openresearch")} settingsOpen={settingsOpen} onSettings={() => machineSelection.openMachineSettings(null, "general")} />
+      <StatusStrip runtime={runtime} onDetails={() => { void machineSelection.openMachineSettings(null, "openresearch"); }} settingsOpen={settingsOpen} onSettings={() => { void machineSelection.openMachineSettings(null, "general"); }} />
     </aside>
   );
 

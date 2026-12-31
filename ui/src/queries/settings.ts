@@ -273,6 +273,12 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     staleTime: 30_000,
   });
 
+  const getCompactionSettingsQuery = () => queryOptions({
+    queryKey: workspaceKey("getCompactionSettings"),
+    queryFn: ({ signal }) => call("settings.compaction.get", null, null, signal),
+    staleTime: 30_000,
+  });
+
   const getTelemetryQuery = () => queryOptions({
     queryKey: workspaceKey("getTelemetry"),
     queryFn: ({ signal }) => call("settings.telemetry.get", null, null, signal),
@@ -429,6 +435,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     getChatLitSourcesQuery,
     getProjectDefaultsQuery,
     getProjectGitStatusQuery,
+    getCompactionSettingsQuery,
     getTelemetryQuery,
     getBugReportsQuery,
     getHarnessSetupCommandsQuery,

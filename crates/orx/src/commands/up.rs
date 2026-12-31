@@ -45,6 +45,7 @@ pub(crate) mod app_window;
 pub(crate) mod caller;
 pub(crate) mod command;
 mod command_terminal;
+mod compaction_settings;
 pub(crate) mod compute_settings;
 mod data_dir;
 mod delete_project;

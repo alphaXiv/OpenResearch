@@ -1,11 +1,12 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use super::events::error_message;
 use super::{
     add_orx_servers, codex_native_session, codex_playbook, codex_thread_setup, codex_turn_config,
-    config_supports_auto_review, resume_for_compaction, COMPACT_TURN_TIMEOUT,
+    config_supports_auto_review, resume_for_compaction,
 };
 use crate::account::has_chatgpt_oauth;
 use crate::process::host::{app_server_supported, host, TurnEvent};
@@ -22,74 +23,93 @@ pub(crate) async fn run(
     let Some(thread_id) = input.native_session_id.as_deref() else {
         return Ok(CompactOutcome::Fallback);
     };
-    if !app_server_supported().await {
+    let deadline = tokio::time::Instant::now() + input.timeout;
+    let client = match tokio::time::timeout_at(deadline, async {
+        if !app_server_supported().await {
+            return Ok(None);
+        }
+        if let Some(profile) = &input.profile {
+            crate::process::home::prepare_profile(profile)?;
+        }
+        let live = host().client_for(&input.session_id).await;
+        let client = match live {
+            Some(client)
+                if client.resumed_thread().as_deref() == Some(thread_id)
+                    && client.profile == input.profile =>
+            {
+                Some(client)
+            }
+            _ => {
+                let Some(session) =
+                    codex_native_session(thread_id, input.profile.is_some()).await?
+                else {
+                    if input.profile.is_some() {
+                        return Ok(None);
+                    }
+                    return Err(anyhow!(
+                        "Codex's saved thread is missing — cannot compact this chat"
+                    ));
+                };
+                let (repo, playbook_md) = codex_playbook(events.as_ref()).await?;
+                let client = host()
+                    .ensure(
+                        &input.session_id,
+                        session.agent_home,
+                        input.profile.as_deref(),
+                        events.clone(),
+                        input.skills_fingerprint,
+                    )
+                    .await?;
+                let config = match codex_turn_config(&client, &repo).await {
+                    Err(_) if input.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
+                    config => config?,
+                };
+                let auto_review_supported = config_supports_auto_review(&config)
+                    && agents_shared::detect::api_key("OPENAI_BASE_URL").is_none();
+                let chatgpt_auth = auto_review_supported
+                    && has_chatgpt_oauth(client.agent_home(), input.profile.as_deref());
+                let mut setup = codex_thread_setup(
+                    &repo,
+                    &playbook_md,
+                    input.permission_mode,
+                    auto_review_supported,
+                    input.model.as_deref(),
+                    input.service_tier.as_deref(),
+                )?;
+                add_orx_servers(&mut setup, &config, &input.tools, chatgpt_auth)?;
+                resume_for_compaction(&client, thread_id, &session.path, setup).await?;
+                Some(client)
+            }
+        };
+        Ok(client)
+    })
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) => {
+            host().kill_session(&input.session_id).await;
+            return Err(anyhow!(
+                "codex did not finish compacting within {}s",
+                input.timeout.as_secs()
+            ));
+        }
+    };
+    let Some(client) = client else {
         return Ok(CompactOutcome::Fallback);
-    }
-    if let Some(profile) = &input.profile {
-        crate::process::home::prepare_profile(profile)?;
-    }
-    let live = host().client_for(&input.session_id).await;
-    let client = match live {
-        Some(client)
-            if client.resumed_thread().as_deref() == Some(thread_id)
-                && client.profile == input.profile =>
-        {
-            client
-        }
-        _ => {
-            let Some(session) = codex_native_session(thread_id, input.profile.is_some()).await?
-            else {
-                if input.profile.is_some() {
-                    return Ok(CompactOutcome::Fallback);
-                }
-                return Err(anyhow!(
-                    "Codex's saved thread is missing — cannot compact this chat"
-                ));
-            };
-            let (repo, playbook_md) = codex_playbook(events.as_ref()).await?;
-            let client = host()
-                .ensure(
-                    &input.session_id,
-                    session.agent_home,
-                    input.profile.as_deref(),
-                    events.clone(),
-                    input.skills_fingerprint,
-                )
-                .await?;
-            let config = match codex_turn_config(&client, &repo).await {
-                Err(_) if input.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
-                config => config?,
-            };
-            let auto_review_supported = config_supports_auto_review(&config)
-                && agents_shared::detect::api_key("OPENAI_BASE_URL").is_none();
-            let chatgpt_auth = auto_review_supported
-                && has_chatgpt_oauth(client.agent_home(), input.profile.as_deref());
-            let mut setup = codex_thread_setup(
-                &repo,
-                &playbook_md,
-                input.permission_mode,
-                auto_review_supported,
-                input.model.as_deref(),
-                input.service_tier.as_deref(),
-            )?;
-            add_orx_servers(&mut setup, &config, &input.tools, chatgpt_auth)?;
-            resume_for_compaction(&client, thread_id, &session.path, setup).await?;
-            client
-        }
     };
     // `thread/compact/start` only starts a turn: codex compacts in the
     // background and reports through the same stream a prompt would, so the
     // request returning is not the compaction being done.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let _route = client.register_turn(tx);
-    client
-        .request(
-            "thread/compact/start",
-            serde_json::json!({ "threadId": thread_id }),
-        )
-        .await?;
     let mut compaction_turn: Option<String> = None;
     let settle = async {
+        client
+            .request(
+                "thread/compact/start",
+                serde_json::json!({ "threadId": thread_id }),
+            )
+            .await?;
         loop {
             let Some(event) = rx.recv().await else {
                 return Err(anyhow!("codex stopped reporting during compaction"));
@@ -141,20 +161,23 @@ pub(crate) async fn run(
             }
         }
     };
-    match tokio::time::timeout(COMPACT_TURN_TIMEOUT, settle).await {
+    match tokio::time::timeout_at(deadline, settle).await {
         Ok(result) => result?,
         Err(_) => {
             if let Some(turn_id) = compaction_turn {
-                let _ = client
-                    .request(
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    client.request(
                         "turn/interrupt",
                         serde_json::json!({ "threadId": thread_id, "turnId": turn_id }),
-                    )
-                    .await;
+                    ),
+                )
+                .await;
             }
+            host().kill_session(&input.session_id).await;
             return Err(anyhow!(
                 "codex did not finish compacting within {}s",
-                COMPACT_TURN_TIMEOUT.as_secs()
+                input.timeout.as_secs()
             ));
         }
     }

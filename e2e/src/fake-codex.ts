@@ -232,7 +232,9 @@ async function faultFor(method: string): Promise<Fault> {
   return fault
 }
 
-function interrupt(request: CodexRequest<'turn/interrupt'>) {
+async function interrupt(request: CodexRequest<'turn/interrupt'>) {
+  const fault = await faultFor('turn/interrupt')
+  if (fault.error) { send({ id: request.id, error: fault.error }); return }
   const turn = turns.get(request.params.turnId)
   send({ id: request.id, result: {} })
   if (!turn || turn !== active) return
@@ -242,15 +244,29 @@ function interrupt(request: CodexRequest<'turn/interrupt'>) {
 }
 
 async function compact(request: CodexRequest<'thread/compact/start'>) {
+  const fault = await faultFor('thread/compact/start')
+  if (fault.error) {
+    send({ id: request.id, error: fault.error })
+    return
+  }
   const { threadId } = request.params
   const id = `turn-${nextId++}`
+  const turn: Turn = { id, threadId, items: [], abort: new AbortController(), sandbox: 'default' }
+  turns.set(id, turn)
+  active = turn
   send({ id: request.id, result: {} })
   notify('turn/started', { threadId, turn: { id, status: 'inProgress', items: [] } })
-  if (control) {
-    const { hold } = await askTest(sessionStart, '/session')
-    if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
+  try {
+    if (control) {
+      const { hold } = await askTest(sessionStart, '/session')
+      if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST', signal: turn.abort.signal })
+    }
+    if (!turn.abort.signal.aborted) notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
+  } catch (error) {
+    if (!turn.abort.signal.aborted) throw error
+  } finally {
+    if (active === turn) active = undefined
   }
-  notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
 }
 
 const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }
@@ -327,7 +343,7 @@ async function handle(message: CodexMessage) {
       void steer(checked(codexRequest('turn/steer'), message))
       return
     case 'turn/interrupt':
-      interrupt(checked(codexRequest('turn/interrupt'), message))
+      void interrupt(checked(codexRequest('turn/interrupt'), message))
       return
     default:
       if (message.id !== undefined) send({ id: message.id, error: { code: -32601, message: `${message.method} is not scripted` } })

@@ -26,7 +26,7 @@ export function isImmutableQuery(query: Query) {
 const fileBodies = ["getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
-export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getDataDir", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
+export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getCompactionSettings", "getHarnesses", "getDataDir", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
 type WriteCommand = { [K in keyof typeof commands]: (typeof commands)[K]["method"] extends "GET" ? never : K }[keyof typeof commands];
 type Params = Record<string, unknown> | null;
@@ -157,6 +157,7 @@ export function createInvalidation(client: WorkspaceClient) {
     ray: families("getRaySettings", "getComputeSettings"),
     env: families("getEnvVars", "getHfSettings", "getTinkerSettings", "getModalSettings", "getVercelSettings", "getSlurmSettings", "getRaySettings", "getK8sSettings", "getOpenResearchSettings", "getComputeSettings", "getTrackioRuns"),
     dataDir: families("getDataDir"),
+    compaction: families("getCompactionSettings"),
     ssh: families("getSshSettings", "getSshConfig", "getSshMasterStatus", "getComputeSettings"),
     openresearch: families("getOpenResearchSettings", "getOpenResearchAccount", "getComputeSettings", "getProjectLink"),
   };
@@ -317,6 +318,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "settings.slurmPreflight": none,
     "settings.sshDefault": settings.ssh,
     "settings.sshPreflight": none,
+    "settings.compaction.set": settings.compaction,
     "settings.telemetry.set": families("getTelemetry"),
     "settings.uiState.set": none,
     "settings.vercelScopes": none,

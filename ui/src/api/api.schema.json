@@ -4429,6 +4429,48 @@
       }
     },
     {
+      "name": "settings.compaction.get",
+      "method": "GET",
+      "path": "/api/settings/compaction",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/CompactionSettingsView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.compaction.set",
+      "method": "POST",
+      "path": "/api/settings/compaction",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetCompactionSettingsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/CompactionSettingsView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.compute",
       "method": "GET",
       "path": "/api/settings/compute",
@@ -8519,6 +8561,113 @@
       "required": [
         "id",
         "sha"
+      ]
+    },
+    "CompactionSettingsPatch": {
+      "type": "object",
+      "properties": {
+        "opencode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "codex": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "claudeCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "antigravity": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "fallback": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      }
+    },
+    "CompactionSettingsValues": {
+      "type": "object",
+      "properties": {
+        "opencode": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "codex": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "claudeCode": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "antigravity": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "fallback": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "opencode",
+        "codex",
+        "claudeCode",
+        "antigravity",
+        "fallback"
+      ]
+    },
+    "CompactionSettingsView": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "$ref": "#/$defs/CompactionSettingsValues"
+        },
+        "defaults": {
+          "$ref": "#/$defs/CompactionSettingsValues"
+        }
+      },
+      "required": [
+        "values",
+        "defaults"
       ]
     },
     "CompileLatexReq": {
@@ -18145,6 +18294,17 @@
       },
       "required": [
         "enabled"
+      ]
+    },
+    "SetCompactionSettingsReq": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "$ref": "#/$defs/CompactionSettingsPatch"
+        }
+      },
+      "required": [
+        "values"
       ]
     },
     "SetComputeDefaultReq": {

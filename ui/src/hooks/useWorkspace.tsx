@@ -16,6 +16,8 @@ import type { createDialogs } from "@/components/ui/dialogs";
 import { createComposerState } from "@/utils/chat/composerStash";
 import { createUnreadChats } from "@/utils/chat/unreadChats";
 
+export type CompactionSettingsGuard = { dirty: boolean; saving: boolean; discard?: () => void };
+
 export function createWorkspace(dialogs: ReturnType<typeof createDialogs>, identity: string, basePath = "", queryClient = createQueryClient(), machine = "local") {
   const client = createWorkspaceClient(queryClient, identity, basePath);
   const invalidation = createInvalidation(client);
@@ -42,6 +44,8 @@ export function createWorkspace(dialogs: ReturnType<typeof createDialogs>, ident
   const composers = createComposerState(machine, api, events);
   client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
+  const compactionSettings: CompactionSettingsGuard = { dirty: false, saving: false };
+  const compactionSettingsGuards = new Set<CompactionSettingsGuard>();
   const workspace = {
     ...client,
     api,
@@ -59,6 +63,8 @@ export function createWorkspace(dialogs: ReturnType<typeof createDialogs>, ident
     transcriptRowSizes: new Map<string, { size: number; width: number }>(),
     transcriptDisclosures: new Map<string, Map<string, boolean>>(),
     instructionsDraft,
+    compactionSettings,
+    compactionSettingsGuards,
   };
   for (const liveUpdates of [projectLiveUpdates, fileLiveUpdates, settingsLiveUpdates, chatLiveUpdates]) events.listen(liveUpdates(workspace));
   return workspace;

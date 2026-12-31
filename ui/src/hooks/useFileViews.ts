@@ -3,13 +3,15 @@ import { useBlocker } from "@tanstack/react-router";
 import type { FileScrollPosition } from "@/components/files/FileViewer";
 import type { TaskRoute } from "@/hooks/useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { compactionGuards, confirmCompactionDiscard } from "@/utils/compactionSettings";
 import { m } from "@/paraglide/messages.js";
 import { confirmFileDiscard, FileBufferSession } from "@/utils/files/fileSync";
 import { parseDestination, type TaskWorkspace } from "@/utils/workspaceState";
 import { fileScrollKey, type FileViewDef } from "@/utils/workspaceTabs";
 
 export function useFileViews({ projectId, currentRef }: TaskRoute) {
-  const { showConfirmDialog } = useWorkspace().dialogs;
+  const workspace = useWorkspace();
+  const { showConfirmDialog } = workspace.dialogs;
   const restoredFilesRef = useRef(new Set<string>());
   const intentionalFilesRef = useRef(new Set<string>());
   const sourceModesRef = useRef<Record<string, boolean>>({});
@@ -23,8 +25,15 @@ export function useFileViews({ projectId, currentRef }: TaskRoute) {
   const confirmDiscard = () => confirmFileDiscard(m.file_viewer_discard_unsaved_changes(), showConfirmDialog);
   const hasUnsavedFile = () => [...buffersRef.current.values()].some((buffer) => buffer.needsProtection);
   useBlocker({
-    shouldBlockFn: async ({ next }) => parseDestination(next.pathname)?.projectId !== projectId && hasUnsavedFile() && !await confirmDiscard(),
-    enableBeforeUnload: hasUnsavedFile,
+    shouldBlockFn: async ({ next }) => {
+      const fileDirty = parseDestination(next.pathname)?.projectId !== projectId && hasUnsavedFile();
+      return !await confirmCompactionDiscard(
+        compactionGuards(workspace),
+        showConfirmDialog,
+        fileDirty ? confirmDiscard : undefined,
+      );
+    },
+    enableBeforeUnload: () => hasUnsavedFile() || compactionGuards(workspace).some((guard) => guard.dirty || guard.saving),
   });
 
   const keyOf = (tab: FileViewDef) => fileScrollKey(currentRef.current.projectId, currentRef.current.activeSessionId, tab);

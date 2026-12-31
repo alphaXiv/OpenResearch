@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::runtime::{prepare_database, resolve_binary, start_server, ResolvedBinary};
-use super::server::verify_generation_models;
+use super::server::verify_generation_models_with_timeout;
 use agents_contract::{OneShot, OneShotReply};
 use agents_shared::agent_home::AgentHome;
 use system::error::{anyhow, Result};
@@ -38,7 +38,8 @@ async fn generate(
         .filter(|(provider, id)| !provider.trim().is_empty() && !id.trim().is_empty())
         .ok_or_else(|| anyhow!("OpenCode V2 needs a model in provider/model form."))?;
     let body = json!({"prompt":prompt,"model":{"providerID":provider,"id":id}});
-    async move {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let result = tokio::time::timeout_at(deadline, async move {
         let db = super::home::prepare_opencode(AgentHome::Isolated)?;
         let lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
@@ -47,11 +48,12 @@ async fn generate(
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(std::env::temp_dir());
         let (mut child, endpoint) = start_server(&binary, cmd).await?;
-        if let Err(error) = verify_generation_models(&endpoint, &model).await {
+        if let Err(error) = verify_generation_models_with_timeout(&endpoint, &model, timeout).await
+        {
             let _ = child.kill().await;
             return Err(error);
         }
-        let result = tokio::time::timeout(timeout, async {
+        let result = async {
             let mut cold = 0;
             let response = loop {
                 let response = endpoint
@@ -85,12 +87,14 @@ async fn generate(
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .ok_or_else(|| anyhow!("returned no reply"))
-        })
-        .await
-        .map_err(|_| anyhow!("timed out after {}s", timeout.as_secs()))
-        .and_then(|result| result);
+        }
+        .await;
         let _ = child.kill().await;
         result
+    })
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(anyhow!("timed out after {}s", timeout.as_secs())),
     }
-    .await
 }

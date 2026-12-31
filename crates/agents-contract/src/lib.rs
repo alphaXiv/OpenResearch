@@ -303,6 +303,7 @@ pub struct CompactInput {
     pub profile: Option<String>,
     pub native_session_id: Option<String>,
     pub model: Option<String>,
+    pub timeout: Duration,
     pub reasoning_level: Option<String>,
     pub permission_mode: Option<PermissionMode>,
     pub plan_mode: bool,
