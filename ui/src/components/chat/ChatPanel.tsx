@@ -58,7 +58,7 @@ import {
 } from "@/mutations/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "@/utils/chat/acp";
-import { agentOff, defaultSelection, deriveComposerSelection, harnessDisplayName, harnessKey, harnessLabel, keepsUnlistedModel, knownHarness, selectionHarness, withAutoReviewer, type ModelSelection } from "@/utils/chat/modelSelection";
+import { defaultSelection, deriveComposerSelection, harnessDisplayName, harnessKey, harnessLabel, keepsUnlistedModel, knownHarness, selectionHarness, skipTurnedOffAgent, withAutoReviewer, type ModelSelection } from "@/utils/chat/modelSelection";
 import { useAgentSignIn } from "@/components/settings/HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "@/components/layout/RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "@/queries/chatState";
@@ -943,8 +943,7 @@ export function ChatPanel({
   const queueTarget = queued[0]?.dispatchState === "queued" ? queued[0].target : null;
   const waitingTarget = !busy && !limitTurn && queueTarget && (limitTimerStopped || limitFor(queueTarget)) ? queueTarget : null;
 
-  const savedHarness = selectionHarness(harnesses, selection);
-  const savedSelection = (savedHarness && agentOff(savedHarness) ? defaultSelection(harnesses) : null) ?? selection ?? defaultSelection(harnesses);
+  const savedSelection = selection ?? defaultSelection(harnesses);
   const pickedFor = openSession ? `${openSession.harness}:${openSession.profile ?? ""}` : "new";
   const picks = () => [composers.stashOf(stashKey), attempts.filter((attempt) => attempt.status === "sending").at(-1)?.stash]
     .find((stash) => stash?.settings.pickedFor === pickedFor)?.settings;
@@ -970,7 +969,7 @@ export function ChatPanel({
       ...waitingTarget,
     }
     : savedSelection
-      ? { ...savedSelection, ...sessionOverride }
+      ? skipTurnedOffAgent(harnesses, { ...savedSelection, ...sessionOverride })
       : null);
   const { data: skills = EMPTY_SKILLS } = useQuery(getSkillsQuery(rawSelection?.harness, projectId));
   const { data: uiState } = useQuery(getUiStateQuery());

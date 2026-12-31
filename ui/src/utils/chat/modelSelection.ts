@@ -24,7 +24,7 @@ export function harnessLabel(id: HarnessId, name?: string | null): string {
   return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
 }
 
-export function agentOff(h: Harness) {
+function agentOff(h: Harness) {
   return h.id === "opencode" ? Boolean(h.offProviders?.includes(FREE_PROVIDER)) : Boolean(h.off);
 }
 
@@ -40,6 +40,11 @@ export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
     permissionMode: ready.options?.defaultPermissionMode ?? null,
     reasoningLevel: reasoningFor(ready, model).defaultId,
   };
+}
+
+export function skipTurnedOffAgent(harnesses: Harness[], selection: ModelSelection): ModelSelection {
+  const harness = selectionHarness(harnesses, selection);
+  return (harness && agentOff(harness) ? defaultSelection(harnesses) : null) ?? selection;
 }
 
 export function selectionHarness(harnesses: Harness[], selection: Pick<AgentSelection, "harness" | "profile"> | null | undefined): Harness | undefined {

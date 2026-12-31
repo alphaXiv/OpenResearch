@@ -138,7 +138,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   };
   const customAcp: AgentTile = { id: "custom-acp", name: m.harness_custom_acp(), mark: { icon: "custom" }, methods: [] };
 
-  const runsInCodex = method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
+  const runsInCodex = Boolean(fromEnv) && method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
   const running: SignIn | null = runsInCodex && runner === "codex" ? CODEX_KEY : method;
   const methodHarness = running ? harnessFor(running) : undefined;
   const recheck = useAgentRefresh(methodHarness?.id ?? "opencode", step);
@@ -203,13 +203,14 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
     const methodId = signIn.method ?? (found?.type === "oauth" ? found.id : undefined);
     if (!methodId) throw new Error(m.add_agent_oauth_unavailable({ name: from.name }));
     const fields = found?.type === "oauth" ? found.form : undefined;
+    const defaults = Object.fromEntries((fields ?? []).flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]]));
     if (fields?.some((field) => !field.hidden) && !answer) {
-      setAnswers(Object.fromEntries(fields.flatMap((field) => field.default === undefined ? [] : [[field.key, field.default]])));
+      setAnswers(defaults);
       setQuestions({ signIn, from, fields });
       return;
     }
     const recordName = freeName(from.name, takenNames(signIn.integration));
-    setOauth({ ...await call("opencode.signIn.start", null, { integration: signIn.integration, method: methodId, name: recordName, ...(answer ? { answer } : {}) }), replaced: Boolean(target?.connected) });
+    setOauth({ ...await call("opencode.signIn.start", null, { integration: signIn.integration, method: methodId, name: recordName, ...(fields?.length ? { answer: answer ?? defaults } : {}) }), replaced: Boolean(target?.connected) });
     setName(recordName);
   });
   const begin = (signIn: SignIn | null, from: AgentTile, canSignIn = opencodeReady) => {
@@ -531,7 +532,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
       const answer = answers[field.key];
       return answer === undefined || answer === "" ? [] : [[field.key, answer]];
     }));
-    body = <SignInQuestions formId={formId} fields={shown} answers={answers} disabled={disabled}
+    body = <SignInQuestions formId={formId} fields={shown.filter((field) => !field.hidden)} answers={answers} disabled={disabled}
       onAnswer={(key, value) => setAnswers((current) => ({ ...current, [key]: value }))}
       onSubmit={() => void startOAuth(questions.signIn, questions.from, answered)} />;
     primary = <Button type="submit" form={formId} variant="primary" disabled={shown.some((field) => field.required && !(field.key in answered)) || disabled}>
