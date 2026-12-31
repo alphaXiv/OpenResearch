@@ -1,3 +1,4 @@
+import { noop } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/projects/$projectId/settings/$tab")({
@@ -9,55 +10,55 @@ export const Route = createFileRoute("/projects/$projectId/settings/$tab")({
       case "settings":
       case "storage": {
         const remote = queryClient.getQueryData(queries.getRuntimeQuery().queryKey)?.kind === "ssh";
-        await Promise.all([
-          queryClient.prefetchQuery(queries.getTelemetryQuery()),
+        await Promise.allSettled([
+          queryClient.query(queries.getTelemetryQuery()),
           ...(remote ? [] : [
-            queryClient.prefetchQuery(queries.getDataDirQuery()),
-            queryClient.prefetchQuery(queries.getUpdateStatusQuery()),
+            queryClient.query(queries.getDataDirQuery()),
+            queryClient.query(queries.getUpdateStatusQuery()),
           ]),
         ]);
         return;
       }
       case "project":
-        void queryClient.prefetchQuery(queries.getProjectGitStatusQuery(projectId));
-        await Promise.all([
-          queryClient.prefetchQuery(queries.getProjectSettingsQuery(projectId)),
-          queryClient.prefetchQuery(queries.getComputeSettingsQuery(projectId)),
+        void queryClient.query(queries.getProjectGitStatusQuery(projectId)).catch(noop);
+        await Promise.allSettled([
+          queryClient.query(queries.getProjectSettingsQuery(projectId)),
+          queryClient.query(queries.getComputeSettingsQuery(projectId)),
         ]);
         return;
       case "agents":
       case "harnesses":
-        await Promise.all([
-          queryClient.prefetchQuery(queries.getHarnessesQuery()),
-          queryClient.prefetchQuery(queries.listUserSkillsQuery()),
-          queryClient.prefetchQuery(queries.listLatexTemplatesQuery()),
-          queryClient.prefetchQuery(queries.getInstructionsQuery()),
+        await Promise.allSettled([
+          queryClient.query(queries.getHarnessesQuery()),
+          queryClient.query(queries.listUserSkillsQuery()),
+          queryClient.query(queries.listLatexTemplatesQuery()),
+          queryClient.query(queries.getInstructionsQuery()),
         ]);
         return;
       case "integrations":
       case "projects":
-        await Promise.all([
-          queryClient.prefetchQuery(queries.getProjectDefaultsQuery()),
-          queryClient.prefetchQuery(queries.getOverleafSettingsQuery()),
+        await Promise.allSettled([
+          queryClient.query(queries.getProjectDefaultsQuery()),
+          queryClient.query(queries.getOverleafSettingsQuery()),
         ]);
         return;
       case "compute":
-        await Promise.all([
-          queryClient.prefetchQuery(queries.getComputeSettingsQuery(projectId)),
-          queryClient.prefetchQuery(queries.getOpenResearchAccountQuery()),
+        await Promise.allSettled([
+          queryClient.query(queries.getComputeSettingsQuery(projectId)),
+          queryClient.query(queries.getOpenResearchAccountQuery()),
         ]);
         return;
       case "openresearch":
-        await Promise.all([
-          queryClient.prefetchQuery(queries.getOpenResearchAccountQuery()),
-          queryClient.prefetchQuery(queries.getOpenResearchSettingsQuery()),
+        await Promise.allSettled([
+          queryClient.query(queries.getOpenResearchAccountQuery()),
+          queryClient.query(queries.getOpenResearchSettingsQuery()),
         ]);
         return;
       case "instances":
-        await queryClient.prefetchQuery(queries.listRunsQuery(projectId));
+        await queryClient.query(queries.listRunsQuery(projectId)).catch(noop);
         return;
       case "environment":
-        await queryClient.prefetchQuery(queries.getEnvVarsQuery(projectId));
+        await queryClient.query(queries.getEnvVarsQuery(projectId)).catch(noop);
         return;
     }
   },

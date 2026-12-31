@@ -8,8 +8,8 @@ use crate::process::native::{
     local_models, opencode_auth_path, opencode_db, provider_enabled, user_configs, CONFIG_GROUPS,
 };
 use agents_contract::FoundProvider;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::read_json;
-use agents_shared::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(crate) fn env_only_providers(
@@ -75,8 +75,18 @@ pub(crate) fn found_providers<'a>(
     let catalog: HashSet<&str> = catalog.into_iter().collect();
     let skip = |id: &str| owned(id) || !provider_enabled(&gates, id);
     let mut found = std::collections::BTreeMap::new();
+    let connected = |id: &str| {
+        integrations["data"].as_array().is_none_or(|all| {
+            all.iter().any(|integration| {
+                integration["id"] == id
+                    && integration["connections"]
+                        .as_array()
+                        .is_some_and(|connections| !connections.is_empty())
+            })
+        })
+    };
     for id in opencode_providers() {
-        if !skip(&id) {
+        if !skip(&id) && connected(&id) {
             add_source(&mut found, &id, "auth");
         }
     }
@@ -191,8 +201,8 @@ pub fn delete_found_provider(id: &str) -> Result<()> {
     }
     if found.sources.iter().any(|source| source == "auth") {
         sign_out_everywhere(
-            &opencode_db(NativeStore::Isolated),
-            &opencode_db(NativeStore::Legacy),
+            &opencode_db(AgentHome::Isolated),
+            &opencode_db(AgentHome::Personal),
             id,
         )?;
         if let Some(path) =
@@ -243,7 +253,7 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
 
 pub(crate) fn opencode_providers() -> Vec<String> {
     let mut ids = auth_json_providers();
-    let db = opencode_db(NativeStore::Legacy);
+    let db = opencode_db(AgentHome::Personal);
     match credential_integrations(&db) {
         Ok(found) => ids.extend(found),
         Err(error) => eprintln!(

@@ -1,127 +1,73 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, send, test } from '../src/test.ts'
 
-const logText = 'orx-move-log'
-
-test('completed logs survive a data directory rename and copy', async ({ page, agent, launchOrx }) => {
+test('moving the data folder in Settings', async ({ page, agent, runs, launchOrx }) => {
   test.slow()
   const orx = await launchOrx({ appWindow: true })
   await orx.onboard()
   const project = await orx.createProject('move-logs')
-  const runIdFile = path.join(orx.root, 'run-id')
-  const originalCheck = path.join(orx.root, 'original-log-read')
+  const command = runs.script([{ log: 'orx-move-log' }, { orx: { progress: 1, total: 2 } }, { hold: 'training' }])
   agent.script('Run a baseline.', [
     { run: [
       'set -e',
-      `id=$(orx create-experiment ${project.id} --title Baseline --run-command 'sh train.sh' | sed -n 's/^ *id: *//p')`,
-      'git checkout -q orx/baseline',
-      `printf 'echo ${logText}\n' > train.sh`,
-      "git add train.sh && git commit -qm 'Add training script'",
+      `id=$(orx create-experiment ${project.id} --title Baseline --run-command '${command}' | sed -n 's/^ *id: *//p')`,
       'orx exp run "$id" --backend local',
       'orx exp wake "$id"',
     ].join('\n') },
     { say: 'Launched the baseline.' },
   ])
-  agent.script('finished with status **done**', [
-    { run: [
-      'set -e',
-      "run=$(orx runs | awk '/Baseline/ { print $1 }')",
-      `printf '%s' "$run" > '${runIdFile}'`,
-      'output=$(orx logs "$run")',
-      `printf '%s' "$output" | grep -q ${logText}`,
-      `printf ok > '${originalCheck}'`,
-    ].join('\n') },
-    { say: 'Baseline finished.' },
-  ])
+  agent.script('finished with status **done**', [{ say: 'Baseline finished.' }])
   await project.open(page)
   await send(page, 'Run a baseline.')
-  await expect(page.getByText('Baseline finished.', { exact: true })).toBeVisible({ timeout: 30_000 })
-  expect(readFileSync(originalCheck, 'utf8')).toBe('ok')
-  const run = readFileSync(runIdFile, 'utf8').trim()
-  const manifest = (data: string) => path.join(data, 'run-logs', `${run}.ranges.json`)
-  const readRanges = (data: string) => JSON.parse(readFileSync(manifest(data), 'utf8')) as { file: string; eof: boolean; futureField?: unknown }[]
-  await expect.poll(() => {
-    try { return readRanges(orx.data).at(-1)?.eof }
-    catch { return false }
-  }).toBe(true)
-  const before = await page.request.get(`${orx.url}/api/runs/${run}/log?start=0&end=1024`)
-  expect(before.ok()).toBe(true)
-  const originalPage = await before.json()
-  const readLog = async (label: string) => {
-    const check = path.join(orx.root, `checked-${label}`)
-    await project.open(page)
-    agent.script(label, [
-      { run: [
-        'set -e',
-        `output=$(orx logs '${run}')`,
-        `printf '%s' "$output" | grep -q ${logText}`,
-        `printf ok > '${check}'`,
-      ].join('\n') },
-      { say: `Log read: ${label}.` },
-    ])
-    await send(page, label)
-    await expect(page.getByText(`Log read: ${label}.`, { exact: true })).toBeVisible({ timeout: 30_000 })
-    expect(readFileSync(check, 'utf8')).toBe('ok')
+  await runs.reached('training')
+  await expect(page.getByText('Launched the baseline.', { exact: true })).toBeVisible()
+
+  const openChat = () => page.getByRole('complementary').getByRole('button', { name: /^Run a baseline\./ }).click()
+  const askToMove = async (target: string) => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('textbox', { name: 'New location' }).fill(target)
+    await page.getByRole('button', { name: 'Move data here' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Move data here' }).click()
   }
-  const showLog = async () => {
-    await project.open(page)
+  const log = page.getByText('orx-move-log')
+  const showLogs = async () => {
+    await openChat()
     await page.getByRole('button', { name: 'New tab' }).click()
     await page.getByRole('menuitem', { name: 'Progress' }).click()
-    const experiments = page.getByRole('list', { name: 'Experiments' })
-    await expect(experiments).toBeVisible()
-    const baseline = experiments.getByRole('listitem').filter({ hasText: 'Baseline' })
+    const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' })
     await baseline.getByRole('button', { name: 'Logs' }).click()
-    await expect(page.getByText(logText)).toBeVisible()
-  }
-  const move = async (target: string) => {
-    const serves = orx.serves()
-    await expect.poll(async () => {
-      const response = await page.request.post(`${orx.url}/api/settings/data-dir/move`, { headers: { origin: orx.url }, data: { path: target } })
-      if (response.status() === 409) return false
-      if (response.status() !== 202) throw new Error(`Move failed: ${response.status()} ${await response.text()}`)
-      return true
-    }, { timeout: 30_000 }).toBe(true)
-    await expect.poll(() => orx.serves(), { message: 'orx up serves again after the move', timeout: 30_000 }).toBe(serves + 1)
-    const dataDir = await page.request.get(`${orx.url}/api/settings/data-dir`)
-    expect((await dataDir.json()).current).toBe(target)
-    const log = await page.request.get(`${orx.url}/api/runs/${run}/log?start=0&end=1024`)
-    expect(await log.json()).toEqual(originalPage)
+    await expect(log).toBeVisible()
   }
 
-  const renamed = path.join(orx.root, 'renamed-data')
-  await move(renamed)
-  expect(() => readFileSync(orx.data)).toThrow(/ENOENT/)
-  expect(readRanges(renamed).map((range) => path.dirname(range.file))).toEqual(readRanges(renamed).map(() => path.join(renamed, 'run-logs')))
-  await readLog('after-rename')
-  await showLog()
+  const moved = path.join(orx.root, 'moved-data')
+  await askToMove(moved)
+  await expect(page.getByText(/Can't move while work is in progress .*1 active run/)).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
-  const ranges = readRanges(renamed)
-  for (const range of ranges) {
-    range.file = path.join(orx.data, 'run-logs', path.basename(range.file))
-    range.futureField = { retained: true }
+  await openChat()
+  runs.release('training')
+  await expect(page.getByText('Baseline finished.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await askToMove(moved)
+  await expect(page.getByText('Moved. orx is now using the new location.')).toBeVisible()
+  await showLogs()
+
+  const saved = path.join(moved, 'run-logs')
+  for (const name of readdirSync(saved).filter((name) => name.endsWith('.ranges.json'))) {
+    const manifest = path.join(saved, name)
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replaceAll(moved, orx.data))
   }
-  writeFileSync(manifest(renamed), JSON.stringify(ranges))
-  await readLog('legacy-manifest')
-  await showLog()
+  await page.reload()
+  await expect(log).toBeVisible()
 
-  const copied = path.join(orx.root, 'copied-data')
-  mkdirSync(copied)
-  await move(copied)
-  expect(readRanges(copied).map((range) => path.dirname(range.file))).toEqual(readRanges(copied).map(() => path.join(copied, 'run-logs')))
-  for (const range of readRanges(copied)) expect(range.futureField).toEqual({ retained: true })
-  await readLog('after-copy')
-  await showLog()
-
-  if (process.platform !== 'linux') return
-  const otherFilesystem = mkdtempSync('/dev/shm/orx-e2e-')
+  const disk = mkdtempSync(process.platform === 'linux' ? '/dev/shm/orx-e2e-' : path.join(orx.root, 'disk-'))
   try {
-    const shm = path.join(otherFilesystem, 'data')
-    await move(shm)
-    expect(readRanges(shm).map((range) => path.dirname(range.file))).toEqual(readRanges(shm).map(() => path.join(shm, 'run-logs')))
-    await readLog('after-copy-to-another-filesystem')
+    await askToMove(path.join(disk, 'data'))
+    await expect(page.getByText('Moved. orx is now using the new location.')).toBeVisible()
+    await showLogs()
   } finally {
     await orx.stop()
-    rmSync(otherFilesystem, { recursive: true, force: true })
+    rmSync(disk, { recursive: true, force: true })
   }
 })

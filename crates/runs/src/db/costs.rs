@@ -132,6 +132,11 @@ impl RunsDb<'_> {
                 kind,
                 runs::created_at,
                 runs::status,
+                json_extract_string(runs::backend_json, "$.jobId")
+                    .is_not_null()
+                    .or(runs::contact.is_not_null())
+                    .or(runs::started_at.is_not_null())
+                    .or(runs::billed_json.is_not_null()),
                 runs::started_at,
                 store_sql::coalesce(runs::ended_at, runs::updated_at),
                 runs::price_json,
@@ -142,6 +147,7 @@ impl RunsDb<'_> {
                 Option<String>,
                 i64,
                 String,
+                bool,
                 Option<i64>,
                 i64,
                 Option<Value>,
@@ -150,8 +156,22 @@ impl RunsDb<'_> {
         Ok(rows
             .into_iter()
             .filter_map(
-                |(id, kind, created_at, status, started_at, ended_at, price, billed)| {
+                |(
+                    id,
+                    kind,
+                    created_at,
+                    status,
+                    may_have_launched,
+                    started_at,
+                    ended_at,
+                    price,
+                    billed,
+                )| {
                     let finished = super::is_terminal_status(&status);
+                    if finished && !may_have_launched {
+                        return None;
+                    }
+
                     Some(BilledRun {
                         id,
                         backend: kind?,

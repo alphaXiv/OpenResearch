@@ -13,6 +13,7 @@ pub(crate) static SPEC: AgentSpec = {
         "Google Antigravity",
         antigravity_options,
         ".agents/skills",
+        &[],
     );
     spec.caps = AgentCaps {
         steering: true,
@@ -28,6 +29,7 @@ pub(crate) static SPEC: AgentSpec = {
     spec.login = Some(("agy", &[]));
     spec.update = Some(("agy update", &["update"]));
     spec.model_maker = Some("google");
+    spec.plan_provider = Some("Google AI");
     spec.aliases = &["agy"];
     spec.wait_limit_secs = Some(170);
     spec

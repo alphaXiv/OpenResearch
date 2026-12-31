@@ -4,11 +4,10 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::db::StoredChatMessage;
 use crate::env::shell_hook_dir;
 use crate::stored_to_wire;
 use crate::Turns;
-use agents::transcript::{WireMessage, WirePart, WireToolState};
+use agents::transcript::{WirePart, WireToolState};
 use store::Store;
 
 pub const TOOL_TEXT_CAP: usize = 16_000;
@@ -488,11 +487,11 @@ pub fn attach_target_event(
     ids.into_iter().collect()
 }
 
-pub fn reconcile_target_file(
-    owners: store::Owners,
+pub(crate) fn reconcile_target_file(
+    host: &Turns,
     session_id: &str,
     message_id: &str,
-) -> Option<WireMessage> {
+) -> system::error::Result<()> {
     let path = target_event_path(session_id, message_id);
     let mut contents = String::new();
     if let Ok(file) = std::fs::File::open(&path) {
@@ -500,66 +499,52 @@ pub fn reconcile_target_file(
             .take(TOOL_TARGET_SCAN_BYTES as u64)
             .read_to_string(&mut contents);
     }
-    let Ok(store) = Store::open() else {
-        return None;
-    };
-    let Ok(messages) = Turns::messages(&store, session_id) else {
-        return None;
-    };
-    let stored = messages.iter().find(|message| message.id == message_id)?;
-    let mut message = stored_to_wire(stored);
-    let mut bindings = HashMap::new();
-    let mut claimed = HashSet::new();
-    for line in contents.lines().take(TOOL_TARGET_INSPECTION_CAP) {
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
-            continue;
+    let store = Store::open()?;
+    host.write_messages(&store, |messages| {
+        let Some(stored) = Turns::message(&store, message_id)? else {
+            return Ok(());
         };
-        let (Some(scope), Some(command), Some(resource), Some(target)) = (
-            event.get("scope").and_then(Value::as_str),
-            event.get("command").and_then(Value::as_str),
-            event.get("resource").and_then(Value::as_str),
-            event.get("target").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or_default();
-        let bound = bindings.get(scope).map(Vec::as_slice);
-        let part_ids = attach_target_event(
-            &mut message.parts,
-            bound,
-            &claimed,
-            command,
-            cwd,
-            resource,
-            target,
-        );
-        if part_ids.is_empty() {
-            continue;
+        let mut message = stored_to_wire(&stored);
+        let mut bindings = HashMap::new();
+        let mut claimed = HashSet::new();
+        for line in contents.lines().take(TOOL_TARGET_INSPECTION_CAP) {
+            let Ok(event) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let (Some(scope), Some(command), Some(resource), Some(target)) = (
+                event.get("scope").and_then(Value::as_str),
+                event.get("command").and_then(Value::as_str),
+                event.get("resource").and_then(Value::as_str),
+                event.get("target").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or_default();
+            let bound = bindings.get(scope).map(Vec::as_slice);
+            let part_ids = attach_target_event(
+                &mut message.parts,
+                bound,
+                &claimed,
+                command,
+                cwd,
+                resource,
+                target,
+            );
+            if part_ids.is_empty() {
+                continue;
+            }
+            bindings
+                .entry(scope.to_string())
+                .or_insert_with(|| part_ids.clone());
+            claimed.extend(part_ids);
         }
-        bindings
-            .entry(scope.to_string())
-            .or_insert_with(|| part_ids.clone());
-        claimed.extend(part_ids);
-    }
-    settle_interrupted_tool_parts(&mut message.parts);
-    if Turns::upsert_message(
-        &store,
-        owners,
-        &StoredChatMessage {
-            id: message.id.clone(),
-            session_id: session_id.to_string(),
-            role: message.role.clone(),
-            parts_json: serde_json::to_value(&message.parts).ok()?,
-            ..stored.clone()
-        },
-    )
-    .is_err()
-    {
-        return None;
-    }
+        settle_interrupted_tool_parts(&mut message.parts);
+        messages.save(session_id, message)?;
+        Ok(())
+    })?;
     let _ = std::fs::remove_file(path);
     remove_target_pointer_if_matches(session_id, message_id);
-    Some(message)
+    Ok(())
 }
 
 pub fn settle_interrupted_tool_parts(parts: &mut [WirePart]) {
@@ -600,10 +585,25 @@ pub fn cleanup_session_transcript_artifacts(session_id: &str) {
     let _ = std::fs::remove_dir_all(shell_hook_dir(session_id));
 }
 
+fn cap_tool_input(input: &mut Value) {
+    match input {
+        Value::String(text) => cap_tool_text(text),
+        Value::Array(items) => items.iter_mut().for_each(cap_tool_input),
+        Value::Object(fields) => fields.values_mut().for_each(cap_tool_input),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
 pub fn cap_tool_parts(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
+        let plan = agents::proposes_plan(part);
         if let Some(state) = part.state.as_mut() {
             preserve_tool_targets(state);
+            if state.status != "running" && !plan {
+                if let Some(input) = state.input.as_mut() {
+                    cap_tool_input(input);
+                }
+            }
             if let Some(output) = state.output.as_mut() {
                 cap_tool_text(output);
             }
@@ -613,6 +613,20 @@ pub fn cap_tool_parts(parts: &mut [WirePart]) {
         }
         cap_tool_parts(&mut part.children);
     }
+}
+
+pub fn settled_output_bytes(parts: &[WirePart]) -> usize {
+    parts
+        .iter()
+        .map(|part| {
+            let settled = part
+                .state
+                .as_ref()
+                .filter(|state| state.status != "running");
+            let output = settled.and_then(|state| state.output.as_ref());
+            output.map_or(0, String::len) + settled_output_bytes(&part.children)
+        })
+        .sum()
 }
 
 pub fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
@@ -625,6 +639,9 @@ pub fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
             };
             if let Some(state) = &part.state {
                 states.push((path.clone(), state.status.clone()));
+            }
+            if let Some(prompt) = &part.prompt {
+                states.push((path.clone(), prompt.resolved.to_string()));
             }
             collect(&part.children, &path, states);
         }

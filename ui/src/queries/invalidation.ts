@@ -1,7 +1,7 @@
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceClient } from "@/api/client";
 import type { InfiniteData, Query, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
-import type { ChatSession, Run, SidebarChatPage } from "../api";
-import { commands, type Commands, type LocalExperiment } from "../api.gen";
+import type { ChatSession, Run, SidebarChatPage } from "@/api/api";
+import { commands, type Commands, type LocalExperiment } from "@/api/api.gen";
 
 import { markLiveUpdate } from "./live";
 
@@ -14,7 +14,6 @@ export const isCommit = (ref: unknown) => typeof ref === "string" && /^[0-9a-f]{
 
 export function isImmutableQuery(query: Query) {
   const family = query.queryKey[2];
-  if (family === "resolvedFile") return isCommit(query.queryKey[7]);
   const options = family === "getProjectFile" ? query.queryKey[5] : family === "getCodeTree" ? query.queryKey[4] : null;
   return (
     typeof options === "object" &&
@@ -24,10 +23,10 @@ export function isImmutableQuery(query: Query) {
   );
 }
 
-const fileBodies = ["resolvedFile", "getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
+const fileBodies = ["getProjectFile", "getArtifactFileText", "getArtifactFileMetadata"];
 
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
-export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getChatReport", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
+export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getDataDir", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
 type WriteCommand = { [K in keyof typeof commands]: (typeof commands)[K]["method"] extends "GET" ? never : K }[keyof typeof commands];
 type Params = Record<string, unknown> | null;
@@ -44,6 +43,7 @@ export function createInvalidation(client: WorkspaceClient) {
   let repairing: Promise<void> | undefined;
   let repairAgain = false;
   function repairLiveQueries() {
+    invalidateFamilies(["picture"], workspaceScope(), undefined, true);
     repairAgain = true;
     repairing ??= (async () => {
       const scope = workspaceScope();
@@ -99,7 +99,6 @@ export function createInvalidation(client: WorkspaceClient) {
         "fileVersion",
         "getProjectGitStatus",
         "getOverleafState",
-        "getOverleafStatus",
       ],
       scope,
       (query) => {
@@ -118,7 +117,7 @@ export function createInvalidation(client: WorkspaceClient) {
     deletedSessionIds.add(sessionId);
     markLiveUpdate(queryClient, [...scope, "listChatSessions"], sessionId);
     queryClient.setQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] }, (rows) => rows?.filter((row) => row.id !== sessionId));
-    for (const family of ["getChatMessages", "getChatReport", "getSessionWorktree", "getSessionExperiments"]) void cancelAndRemove({ queryKey: [...scope, family, sessionId] });
+    for (const family of ["getChatMessages", "getSessionWorktree", "getSessionExperiments"]) void cancelAndRemove({ queryKey: [...scope, family, sessionId] });
   }
 
   function removeProject(projectId: string) {
@@ -167,7 +166,7 @@ export function createInvalidation(client: WorkspaceClient) {
   const userSkills = families("listUserSkills", "getSkills", "getSkillContent");
   const localModels = families("getLocalModels", "getHarnesses");
   const openCodeProviders = families("getOpenCodeProviders", "getHarnesses");
-  const overleafToken = families("getOverleafSettings", "getOverleafState", "getOverleafStatus");
+  const overleafToken = families("getOverleafSettings", "getOverleafState");
 
   const writes: Record<WriteCommand, Effect> = {
     "account.openresearch.logout": settings.openresearch,
@@ -182,13 +181,13 @@ export function createInvalidation(client: WorkspaceClient) {
     "artifacts.manage": projectFiles,
     "artifacts.reveal": none,
     "artifacts.write": projectFiles,
-    "chat.milestone": chat(),
     "chats.cancelProjectMove": chat(),
     "chats.compact": chat(),
     "chats.configure": chat(),
     "chats.create": chat("getProjectStarterPrompts", "listProjectActivity"),
     "chats.delete": chat(),
     "chats.dismissShownRun": chat(),
+    "chats.endResearch": chat(),
     "chats.fork": chat(),
     "chats.interrupt": chat(),
     "chats.litSources.set": chat(),
@@ -200,10 +199,6 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.queue.retry": chat(),
     "chats.queue.steer": chat(),
     "chats.recoverTurn": chat(),
-    "chats.report.markRead": none,
-    "chats.report.refresh": none,
-    "chats.report.setEnabled": none,
-    "chats.report.setModel": none,
     "chats.respond": chat("getEnvVars"),
     "chats.resume": chat(),
     "chats.selectBranch": chat(),
@@ -283,7 +278,6 @@ export function createInvalidation(client: WorkspaceClient) {
     "remote.disconnect": remote,
     "remote.reconnect": remote,
     "remote.removeHost": remote,
-    "remote.update": remote,
     "remote.updateHost": remote,
     "runs.abandon": runs,
     "runs.cancel": runs,

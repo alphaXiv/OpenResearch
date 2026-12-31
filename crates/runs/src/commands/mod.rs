@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod usage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -179,14 +180,6 @@ impl Runs {
         crate::monitor::advance(&self.engine, store, run, now)
     }
 
-    pub fn monitor_summary(
-        &self,
-        store: &Store,
-        run: &StoredRun,
-    ) -> Result<Option<Arc<crate::monitor::Projection>>> {
-        crate::monitor::current(&self.engine, store, run)
-    }
-
     pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
         self.engine.cancel_error(run_id)
     }
@@ -240,25 +233,6 @@ impl Runs {
             .and_then(|state| state.launch))
     }
 
-    pub fn live_runs(
-        store: &Store,
-        backend: &str,
-    ) -> Result<Vec<compute::commands::gpus::LiveRun>> {
-        let mut runs = Vec::new();
-        for run in RunsDb(store).list_active_runs()? {
-            let launch = Self::launch_spec(store, &run.id)?.filter(|launch| launch.kind == backend);
-            let Some(launch) = launch else {
-                continue;
-            };
-            runs.push(compute::commands::gpus::LiveRun {
-                handle: compute::handle::handle_of(&run),
-                id: run.id,
-                flavor: launch.options["flavor"].as_str().map(str::to_owned),
-            });
-        }
-        Ok(runs)
-    }
-
     pub fn pending_work(
         owners: store::Owners,
         store: &Store,
@@ -269,6 +243,7 @@ impl Runs {
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
         }
+        work.writes = system::holds::lasting_writes();
         Ok(work)
     }
 
@@ -867,13 +842,6 @@ impl Command for GetRun {
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
         let store = Store::open()?;
         let run = crate::resolve::resolve_run(&store, &id)?;
-        if is_terminal_status(&run.status) {
-            if let Err(error) = compute::remove_hf_staging(&run) {
-                eprintln!(
-                    "orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}"
-                );
-            }
-        }
         Ok(RunView {
             run: cx.runs.api_run(&store, &run)?,
         })
@@ -937,13 +905,13 @@ impl Command for SshServiceActiveRuns {
     const AGENT: Agent = Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = remote::ssh::service::ActiveRuns;
+    type Output = ssh::service::ActiveRuns;
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
+    async fn handle(_: Cx, (): (), (): ()) -> Answer<ssh::service::ActiveRuns> {
         blocking_api(|| {
-            Ok(remote::ssh::service::active_runs(crate::count_active_runs(
+            Ok(ssh::service::active_runs(crate::count_active_runs(
                 &Store::open()?,
                 compute::jobs::localbox::orphaned_job_is_running,
             )?))
@@ -1046,7 +1014,7 @@ impl Command for RunLogs {
             .ok_or_else(|| not_found("run"))?;
         let complete = is_terminal_status(&run.status)
             && !RunsDb(&store).collection_pending(&id, crate::db::CollectionKind::Log)?;
-        let snapshot = remote::ssh::service::logs::read(
+        let snapshot = ssh::service::logs::read(
             &run.id,
             q.cursor.unwrap_or(0),
             256 * 1024,

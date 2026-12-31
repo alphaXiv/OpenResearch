@@ -1,13 +1,20 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { SteerFault, Step } from './agent.ts'
+import { askTest, control, fillIn } from './control.ts'
+import { claudeAny, claudeMessages, type ClaudeControl, type ClaudeUser, oneShotReply, steerFault, type SteerFault, steps as stepList } from './messages.ts'
+import { array, type Checked, checked, nullish, number, object, optional, parse, present, record, string } from './shape.ts'
 
 type Event = Record<string, unknown>
-type Rpc = { id?: number; method?: string; params?: any; result?: any; error?: any }
+type Rpc = Checked<typeof rpc>
 
-const control = process.env.ORX_E2E_AGENT
+const rpc = object({ id: optional(number), method: optional(string), params: optional(object({})), result: optional(object({})) })
+const mcpConfig = object({ mcpServers: object({ orx: object({ command: string, args: array(string), env: optional(record(string)) }) }) })
+const approval = object({ result: object({ content: array(object({ text: string })) }) })
+const verdict = object({ behavior: string, message: nullish(string), updatedInput: nullish(object({ answers: nullish(object({})) })) })
+const remembered = object({ message: object({ content: string }), toolUseResult: optional(string) })
 const log = process.env.ORX_E2E_AGENT_LOG
 const args = process.argv.slice(2)
 const option = (name: string) => {
@@ -17,20 +24,26 @@ const option = (name: string) => {
 const note = (line: string) => log && appendFileSync(log, `claude ${process.pid} ${line}\n`)
 
 const settings = option('--settings')
-const overrides = settings && JSON.parse(settings)
+const overrides = settings ? parse(object({ env: optional(object({ ANTHROPIC_API_KEY: optional(string), ANTHROPIC_BASE_URL: optional(string) })) }), settings) : undefined
 const apiKey = overrides?.env?.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY
 const endpoint = overrides?.env?.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL
+const signedOut = path.join(homedir(), '.claude-signed-out')
 if (args.includes('auth') && args.includes('status')) {
-  console.log(JSON.stringify({ loggedIn: true, authMethod: apiKey ? 'api_key' : 'claude.ai', apiProvider: 'firstParty', subscriptionType: apiKey ? null : 'max' }))
+  if (existsSync(signedOut)) {
+    process.stdout.write(`${JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' })}\n`)
+    process.exit(1)
+  }
+  process.stdout.write(`${JSON.stringify({ loggedIn: true, authMethod: apiKey ? 'api_key' : 'claude.ai', apiProvider: 'firstParty', subscriptionType: apiKey ? null : 'max' })}\n`)
   process.exit(0)
 }
 
-const model = option('--model') ?? 'claude-e2e'
+let model = option('--model') ?? 'claude-e2e'
 const resumed = option('--resume')
 const sessionId = resumed && !args.includes('--fork-session') ? resumed : crypto.randomUUID()
 const usage = { input_tokens: 1200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 300 }
 let nextId = 0
 let busy = false
+let prompts = 0
 
 function emit(event: Event) {
   const line = JSON.stringify(event)
@@ -38,14 +51,25 @@ function emit(event: Event) {
   process.stdout.write(`${line}\n`)
 }
 
-const userText = (message: any) => (message.message.content as { text?: string }[]).map((block) => block.text ?? '').join('\n')
+const userText = (message: ClaudeUser) => message.message.content.map((block) => block.text ?? '').join('\n')
 
-function remember(text: string) {
-  const home = process.env.CLAUDE_CONFIG_DIR
-  if (!home) return
-  const dir = path.join(home, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
-  mkdirSync(dir, { recursive: true })
-  appendFileSync(path.join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: text } })}\n`)
+const transcript = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
+
+function facts() {
+  const lines = readFileSync(transcript, 'utf8').trim().split('\n').map((line) => parse(remembered, line))
+  return {
+    model,
+    mode: option('--permission-mode') ?? 'default',
+    login: apiKey ? 'an API key' : 'a subscription',
+    prompts: String(prompts),
+    answered: lines.findLast(({ toolUseResult }) => toolUseResult != null)?.toolUseResult ?? 'nothing',
+    earlier: lines.filter(({ toolUseResult }) => toolUseResult == null).slice(0, -1).map(({ message }) => message.content.split('\n').at(-1)).join(' ') || 'nothing',
+  }
+}
+
+function remember(text: string, toolUseResult?: string) {
+  mkdirSync(path.dirname(transcript), { recursive: true })
+  appendFileSync(transcript, `${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: text }, toolUseResult })}\n`)
 }
 
 function assistant(content: object[]) {
@@ -69,6 +93,7 @@ function stream(kind: 'text' | 'thinking', text: string) {
 }
 
 function toolResult(toolUseId: string, content: string, isError: boolean) {
+  remember(content, content)
   emit({ type: 'user', uuid: crypto.randomUUID(), session_id: sessionId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: isError }] } })
 }
 
@@ -86,15 +111,16 @@ async function bash(command: string) {
 let bridge: Promise<(method: string, params: object) => Promise<Rpc>> | undefined
 
 function startBridge() {
-  const config = JSON.parse(readFileSync(option('--mcp-config')!, 'utf8')).mcpServers.orx
+  const config = parse(mcpConfig, readFileSync(present(option('--mcp-config'), '--mcp-config'), 'utf8')).mcpServers.orx
   const server = spawn(config.command, config.args, { env: { ...process.env, ...config.env }, stdio: ['pipe', 'pipe', 'inherit'] })
   const waiting = new Map<number, (message: Rpc) => void>()
   let id = 0
   createInterface({ input: server.stdout }).on('line', (line) => {
     note(`mcp ← ${line}`)
-    const message = JSON.parse(line) as Rpc
-    waiting.get(message.id!)?.(message)
-    waiting.delete(message.id!)
+    const message = parse(rpc, line)
+    if (message.id === undefined) return
+    waiting.get(message.id)?.(message)
+    waiting.delete(message.id)
   })
   const write = (message: Rpc) => {
     const line = JSON.stringify({ jsonrpc: '2.0', ...message })
@@ -115,22 +141,57 @@ function startBridge() {
 async function permission(name: string, input: object) {
   const id = `toolu_${nextId++}`
   assistant([{ type: 'tool_use', id, name, input }])
-  if (option('--permission-prompt-tool') !== 'mcp__orx__approve') return toolResult(id, 'approved', false)
+  if (option('--permission-prompt-tool') !== 'mcp__orx__approve') {
+    toolResult(id, 'approved', false)
+    return
+  }
   bridge ??= startBridge()
   const call = await bridge
-  const answer = await call('tools/call', { name: 'approve', arguments: { tool_name: name, input, tool_use_id: id } })
-  const decision = JSON.parse(answer.result.content[0].text) as { behavior: string; message?: string; updatedInput?: { answers?: object } }
+  const answer = checked(approval, await call('tools/call', { name: 'approve', arguments: { tool_name: name, input, tool_use_id: id } }))
+  const decision = parse(verdict, answer.result.content[0].text)
   if (decision.behavior !== 'allow') toolResult(id, decision.message ?? 'denied', true)
   else toolResult(id, decision.updatedInput?.answers ? JSON.stringify(decision.updatedInput.answers) : 'approved', false)
+}
+
+function init() {
+  emit({ type: 'system', subtype: 'init', session_id: sessionId, apiKeySource: apiKey ? 'ANTHROPIC_API_KEY' : 'none', cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
+}
+
+function result(last: string) {
+  emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    session_id: sessionId,
+    result: last,
+    num_turns: 1,
+    duration_ms: 10,
+    usage,
+    modelUsage: { [model]: { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, contextWindow: 200000, costUSD: 0.01 } },
+    permission_denials: [],
+  })
+}
+
+async function background(name: string) {
+  const task = { task_id: `task_${nextId++}`, task_type: 'local_bash', description: name }
+  const system = (event: object) => emit({ type: 'system', session_id: sessionId, ...event })
+  system({ subtype: 'background_tasks_changed', tasks: [task] })
+  system({ subtype: 'task_started', ...task, is_backgrounded: true })
+  await fetch(`${control}/hold/${encodeURIComponent(name)}`, { method: 'POST' })
+  system({ subtype: 'task_notification', task_id: task.task_id, status: 'completed' })
+  system({ subtype: 'background_tasks_changed', tasks: [] })
+  init()
+  stream('text', `Finished: ${name}.`)
+  result(`Finished: ${name}.`)
 }
 
 async function turn(uuid: string, text: string) {
   busy = true
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  emit({ type: 'system', subtype: 'init', session_id: sessionId, apiKeySource: apiKey ? 'ANTHROPIC_API_KEY' : 'none', cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
+  init()
   emit({ type: 'user', uuid, session_id: sessionId, isReplay: true, message: { role: 'user', content: [{ type: 'text', text }] } })
   remember(text)
-  const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
+  const steps = control ? await askTest(stepList, '/turn', { text }) : []
   let last = ''
   for (const step of steps) {
     if ('usageLimit' in step) {
@@ -160,33 +221,38 @@ async function turn(uuid: string, text: string) {
       await fetch(`${control}/hold/${encodeURIComponent(step.wake)}`, { method: 'POST' })
       return turn(crypto.randomUUID(), step.wake)
     }
-    if ('say' in step) {
-      stream('text', step.say)
-      last = step.say
+    if ('signOut' in step) {
+      writeFileSync(signedOut, '')
+      const text = 'Failed to authenticate: OAuth token revoked. Log in again.'
+      emit({
+        type: 'assistant', session_id: sessionId, error: 'authentication_failed', api_error: 'token_revoked', api_error_status: 401,
+        message: { id: `msg_${nextId++}`, type: 'message', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] },
+      })
+      busy = false
+      emit({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, session_id: sessionId, result: text })
+      return
+    }
+    if ('background' in step) void background(step.background)
+    else if ('say' in step) {
+      last = fillIn(step.say, facts())
+      stream('text', last)
     } else if ('think' in step) stream('thinking', step.think)
     else if ('run' in step) await bash(step.run)
     else if ('permission' in step) await permission('Bash', { command: step.permission })
-    else if ('question' in step) await permission('AskUserQuestion', { questions: [{ question: step.question, header: 'Question', options: step.options.map((label) => ({ label })), multiSelect: false }] })
+    else if ('plan' in step) await permission('ExitPlanMode', { plan: step.plan })
+    else if ('question' in step || 'questions' in step) {
+      const asked = 'questions' in step ? step.questions : [step]
+      await permission('AskUserQuestion', { questions: asked.map(({ question, options }) => ({ question, header: 'Question', options: options.map((label) => ({ label })), multiSelect: false })) })
+    }
     else if ('hold' in step) await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST' })
     else if ('exit' in step) process.exit(step.exit)
   }
   busy = false
-  emit({
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    session_id: sessionId,
-    result: last,
-    num_turns: 1,
-    duration_ms: 10,
-    usage,
-    modelUsage: { [model]: { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, contextWindow: 200000, costUSD: 0.01 } },
-    permission_denials: [],
-  })
+  result(last)
 }
 
 async function steer(uuid: string, text: string) {
-  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  const fault: SteerFault = control ? await askTest(steerFault, '/steer', { text }) : {}
   if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
   if (!busy) return turn(uuid, text)
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
@@ -202,22 +268,35 @@ const models = {
   ],
 }
 
-function answer(request: { request_id: string; request: { subtype: string } }) {
+function answer(request: ClaudeControl) {
   const success = (response: object) => emit({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response } })
   switch (request.request.subtype) {
     case 'list_models':
-      return success(models)
+      success(models)
+      return
     case 'get_usage': {
-      if (apiKey || endpoint) return success({ rate_limits_available: false })
+      if (apiKey || endpoint) { success({ rate_limits_available: false }); return }
       const resets_at = new Date(Date.now() + 4 * 86_400_000).toISOString()
       const seven_day = { utilization: 20, resets_at }
       const model_scoped = [{ display_name: 'Fable', utilization: 37, resets_at }]
-      return success({ rate_limits_available: true, rate_limits: { seven_day, model_scoped } })
+      success({ rate_limits_available: true, rate_limits: { seven_day, model_scoped } })
+      return
     }
     case 'get_context_usage':
-      return success({ isAutoCompactEnabled: true, autoCompactThreshold: 180000 })
+      success({ isAutoCompactEnabled: true, autoCompactThreshold: 180000 })
+      return
+    case 'set_model':
+      if (existsSync(path.join(homedir(), 'refuse-model'))) {
+        emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: 'Model not available' } })
+        return
+      }
+      model = request.request.model ?? 'claude-e2e'
+      success({ model })
+      return
+    case 'apply_flag_settings':
     case 'stop_task':
-      return success({})
+      success({})
+      return
     default:
       emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: `Unsupported control request subtype: ${request.request.subtype}` } })
   }
@@ -225,7 +304,7 @@ function answer(request: { request_id: string; request: { subtype: string } }) {
 
 async function oneShot() {
   const text = option('-p') ?? ''
-  const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  const reply = control ? await askTest(oneShotReply, '/one-shot', { text }) : {}
   const say = reply.say ?? ''
   if (option('--output-format') === 'json') process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: say, usage }))
   else process.stdout.write(say)
@@ -237,11 +316,12 @@ else {
   const input = createInterface({ input: process.stdin })
   input.on('line', (line) => {
     note(`← ${line}`)
-    const message = JSON.parse(line)
-    if (message.type === 'control_request') return answer(message)
-    if (message.type !== 'user') return
-    if (busy) return void steer(message.uuid, userText(message))
-    void turn(message.uuid, userText(message))
+    const received = parse(claudeAny, line)
+    if (received.type === 'control_request') { answer(checked(claudeMessages.control_request, received)); return }
+    if (received.type !== 'user') return
+    prompts++
+    const message = checked(claudeMessages.user, received)
+    void (busy ? steer : turn)(message.uuid, userText(message))
   })
   input.on('close', () => process.exit(0))
 }

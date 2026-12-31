@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { output } from '../src/api.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const MOD_SAVE = process.platform === 'darwin' ? 'Meta+s' : 'Control+s'
@@ -8,7 +9,7 @@ const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 test('project checkout markdown file opens for reading, then edits, saves via shortcut and blur, and persists to disk', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Create research notes.', [
     { run: `printf '%s' "$PWD" > '${dir}/.wt'` },
     { say: 'Worktree ready.' },
@@ -130,10 +131,7 @@ test('project checkout markdown file opens for reading, then edits, saves via sh
   await page.locator('.tab.closable.active .tab-close').click()
   await expect(editor).toBeHidden()
 
-  const savedBytes = readFileSync(path.join(worktreeDir, 'notes.md'), 'utf8')
-  expect(savedBytes).toContain('- [x] Run ablation')
-  expect(savedBytes).toContain('> Quoted finding updated again')
-
+  await page.reload()
   await page.getByRole('button', { name: /notes\.md/ }).click()
   await expect(editor).toContainText('Quoted finding updated again')
   await expect(editor.locator('input[type="checkbox"]').nth(0)).toBeChecked()
@@ -142,7 +140,7 @@ test('project checkout markdown file opens for reading, then edits, saves via sh
 test('artifact and chat-linked markdown files edit inline, preview read-only in Artifacts, and open for editing from there', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Write the report.', [
     { run: `printf '# Report\\n\\nInitial artifact finding.\\n' > '${dir}/report.md'` },
     { say: 'See <file path="report.md" /> for the summary.' },
@@ -165,7 +163,7 @@ test('artifact and chat-linked markdown files edit inline, preview read-only in 
 
   await page.locator('.tab.closable.active .tab-close').click()
   await expect(editor).toBeHidden()
-  expect(readFileSync(path.join(dir, 'report.md'), 'utf8')).toContain('Initial artifact finding. Verified.')
+  await page.reload()
 
   await page.getByRole('button', { name: 'New tab' }).click()
   await page.getByRole('menuitem', { name: 'Artifacts' }).click()
@@ -186,7 +184,7 @@ test('artifact and chat-linked markdown files edit inline, preview read-only in 
 test('markdown opens read-only, Edit toggles editing in both views, and the source toggle keeps unsaved drafts', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Set up draft.', [
     { run: `printf '%s' "$PWD" > '${dir}/.wt'` },
     { say: 'Ready.' },
@@ -236,13 +234,16 @@ test('markdown opens read-only, Edit toggles editing in both views, and the sour
   await page.getByRole('button', { name: 'Stop editing' }).click()
   await expect(page.locator('.file-view-save-status')).toBeHidden()
   await expect(editor.locator('.cm-editor.cm-readonly')).toBeVisible()
-  expect(readFileSync(path.join(worktreeDir, 'draft.md'), 'utf8')).toBe('# Draft Title\n\nBody paragraph. Unsaved draft.\n')
+  await page.reload()
+  await expect(editor).toContainText('Body paragraph. Unsaved draft.')
+  await page.getByRole('button', { name: 'View source' }).click()
+  await expect(textarea).toHaveValue('# Draft Title\n\nBody paragraph. Unsaved draft.\n')
 })
 
 test('external disk edits surface conflict banner with overwrite and reload actions', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()
-  const { dir } = await listing.json()
+  const { dir } = await output('artifacts.list', listing)
   agent.script('Set up conflict file.', [
     { run: `printf '%s' "$PWD" > '${dir}/.wt'` },
     { say: 'Conflict test ready.' },
@@ -276,7 +277,9 @@ test('external disk edits surface conflict banner with overwrite and reload acti
   await page.getByRole('button', { name: 'Overwrite disk file' }).click()
   await expect(banner).toBeHidden()
   await expect(page.locator('.file-view-save-status')).toBeHidden()
-  expect(readFileSync(filePath, 'utf8')).toContain('Original line. Local edit.')
+  await page.reload()
+  await expect(editor).toContainText('Original line. Local edit.')
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
 
   await editor.getByText('Original line. Local edit.').click()
   await page.keyboard.press('End')

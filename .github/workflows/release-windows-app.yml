@@ -103,16 +103,20 @@ jobs:
 
       # The runner's preinstalled stable toolchain, as release-macos-app.yml uses.
       - name: Build the launcher
-        run: cargo build --release --locked --manifest-path windows/launcher/Cargo.toml
+        env:
+          WINDOWS_PACKAGING: ${{ hashFiles('packaging/windows/OpenResearch.iss') != '' && 'packaging\windows' || 'windows' }}
+        run: cargo build --release --locked --manifest-path "$env:WINDOWS_PACKAGING\launcher\Cargo.toml"
 
       - name: Take orx.exe from the release
+        env:
+          WINDOWS_PACKAGING: ${{ hashFiles('packaging/windows/OpenResearch.iss') != '' && 'packaging\windows' || 'windows' }}
         run: |
           gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern '*-x86_64-pc-windows-msvc.zip' --dir release-archive
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -Path (Get-ChildItem release-archive/*.zip | Select-Object -First 1) -DestinationPath release-unpacked
           New-Item -ItemType Directory -Force app-staging | Out-Null
           Copy-Item (Get-ChildItem release-unpacked -Recurse -Filter orx.exe | Select-Object -First 1).FullName app-staging
-          Copy-Item windows/launcher/target/release/OpenResearch.exe app-staging
+          Copy-Item "$env:WINDOWS_PACKAGING\launcher\target\release\OpenResearch.exe" app-staging
 
       - name: Verify the packaged production channel
         env:
@@ -138,8 +142,10 @@ jobs:
           profile: ${{ vars.WINDOWS_SIGNING_PROFILE }}
 
       - name: Build the installer
+        env:
+          WINDOWS_PACKAGING: ${{ hashFiles('packaging/windows/OpenResearch.iss') != '' && 'packaging\windows' || 'windows' }}
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$($env:TAG.TrimStart('v'))" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-installer" windows\OpenResearch.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$($env:TAG.TrimStart('v'))" "/DSourceDir=$PWD\app-staging" "/DOutputDir=$PWD\app-installer" "$env:WINDOWS_PACKAGING\OpenResearch.iss"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Sign the installer

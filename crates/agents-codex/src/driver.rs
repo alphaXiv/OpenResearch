@@ -11,7 +11,6 @@ use agents_contract::Report;
 use agents_contract::{commit_due, PendingSteer, Record, SteerFate, Write};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,7 +31,7 @@ use agents_contract::{
     next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionHost, TurnHost,
     TurnInput,
 };
-use agents_shared::native_store::{self, NativeStore};
+use agents_shared::agent_home::{self, AgentHome};
 use agents_shared::{within_budget, Turn};
 use agents_shared::{Waited, TURN_WATCHDOG};
 pub(super) use cards::answer;
@@ -229,13 +228,13 @@ fn append_native_recovery_context(ctx: &mut Turn<'_>, setup: &mut Value) -> Resu
 
 async fn ensure_codex_pre_accept(
     ctx: &mut Turn<'_>,
-    native_store: NativeStore,
+    agent_home: AgentHome,
 ) -> Result<Arc<CodexClient>> {
     loop {
         let remaining = ctx.sink.view().retry_remaining;
         let ensure = host().ensure(
             &ctx.session_id,
-            native_store,
+            agent_home,
             ctx.profile.as_deref(),
             ctx.events.clone(),
             ctx.skills_fingerprint,
@@ -285,6 +284,11 @@ fn add_orx_servers(
         &tools.alphaxiv_write_tools,
     )?});
     let config = &mut setup["config"];
+    config["skills"]["config"] = SPEC
+        .unsupported_skills
+        .iter()
+        .map(|name| json!({"name": name, "enabled": false}))
+        .collect();
     let mut features = serde_json::Map::new();
     if let Some(server) = &tools.mcp {
         let env: serde_json::Map<String, Value> = server
@@ -394,11 +398,11 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 Some(id) => codex_native_session(id, ctx.profile.is_some()).await?,
                 None => None,
             };
-            let preferred_store = native_session
+            let preferred_home = native_session
                 .as_ref()
-                .map(|session| session.store)
-                .unwrap_or(NativeStore::Isolated);
-            let mut client = ensure_codex_pre_accept(ctx, preferred_store).await?;
+                .map(|session| session.agent_home)
+                .unwrap_or(AgentHome::Isolated);
+            let mut client = ensure_codex_pre_accept(ctx, preferred_home).await?;
             let config_client = client.clone();
             let mut config = match codex_turn_config(&client, &repo).await {
                 Err(_) if ctx.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
@@ -407,7 +411,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             let auto_review_supported = config_supports_auto_review(&config)
                 && agents_shared::detect::api_key("OPENAI_BASE_URL").is_none();
             let chatgpt_auth = auto_review_supported
-                && has_chatgpt_oauth(client.native_store(), ctx.profile.as_deref());
+                && has_chatgpt_oauth(client.agent_home(), ctx.profile.as_deref());
             let (_, approval_policy, approvals_reviewer) =
                 codex_policies(ctx.permission_mode, auto_review_supported);
 
@@ -434,6 +438,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     let mut params = thread_setup.clone();
                     params["threadId"] = Value::String(id.clone());
                     params["path"] = Value::String(session.path.to_string_lossy().into_owned());
+                    params["excludeTurns"] = Value::Bool(true);
                     let (resume_client, resumed) =
                         codex_resume_thread(ctx, client.clone(), params).await?;
                     client = resume_client;
@@ -454,10 +459,9 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                                 });
                                 return Err(anyhow!("codex thread/resume failed: {err}"));
                             }
-                            if client.native_store() != NativeStore::Isolated {
+                            if client.agent_home() != AgentHome::Isolated {
                                 host().kill_session(&ctx.session_id).await;
-                                client =
-                                    ensure_codex_pre_accept(ctx, NativeStore::Isolated).await?;
+                                client = ensure_codex_pre_accept(ctx, AgentHome::Isolated).await?;
                             }
                             append_native_recovery_context(ctx, &mut thread_setup)?;
                             start_thread(ctx, &client, thread_setup).await?
@@ -834,10 +838,10 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 settle_running_subagents(ctx.sink.parts());
                 ctx.save(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
-                return Err(anyhow!(
+                return Err(client.closed_error(format!(
                     "codex app-server exited mid-turn; see {}",
                     system::paths::data_dir().join("agent-codex.log").display()
-                ));
+                )));
             }
         }
         if server_request {
@@ -980,7 +984,12 @@ async fn codex_resume_thread(
                 return Ok((client, Err(error)));
             }
             Err(error) => {
-                let Some(delay) = ctx.sink.back_off("Reconnecting to Codex", None) else {
+                let retry = if client.sent_oversized_message() {
+                    None
+                } else {
+                    ctx.sink.back_off("Reconnecting to Codex", None)
+                };
+                let Some(delay) = retry else {
                     ctx.mark_delivery(DeliveryState::NotSent);
                     ctx.sink.report(Report::Failed {
                         kind: "codex_resume",
@@ -994,8 +1003,8 @@ async fn codex_resume_thread(
                 );
                 host().kill_session(&ctx.session_id).await;
                 tokio::time::sleep(delay).await;
-                let native_store = client.native_store();
-                client = ensure_codex_pre_accept(ctx, native_store).await?;
+                let agent_home = client.agent_home();
+                client = ensure_codex_pre_accept(ctx, agent_home).await?;
             }
         }
     }
@@ -1084,7 +1093,6 @@ async fn shared_git_dir(workspace: &Path) -> Option<PathBuf> {
     let out = Command::from(system::git::command())
         .args(["rev-parse", "--git-common-dir"])
         .current_dir(workspace)
-        .stdin(Stdio::null())
         .output()
         .await
         .ok()?;
@@ -1138,11 +1146,11 @@ fn codex_reasoning(level: Option<&str>) -> Option<&str> {
 async fn codex_native_session(
     native_id: &str,
     profile: bool,
-) -> Result<Option<native_store::NativeSessionLocation>> {
+) -> Result<Option<agent_home::NativeSessionLocation>> {
     let native_id = native_id.to_string();
     tokio::task::spawn_blocking(move || {
         super::process::home::codex_session(&native_id).map(|session| {
-            session.filter(|location| !profile || location.store == NativeStore::Isolated)
+            session.filter(|location| !profile || location.agent_home == AgentHome::Isolated)
         })
     })
     .await
@@ -1162,6 +1170,7 @@ async fn resume_for_compaction(
     }
     setup["threadId"] = Value::String(thread_id.to_string());
     setup["path"] = Value::String(path.to_string_lossy().into_owned());
+    setup["excludeTurns"] = Value::Bool(true);
     let resumed = client.request("thread/resume", setup).await?;
     if resumed.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id) {
         return Err(anyhow!(

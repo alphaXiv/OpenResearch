@@ -1,7 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
-import { expect as baseExpect, send, test } from '../src/test.ts'
+import { present } from '../src/shape.ts'
+import { shownRuns } from '../src/shown-runs.ts'
+import { expect as baseExpect, send, showsToolRow, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
@@ -44,8 +46,8 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   await project.open(page)
   await send(page, 'Launch the benchmark.')
   await agent.reached(hold)
-  const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-  const entry = shown.find((item: { experimentName: string }) => item.experimentName === 'Benchmark results')
+  const shown = await shownRuns(orx)
+  const entry = present(shown.find((item) => item.experimentName === 'Benchmark results'), 'the run')
   const run = entry.run.id
   const exp = entry.run.experimentId
   agent.release(hold)
@@ -53,8 +55,19 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
 
   agent.script('Cite the benchmark.', [{ run: [
     'set -e',
-    `orx exp view check ${run} --json > ${dir}/check.json`,
+    `orx exp view check ${run} --json | tr -d ' \\n' > ${dir}/check.json`,
+    `grep -Fq '"pending":[]' ${dir}/check.json`,
+    `grep -Eq '"items":\\[[^]]*"category"[^]]*"outcome"|"items":\\[[^]]*"outcome"[^]]*"category"' ${dir}/check.json`,
+    `grep -Fq '"matched":72' ${dir}/check.json`,
     `orx exp view show ${run} > ${dir}/show.txt`,
+    ...[
+      'Loss is 2.32. Lower is better.',
+      '192 retained rows; 96 correct, 48 wrong, 24 errors, 24 unknown',
+      'Bars from items by category: retained rows',
+      'algebra: 75% (72 of 96)',
+      'geometry: — (0 of 0)',
+      'proofs: 33% (24 of 72)',
+    ].map((line) => `grep -Fq '${line}' ${dir}/show.txt`),
   ].join('\n') }, { say: `Evaluation results. <run id="${run}" label="Benchmark result" figure/>` }])
   await send(page, 'Cite the benchmark.')
 
@@ -65,21 +78,7 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   await expect(citation).toContainText(textPattern)
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 
-  const check = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8'))
-  expect(check.pending).toEqual([])
-  expect(check.seen.tables.items).toEqual(expect.arrayContaining(['category', 'outcome']))
-  expect(check.patterns[0].matched).toBe(72)
-  const output = readFileSync(path.join(dir, 'show.txt'), 'utf8')
-  for (const line of [
-    'Loss is 2.32. Lower is better.',
-    '192 retained rows; 96 correct, 48 wrong, 24 errors, 24 unknown',
-    'Bars from items by category: retained rows',
-    'algebra: 75% (72 of 96)',
-    'geometry: — (0 of 0)',
-    'proofs: 33% (24 of 72)',
-  ]) {
-    expect(output).toContain(line)
-  }
+  await showsToolRow(page, 'Evaluation results.', 'Checked the run view')
 
   for (const [kind, file, pattern] of [
     ['text', null, textPattern],

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
 
-use system::error::{anyhow, Result};
+use system::error::{anyhow, Context, Result};
 
 pub struct ManagedEnv {
     pub name: &'static str,
@@ -71,7 +71,6 @@ impl ManagedEnv {
     async fn ready(&self, python: &Path) -> bool {
         system::process::tokio_command(python)
             .args(["-c", self.ready_check])
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -96,13 +95,19 @@ impl ManagedEnv {
             return Ok(python);
         }
         let base = base_python(self.min_python, self.label).await?;
-        if env_dir.exists() {
-            std::fs::remove_dir_all(&env_dir)?;
+        let staged_dir = env_dir.with_extension("new");
+        let staged_python = python_in(&staged_dir);
+        let retired_dir = env_dir.with_extension("old");
+        for leftover in [&staged_dir, &retired_dir] {
+            if leftover.exists() {
+                std::fs::remove_dir_all(leftover)
+                    .with_context(|| format!("Could not remove {}", leftover.display()))?;
+            }
         }
         if let Some(parent) = env_dir.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let via_uv = !self.create_venv(base, &env_dir).await?;
+        let via_uv = !self.create_venv(base, &staged_dir).await?;
         eprintln!(
             "orx: installing {} for {} (one time)…",
             self.requirement, self.label
@@ -110,12 +115,12 @@ impl ManagedEnv {
         let status = if via_uv {
             system::process::tokio_command("uv")
                 .args(["pip", "install", "--quiet", "--python"])
-                .arg(&python)
+                .arg(&staged_python)
                 .arg(self.requirement)
                 .status()
                 .await?
         } else {
-            system::process::tokio_command(&python)
+            system::process::tokio_command(&staged_python)
                 .args([
                     "-m",
                     "pip",
@@ -127,13 +132,45 @@ impl ManagedEnv {
                 .status()
                 .await?
         };
-        if !status.success() || !self.ready(&python).await {
+        if !status.success() || !self.ready(&staged_python).await {
             return Err(anyhow!(
                 "Could not install {} into the {} environment at {}.",
                 self.requirement,
                 self.label,
                 env_dir.display()
             ));
+        }
+
+        let replaces = env_dir.exists();
+        if replaces {
+            std::fs::rename(&env_dir, &retired_dir).with_context(|| {
+                format!(
+                    "Could not replace the {} environment at {}",
+                    self.label,
+                    env_dir.display()
+                )
+            })?;
+        }
+        if let Err(error) = std::fs::rename(&staged_dir, &env_dir) {
+            if replaces {
+                std::fs::rename(&retired_dir, &env_dir).with_context(|| {
+                    format!(
+                        "Could not restore the {} environment from {}",
+                        self.label,
+                        retired_dir.display()
+                    )
+                })?;
+            }
+            return Err(error).with_context(|| {
+                format!(
+                    "Could not move the new {} environment to {}",
+                    self.label,
+                    env_dir.display()
+                )
+            });
+        }
+        if replaces {
+            let _ = std::fs::remove_dir_all(&retired_dir);
         }
         Ok(python)
     }
@@ -142,7 +179,6 @@ impl ManagedEnv {
         let venv = system::process::tokio_command(base)
             .args(["-m", "venv"])
             .arg(env_dir)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
@@ -157,7 +193,6 @@ impl ManagedEnv {
         let uv = system::process::tokio_command("uv")
             .args(["venv", "--quiet", "--python", base])
             .arg(env_dir)
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
@@ -222,7 +257,6 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
                 "-c",
                 "import sys, venv; print('%d.%d' % sys.version_info[:2])",
             ])
-            .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
             .await

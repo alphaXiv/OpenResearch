@@ -1,36 +1,38 @@
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
-import { useWorkspace } from "../../workspace";
-import { AgentMessageCards } from "../AgentMessageCard";
-import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
-import { m } from "../../paraglide/messages.js";
-import { copyToClipboard } from "../../clipboard";
-import { fmtBytes } from "../../i18n";
-import { useLocale } from "../../locale";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { AgentMessageCards } from "./AgentMessageCard";
+import { LOCAL_PREFIX } from "@/queries/chatState";
+import { m } from "@/paraglide/messages.js";
+import { copyToClipboard } from "@/utils/clipboard";
+import { isImeKey } from "@/utils/imeKey";
+import { fmtBytes } from "@/utils/i18n";
+import { useLocale } from "@/utils/locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
-import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
-import type { OrxSource, RespondReq } from "../../api.gen";
+import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "@/api/api";
+import type { OrxSource, RespondReq } from "@/api/api.gen";
 import {
   splitResponseParts,
   splitResponseTurn,
   partIsVisible,
   type QuestionReplies,
   responseText,
-} from "../../chatRendering";
+} from "@/utils/chat/chatRendering";
+import { shellExchangePart } from "@/utils/chat/turns";
 import {
   withoutAttachmentTokens,
   type ComposerAnnotation,
-} from "../../composerStash";
-import { inputString } from "../../worklog/activity";
-import type { OpenTranscriptFile, OpenTranscriptTarget } from "../../worklog/ActivityLabel";
-import { messageRef } from "../../agentMessages";
-import { MessageWithChips } from "../SkillChips";
-import { useModelName } from "../pickerAgents";
-import { canonicalSkillName } from "../../composerCommands";
-import type { TabOpenIntent } from "../../tabPreview";
-import type { DelegateRow } from "../../delegates";
-import { Button, IconButton, Tooltip } from "../ui";
+} from "@/utils/chat/composerStash";
+import { inputString } from "@/utils/chat/worklog/activity";
+import type { OpenTranscriptFile, OpenTranscriptTarget } from "./ActivityLabel";
+import { messageRef } from "@/utils/chat/agentMessages";
+import { MessageWithChips } from "./SkillChips";
+import { useModelName } from "./pickerAgents";
+import { canonicalSkillName } from "@/utils/chat/composerCommands";
+import type { TabOpenIntent } from "@/utils/tabPreview";
+import type { DelegateRow } from "@/utils/chat/delegates";
+import { Button, IconButton, Tooltip } from "@/components/ui";
 import { AnnotationsPopover } from "./Annotations";
-import { hoverStamp, useTodayMs } from "../../chatDates";
+import { hoverStamp, useTodayMs } from "@/utils/chat/chatDates";
 import {
   TOOL_OUTPUT_CLASS_NAME,
   cleanToolError,
@@ -338,7 +340,7 @@ export const Message = memo(({
               autoFocus
               onChange={(e) => setEditDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                if (isImeKey(e.nativeEvent)) {
                   e.stopPropagation();
                   return;
                 }
@@ -479,26 +481,6 @@ export const Message = memo(({
     </div>
   );
 });
-
-const TURN_MARKER_TOOLS = new Set(["provider_switch", "compacted"]);
-
-export function latestTurnIndex(messages: ChatMessage[]) {
-  let index = messages.length - 1;
-  while (index > 0 && !startsTurn(messages[index])) index--;
-  return index;
-}
-
-export function startsTurn(message: ChatMessage) {
-  if (message.id.startsWith(LOCAL_PREFIX)) return false;
-  if (message.role === "user") return !shellExchangePart(message);
-  return !message.parts.every((part) => (part.tool && TURN_MARKER_TOOLS.has(part.tool))
-    || (part.type === "prompt" && part.prompt?.kind === "permission"));
-}
-
-export function shellExchangePart(message: ChatMessage): ChatPart | null {
-  const part = message.parts.length === 1 ? message.parts[0] : undefined;
-  return message.role === "user" && part?.type === "tool" && part.tool === SHELL_TOOL ? part : null;
-}
 
 function ShellExchangeCard({ part, chatAttachmentUrl }: { part: ChatPart; chatAttachmentUrl: (name: string) => string }) {
   const { state } = part;

@@ -1,5 +1,4 @@
-import type { ChatMessage, ChatPart, QueuedMessage } from "../api";
-import type { ChatEvent } from "../events";
+import type { ChatMessage, ChatPart, QueuedMessage } from "@/api/api";
 
 export interface ChatState {
   messagesBySession: Record<string, ChatMessage[]>;
@@ -22,7 +21,7 @@ export type Action =
     annotations: { text: string }[];
     uploadIds?: number[];
   }
-  | { type: "removeLocal" | "confirmLocal"; sessionId: string; messageId: string }
+  | { type: "submitLocal" | "confirmLocal" | "removeLocal"; sessionId: string; messageId: string }
   | { type: "busy"; sessionId: string; busy: boolean }
   | { type: "setQueued"; sessionId: string; items: QueuedMessage[] };
 
@@ -31,14 +30,15 @@ export const LOCAL_UPLOAD_PREFIX = "local-upload-";
 export const LOCAL_ERROR_PART_ID = "local-error";
 export const SHELL_TOOL = "bash";
 
-export function inputSummaryChanged(event: ChatEvent, promptStates: Map<string, string>): boolean {
-  if (event.type === "session" || event.type === "sessionDeleted" || event.type === "branch") return true;
-  if (event.type !== "message") return false;
-  const key = JSON.stringify(event.message.parts.filter((part) => part.type === "prompt")
+export const outlastsNewMessage = ({ id, submitted }: ChatMessage) =>
+  !id.startsWith(LOCAL_PREFIX) || (id.startsWith(LOCAL_UPLOAD_PREFIX) && !submitted);
+
+export function promptsChanged(message: ChatMessage, promptStates: Map<string, string>): boolean {
+  const key = JSON.stringify(message.parts.filter((part) => part.type === "prompt")
     .map((part) => [part.id, part.prompt?.resolved]));
-  const previous = promptStates.get(event.message.id) ?? "[]";
-  if (key === "[]") promptStates.delete(event.message.id);
-  else promptStates.set(event.message.id, key);
+  const previous = promptStates.get(message.id) ?? "[]";
+  if (key === "[]") promptStates.delete(message.id);
+  else promptStates.set(message.id, key);
   return key !== previous;
 }
 
@@ -77,10 +77,7 @@ function upsertMessage(list: ChatMessage[], message: ChatMessage): ChatMessage[]
     return next;
   }
   if (message.role !== "user") return [...list, message];
-  return [
-    ...list.filter((m) => !m.id.startsWith(LOCAL_PREFIX) || m.id.startsWith(LOCAL_UPLOAD_PREFIX)),
-    message,
-  ];
+  return [...list.filter(outlastsNewMessage), message];
 }
 
 function descendsFrom(list: ChatMessage[], leaf: string | null, ancestorId: string): boolean {
@@ -101,7 +98,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
       if (known && action.onlyIfMissing) return state;
       const leaf = state.activeLeafBySession[action.sessionId] ?? null;
       const replacesOptimistic =
-        action.message.role === "user" && leaf !== null && leaf.startsWith(LOCAL_PREFIX);
+        action.message.role === "user" && leaf?.startsWith(LOCAL_PREFIX);
       const extendsBranch = action.message.parentId != null && action.message.parentId === leaf;
       const leafBelow = !known && descendsFrom(list, leaf, action.message.id);
       return {
@@ -184,13 +181,15 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
           : { ...state.activeLeafBySession, [action.sessionId]: msg.id },
       };
     }
+    case "submitLocal":
     case "confirmLocal":
     case "removeLocal": {
       const list = state.messagesBySession[action.sessionId] ?? [];
       const local = list.find((m) => m.id === action.messageId);
       if (!local) return state;
-      if (action.type === "confirmLocal") {
-        const next = list.map((message) => message === local ? { ...message, completedAt: Date.now() } : message);
+      if (action.type !== "removeLocal") {
+        const completedAt = action.type === "confirmLocal" ? Date.now() : undefined;
+        const next = list.map((message) => message === local ? { ...message, submitted: true, completedAt } : message);
         return { ...state, messagesBySession: { ...state.messagesBySession, [action.sessionId]: next } };
       }
       const next = list.filter((m) => m.id !== action.messageId);
@@ -209,5 +208,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
         queuedBySession: { ...state.queuedBySession, [action.sessionId]: action.items },
       };
     }
+    default:
+      return action satisfies never;
   }
 }

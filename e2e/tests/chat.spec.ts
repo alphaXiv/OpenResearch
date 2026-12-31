@@ -1,4 +1,5 @@
-import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
+import { present } from '../src/shape.ts'
+import { composer, expect, openChatRow, send, test } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -53,8 +54,8 @@ test('a send confirmed while another chat is open leaves an identical follow-up 
   await page.getByRole('button', { name: 'New Chat' }).first().click()
   await expect(page).toHaveURL(/\/tasks\/new$/)
   const confirmed = page.waitForResponse(check.url())
-  await page.unroute(checks)
-  expect(await (await confirmed).json()).toEqual({ accepted: true })
+  await page.route(checks, (route) => route.continue())
+  await confirmed
   await page.goBack()
   await expect(composer(page)).toHaveText('x')
   agent.script('Continue.', [{ say: 'Epoch two.' }])
@@ -62,7 +63,7 @@ test('a send confirmed while another chat is open leaves an identical follow-up 
   await expect(page.getByText('Epoch two.')).toBeVisible()
 })
 
-test('clearing a restored draft lets the same message run again after a late delivery', async ({ page, project, agent, orx }) => {
+test('a lost message that arrives late is no longer offered again, and the same text can run once more', async ({ page, project, agent, orx }) => {
   await project.open(page)
   const endpoint = '**/api/chat/sessions/*/message'
   await page.route(endpoint, (route) => route.abort('connectionfailed'), { times: 1 })
@@ -70,14 +71,15 @@ test('clearing a restored draft lets the same message run again after a late del
   const prompt = 'Run the baseline.'
   await send(page, prompt)
   const request = await first
-  await expect(page.getByRole('alert')).toContainText('Message not sent')
-  await expect(composer(page)).toHaveText(prompt)
+  const lost = page.getByRole('alert').filter({ hasText: 'Not confirmed' })
+  await expect(lost).toBeVisible()
+  await expect(page.getByText(/^Lost the connection to OpenResearch/)).toBeVisible()
+  await expect(composer(page)).not.toContainText(prompt)
 
   agent.script(prompt, [{ say: 'First result.' }])
-  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })).toBeOK()
+  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() as unknown })).toBeOK()
   await expect(page.getByText('First result.')).toBeVisible()
-  await composer(page).clear()
-  await expect(composer(page)).not.toContainText(prompt)
+  await expect(lost).toHaveCount(0)
 
   agent.script(prompt, [{ say: 'Second result.' }])
   await send(page, prompt)
@@ -107,7 +109,7 @@ test('a wide Mermaid reply can be zoomed and switched back to source', async ({ 
     '  D --> E[Generate embeddings] --> F[Train reranker] --> G[Evaluate on held-out queries] --> H[Publish metrics]',
     '  click A "https://example.com/" "View documents"',
   ].join('\n')
-  agent.script('Diagram the pipeline.', [{ say: '```mermaid\n' + source + '\n```' }, { hold: 'diagram' }])
+  agent.script('Diagram the pipeline.', [{ say: `\`\`\`mermaid\n${source}\n\`\`\`` }, { hold: 'diagram' }])
   await project.open(page)
   await send(page, 'Diagram the pipeline.')
 
@@ -157,10 +159,11 @@ test('a message queued behind a turn whose agent exits runs once after the failu
   await expect(page.getByText('Added a 10% validation split.')).toBeVisible()
   await expect(page.getByText('Queued', { exact: true })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
-  const state = await chatState(page)
-  expect(told(state, 'Then add a validation split.')).toEqual({ sent: 1, steered: 0 })
-  expect(state.queued).toEqual([])
-  expect(state.messages.flatMap(({ parts }) => parts).some((part) => part.state?.status === 'error')).toBe(true)
+  await page.reload()
+  await expect(page.getByText(/closed its connection\./)).toBeVisible()
+  await expect(page.getByText('Added a 10% validation split.')).toHaveCount(1)
+  await expect(page.getByRole('feed').getByText('Then add a validation split.', { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeHidden()
 })
 
 test('a queued message can be edited until it sends, and an edit it outruns comes back to the composer', async ({ page, project, agent }) => {
@@ -329,7 +332,8 @@ test('a drag that starts beside a reply selects from the line it started on', as
   await page.mouse.up()
   const firstLine = await page.evaluate(() => {
     const selection = getSelection()
-    return selection?.rangeCount ? selection.getRangeAt(0).getClientRects()[0]?.toJSON() : undefined
+    const line = selection?.rangeCount ? selection.getRangeAt(0).getClientRects().item(0) : null
+    return line ? { top: line.top, bottom: line.bottom, left: line.left } : undefined
   })
   expect(firstLine?.top).toBeLessThanOrEqual(beside.y)
   expect(firstLine?.bottom).toBeGreaterThanOrEqual(beside.y)
@@ -349,11 +353,11 @@ test("a chat's hover card holds for a pointer crossing the rows below on its way
   await row.hover()
   await expect(card).toBeVisible()
 
-  const box = (await card.boundingBox())!
-  const title = await card.getAttribute('aria-label')
+  const box = present(await card.boundingBox(), 'the card on the page')
+  const title = present(await card.getAttribute('aria-label'), 'its label')
   await test.step('a diagonal path over the rows below reaches the card', async () => {
     await page.mouse.move(box.x + 20, box.y + box.height - 10, { steps: 12 })
-    await expect(card).toHaveAttribute('aria-label', title!)
+    await expect(card).toHaveAttribute('aria-label', title)
   })
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
   await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2, { steps: 4 })

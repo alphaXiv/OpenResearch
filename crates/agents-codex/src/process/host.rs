@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use keep::{self, KeptHandle, KeptStdin, KeptStdout};
+use keeper_client::{self, KeptHandle, KeptStdin, KeptStdout};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -15,9 +15,9 @@ use super::accounting::{capture_reroute, unowned_usage};
 use crate::process::native::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
 use agents_contract::SetupFailure;
 use agents_contract::{SessionHost, SkillsFingerprint, UsageEvent};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::{bin_version, parse_version};
 use agents_shared::lifecycle::IdlePolicy;
-use agents_shared::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(crate) async fn app_server_supported() -> bool {
@@ -160,6 +160,7 @@ pub enum TurnEvent {
 pub struct CodexClient {
     child: KeptHandle,
     terminated: AtomicBool,
+    login_changed: AtomicBool,
     stdin: Mutex<Option<KeptStdin>>,
     durable: std::sync::Mutex<ClientState>,
     reader_ready: tokio::sync::Notify,
@@ -172,7 +173,7 @@ pub struct CodexClient {
     resumed_thread: std::sync::Mutex<Option<String>>,
     thread_model: std::sync::Mutex<Option<String>>,
     last_collab_mode: std::sync::Mutex<Option<&'static str>>,
-    native_store: NativeStore,
+    agent_home: AgentHome,
     pub profile: Option<String>,
     alphaxiv_signed_in: bool,
     skills: Option<u64>,
@@ -191,7 +192,8 @@ struct OutboundRequest {
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct ClientState {
-    legacy: bool,
+    #[serde(rename = "legacy")]
+    personal: bool,
     profile: Option<String>,
     bin: PathBuf,
     alphaxiv_signed_in: bool,
@@ -254,7 +256,9 @@ impl CodexClient {
             .await?;
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(anyhow!("codex app-server closed during {method}")),
+            Ok(Err(_)) => {
+                Err(self.closed_error(format!("codex app-server closed during {method}")))
+            }
             Err(_) => Err(anyhow!(
                 "codex app-server did not answer {method} within {}s",
                 timeout.as_secs()
@@ -334,6 +338,20 @@ impl CodexClient {
         }
     }
 
+    pub fn closed_error(&self, detail: impl std::fmt::Display) -> system::error::Error {
+        if self.login_changed.load(Ordering::Acquire) {
+            anyhow!("Codex stopped because its sign-in changed. Send a message to continue.")
+        } else if self.child.sent_oversized_message() {
+            agents_shared::oversized_message_error("Codex")
+        } else {
+            anyhow!("{detail}")
+        }
+    }
+
+    pub fn sent_oversized_message(&self) -> bool {
+        self.child.sent_oversized_message()
+    }
+
     async fn terminate(self: &Arc<Self>) {
         self.end(false).await;
     }
@@ -347,7 +365,7 @@ impl CodexClient {
     }
 
     async fn end_detached(&self, interrupt: bool) {
-        if keep::handing_off() || self.terminated.swap(true, Ordering::AcqRel) {
+        if keeper_client::handing_off() || self.terminated.swap(true, Ordering::AcqRel) {
             return;
         }
         let input_closed = self.stdin.try_lock().map(|mut stdin| stdin.take()).is_ok();
@@ -356,7 +374,7 @@ impl CodexClient {
             .end_agent(input_closed && !interrupt, TERMINATION_TIMEOUT)
             .await
             .is_none()
-            && !keep::handing_off()
+            && !keeper_client::handing_off()
         {
             eprintln!("orx up: timed out reaping codex app-server");
         }
@@ -373,15 +391,15 @@ impl CodexClient {
         let mut stdin = self.stdin.lock().await;
         let stdin = stdin
             .as_mut()
-            .ok_or_else(|| anyhow!("codex app-server stdin: closed to stop Codex"))?;
+            .ok_or_else(|| self.closed_error("codex app-server stdin: closed to stop Codex"))?;
         stdin
             .write_all(format!("{msg}\n").as_bytes())
             .await
-            .map_err(|e| anyhow!("codex app-server stdin: {e}"))?;
+            .map_err(|e| self.closed_error(format!("codex app-server stdin: {e}")))?;
         stdin
             .flush()
             .await
-            .map_err(|e| anyhow!("codex app-server stdin: {e}"))?;
+            .map_err(|e| self.closed_error(format!("codex app-server stdin: {e}")))?;
         Ok(())
     }
 
@@ -395,7 +413,7 @@ impl CodexClient {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         self.child.set_owner(
-            &keep::Owner::Agent {
+            &keeper_client::Owner::Agent {
                 harness: crate::process::native::SPEC.id.to_string(),
                 session_id: self.session_id.clone(),
                 state: serde_json::to_value(&state)?,
@@ -525,8 +543,8 @@ impl CodexClient {
         }
     }
 
-    pub fn native_store(&self) -> NativeStore {
-        self.native_store
+    pub fn agent_home(&self) -> AgentHome {
+        self.agent_home
     }
 
     pub fn turn_models(&self) -> &std::sync::Mutex<HashMap<(String, String), String>> {
@@ -542,19 +560,22 @@ impl CodexClient {
         }
     }
 
-    pub async fn read_turn_items(&self, thread_id: &str, turn_id: &str) -> Option<Vec<Value>> {
+    pub async fn read_latest_turn_items(
+        &self,
+        thread_id: &str,
+        turn_id: &str,
+    ) -> Option<Vec<Value>> {
         let result = self
             .try_request_with_timeout(
-                "thread/read",
-                json!({ "threadId": thread_id, "includeTurns": true }),
+                "thread/turns/list",
+                json!({ "threadId": thread_id, "limit": 1, "itemsView": "full" }),
                 HISTORY_READ_TIMEOUT,
             )
             .await
             .ok()?
             .ok()?;
         result
-            .get("thread")?
-            .get("turns")?
+            .get("data")?
             .as_array()?
             .iter()
             .find(|turn| turn.get("id").and_then(Value::as_str) == Some(turn_id))?
@@ -636,6 +657,14 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
             Ok(None) => break,
             Err(error) => {
                 eprintln!("codex app-server stdout: {error}");
+                agents_shared::report_output_limit_hit(
+                    &client.child,
+                    account::telemetry::Harness::new(&crate::process::native::SPEC.id),
+                    |id| {
+                        let state = client.durable.lock().unwrap();
+                        Some(state.outbound.get(&id.parse().ok()?)?.method.clone())
+                    },
+                );
                 break;
             }
         };
@@ -719,7 +748,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     })
                 };
                 if !routed {
-                    if keep::handing_off() {
+                    if keeper_client::handing_off() {
                         continue;
                     }
                     match kind {
@@ -800,7 +829,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                 };
                 drop(turn);
                 if let Some(TurnEvent::Notification { method, params }) = unsent {
-                    if keep::handing_off() {
+                    if keeper_client::handing_off() {
                         continue;
                     }
                     let usage: Vec<UsageEvent> = deferred_usage
@@ -870,10 +899,36 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
     Ok(overrides)
 }
 
+const GIT_HOOK_ENV_VARS: [&str; 4] = [
+    "ORX_GIT_GUARD_REPO",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+];
+
+fn convert_git_hook_env_to_codex_args(command: &std::process::Command) -> Vec<String> {
+    let vars: Vec<_> = command
+        .get_envs()
+        .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+        .filter(|(key, _)| GIT_HOOK_ENV_VARS.contains(key))
+        .collect();
+    if vars.len() != GIT_HOOK_ENV_VARS.len() || !vars.contains(&("GIT_CONFIG_COUNT", "1")) {
+        return Vec::new();
+    }
+    vars.iter()
+        .flat_map(|(key, value)| {
+            [
+                "-c".to_owned(),
+                format!("shell_environment_policy.set.{key}={}", json!(value)),
+            ]
+        })
+        .collect()
+}
+
 async fn spawn_client(
     session_id: &str,
     events: Arc<dyn SessionHost>,
-    native_store: NativeStore,
+    agent_home: AgentHome,
     profile: Option<String>,
     bin: PathBuf,
     codex_home: PathBuf,
@@ -882,16 +937,18 @@ async fn spawn_client(
     let mut cmd = system::process::tokio_command(&bin);
     cmd.arg("app-server");
     if let Some(override_arg) =
-        super::home::codex_sqlite_override(native_store, &codex_home, profile.is_some())
+        super::home::codex_sqlite_override(agent_home, &codex_home, profile.is_some())
     {
         cmd.args(["-c", &override_arg]);
     }
 
     agents_shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
-    events.prepare_command(&mut cmd)?;
+    events.prepare_command(&mut cmd).await?;
+    let args = convert_git_hook_env_to_codex_args(cmd.as_std());
+    cmd.args(args);
     let state = ClientState {
-        legacy: native_store == NativeStore::Legacy,
+        personal: agent_home == AgentHome::Personal,
         profile: profile.clone(),
         bin: bin.clone(),
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
@@ -899,13 +956,13 @@ async fn spawn_client(
         next_id: 1,
         ..Default::default()
     };
-    let mut child = keep::spawn(keep::Keep {
+    let mut child = keeper_client::spawn(keeper_client::Keep {
         command: cmd.as_std(),
-        io: keep::Io::Pipes {
+        io: keeper_client::Io::Pipes {
             stderr: Some(system::paths::data_dir().join("agent-codex.log")),
         },
-        retain: keep::LOSSLESS,
-        owner: keep::Owner::Agent {
+        retain: keeper_client::LOSSLESS,
+        owner: keeper_client::Owner::Agent {
             harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.into(),
             state: serde_json::to_value(&state)?,
@@ -922,7 +979,7 @@ async fn spawn_client(
 }
 
 fn client_from_kept(
-    mut child: keep::Kept,
+    mut child: keeper_client::Kept,
     session_id: &str,
     state: ClientState,
     events: Arc<dyn SessionHost>,
@@ -951,10 +1008,10 @@ fn client_from_kept(
             Some("default") => Some("default"),
             _ => None,
         }),
-        native_store: if state.legacy {
-            NativeStore::Legacy
+        agent_home: if state.personal {
+            AgentHome::Personal
         } else {
-            NativeStore::Isolated
+            AgentHome::Isolated
         },
         profile: state.profile.clone(),
         alphaxiv_signed_in: state.alphaxiv_signed_in,
@@ -967,6 +1024,7 @@ fn client_from_kept(
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
+        login_changed: AtomicBool::new(false),
     }))
 }
 
@@ -1049,13 +1107,16 @@ impl CodexHost {
                 "Codex keeper has no completed initialize handshake"
             ));
         }
+        if state.profile.is_none() && !state.personal {
+            super::home::check_terminal_login_unlinked()?;
+        }
         if self.inner.lock().await.contains_key(&adoption.session_id) {
             return Err(anyhow!(
                 "Codex session {} already has an app-server",
                 adoption.session_id
             ));
         }
-        let mut child = keep::attach(&adoption.keep_id).await?;
+        let mut child = keeper_client::attach(&adoption.keep_id).await?;
         let stdout = child
             .take_stdout()
             .ok_or_else(|| anyhow!("Codex keeper has no stdout"))?;
@@ -1087,7 +1148,7 @@ impl CodexHost {
     pub async fn ensure(
         self: &Arc<Self>,
         session_id: &str,
-        native_store: NativeStore,
+        agent_home: AgentHome,
         profile: Option<&str>,
         events: Arc<dyn SessionHost>,
         skills_fingerprint: SkillsFingerprint,
@@ -1098,7 +1159,7 @@ impl CodexHost {
             let skills = skills_fingerprint(&agents_contract::Harness::Codex);
             match preparing_profile {
                 Some(id) => super::home::prepare_profile(&id),
-                None => super::home::prepare_codex(native_store),
+                None => super::home::prepare_codex(agent_home),
             }
             .map(|home| (home, skills))
         })
@@ -1110,7 +1171,7 @@ impl CodexHost {
         let selected = find_codex();
         self.ensure_with_spawn(
             session_id,
-            native_store,
+            agent_home,
             profile,
             selected,
             skills,
@@ -1121,7 +1182,7 @@ impl CodexHost {
                     spawn_client(
                         &session,
                         events,
-                        native_store,
+                        agent_home,
                         spawn_profile,
                         bin,
                         codex_home,
@@ -1137,7 +1198,7 @@ impl CodexHost {
     async fn ensure_with_spawn<F, Fut>(
         self: &Arc<Self>,
         session_id: &str,
-        native_store: NativeStore,
+        agent_home: AgentHome,
         profile: Option<String>,
         bin: Option<PathBuf>,
         skills: Option<u64>,
@@ -1152,7 +1213,7 @@ impl CodexHost {
             if let Some(existing) = self
                 .reusable_client(
                     session_id,
-                    native_store,
+                    agent_home,
                     profile.as_deref(),
                     bin.as_deref(),
                     skills,
@@ -1175,7 +1236,7 @@ impl CodexHost {
             if let Some(existing) = host
                 .reusable_client(
                     &session,
-                    native_store,
+                    agent_home,
                     profile.as_deref(),
                     bin.as_deref(),
                     skills,
@@ -1232,13 +1293,13 @@ impl CodexHost {
     async fn reusable_client(
         &self,
         session_id: &str,
-        native_store: NativeStore,
+        agent_home: AgentHome,
         profile: Option<&str>,
         bin: Option<&Path>,
         skills: Option<u64>,
     ) -> Option<Arc<CodexClient>> {
         let client = self.inner.lock().await.get(session_id)?.clone();
-        if client.native_store() == native_store
+        if client.agent_home() == agent_home
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
@@ -1291,7 +1352,12 @@ impl CodexHost {
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
-            if client.profile.as_deref() == profile && client.child.try_wait().is_none() {
+            let uses_terminal_login = client.agent_home() == AgentHome::Personal
+                && super::home::login_separate_from_terminal();
+            if client.profile.as_deref() == profile
+                && !uses_terminal_login
+                && client.child.try_wait().is_none()
+            {
                 return Some(client);
             }
         }
@@ -1306,7 +1372,9 @@ impl CodexHost {
             .or_else(|| client.durable.lock().unwrap().active_turn.clone());
         client.interrupt_turn(turn_id.as_deref()).await;
         let items = match (thread_id, turn_id) {
-            (Some(thread_id), Some(turn_id)) => client.read_turn_items(&thread_id, &turn_id).await,
+            (Some(thread_id), Some(turn_id)) => {
+                client.read_latest_turn_items(&thread_id, &turn_id).await
+            }
             _ => None,
         };
         let retired = {
@@ -1392,8 +1460,25 @@ impl CodexHost {
         }
     }
 
+    pub async fn close_first_account_clients(&self) {
+        let _spawning = self.spawn_lock.lock().await;
+        let clients: Vec<_> = self
+            .inner
+            .lock()
+            .await
+            .extract_if(|_, client| {
+                client.profile.is_none() && client.agent_home() == AgentHome::Isolated
+            })
+            .collect();
+        futures::future::join_all(clients.iter().map(|(_, client)| {
+            client.login_changed.store(true, Ordering::Release);
+            client.terminate()
+        }))
+        .await;
+    }
+
     pub async fn shutdown(&self) {
-        if keep::handing_off() {
+        if keeper_client::handing_off() {
             return;
         }
         let clients = self.inner.lock().await.drain().collect::<Vec<_>>();

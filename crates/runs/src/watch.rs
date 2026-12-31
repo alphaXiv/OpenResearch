@@ -1,4 +1,4 @@
-pub mod digest;
+mod digest;
 pub(super) mod reply;
 
 use crate::db::NoticeTarget;
@@ -21,7 +21,7 @@ use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
 const MAX_GAP_S: u64 = 1800;
-pub const MIN_GAP_S: u64 = 120;
+const MIN_GAP_S: u64 = 120;
 const RUNS_PER_LOOK: usize = 6;
 const LOOKS_PER_SLOT: usize = 4;
 const TERMINAL_GATE_S: u64 = 60;
@@ -40,7 +40,7 @@ const NOTED: usize = 3;
 const FAMILIES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Watching {
+enum Watching {
     Selected {
         harness: agents::Harness,
         profile: Option<String>,
@@ -94,20 +94,16 @@ const READING_ROUTES: &str = "Reading which models your agents offer";
 const CATALOG_RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct WatchRoute {
+struct WatchRoute {
     pub harness: agents::Harness,
     pub profile: Option<String>,
     pub model: String,
     pub label: String,
 }
 
-pub fn route_id(harness: &agents::Harness, profile: Option<&str>, model: &str) -> String {
-    json!([harness, profile, model]).to_string()
-}
-
 impl WatchRoute {
     fn id(&self) -> String {
-        route_id(&self.harness, self.profile.as_deref(), &self.model)
+        json!([self.harness, self.profile, self.model]).to_string()
     }
 
     fn watching(&self) -> Watching {
@@ -120,7 +116,7 @@ impl WatchRoute {
     }
 }
 
-pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
+fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
     use agents::models::routes as model_routes;
 
     let mut catalog = catalog.clone();
@@ -148,7 +144,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
             let Some(id) = model["id"].as_str().filter(|id| agents::concrete_model(id)) else {
                 continue;
             };
-            if model_routes::watch_rank(harness, id).is_none() {
+            if !model_routes::can_watch(harness, id) {
                 continue;
             }
             let name = model_routes::parse(
@@ -168,7 +164,6 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
             });
         }
     }
-    routes.sort_by_key(|route| model_routes::watch_rank(&route.harness, &route.model));
     Ok(Some(routes))
 }
 
@@ -177,7 +172,7 @@ fn known_routes() -> &'static Mutex<Option<Vec<WatchRoute>>> {
     ROUTES.get_or_init(Default::default)
 }
 
-pub fn remember_routes(catalog: &Value) {
+fn remember_routes(catalog: &Value) {
     let routes = Store::open()
         .and_then(|store| account::ui_state(&store))
         .and_then(|ui| watch_routes(catalog, &ui));
@@ -276,7 +271,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
     }
 }
 
-pub fn watching_model(
+fn watching_model(
     owners: store::Owners,
     store: &Store,
     chat: &StoredChatSession,
@@ -300,8 +295,7 @@ pub fn watching_model(
                 Some(routes) => routes.iter().find(|route| route.id() == id).map_or_else(
                     || {
                         Watching::Unavailable(
-                            "the model picked for this chat is no longer offered. Pick another one"
-                                .into(),
+                            "the model picked for this chat is no longer offered".into(),
                         )
                     },
                     WatchRoute::watching,
@@ -335,45 +329,7 @@ pub fn watching_model(
     Ok(watching)
 }
 
-#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
-pub struct NeedsModel {
-    same: bool,
-}
-
-pub fn needs_model(
-    owners: store::Owners,
-    store: &Store,
-    chat: &StoredChatSession,
-) -> Result<Option<NeedsModel>> {
-    if !matches!(
-        watching_model(owners, store, chat)?,
-        Watching::NeedsPick | Watching::Unavailable(_)
-    ) {
-        return Ok(None);
-    }
-    let routes = known_routes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    Ok(Some(NeedsModel {
-        same: own_route(chat, routes.as_deref()).is_ok(),
-    }))
-}
-
-pub fn check_pick(
-    chat: &StoredChatSession,
-    pick: Option<&str>,
-    routes: &[WatchRoute],
-) -> std::result::Result<(), String> {
-    match pick {
-        None => own_route(chat, Some(routes))
-            .map(drop)
-            .map_err(|why| format!("{why}.")),
-        Some(id) if routes.iter().any(|route| route.id() == id) => Ok(()),
-        Some(_) => Err("That model is no longer offered. Pick another one.".into()),
-    }
-}
-
-pub async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
+async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     for profile in profiles {
         let failures = {
             let known = luna().lock().unwrap_or_else(PoisonError::into_inner);
@@ -405,7 +361,7 @@ pub async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     }
 }
 
-pub fn paced_ms(seconds: u64) -> i64 {
+fn paced_ms(seconds: u64) -> i64 {
     system::clock::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
@@ -498,9 +454,9 @@ impl Now {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let ended = self.body["phases"].as_array().map_or(0, |phases| {
-            phases.iter().filter(|p| p["endedAt"].is_number()).count()
-        });
+        let ended = stages(&self.body, &self.run.status)
+            .take_while(|(_, state)| *state == "done")
+            .count();
         (name, ended)
     }
 
@@ -580,7 +536,6 @@ struct Seen {
 }
 
 const INSTRUMENTATION: &str = "instrumentation";
-const RELAUNCH: &str = "You may cancel and relaunch on your own, or ask the user first.";
 
 struct Instrumentation {
     chat: String,
@@ -609,12 +564,9 @@ impl Instrumentation {
         let body = format!(
             "[orx] Run {run} (experiment {experiment}) needs an instrumentation check.\n\
              {problems}\n\
-             Inspect `orx exp view show {run}`, `orx exp view check {run}` and `orx logs {run}`. \
-             Repair the view, plan or patterns on this run with `orx exp view set {experiment}`. \
-             If the missing report requires a code change, weigh the work already done before relaunching. \
-             {RELAUNCH} To restart, cancel an active run with \
-             `orx exp cancel --run {run} --reason 'Fixing run reports'`, then fix and commit the code before the next launch. \
-             This check sends at most one notice per run."
+             If only a setup stage has no total, keep going. If a measurement is missing or misleading, \
+             check `orx logs {run}` and follow `orx-experiment-runs` to repair the view in flight. \
+             Keep healthy runs going. This check sends at most one notice per run."
         );
         let queued = RunsDb(store).insert_run_notice(
             owners,
@@ -744,7 +696,7 @@ async fn instrumentation(
             .collect(),
     );
     let replay = if !patterns.patterns.is_empty() && seen.patterns_checked.as_ref() != Some(&key) {
-        let compiled = orx_signals::Patterns::compile(&patterns)
+        let compiled = supervisor_shared::signals::Patterns::compile(&patterns)
             .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))?;
         let cursor = snapshot.as_ref().map(|snapshot| &snapshot.cursor);
         let limit = cursor.map_or(1024 * 1024, |cursor| cursor.offset.clamp(1, 1024 * 1024));
@@ -1596,6 +1548,30 @@ fn in_setup(body: &Value) -> bool {
     body["setup"].is_object()
 }
 
+fn stages<'a>(body: &'a Value, status: &'a str) -> impl Iterator<Item = (&'a Value, &'a str)> {
+    let current = body["stageOrder"]["index"].as_u64().map(|i| i as usize);
+    let active_state = if crate::db::is_terminal_status(status) {
+        status
+    } else {
+        "now"
+    };
+
+    body["phases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, phase)| phase["skipped"] != true)
+        .map(move |(index, phase)| {
+            let state = match current {
+                Some(active) if index == active => active_state,
+                Some(active) if index < active => "done",
+                _ => "next",
+            };
+            (phase, state)
+        })
+}
+
 fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
     let view = &body["view"];
     let headline: Vec<String> = view["headline"]
@@ -1937,7 +1913,12 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
         .min()
         .unwrap_or(now);
     let budget = ladder_slots(now - oldest, max_gap).max(1);
-    let spent = looks.iter().filter(|look| look.kind == "change").count();
+    let spent = looks
+        .iter()
+        .filter(|look| look.kind == "change")
+        .map(|look| look.created_at)
+        .collect::<BTreeSet<_>>()
+        .len();
     let mut reasons = Vec::new();
     let mut kind = None;
     if floor && spent < budget {
@@ -2525,14 +2506,17 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     } else {
         Vec::new()
     };
-    let kept_notes = notes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&chat.id)
-        .cloned();
+    let kept_notes = {
+        let notes = notes().lock().unwrap_or_else(PoisonError::into_inner);
+        let kept: BTreeSet<&str> = runs
+            .iter()
+            .filter_map(|run| notes.get(&run.run.id).map(String::as_str))
+            .collect();
+        kept.into_iter().collect::<Vec<_>>().join("\n")
+    };
     let shared = digest::Shared {
         locale: &locale,
-        notes: kept_notes.as_deref(),
+        notes: (!kept_notes.is_empty()).then_some(kept_notes.as_str()),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
     let agent = agents::require(harness)?;
@@ -2570,7 +2554,10 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
 
     let system = digest::system(versus.values().any(|names| !names.is_empty()));
     let fixed = system.len() + DIGEST_PREAMBLE.len();
-    let digest = digest::build(&shared, &digest_runs, digest::room(fixed + MAX_CORRECTION));
+    let room = digest::room(fixed + MAX_CORRECTION);
+    let Some(digest) = digest::build(&shared, &digest_runs, room) else {
+        return RunsDb(&Store::open()?).split_watch_look(id);
+    };
     let digest_text = digest.body.to_string();
     let bindable: Vec<reply::Bindable> = digest.body["runs"]
         .as_array()
@@ -2607,6 +2594,9 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     for attempt in ["look", "retry"] {
         let prompt = format!("{DIGEST_PREAMBLE}{digest_text}{correction}");
         if system.len() + prompt.len() > digest::room(0) {
+            if runs.len() > 1 {
+                return RunsDb(&Store::open()?).split_watch_look(id);
+            }
             failure = Some(format!(
                 "The {attempt} exceeded the watcher's {}-token request budget.",
                 digest::MAX_TOKENS,
@@ -2961,11 +2951,13 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         },
     )?;
     host.engine.notices_queued(woken);
-    if let Some(said) = read.notes {
-        notes()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(chat.id.clone(), said);
+    let mut notes = notes().lock().unwrap_or_else(PoisonError::into_inner);
+    for run in &runs {
+        if !run.live() {
+            notes.remove(&run.run.id);
+        } else if let Some(said) = &read.notes {
+            notes.insert(run.run.id.clone(), said.clone());
+        }
     }
     Ok(())
 }
@@ -3377,7 +3369,7 @@ pub(crate) fn status_lines(watch: &Value, bindings: &Value, signals: &Value) -> 
     lines
 }
 
-pub fn fill_values(template: &str, bindings: &Value, signals: &Value) -> String {
+pub(crate) fn fill_values(template: &str, bindings: &Value, signals: &Value) -> String {
     filled(template, false, |token| match token {
         reply::Token::Signal(_, name) => {
             super::monitor::value_text(&bindings[name], &signals[name])
@@ -3449,7 +3441,7 @@ pub struct ChatWatchSummary {
     summary: Option<SummaryTemplate>,
 }
 
-pub fn signed_out(
+fn signed_out(
     harness: &agents::Harness,
     profile: Option<&str>,
     revision: &str,

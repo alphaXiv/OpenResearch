@@ -284,6 +284,10 @@ fn plain_name(name: &str, free: bool) -> String {
         .chars()
         .filter(|c| !matches!(c, '\u{200B}'..='\u{200D}' | '\u{FEFF}'))
         .collect();
+    if name.starts_with("Orchestrator (") && name.ends_with(')') {
+        return name;
+    }
+
     while let Some((start, end)) = name
         .find('(')
         .and_then(|start| Some((start, start + name[start..].find(')')? + 1)))

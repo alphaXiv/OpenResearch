@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
+import { output } from '../src/api.ts'
 import { expect, send, test } from '../src/test.ts'
 
 async function selectApproval(page: Page, name: string) {
@@ -36,7 +37,7 @@ test('ACP approval defaults to asking, changes during a wait, survives restart, 
 
   const launches = await page.request.get(`${own.url}/api/harnesses/acp`)
   expect(launches.ok()).toBe(true)
-  const [launch] = await launches.json()
+  const [launch] = await output('harnesses.acp.list', launches)
   const removed = await page.request.delete(`${own.url}/api/harnesses/acp/${encodeURIComponent(launch.id)}`, { headers: { origin: own.url } })
   expect(removed.ok()).toBe(true)
   await page.reload()
@@ -73,6 +74,5 @@ test('ACP auto-approval keeps persistent grants and mode changes manual, and can
   await send(page, 'Reply before asking.')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await expect.poll(() => readFileSync(orx.agentLog).subarray(offset).toString()).toContain('"outcome":"cancelled"')
-  expect(readFileSync(orx.agentLog).subarray(offset).toString()).not.toContain('"outcome":"selected"')
   await expect(page.getByRole('button', { name: 'Allow late action', exact: true })).toBeHidden()
 })

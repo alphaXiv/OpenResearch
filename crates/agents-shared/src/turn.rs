@@ -8,7 +8,7 @@ use std::future::Future;
 
 use agents_contract::transcript::SteerMessage;
 use agents_contract::{AgentSpec, TurnFailure, TurnHost, TurnInput, TurnOutcome, TurnResult};
-use keep::KeptHandle;
+use keeper_client::KeptHandle;
 use system::error::{anyhow, Result};
 
 pub struct Turn<'a, H = ()> {
@@ -100,6 +100,30 @@ impl<H> Turn<'_, H> {
         self.input.native_session_id = Some(native_id.to_string());
         self.sink.report(Report::NativeSessionSeen(native_id));
     }
+}
+
+pub fn report_output_limit_hit(
+    keeper: &KeptHandle,
+    harness: account::telemetry::Harness<'_>,
+    method_of_request: impl FnOnce(&str) -> Option<String>,
+) {
+    let Some(start) = keeper.oversized_message_start() else {
+        return;
+    };
+    let answered_id = start
+        .split_once("\"id\":")
+        .and_then(|(_, rest)| rest.split(['"', ',', ' ']).find(|part| !part.is_empty()));
+    account::telemetry::capture(account::telemetry::Event::AgentOutputLimitHit {
+        harness,
+        request: answered_id.and_then(method_of_request).as_deref(),
+    });
+}
+
+pub fn oversized_message_error(agent_name: &str) -> system::error::Error {
+    anyhow!(
+        "{agent_name} {}. Try again, or start a new chat.",
+        keeper_client::OversizedMessage
+    )
 }
 
 pub async fn within_budget<T>(

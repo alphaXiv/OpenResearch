@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use crate::compaction::CompactCtx;
 use crate::ctx::TurnCtx;
-use crate::db::StoredChatMessage;
 use crate::db::TurnsDb;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
@@ -13,7 +12,7 @@ use agents::contract::{
     Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering, TokenCounts, TurnHost,
     TurnInput, TurnView, UsageEvent, UsageSample, Write,
 };
-use agents::transcript::{PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt};
+use agents::transcript::{PromptAnswer, SteerMessage, WirePart, WirePrompt};
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
 use store::Store;
 use system::error::{anyhow, Result};
@@ -160,28 +159,20 @@ pub fn session_harness(
 }
 
 pub(crate) fn reconcile_interrupted(
-    owners: store::Owners,
+    host: &Turns,
     session_id: &str,
     message_id: &str,
     reconcile: Reconcile,
-) -> Option<WireMessage> {
-    let store = Store::open().ok()?;
-    let stored = Turns::messages(&store, session_id)
-        .ok()?
-        .into_iter()
-        .find(|message| message.id == message_id)?;
-    let mut message = stored_to_wire(&stored);
-    reconcile(&mut message.parts);
-    Turns::upsert_message(
-        &store,
-        owners,
-        &StoredChatMessage {
-            parts_json: serde_json::to_value(&message.parts).ok()?,
-            ..stored
-        },
-    )
-    .ok()?;
-    Some(message)
+) -> Result<()> {
+    let store = Store::open()?;
+    host.write_messages(&store, |messages| {
+        if let Some(stored) = Turns::message(&store, message_id)? {
+            let mut message = stored_to_wire(&stored);
+            reconcile(&mut message.parts);
+            messages.save(session_id, message)?;
+        }
+        Ok(())
+    })
 }
 
 fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
@@ -455,6 +446,7 @@ impl TurnHost for TurnCtx {
             Report::SetupFailed { kind, error } => self.mark_setup_failure(kind, error),
             Report::FailureCleared => self.terminal_error = None,
             Report::UsageResets(resets) => self.usage_resets = resets,
+            Report::ModelSwitched(model) => self.model = Some(model.to_string()),
             Report::NativeRetry {
                 reason,
                 attempt,
@@ -504,7 +496,7 @@ impl TurnHost for TurnCtx {
             Record::StalePrompts => self
                 .host
                 .permissions()
-                .resolve_stale_prompts(&self.session_id, true),
+                .resolve_stale_prompts(&self.session_id),
         }
     }
 
@@ -578,10 +570,6 @@ impl TurnHost for TurnCtx {
 
     fn prompted(&self) -> bool {
         self.host.bridge_prompted(&self.session_id)
-    }
-
-    fn take_prompted(&mut self) -> bool {
-        self.host.take_bridge_prompted(&self.session_id)
     }
 
     fn answers(&self) -> PromptAnswers {

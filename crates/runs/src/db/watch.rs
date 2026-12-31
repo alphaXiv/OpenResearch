@@ -126,6 +126,37 @@ impl RunsDb<'_> {
         Ok(id)
     }
 
+    pub fn split_watch_look(self, id: i64) -> Result<()> {
+        let tx = self.begin_immediate()?;
+        let runs = self.watch_look_runs(id)?;
+        let Some(look) = self
+            .watch_look(id)?
+            .filter(|look| look.state == "prepared" && runs.len() > 1)
+        else {
+            return Ok(());
+        };
+
+        let half = diesel::insert_into(watch_looks::table)
+            .values((
+                watch_looks::chat_session_id.eq(look.chat_session_id),
+                watch_looks::kind.eq(look.kind),
+                watch_looks::state.eq(look.state),
+                watch_looks::reason.eq(look.reason),
+                watch_looks::created_at.eq(look.created_at),
+            ))
+            .returning(watch_looks::id)
+            .get_result::<i64>(&mut *self.conn())?;
+        let moved = runs[runs.len().div_ceil(2)..].iter().map(|run| &run.run_id);
+        diesel::update(
+            watch_look_runs::table
+                .filter(watch_look_runs::look_id.eq(id))
+                .filter(watch_look_runs::run_id.eq_any(moved)),
+        )
+        .set(watch_look_runs::look_id.eq(half))
+        .execute(&mut *self.conn())?;
+        tx.commit()
+    }
+
     pub fn watch_look_sent(self, id: i64) -> Result<bool> {
         Ok(diesel::update(
             watch_looks::table

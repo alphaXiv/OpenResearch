@@ -103,7 +103,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: packaging-workflow
           sparse-checkout: |
-            linux
+            packaging/linux
             scripts
 
       - name: Remove checked-in UI
@@ -139,7 +139,7 @@ jobs:
         env:
           ORX_EMBED_HOST_DIR: ${{ github.workspace }}/target/host-binaries
         run: |
-          if [ -f tests/fixtures/media_fault_plugin.rs ]; then
+          if [ -f crates/orx/tests/fixtures/media_fault_plugin.rs ] || [ -f tests/fixtures/media_fault_plugin.rs ]; then
             ORX_OFFICIAL_RELEASE_BUILD=1 cargo build --release --locked --features desktop --example gstorxprobe
           fi
 
@@ -165,7 +165,7 @@ jobs:
       - name: Check media-check crash and timeout isolation
         run: |
           ulimit -c 0
-          if [ -f tests/fixtures/media_fault_plugin.rs ]; then
+          if [ -f crates/orx/tests/fixtures/media_fault_plugin.rs ] || [ -f tests/fixtures/media_fault_plugin.rs ]; then
             for fault in abort hang; do
               packaging-workflow/scripts/smoke-test-linux-appimage.sh app-dist/OpenResearch-${{ matrix.arch }}.AppImage "system-$fault" target/release/examples
             done
@@ -187,7 +187,7 @@ jobs:
         run: |
           packaging-workflow/scripts/smoke-test-linux-appimage.sh app-dist/OpenResearch-${{ matrix.arch }}.AppImage bundled
           ulimit -c 0
-          if [ -f tests/fixtures/media_fault_plugin.rs ]; then
+          if [ -f crates/orx/tests/fixtures/media_fault_plugin.rs ] || [ -f tests/fixtures/media_fault_plugin.rs ]; then
             for fault in abort hang; do
               packaging-workflow/scripts/smoke-test-linux-appimage.sh app-dist/OpenResearch-${{ matrix.arch }}.AppImage "bundled-$fault" target/release/examples
             done

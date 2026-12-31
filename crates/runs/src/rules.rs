@@ -1,6 +1,6 @@
-use orx_signals::{MetricReport, MAX_RULE_REPORTS};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use supervisor_shared::signals::{MetricReport, MAX_RULE_REPORTS};
 
 const MAX_RULES: usize = 32;
 const MAX_NAME: usize = 64;
@@ -9,7 +9,8 @@ const MAX_SECONDS: u64 = 30 * 24 * 3600;
 const KINDS: &str =
     "nonFinite, compare, noImprovement, worseThanParent, noProgress, costAbove, projectedFinishPastLimit";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Does {
     Stop,
     Ask,
@@ -62,11 +63,12 @@ pub enum When {
     FinishPastLimit,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, schemars::JsonSchema)]
 pub struct Rule {
     pub name: String,
     pub text: String,
     pub does: Does,
+    #[schemars(skip)]
     pub when: When,
 }
 
@@ -255,7 +257,7 @@ fn parse_when(when: &Map<String, Value>) -> Result<When, String> {
     let signal = || {
         field("signal")?
             .as_str()
-            .filter(|name| orx_signals::identifier(name))
+            .filter(|name| supervisor_shared::signals::identifier(name))
             .map(str::to_owned)
             .ok_or_else(|| format!("\"{kind}\" must name a signal the run reports"))
     };
@@ -408,8 +410,8 @@ struct Count {
 }
 
 pub(crate) struct Facts<'a> {
-    pub snapshot: &'a orx_signals::Snapshot,
-    pub parent: Option<&'a orx_signals::Snapshot>,
+    pub snapshot: &'a supervisor_shared::signals::Snapshot,
+    pub parent: Option<&'a supervisor_shared::signals::Snapshot>,
     pub body: &'a Value,
     pub slices: usize,
     pub started_at: i64,

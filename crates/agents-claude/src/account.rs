@@ -20,8 +20,8 @@ use crate::process::native::{
 use agents_contract::usage::{PlanExtraUsage, PlanWindow, Read, Snapshot};
 use agents_contract::{HarnessAuthState, HarnessInfo, ModelInfo};
 use agents_shared::accounts::usage::{remaining_percent, Unanswered};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::{nonempty_str, read_json};
-use agents_shared::native_store::NativeStore;
 
 pub(super) fn populate_account(
     info: &mut HarnessInfo,
@@ -401,7 +401,7 @@ pub(super) fn sign_in_sources(
     Ok(match profile {
         None => (
             vec![
-                crate::process::native::claude_home(NativeStore::Legacy).join(".credentials.json"),
+                crate::process::native::claude_home(AgentHome::Personal).join(".credentials.json"),
                 crate::process::native::claude_config_file(),
             ],
             crate::process::native::CLAUDE_CREDENTIAL_VARS
@@ -579,7 +579,7 @@ pub fn overlay_auth(info: &mut HarnessInfo, snapshot: &AuthSnapshot) {
 }
 
 fn has_oauth_credentials() -> bool {
-    let path = crate::process::native::claude_home(NativeStore::Legacy).join(".credentials.json");
+    let path = crate::process::native::claude_home(AgentHome::Personal).join(".credentials.json");
     read_json(path).is_some_and(|creds| creds.get("claudeAiOauth").is_some())
 }
 
@@ -590,7 +590,6 @@ async fn probe_auth_and_ultracode(
 ) -> (AuthProbe, bool) {
     let mut cmd = probe_command(bin, home);
     cmd.args(["--effort", CLAUDE_ULTRACODE, "auth", "status", "--json"])
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let out = match agents_shared::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await
@@ -718,7 +717,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
                     &probe,
                     crate::process::native::claude_config_file(),
                     (!cfg!(target_os = "macos")).then(|| {
-                        crate::process::native::claude_home(NativeStore::Legacy)
+                        crate::process::native::claude_home(AgentHome::Personal)
                             .join(".credentials.json")
                     }),
                 );
@@ -735,7 +734,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     info.agent_ready = info.ready();
     if info.agent_ready {
         info.supports_steering = true;
-        let home = crate::process::native::claude_home(NativeStore::Legacy);
+        let home = crate::process::native::claude_home(AgentHome::Personal);
         apply_claude_models(&mut info, &home, spec_models.as_ref(), ultracode, snapshot);
     } else if info.install_broken {
         info.agent_note = Some(info.broken_note("Reinstall it"));

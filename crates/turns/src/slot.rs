@@ -5,7 +5,6 @@ use std::time::Duration;
 use crate::ctx::{turn_ctx_from_stored, TurnCtx, TurnOverrides};
 use crate::db::StoredChatTurn;
 use crate::interrupt::StopMode;
-use crate::launch::held_reply;
 use crate::{LeaseGate, Turns};
 use agents::contract::DeliveryState;
 use agents::transcript::WireMessage;
@@ -14,6 +13,7 @@ use system::error::Result;
 
 pub(crate) struct ActiveTurn {
     pub(crate) handle: tokio::task::JoinHandle<()>,
+    pub(crate) stop: Option<tokio::sync::oneshot::Sender<()>>,
     pub(crate) message_id: String,
     pub(crate) turn_id: String,
 }
@@ -242,7 +242,7 @@ impl Reservation {
             return;
         }
         self.armed = false;
-        let held = held_reply(&self.session_id).await;
+        let held = self.host.held_reply(&self.session_id).await;
         let delegator = Store::open()
             .ok()
             .and_then(|store| self.host.delegator(&store, &self.session_id));
@@ -261,6 +261,9 @@ impl Reservation {
             let next = self
                 .host
                 .pass_slot(&mut turns, &self.session_id, drains, held.as_deref());
+            if !matches!(next, SlotHolder::HeldReply(_)) {
+                self.host.clear_bridge_prompted(&self.session_id);
+            }
             self.host.emit_busy(
                 &self.session_id,
                 !matches!(next, SlotHolder::None),
@@ -403,6 +406,9 @@ impl Turns {
                 let mut turns = self.slots.lock().await;
                 if self.deleting_sessions.lock().unwrap().contains(session_id)
                     || turns.contains_key(session_id)
+                    || self
+                        .observer()
+                        .queue_state(session_id, crate::QueueQuery::WaitingForSignIn)
                     || !self.claim_durable_turn(session_id)
                 {
                     None
@@ -479,19 +485,6 @@ impl Turns {
             host: self.clone(),
             session_id: session_id.to_string(),
         })
-    }
-
-    pub fn release_turn_leases(&self) {
-        let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
-        let Ok(store) = Store::open() else {
-            return;
-        };
-        for (session_id, token) in claims {
-            let _ = self
-                .leases
-                .at(store.data_dir())
-                .release_chat_turn(&session_id, &token);
-        }
     }
 
     pub(crate) fn claim_durable_turn(&self, session_id: &str) -> bool {

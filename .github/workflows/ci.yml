@@ -39,6 +39,8 @@ jobs:
       linux: ${{ steps.changes.outputs.linux }}
       harness: ${{ steps.changes.outputs.harness }}
       e2e: ${{ steps.changes.outputs.e2e }}
+      typescript-lint: ${{ steps.changes.outputs.typescript-lint }}
+      rust-lint: ${{ steps.changes.outputs.rust-lint }}
     steps:
       - &ci-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,8 +114,6 @@ jobs:
           shellcheck_bin="$(command -v shellcheck)"
           "$actionlint_bin" -color -shellcheck "$shellcheck_bin"
           "$zizmor_bin" --offline --format github .github
-      - name: Clippy exemptions
-        run: node scripts/check-clippy-exemptions.mjs
 
   frontend:
     name: Frontend
@@ -142,8 +142,6 @@ jobs:
           rm -rf .github/actions/setup-node .github/actions/setup-rust
           mkdir -p .github/actions
           cp -R .ci-actions/.github/actions/setup-node .ci-actions/.github/actions/setup-rust .github/actions/
-      - name: Style tokens
-        run: node ui/scripts/check-styles.mjs
       - name: Setup Node and UI dependencies
         uses: ./.github/actions/setup-node
         with:
@@ -152,9 +150,6 @@ jobs:
       - name: Build and typecheck UI
         working-directory: ui
         run: pnpm build
-      - name: UI lint
-        working-directory: ui
-        run: pnpm lint
 
   harness:
     name: E2E harness
@@ -171,12 +166,30 @@ jobs:
           dirs: e2e
           commit: 'false'
       - run: pnpm --dir e2e typecheck
-      - run: node e2e/lint.ts
+
+  typescript-lint:
+    name: TypeScript lint
+    needs: changes
+    if: needs.changes.outputs.typescript-lint == 'true'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    steps:
+      - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Setup Node and dependencies
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: . ui e2e
+          commit: 'false'
+      - name: Lint
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        run: pnpm lint
 
   rust-lint:
     name: Rust lint
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust-lint == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - *source-checkout
@@ -190,8 +203,18 @@ jobs:
       - name: Format
         run: |
           cargo fmt --all --check
-          cargo fmt --manifest-path windows/launcher/Cargo.toml --check
-      - name: Clippy
+          cargo fmt --manifest-path packaging/windows/launcher/Cargo.toml --check
+      - name: Setup Node and lint tools
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: .
+          commit: 'false'
+      - name: Lint
+        if: inputs.source-sha == '' || hashFiles('package.json') != ''
+        run: pnpm lint:rust
+      - name: Clippy for a release older than the root package.json
+        if: inputs.source-sha != '' && hashFiles('package.json') == ''
         run: cargo clippy --all-targets --locked -- -D warnings
 
   e2e:
@@ -211,7 +234,7 @@ jobs:
         if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
         run: |
           if [ -f e2e/src/fake-ssh.ts ]; then
-            cp .ci-actions/e2e/src/fake-ssh.ts e2e/src/fake-ssh.ts
+            cp .ci-actions/e2e/src/fake-ssh.ts .ci-actions/e2e/src/shape.ts e2e/src/
           fi
       - name: Mount Playwright browsers
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
@@ -238,10 +261,17 @@ jobs:
             trap 'echo $? > "$RUNNER_TEMP/cargo.status"' EXIT
             cargo build --locked
           } > "$RUNNER_TEMP/cargo.log" 2>&1 &
+          {
+            trap 'echo $? > "$RUNNER_TEMP/host.status"' EXIT
+            # Remove this fallback after the first release that has crates/supervisor.
+            package=supervisor
+            [ -d crates/supervisor ] || package=orx-host
+            cargo build --locked --release --config profile.release.strip=true -p "$package"
+          } > "$RUNNER_TEMP/host.log" 2>&1 &
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node
         with:
-          dirs: ui e2e
+          dirs: ${{ hashFiles('package.json') != '' && '. ui e2e' || 'ui e2e' }}
           commit: ${{ env.STICKYDISK_COMMIT }}
       - name: Start building UI and system dependencies
         run: |
@@ -254,6 +284,7 @@ jobs:
             sudo rm -f /etc/apt/apt.conf.d/docker-clean
             printf 'APT::Keep-Downloaded-Packages "true";\n' | sudo tee /etc/apt/apt.conf.d/99keep-cache > /dev/null
             pnpm --dir e2e exec playwright install-deps chromium
+            sudo apt-get install -y zsh busybox
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
       - name: Install Playwright chromium
         run: |
@@ -264,7 +295,7 @@ jobs:
         timeout-minutes: 15
         run: |
           set -euo pipefail
-          for task in cargo vite apt; do
+          for task in cargo host vite apt; do
             until [ -s "$RUNNER_TEMP/$task.status" ]; do sleep 1; done
             status="$(cat "$RUNNER_TEMP/$task.status")"
             echo "=== $task (exit $status) ==="
@@ -279,11 +310,13 @@ jobs:
           CARGO_INCREMENTAL: '1'
         run: node e2e/run.ts
       - name: Generated API client is current
+        env:
+          BASELINE: ${{ github.event.pull_request.base.sha || 'refs/heads/main' }}
         run: |
-          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
+          git fetch --no-tags --depth=1 origin "+${BASELINE}:refs/remotes/origin/main"
+          "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api/api.schema.json -
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
-          node ui/scripts/api-gen.mjs --check
+          node ui/scripts/api-gen.* --check
       - name: Source builds disable production telemetry
         run: test "$("$CARGO_TARGET_DIR/debug/orx" --no-telemetry version --build-channel)" = "development"
       - name: Upload the report
@@ -362,7 +395,7 @@ jobs:
           cache-on-failure: true
           workspaces: |
             . -> target
-            windows/launcher -> target
+            packaging/windows/launcher -> target
       # A warm registry skips revalidating the crate index before every build.
       - name: Use the restored crate registry
         run: |
@@ -372,16 +405,35 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Format app launcher
-        run: cargo fmt --manifest-path windows/launcher/Cargo.toml --check
+        run: cargo fmt --manifest-path packaging/windows/launcher/Cargo.toml --check
       - name: Clippy (app launcher)
-        run: cargo clippy --manifest-path windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path packaging/windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build app launcher
-        run: cargo build --manifest-path windows/launcher/Cargo.toml --locked
+        run: cargo build --manifest-path packaging/windows/launcher/Cargo.toml --locked
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
+        with:
+          package-json-file: ui/package.json
+          install: false
+      - name: Install Node dependencies and build the UI
+        run: pnpm --dir e2e install --frozen-lockfile && pnpm --dir ui install --frozen-lockfile && pnpm --dir ui exec vite build
+      - name: Build orx
+        run: cargo build --locked -p openresearch-cli --bin orx
+      - name: Let Playwright attach to the app's window
+        run: |
+          $arguments = New-Item -Force 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $arguments | New-ItemProperty -Name orx.exe -Value '--remote-debugging-port=9333'
+      - name: Desktop app test
+        env:
+          ORX_E2E_BINARY: ${{ github.workspace }}/target/debug/orx.exe
+        run: node e2e/download.ts && pnpm --dir e2e exec playwright test desktop.spec.ts --workers=1
 
   check:
     name: CI passed
     if: ${{ always() && !(github.event_name == 'push' && cancelled()) }}
-    needs: [changes, workflow-lint, frontend, harness, rust-lint, e2e, linux-app, windows]
+    needs: [changes, workflow-lint, frontend, harness, typescript-lint, rust-lint, e2e, linux-app, windows]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - *ci-checkout

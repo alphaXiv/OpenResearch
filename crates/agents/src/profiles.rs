@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -132,15 +131,8 @@ pub fn home(id: &str, harness: &Harness) -> Result<PathBuf> {
             read()?;
             agents_shared::accounts::profiles::home(id, agent.spec())
         }
-        None => Err(removed("OpenAI Codex")),
+        None => Err(removed("Codex")),
     }
-}
-
-pub fn login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
-    harness_of(id)
-        .and_then(|harness| agent(&harness))
-        .ok_or_else(|| anyhow!("Choose an existing agent account"))?
-        .profile_login_env(id)
 }
 
 pub fn remove(id: &str) -> Result<()> {

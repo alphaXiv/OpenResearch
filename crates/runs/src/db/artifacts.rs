@@ -55,11 +55,6 @@ pub struct OrphanPass {
     pub kept: Vec<(String, system::error::Error)>,
 }
 
-pub(super) enum OrphanFate {
-    Reclaim,
-    KeepWithAllSnapshots,
-}
-
 pub type RunFilter = Box<
     dyn BoxableExpression<
         schema::runs::table,
@@ -95,11 +90,7 @@ impl RunsDb<'_> {
     }
 
     pub(super) fn validate_run_artifact_roots(self) -> Result<()> {
-        for name in RUN_ARTIFACTS
-            .iter()
-            .map(|(root, _)| *root)
-            .chain(["source-snapshots"])
-        {
+        for name in RUN_ARTIFACTS.iter().map(|(root, _)| *root) {
             let path = self.data_dir().join(name);
             match std::fs::metadata(&path) {
                 Ok(metadata) if !metadata.file_type().is_dir() => {
@@ -194,22 +185,16 @@ impl RunsDb<'_> {
         let mut pass = OrphanPass::default();
         self.validate_run_artifact_roots()?;
         let mut retained_runs = std::collections::HashSet::new();
-        let mut retained_snapshots = std::collections::HashSet::new();
         let mut deleted_runs = std::collections::HashSet::new();
-        let mut retain_all_snapshots = false;
         let stored = schema::runs::table
-            .select((schema::runs::id, schema::runs::backend_json))
-            .load::<(String, serde_json::Value)>(&mut *self.conn())?;
-        for (id, json) in stored {
+            .select(schema::runs::id)
+            .load::<String>(&mut *self.conn())?;
+        for id in stored {
             if deleting_runs.is_some_and(|ids| ids.contains(&id)) {
                 deleted_runs.insert(id);
                 continue;
             }
             retained_runs.insert(id);
-            match compute::jobs::BackendDescriptor::from_value(&json) {
-                Ok(backend) => retained_snapshots.extend(backend.source_digest),
-                Err(_) => retain_all_snapshots = true,
-            }
         }
         let mut candidates = deleted_runs.clone();
         for (root, suffix) in RUN_ARTIFACTS {
@@ -272,18 +257,11 @@ impl RunsDb<'_> {
         let mut reclaimable = Vec::new();
         for id in &candidates {
             let deleting = deleted_runs.contains(id);
-            let fate = match self.orphan_fate(id, deleting) {
-                Ok(fate) => fate,
+            match self.orphan_reclaimable(id, deleting) {
+                Ok(true) if deleting || deleting_runs.is_none() => reclaimable.push(id),
+                Ok(_) => {}
                 Err(error) if deleting => return Err(error),
-                Err(error) => {
-                    pass.kept.push((id.clone(), error));
-                    OrphanFate::KeepWithAllSnapshots
-                }
-            };
-            match fate {
-                OrphanFate::Reclaim if deleting || deleting_runs.is_none() => reclaimable.push(id),
-                OrphanFate::Reclaim => {}
-                OrphanFate::KeepWithAllSnapshots => retain_all_snapshots = true,
+                Err(error) => pass.kept.push((id.clone(), error)),
             }
         }
         let mut remaining = reclaimable.len();
@@ -299,34 +277,17 @@ impl RunsDb<'_> {
                 return Ok(pass);
             }
         }
-        if !retain_all_snapshots {
-            for entry in artifact_entries(&self.data_dir().join("source-snapshots"))? {
-                let name = entry.file_name();
-                let Some((digest, extension)) =
-                    name.to_str().and_then(|name| name.rsplit_once('.'))
-                else {
-                    continue;
-                };
-                if digest.len() == 64
-                    && digest.bytes().all(|c| c.is_ascii_hexdigit())
-                    && matches!(extension, "tar" | "hf" | "zip")
-                    && !retained_snapshots.contains(digest)
-                {
-                    remove_run_artifact(&entry.path())?;
-                }
-            }
-        }
         Ok(pass)
     }
 
-    pub(super) fn orphan_fate(self, id: &str, deleting: bool) -> Result<OrphanFate> {
+    pub(super) fn orphan_reclaimable(self, id: &str, deleting: bool) -> Result<bool> {
         let live = |reason: &str| {
             if deleting {
                 Err(anyhow!(
                     "Run {id} {reason}; retry the deletion once it stops."
                 ))
             } else {
-                Ok(OrphanFate::KeepWithAllSnapshots)
+                Ok(false)
             }
         };
         let dir = self.data_dir().join("local-runs").join(id);
@@ -344,7 +305,7 @@ impl RunsDb<'_> {
         if !forgetting_kill && crate::locks::held(id) {
             return live("is still held by the orx server");
         }
-        Ok(OrphanFate::Reclaim)
+        Ok(true)
     }
 
     pub fn cleanup_deleted_run_artifacts(self, runs: &[StoredRun], noun: &str) -> Result<()> {

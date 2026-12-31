@@ -16,7 +16,7 @@ const backend = process.env.ORX_BACKEND ?? "http://127.0.0.1:4791";
 
 // A restarting or stopped backend refuses each proxied request; the dashboard shows that itself.
 const logger = createLogger();
-const logError = logger.error;
+const logError = logger.error.bind(logger);
 logger.error = (message, options) => {
   const error = options?.error;
   if (error && "code" in error && error.code === "ECONNREFUSED") return;
@@ -49,8 +49,16 @@ const toBackend: ProxyOptions = {
 
 const outDir = fileURLToPath(new URL("./dist/", import.meta.url));
 const pdfjsDir = fileURLToPath(new URL("./node_modules/pdfjs-dist/", import.meta.url));
-const pdfjsVersion: string = JSON.parse(readFileSync(join(pdfjsDir, "package.json"), "utf8")).version;
+const pdfjsVersion = packageVersion(join(pdfjsDir, "package.json"));
 const PDFJS_DIRS = ["cmaps", "iccs", "standard_fonts", "wasm"];
+
+function packageVersion(file: string) {
+  const pkg: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (typeof pkg !== "object" || pkg === null || !("version" in pkg) || typeof pkg.version !== "string") {
+    throw new Error(`${file} has no version`);
+  }
+  return pkg.version;
+}
 
 // Every webview we ship in runs wasm, and PdfPreview never enables PDF scripting.
 function wantedPdfjsFile(path: string): boolean {
@@ -89,7 +97,11 @@ const run = promisify(execFile);
 const JJ_REVSET = 'latest(heads(::@ ~ (empty() & description(exact:""))))';
 const JJ_TEMPLATE = 'change_id.shortest(8) ++ "\\0" ++ bookmarks.join(" ") ++ "\\0" ++ commit_id.short(12) ++ "\\0" ++ description';
 
-type ExecError = Error & { code?: unknown; stderr?: string };
+function execFailure(error: unknown) {
+  if (!(error instanceof Error)) return { code: undefined, output: String(error) };
+  const stderr = "stderr" in error && typeof error.stderr === "string" ? error.stderr.trim() : "";
+  return { code: "code" in error ? error.code : undefined, output: stderr || error.message };
+}
 
 /** jj when the checkout has a jj repo, git only when jj is missing or the checkout is git-only. */
 async function readCommit(cwd: string) {
@@ -98,9 +110,9 @@ async function readCommit(cwd: string) {
     const [id, ref, commit, description] = stdout.split("\0");
     return { id, ref, commit, description: description.trim() };
   } catch (error) {
-    const { code, stderr, message } = error as ExecError;
-    const noJj = code === "ENOENT" || stderr?.includes("There is no jj repo");
-    if (!noJj) throw new Error(`jj could not read the commit in ${cwd}: ${stderr?.trim() || message}`);
+    const { code, output } = execFailure(error);
+    const noJj = code === "ENOENT" || output.includes("There is no jj repo");
+    if (!noJj) throw new Error(`jj could not read the commit in ${cwd}: ${output}`);
   }
 
   try {
@@ -111,8 +123,7 @@ async function readCommit(cwd: string) {
     const [id, description] = log.split("\0");
     return { id, ref: branch.trim(), commit: id, description: description.trim() };
   } catch (error) {
-    const { stderr, message } = error as ExecError;
-    throw new Error(`git could not read the commit in ${cwd}: ${stderr?.trim() || message}`);
+    throw new Error(`git could not read the commit in ${cwd}: ${execFailure(error).output}`);
   }
 }
 
@@ -170,6 +181,7 @@ function devCommit(): Plugin {
 }
 
 export default defineConfig({
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   customLogger: logger,
   plugins: [
     pdfjsAssets(),

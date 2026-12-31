@@ -184,6 +184,10 @@ impl store::ChatTables for ChatTables {
         Ok(())
     }
 
+    fn consume_queued_steer(&self, store: &Store, id: &str) -> Result<()> {
+        super::ChatsDb(store).consume_queued_steer(id)
+    }
+
     fn steer_receipt_exists(
         &self,
         store: &Store,

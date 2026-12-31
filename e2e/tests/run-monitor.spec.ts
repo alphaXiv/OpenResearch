@@ -1,18 +1,32 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import type { Agent } from '../src/agent.ts'
-import type { Orx, Project } from '../src/orx.ts'
+import type { Project } from '../src/orx.ts'
 import type { RunStep } from '../src/run.ts'
+import { array, number, object, optional, parse, present, string } from '../src/shape.ts'
+import { shownRuns } from '../src/shown-runs.ts'
 import { expect as baseExpect, send, test } from '../src/test.ts'
+
+const watchDigest = object({
+  briefs: array(object({ id: string, lines: object({ noise: optional(string) }) })),
+  runs: array(object({
+    key: string,
+    brief: optional(string),
+    stages: optional(array(object({ name: string, state: string }))),
+    keptGoingAfter: optional(array(object({ why: optional(string) }))),
+    log: object({ sinceLastLook: array(object({ from: number, to: number, text: string })) }),
+  })),
+})
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
-async function launch(page: Page, agent: Agent, project: Project, title: string, command: string) {
+async function launch(page: Page, agent: Agent, project: Project, title: string, command: string, config?: string) {
   agent.script(`Launch ${title}.`, [
     { run: [
       'set -e',
       `id=$(orx create-experiment ${project.id} --title ${title} --run-command '${command}' | sed -n 's/^ *id: *//p')`,
+      ...(config ? [`orx exp view set "$id" --config ${config}`] : []),
       'orx exp run "$id" --backend local',
       'orx exp wake "$id"',
     ].join('\n') },
@@ -34,9 +48,15 @@ async function openRunPage(page: Page, banner: Locator, name: RegExp) {
 
 const said = (text: string) => new RegExp(text.replace(/\d+/g, (n) => `[⁦⁨]?${n}[⁩]?`))
 
-const stepsOf = async (page: Page, orx: Orx, runId: string) => {
-  const monitor = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-  return { monitor, x: (monitor.series.loss ?? []).map(([x]: [number]) => x) as number[] }
+async function expectSteps(scope: Locator, last: number) {
+  const chart = scope.getByRole('group', { name: /^\W?loss\W?\. Chart\./ })
+  await chart.press('Home')
+  for (let step = 1; step <= last; step++) {
+    if (step === 10) continue
+    await expect(chart.getByRole('status')).toHaveText(new RegExp(`step\\W+${step}\\W+loss `))
+    await chart.press('ArrowRight')
+  }
+  await expect(chart.getByRole('status')).toHaveText(new RegExp(`step\\W+${last}\\W+loss `))
 }
 
 const column = (table: Locator, name: string) => table.evaluate((root, colName) => {
@@ -108,11 +128,6 @@ test('run chart settings save, redraw and follow the run across reload', async (
   await expect(raw).toHaveCount(0)
   await expect(strip.getByRole('img').locator('path[opacity="0.3"]')).toHaveCount(0)
 
-  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()).find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
-  const { monitor } = await stepsOf(page, orx, shown.run.id)
-  expect(monitor.viewFrom.markup).toContain('y-scale="log"')
-  expect(monitor.viewFrom.markup).not.toContain('smooth=')
-
   await page.reload()
   await openMenu(strip)
   await expect(choice('Y axis', 'Logarithmic')).toHaveAttribute('aria-checked', 'true')
@@ -123,30 +138,26 @@ test('run chart settings save, redraw and follow the run across reload', async (
 })
 
 test('Stop asks before cancelling a running experiment', async ({ page, project, agent, runs }) => {
-  const gate = `stop-${project.id}`
-  const command = runs.script([{ hold: gate }])
+  const [gate, survived] = [`stop-${project.id}`, `survived-${project.id}`]
+  const command = runs.script([{ hold: gate }, { orx: { step: 2, of: 5, unit: 'steps' } }, { hold: survived }])
   agent.script('Stopped by: the user.', [{ say: 'The run was stopped.' }])
   const banner = await launch(page, agent, project, 'Training', command)
   await runs.reached(gate)
   const stop = banner.getByRole('button', { name: 'Stop the run', exact: true })
   const dialog = page.getByRole('dialog', { name: /Stop.*Training/ })
-  const cancellations: string[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/cancel')) cancellations.push(request.url())
-  })
 
   await stop.click()
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(stop).toBeFocused()
-  expect(cancellations).toEqual([])
+  runs.release(gate)
+  await expect(banner).toContainText(said('Step 2 of 5'))
 
   await stop.click()
   await dialog.getByRole('button', { name: 'Stop run', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByText('The run was stopped.', { exact: true })).toBeVisible()
-  expect(cancellations).toHaveLength(1)
 })
 
 test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and curve to done', async ({ page, agent, runs, launchOrx }) => {
@@ -177,7 +188,7 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
   ])
   const banner = await launch(page, agent, project, 'Declared', command)
   const chart = banner.getByRole('img', { name: /^loss / })
-  const { id: runId, experimentId } = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())[0].run
+  const { id: runId, experimentId } = (await shownRuns(orx))[0].run
 
   await test.step('a NaN flags the run and the agent it wakes keeps it going', async () => {
     await agent.reached(woken)
@@ -206,8 +217,7 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
     await expect(banner).toContainText(said('Step 30 of 40'), { timeout: 20_000 })
     await expect(banner.getByRole('progressbar')).toHaveCount(1)
     await expect(chart).toHaveAccessibleName(said('loss 0.0667'))
-    const { x } = await stepsOf(page, orx, runId)
-    expect(x).toEqual(Array.from({ length: 30 }, (_, i) => i + 1))
+    await expectSteps(banner, 30)
     runs.release(lateGate)
   })
 
@@ -215,11 +225,9 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
     await agent.reached(hold)
     await expect(banner).toContainText('Done in')
     await expect(banner.getByRole('progressbar')).toHaveCount(0)
-    const { monitor, x } = await stepsOf(page, orx, runId)
-    expect(x).toEqual(Array.from({ length: 40 }, (_, i) => i + 1))
-    expect(monitor.series.loss[9]).toEqual([10, null])
     await openRunPage(page, banner, /Declared/)
     const latest = latestRun(page)
+    await expectSteps(latest, 40)
     await expect(latest).toContainText('Done in')
     await expect(latest.getByRole('img', { name: /^loss / })).toHaveAccessibleName(said('loss 0.05'))
     await expect(latest.getByRole('heading', { name: /^\W?loss\W?$/ })).toBeVisible()
@@ -254,7 +262,7 @@ test('a result waiting to be sent after a stopped flag wake never holds a quit',
 
   runs.release(nanGate)
   await expect(banner).toContainText('Done in')
-  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [], sessions: [] })
+  await expect.poll(() => orx.call('pendingWork.get', null)).toEqual({ agents: [], runs: [], sessions: [] })
   await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
 
   await orx.restart('SIGTERM')
@@ -307,7 +315,8 @@ test('a run with a metric and virtualized rows follows live updates and holds sc
   await latest.getByRole('button', { name: /^Show all \W?[\d,]+\W? rows$/ }).click()
   await expect(box).toBeVisible()
 
-  const { x, y } = await box.boundingBox().then((rect) => ({ x: rect!.x + rect!.width / 2, y: rect!.y + rect!.height / 2 }))
+  const rect = present(await box.boundingBox(), 'the box on the page')
+  const { x, y } = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
   const under = () => page.evaluate(({ px, py }) => {
     const row = document.elementFromPoint(px, py)?.closest('tr')
     return row ? { text: row.textContent, top: Math.round(row.getBoundingClientRect().top) } : null
@@ -374,7 +383,7 @@ test('a rule stops a run on its third NaN, and the agent repairing it reads Revi
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(banner.getByRole('button', { name: 'Stop the run', exact: true })).toBeVisible()
   await expect(banner).toContainText(said('Step 9 of 400'))
-  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()).find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
+  const shown = present((await shownRuns(orx)).find((item) => item.run.projectId === project.id), 'the run')
   const { id: runId, experimentId } = shown.run
 
   const [seen, repairing] = [`seen-${project.id}`, `repairing-${project.id}`]
@@ -391,9 +400,6 @@ test('a rule stops a run on its third NaN, and the agent repairing it reads Revi
   await expect(banner).toContainText('Stop when the loss is NaN on 3 reports in a row.')
   await expect(banner).toContainText('nan-loss')
   await expect(banner).toContainText('No model')
-  const { statusText }: { statusText: string } = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-  const stop = statusText.split('\n').find((line) => /^stop\s/.test(line))
-  for (const fact of ['Auto-stopped', 'rule', 'nan-loss', 'NaN', 'No model']) expect(stop).toContain(fact)
 
   agent.release(seen)
   await agent.reached(repairing)
@@ -401,10 +407,13 @@ test('a rule stops a run on its third NaN, and the agent repairing it reads Revi
   await expect(banner.getByRole('button', { name: 'Dismiss', exact: true })).toHaveCount(0)
   agent.release(repairing)
   await expect(page.getByText('Added warm-up; relaunching next.', { exact: true })).toBeVisible()
-  await expect.poll(async () => {
-    const { run: stopped } = await (await page.request.get(`${orx.url}/api/runs/${runId}`)).json()
-    return [stopped.outcome?.by, stopped.outcome?.rule?.name, stopped.monitor?.tone]
-  }).toEqual(['rule', 'nan-loss', 'stopped'])
+  await page.reload()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
+  const ruled = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Ruled' })
+  await expect(ruled).toContainText('Auto-stopped')
+  await ruled.getByRole('button', { name: 'Ruled' }).first().click()
+  await expect(latestRun(page).getByText(/Rule: \W?nan-loss\W?\. No model was involved\./)).toBeVisible()
 })
 
 test('a flag the agent hands back waits for Keep going or sends Ask to the agent', async ({ page, project, agent, runs, orx }) => {
@@ -423,13 +432,14 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
   ])
   const banner = await launch(page, agent, project, 'Handback', command)
   await runs.reached(errGate)
-  const shown = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()).find((item: { run: { projectId: string } }) => item.run.projectId === project.id)
+  const shown = present((await shownRuns(orx)).find((item) => item.run.projectId === project.id), 'the run')
   const { id: runId, experimentId } = shown.run
 
   agent.script('was flagged for review', [
     { run: settle(experimentId, runId, 'ask', 'The user knows this GPU.') },
     { say: 'This flag is yours to choose.' },
   ])
+  const journal = page.getByRole('list', { name: 'What the watcher said' })
   runs.release(errGate)
   await expect(page.getByText('This flag is yours to choose.', { exact: true })).toBeVisible()
 
@@ -440,13 +450,14 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
     await banner.getByRole('button', { name: 'Keep going', exact: true }).click()
     await expect(banner.getByRole('button', { name: 'Keep going', exact: true })).toHaveCount(0)
     await expect(page.getByRole('img', { name: 'A run needs your attention' })).toHaveCount(0)
-    const { flags: [flag] } = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-    expect([flag.state, flag.choice.by, flag.choice.c]).toEqual(['kept', 'user', 'keep'])
+    await openRunPage(page, banner, /Handback/)
+    await journal.getByRole('button', { name: /RuntimeError/ }).click()
+    await expect(journal.getByText("You chose to keep going. This run won't raise it again.")).toBeVisible()
   })
 
   await test.step('Ask queues behind an active turn and wakes the agent to stop the run', async () => {
     const [busy, asked, stopped] = [`busy-${project.id}`, `asked-${project.id}`, `stopped-${project.id}`]
-    agent.script('was flagged for review', [
+    agent.script(/^(?=[\s\S]*ValueError: shard 3)[\s\S]*was flagged for review/, [
       { run: settle(experimentId, runId, 'ask', 'The user knows this dataset.') },
       { say: 'The shard flag is yours to choose.' },
     ])
@@ -470,8 +481,6 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
 
     agent.release(busy)
     await agent.reached(asked)
-    const wake = readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('was flagged for review')).at(-1)!
-    expect(wake).toContain('ValueError: shard 3')
     await expect(banner).toContainText('is reading the evidence')
 
     agent.release(asked)
@@ -479,9 +488,122 @@ test('a flag the agent hands back waits for Keep going or sends Ask to the agent
     await agent.reached(stopped)
     await expect(banner).toContainText('Auto-stopped')
     await expect(page.getByRole('img', { name: 'A run needs your attention' })).toHaveCount(0)
-    const { flags } = await (await page.request.get(`${orx.url}/api/runs/${runId}/monitor`)).json()
-    expect(flags.map((flag: { state: string; choice: { by: string } }) => [flag.state, flag.choice.by])).toEqual([['kept', 'user'], ['stopped', 'agent']])
+    await journal.getByRole('button', { name: /ValueError/ }).click()
+    await expect(journal.getByText(/E2E Agent\W* stopped the run\./)).toBeVisible()
     agent.release(stopped)
     await expect(page.getByText('Handback stopped.', { exact: true })).toBeVisible()
   })
+})
+
+test('the watcher reads every run in a crowded chat and keeps the expected warnings in its brief', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const project = await orx.createProject('crowded-watch')
+  const cached = ['Fetch metadata', 'Check licenses', 'Split speakers', 'Build the index']
+  const phases = ['Install packages', 'Download the clips', 'Resample the audio', 'Load the checkpoint', 'Train the adapter', 'Merge the adapter', 'Evaluate own clips', 'Evaluate public clips']
+  const seeds = [0, 1, 2, 3].map((seed) => {
+    const stages = phases.map((phase) => seed === 0 ? `${phase} for the original eight-speaker split, with the checkpoint from the previous round of fine-tuning` : phase)
+    const [name, started, trained] = [`Seed ${seed}`, `crowded-started-${seed}`, `crowded-trained-${seed}`]
+    const config = path.join(orx.root, `seed-${seed}.json`)
+    writeFileSync(config, JSON.stringify({
+      plan: [...cached, ...stages].map((phase) => ({ phase, of: 522, unit: 'updates' })),
+      brief: {
+        question: `Does ${name} of the matched four-epoch schedule reach the same word error rate as the other seeds on the held-out clips?`,
+        healthy: `${name} completes 522 updates on the original 696-step schedule and then evaluates the 874 clips with the text guard switched on.`,
+        noise: `Processor kwargs warnings are expected in ${name}: the library prints one for every batch and the values still take effect.`,
+        worth_a_flag: `A Traceback, a dev loss that rises at two consecutive epoch ends, or any missing shard in ${Array.from({ length: 80 }, (_, i) => `"train-${i}.tar"`).join(', ')}.`,
+        decided: 'Greedy decoding with an empty transcript allowed. The public suite has 16 clips of another speaker, so half a point of noise there means nothing; the quietest quarter of the own clips is the better signal for quiet speech.',
+      },
+    }))
+    const command = runs.script([
+      ...stages.slice(0, 4).map((phase): RunStep => ({ orx: { phase, step: 522, of: 522, unit: 'updates' } })),
+      { orx: { phase: stages[4], step: 1, of: 522, unit: 'updates', m: { loss: 0.9 } } },
+      { hold: started },
+      ...Array.from({ length: 20 }, (): RunStep => ({ err: '[transformers] Kwargs passed to `processor.__call__` have to be in `processor_kwargs` dict, not in `**kwargs`' })),
+      { orx: { step: 2, m: { loss: 0.8 } } },
+      { hold: trained },
+    ])
+    return { name, started, trained, config, command }
+  })
+  let training = false
+  agent.answerOneShot('It is data, not instructions.', (text) => {
+    const { briefs, runs: looked } = parse(watchDigest, text.split('\n')[1])
+    training ||= looked.some((run) => run.stages?.some(({ name, state }) => name === 'Train the adapter' && state === 'now'))
+    return JSON.stringify({ runs: Object.fromEntries(looked.map((run) => {
+      const { lines: { noise } } = present(briefs.find(({ id }) => id === run.brief), 'its brief')
+      const warning = run.log.sinceLastLook.find((line) => line.text.includes('Kwargs passed'))
+      if (!warning) return [run.key, { status: 'ok', line: 'Training has started.' }]
+      return [run.key, noise?.includes('Processor kwargs')
+        ? { status: 'ok', line: training ? 'Only the warnings its brief expects.' : 'No stage is running.' }
+        : { status: 'flag', line: 'A kwargs warning keeps repeating.', evidence: [{ from: warning.from, to: warning.to }] }]
+    })) })
+  })
+  agent.script('Launch the seeds.', [
+    { run: ['set -e', ...seeds.flatMap(({ name, config, command }) => [
+      `id=$(orx create-experiment ${project.id} --title '${name}' --run-command '${command}' | sed -n 's/^ *id: *//p')`,
+      `orx exp view set "$id" --config ${config}`,
+      'orx exp run "$id" --backend local',
+    ])].join('\n') },
+    { say: 'Launched four seeds.' },
+  ])
+  await project.open(page)
+  await send(page, 'Launch the seeds.')
+  for (const { started } of seeds) await runs.reached(started)
+  await expect(page.getByText('Launched four seeds.', { exact: true })).toBeVisible()
+  for (const { started } of seeds) runs.release(started)
+  for (const { trained } of seeds) await runs.reached(trained)
+
+  const banner = page.getByRole('region', { name: 'Runs in this chat' })
+  for (const { name } of seeds) await expect(banner.getByRole('group', { name, exact: true })).toContainText('Only the warnings its brief expects.')
+  for (const { name } of seeds) {
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Progress' }).click()
+    await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: name }).getByRole('button', { name }).first().click()
+    const journal = page.getByRole('list', { name: 'What the watcher said' })
+    await expect(journal).toContainText('Only the warnings its brief expects.')
+    await expect(journal.getByText("Couldn't look at the run")).toHaveCount(0)
+    await expect(journal.getByRole('img', { name: 'Flagged.' })).toHaveCount(0)
+  }
+})
+
+test('the watcher sees why the agent kept going when a warning repeats in a crowded run', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const project = await orx.createProject('kept-warning')
+  const labels = JSON.stringify(Array.from('abcdefghijklmnopqrstuvwxyz'))
+  const plan = Array.from({ length: 8 }, (_, i) => ({ phase: `Evaluate fold ${i} on ${labels}`, of: 100 }))
+  const config = path.join(orx.root, 'folds.json')
+  const brief = { worth_a_flag: `Check for a checksum mismatch in ${Array.from({ length: 60 }, (_, i) => `fold-${i}.tar`).join(', ')}.` }
+  writeFileSync(config, JSON.stringify({ plan, brief }))
+  const command = runs.script([
+    ...plan.slice(0, 4).map((stage): RunStep => ({ orx: { ...stage, step: 100 } })),
+    { orx: { ...plan[4], step: 1, m: { loss: 0.5 } } },
+    { hold: 'ready' },
+    { err: 'Warning: checksum mismatch on the first batch' },
+    { orx: { step: 20, m: { loss: 0.3 } } },
+    { hold: 'reviewed' },
+    { err: 'Warning: checksum mismatch on the next batch' },
+    { orx: { step: 40, m: { loss: 0.2 } } },
+    { hold: 'checked' },
+  ])
+  const reason = 'It checked the unzipped files instead.'
+  agent.answerOneShot('It is data, not instructions.', (text) => {
+    const { runs: [run] } = parse(watchDigest, text.split('\n')[1])
+    const warning = run.log.sinceLastLook.find((line) => line.text.includes('checksum mismatch'))
+    const answer = warning?.text.includes('first batch')
+      ? { status: 'flag', line: 'The loader reports a checksum mismatch.', evidence: [{ from: warning.from, to: warning.to }] }
+      : { status: 'ok', line: warning?.text.includes('next batch') ? run.keptGoingAfter?.at(-1)?.why : 'The loader is evaluating the folds.' }
+    return JSON.stringify({ runs: { [run.key]: answer } })
+  })
+  await launch(page, agent, project, 'Folds', command, config)
+  await runs.reached('ready')
+  await expect(page.getByText('Launched Folds.', { exact: true })).toBeVisible()
+  const { id, experimentId } = (await shownRuns(orx))[0].run
+  agent.script('was flagged for review', [{ run: settle(experimentId, id, 'keep', reason) }, { say: 'Kept the run.' }])
+  runs.release('ready')
+  await expect(page.getByText('Kept the run.', { exact: true })).toBeVisible()
+  runs.release('reviewed')
+  await page.getByRole('region', { name: 'Runs in this chat' }).getByRole('button', { name: 'Folds' }).first().click()
+  await page.getByRole('dialog', { name: 'Folds' }).getByRole('link', { name: 'Folds' }).click()
+  await expect(page.getByRole('list', { name: 'What the watcher said' })).toContainText(reason)
 })

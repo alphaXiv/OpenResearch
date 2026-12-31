@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "account"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "agents-contract",
  "anyhow",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "agents"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents-acp",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "agents-acp"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agent-client-protocol",
@@ -147,7 +147,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures",
- "keep",
+ "keeper-client",
  "reqwest",
  "schemars 1.2.2",
  "semver",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "agents-antigravity"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents-acp",
@@ -171,8 +171,9 @@ dependencies = [
  "agents-shared",
  "anyhow",
  "async-trait",
- "keep",
+ "keeper-client",
  "reqwest",
+ "serde",
  "serde_json",
  "system",
  "tokio",
@@ -180,14 +181,14 @@ dependencies = [
 
 [[package]]
 name = "agents-claude"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents-contract",
  "agents-shared",
  "async-trait",
  "futures",
- "keep",
+ "keeper-client",
  "libc",
  "reqwest",
  "semver",
@@ -200,14 +201,14 @@ dependencies = [
 
 [[package]]
 name = "agents-codex"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents-contract",
  "agents-shared",
  "async-trait",
  "futures",
- "keep",
+ "keeper-client",
  "reqwest",
  "rusqlite",
  "schemars 1.2.2",
@@ -221,11 +222,11 @@ dependencies = [
 
 [[package]]
 name = "agents-contract"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "diesel",
- "keep",
+ "keeper-client",
  "schemars 1.2.2",
  "serde",
  "serde_json",
@@ -235,12 +236,13 @@ dependencies = [
 
 [[package]]
 name = "agents-cursor"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
+ "account",
  "agents-contract",
  "agents-shared",
  "async-trait",
- "keep",
+ "keeper-client",
  "reqwest",
  "serde",
  "serde_json",
@@ -251,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "agents-opencode"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents-contract",
@@ -260,7 +262,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures",
- "keep",
+ "keeper-client",
  "libc",
  "reqwest",
  "rusqlite",
@@ -278,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "agents-shared"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents-contract",
@@ -286,7 +288,7 @@ dependencies = [
  "base64 0.22.1",
  "fd-lock",
  "futures",
- "keep",
+ "keeper-client",
  "libc",
  "reqwest",
  "same-file",
@@ -390,7 +392,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "api"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "axum",
  "schemars 1.2.2",
@@ -774,7 +776,7 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "chats"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents",
@@ -784,10 +786,9 @@ dependencies = [
  "compute",
  "diesel",
  "futures",
- "keep",
+ "keeper-client",
  "projects",
  "regex",
- "remote",
  "runs",
  "schemars 1.2.2",
  "serde",
@@ -881,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "compute"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "anyhow",
@@ -891,22 +892,18 @@ dependencies = [
  "clap",
  "fd-lock",
  "futures",
- "glob",
- "host-binary",
  "libc",
- "orx-host",
- "orx-host-proto",
- "orx-signals",
- "remote",
  "reqwest",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "sha2",
+ "ssh",
  "store",
+ "supervisor-binary",
+ "supervisor-shared",
  "system",
  "tokio",
- "tokio-util",
  "toml 0.8.2",
  "uuid",
  "windows-sys 0.61.2",
@@ -2074,9 +2071,9 @@ dependencies = [
 
 [[package]]
 name = "h2"
-version = "0.4.14"
+version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "171fefbc92fe4a4de27e0698d6a5b392d6a0e333506bc49133760b3bcf948733"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -2173,16 +2170,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "host-binary"
-version = "0.2.32"
-dependencies = [
- "anyhow",
- "sha2",
- "system",
- "uuid",
-]
-
-[[package]]
 name = "html5ever"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2240,9 +2227,9 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hyper"
-version = "1.10.1"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55281c53a1894c864990125767da440a4e630446785086f52523b20033b74498"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -2633,14 +2620,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "keep"
-version = "0.2.32"
+name = "keeper"
+version = "0.3.0"
 dependencies = [
- "anyhow",
- "host-binary",
- "orx-keep",
+ "libc",
+ "portable-pty",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "keeper-client"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "keeper",
+ "serde",
+ "serde_json",
+ "supervisor-binary",
  "system",
  "tokio",
  "uuid",
@@ -3187,7 +3185,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openresearch-cli"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agent-client-protocol",
@@ -3211,38 +3209,38 @@ dependencies = [
  "hmac",
  "hyper",
  "hyper-util",
- "keep",
+ "keeper",
+ "keeper-client",
  "libc",
  "muda",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
- "orx-host",
- "orx-host-proto",
- "orx-keep",
- "orx-signals",
- "orx-test-support",
  "png",
  "portable-pty",
  "projects",
  "raw-window-handle",
  "regex",
- "remote",
+ "remote-app",
  "reqwest",
  "rfd",
  "runs",
  "rusqlite",
  "rust-embed",
+ "rustix",
  "schemars 1.2.2",
  "semver",
  "serde",
  "serde_json",
  "sha2",
+ "ssh",
  "store",
  "store-sql",
+ "supervisor-shared",
  "system",
  "tao",
+ "tempfile",
  "tokio",
  "tokio-util",
  "toml 0.8.2",
@@ -3276,66 +3274,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c26d27bb1aeab65138e4bf7666045169d1717febcc9ff870166be8348b223d0"
 dependencies = [
  "paste",
-]
-
-[[package]]
-name = "orx-host"
-version = "0.2.32"
-dependencies = [
- "base64 0.22.1",
- "cc",
- "fd-lock",
- "libc",
- "orx-host-proto",
- "orx-keep",
- "orx-signals",
- "serde",
- "serde_json",
- "sha2",
- "ureq",
- "uuid",
-]
-
-[[package]]
-name = "orx-host-proto"
-version = "0.2.32"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "orx-keep"
-version = "0.2.32"
-dependencies = [
- "libc",
- "portable-pty",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "orx-signals"
-version = "0.2.32"
-dependencies = [
- "base64 0.22.1",
- "regex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "orx-test-support"
-version = "0.2.32"
-dependencies = [
- "anyhow",
- "libc",
- "socket2",
- "tempfile",
- "user-env",
 ]
 
 [[package]]
@@ -3689,7 +3627,7 @@ dependencies = [
 
 [[package]]
 name = "projects"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "aes",
@@ -3921,35 +3859,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "remote"
-version = "0.2.32"
+name = "remote-app"
+version = "0.3.0"
 dependencies = [
  "anyhow",
+ "api",
  "axum",
  "base64 0.22.1",
- "diesel",
- "fd-lock",
  "futures",
- "host-binary",
  "hyper",
  "hyper-util",
- "libc",
- "orx-host-proto",
  "reqwest",
- "rusqlite",
  "rustix",
  "schemars 1.2.2",
  "semver",
  "serde",
  "serde_json",
  "sha2",
- "shell-words",
+ "ssh",
  "store",
  "system",
  "tokio",
  "tower",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4059,7 +3991,7 @@ dependencies = [
 
 [[package]]
 name = "runs"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents",
@@ -4073,19 +4005,18 @@ dependencies = [
  "futures",
  "libc",
  "once_cell",
- "orx-host-proto",
- "orx-signals",
  "projects",
  "regex",
- "remote",
  "reqwest",
  "roxmltree",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "sha2",
+ "ssh",
  "store",
  "store-sql",
+ "supervisor-shared",
  "system",
  "tokio",
  "turns",
@@ -4640,6 +4571,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "858cea190fe7555971c35a5eb336858f1bf962a2bd7ceb8704fb1759b36af2cd"
 
 [[package]]
+name = "ssh"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "api",
+ "base64 0.22.1",
+ "diesel",
+ "fd-lock",
+ "glob",
+ "libc",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "store",
+ "supervisor-binary",
+ "supervisor-shared",
+ "system",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4647,7 +4604,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "store"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "agents-contract",
  "diesel",
@@ -4661,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "store-sql"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "diesel",
  "regex",
@@ -4726,6 +4683,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "supervisor"
+version = "0.3.0"
+dependencies = [
+ "keeper",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "supervisor-shared",
+ "ureq",
+]
+
+[[package]]
+name = "supervisor-binary"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "sha2",
+ "system",
+ "uuid",
+]
+
+[[package]]
+name = "supervisor-shared"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "fd-lock",
+ "libc",
+ "regex",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4779,7 +4776,7 @@ dependencies = [
 
 [[package]]
 name = "system"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "fd-lock",
@@ -5262,7 +5259,7 @@ dependencies = [
 
 [[package]]
 name = "turns"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "account",
  "agents",
@@ -5271,7 +5268,7 @@ dependencies = [
  "diesel",
  "fd-lock",
  "futures",
- "keep",
+ "keeper-client",
  "projects",
  "schemars 1.2.2",
  "serde",
@@ -5368,7 +5365,7 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "user-env"
-version = "0.2.32"
+version = "0.3.0"
 dependencies = [
  "dirs 5.0.1",
  "reqwest",
@@ -5457,9 +5454,9 @@ dependencies = [
 
 [[package]]
 name = "want"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfa7760aed19e106de2c7c0b581b509f2f25d3dacaf737cb82ac61bc6d760b0e"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
 ]

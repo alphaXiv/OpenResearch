@@ -1,7 +1,9 @@
 use super::schema::{chat_sessions as c, swarm_members as m, swarms as s};
-use super::ChatsDb;
+use super::{ChatStore, ChatsDb};
+use account::telemetry::{self, Event};
 use diesel::dsl::{exists, not};
 use diesel::prelude::*;
+use diesel::sql_types::Bool;
 use diesel::sqlite::Sqlite;
 use system::error::Result;
 
@@ -36,15 +38,58 @@ fn main_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
         .into_boxed()
 }
 
+fn researching() -> Box<dyn BoxableExpression<c::table, Sqlite, SqlType = Bool>> {
+    Box::new(
+        c::research_from
+            .is_not_null()
+            .and(c::research_stopped_at.is_null())
+            .and(c::paused_at.is_null())
+            .and(c::archived.eq(false)),
+    )
+}
+
 fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
-    main_chats()
-        .filter(c::research_from.is_not_null())
-        .filter(c::research_stopped_at.is_null())
-        .filter(c::paused_at.is_null())
-        .filter(c::archived.eq(false))
+    main_chats().filter(researching())
 }
 
 impl ChatsDb<'_> {
+    pub fn research_is_on(self, session_id: &str) -> Result<bool> {
+        Ok(diesel::select(exists(
+            c::table.filter(c::id.eq(session_id)).filter(researching()),
+        ))
+        .get_result(&mut *self.conn())?)
+    }
+
+    pub fn change_research<T>(
+        self,
+        session_id: &str,
+        cause: &str,
+        change: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let tx = self.begin_immediate()?;
+        let was = self.research_is_on(session_id)?;
+        let changed = change()?;
+        let event = match (was, self.research_is_on(session_id)?) {
+            (false, true) => self.get_chat_session(session_id)?.and_then(|session| {
+                telemetry::staged(Event::ResearchStarted {
+                    chat: session_id,
+                    trigger: cause,
+                    harness: agents::telemetry_harness(&session.harness),
+                })
+            }),
+            (true, false) => telemetry::staged(Event::ResearchEnded {
+                chat: session_id,
+                reason: cause,
+            }),
+            _ => None,
+        };
+        if let Some((id, payload)) = event {
+            telemetry::stage(self.0, &id, &payload)?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     pub fn research_chat(self, session_id: &str) -> Result<Option<ChatResearch>> {
         Ok(research_chats()
             .filter(c::id.eq(session_id))
@@ -74,14 +119,15 @@ impl ChatsDb<'_> {
                 .filter(c::research_stopped_at.is_null())
                 .filter(c::paused_at.is_null())
         };
-        Ok(self.conn().transaction(|conn| {
+        self.change_research(session_id, "agent", || {
             diesel::update(chat().filter(c::research_from.is_null()))
                 .set(c::research_from.eq(now))
-                .execute(conn)?;
-            diesel::update(chat())
+                .execute(&mut *self.conn())?;
+            Ok(diesel::update(chat())
                 .set(c::research_goal.eq(goal))
-                .execute(conn)
-        })? > 0)
+                .execute(&mut *self.conn())?
+                > 0)
+        })
     }
 
     pub fn note_user_wrote(self, session_id: &str, now: i64) -> Result<()> {
@@ -120,30 +166,38 @@ impl ChatsDb<'_> {
         Ok(())
     }
 
-    pub fn end_chat_research(self, session_id: &str) -> Result<bool> {
-        Ok(diesel::update(
-            c::table
-                .filter(c::id.eq(session_id))
-                .filter(c::research_from.is_not_null()),
-        )
-        .set(c::research_from.eq(None::<i64>))
-        .execute(&mut *self.conn())?
-            > 0)
+    pub fn end_chat_research(self, session_id: &str, reason: &str) -> Result<bool> {
+        self.change_research(session_id, reason, || {
+            Ok(diesel::update(
+                c::table
+                    .filter(c::id.eq(session_id))
+                    .filter(c::research_from.is_not_null()),
+            )
+            .set(c::research_from.eq(None::<i64>))
+            .execute(&mut *self.conn())?
+                > 0)
+        })
     }
 
     pub fn end_all_chat_research(self) -> Result<Vec<String>> {
-        Ok(
-            diesel::update(c::table.filter(c::research_from.is_not_null()))
-                .set(c::research_from.eq(None::<i64>))
-                .returning(c::id)
-                .get_results(&mut *self.conn())?,
-        )
+        let tx = self.begin_immediate()?;
+        let ids = c::table
+            .filter(c::research_from.is_not_null())
+            .select(c::id)
+            .load::<String>(&mut *self.conn())?;
+        for id in &ids {
+            self.end_chat_research(id, "setting_off")?;
+        }
+        tx.commit()?;
+        Ok(ids)
     }
 
     pub fn stop_chat_research(self, session_id: &str, now: i64) -> Result<()> {
-        diesel::update(c::table.filter(c::id.eq(session_id)))
-            .set(c::research_stopped_at.eq(now))
-            .execute(&mut *self.conn())?;
-        Ok(())
+        self.change_research(session_id, "user_stopped", || {
+            diesel::update(c::table.filter(c::id.eq(session_id)))
+                .set(c::research_stopped_at.eq(now))
+                .execute(&mut *self.conn())?;
+            Ok(())
+        })
     }
 }

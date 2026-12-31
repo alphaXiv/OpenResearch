@@ -30,6 +30,32 @@ test('a bundled orx skill picked from the slash menu reaches the agent', async (
   await expect(page.getByText('Loaded the figures skill.')).toBeVisible()
 })
 
+test('a slash token that names no skill reaches the agent as the request', async ({ page, project, agent }) => {
+  agent.script(
+    /^(?![\s\S]*Request context: \(none given)[\s\S]*# Literature retrieval[\s\S]*User request:\n\n\/lit-review \/results$/,
+    [{ say: 'Reviewing the results.' }],
+  )
+  await project.open(page)
+
+  await composer(page).fill('/lit-review /results')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+
+  await expect(page.getByText('Reviewing the results.')).toBeVisible()
+})
+
+test('punctuation between skills is not a request', async ({ page, project, agent }) => {
+  agent.script(
+    /^(?![\s\S]*User request:\n)[\s\S]*ask the user what topic to review[\s\S]*infer the scope from this project/,
+    [{ say: 'What should I review?' }],
+  )
+  await project.open(page)
+
+  await composer(page).fill('/lit-review & /write-paper')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+
+  await expect(page.getByText('What should I review?')).toBeVisible()
+})
+
 test('a composer dragged short holds its height for a tall draft without sticking on a new one', async ({ page, project }) => {
   await project.open(page)
   const firstLine = page.getByText('First line', { exact: true })

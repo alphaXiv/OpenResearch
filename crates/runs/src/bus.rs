@@ -11,7 +11,7 @@ pub enum RunEvent {
     Host {
         alias: String,
         root: String,
-        state: remote::transport::HostState,
+        state: ssh::transport::HostState,
     },
     Changed {
         run_id: String,
@@ -34,8 +34,10 @@ pub enum RunEvent {
         run_id: String,
         event: std::sync::Arc<serde_json::Value>,
     },
+    Spend,
 }
 
+#[derive(Clone)]
 pub struct Bus(broadcast::Sender<RunEvent>);
 
 impl Bus {

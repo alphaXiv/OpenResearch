@@ -1,5 +1,5 @@
 use crate::db::ChatStore;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,48 +39,67 @@ impl QueuedMessage {
 
     pub(super) fn held(&self, store: &Store, session: &StoredChatSession) -> Result<bool> {
         let (harness, profile, model) = self.usage_target(session);
-        if ChatsDb(store)
+        Ok(ChatsDb(store)
             .usage_limit(harness, profile, model)?
             .is_some()
             || ChatsDb(store).chat_limit_timer_stopped(&session.id)?
-        {
-            return Ok(true);
-        }
-
-        let Some(turn) =
-            turns::Turns::latest_turn(store, &session.id)?.filter(waiting_for_recovery)
-        else {
-            return Ok(false);
-        };
-        let mut leaf = session.active_leaf_id.clone();
-        while let Some(id) = leaf {
-            if id == turn.assistant_message_id {
-                return Ok(true);
-            }
-            let Some(marker) = turns::Turns::message(store, &id)? else {
-                break;
-            };
-            if !turns::transcript::stored_to_wire(&marker)
-                .parts
-                .iter()
-                .any(|part| part.tool.as_deref() == Some(crate::handoff::SWITCH_TOOL))
-            {
-                break;
-            }
-            leaf = marker.parent_id;
-        }
-        Ok(false)
+            || waits_behind_failure(store, session, FailureCause::UsageLimit)?)
     }
 }
 
-fn waiting_for_recovery(turn: &StoredChatTurn) -> bool {
+fn waits_behind_failure(
+    store: &Store,
+    session: &StoredChatSession,
+    cause: FailureCause,
+) -> Result<bool> {
+    let Some(turn) = turns::Turns::latest_turn(store, &session.id)?
+        .filter(|turn| waiting_for_recovery(turn, cause))
+    else {
+        return Ok(false);
+    };
+    let mut leaf = session.active_leaf_id.clone();
+    while let Some(id) = leaf {
+        if id == turn.assistant_message_id {
+            return Ok(true);
+        }
+        if cause == FailureCause::SignIn {
+            break;
+        }
+        let Some(marker) = turns::Turns::message(store, &id)? else {
+            break;
+        };
+        if !turns::transcript::stored_to_wire(&marker)
+            .parts
+            .iter()
+            .any(|part| part.tool.as_deref() == Some(crate::handoff::SWITCH_TOOL))
+        {
+            break;
+        }
+        leaf = marker.parent_id;
+    }
+    Ok(false)
+}
+
+fn waiting_for_recovery(turn: &StoredChatTurn, cause: FailureCause) -> bool {
+    let message = match cause {
+        FailureCause::SignIn => "",
+        _ => turn.error_message.as_deref().unwrap_or_default(),
+    };
     turn.state == "failed"
         && turn.recovered_by_turn_id.is_none()
         && turn.recovery_action.is_some()
-        && failure_cause(
-            turn.error_kind.as_deref().unwrap_or_default(),
-            turn.error_message.as_deref().unwrap_or_default(),
-        ) == Some(FailureCause::UsageLimit)
+        && failure_cause(turn.error_kind.as_deref().unwrap_or_default(), message) == Some(cause)
+}
+
+fn signed_out_session(session_id: &str) -> Result<Option<StoredChatSession>> {
+    let store = Store::open()?;
+    let Some(session) = store.get_chat_session(session_id)? else {
+        return Ok(None);
+    };
+    if session.archived || !waits_behind_failure(&store, &session, FailureCause::SignIn)? {
+        return Ok(None);
+    }
+    Ok(Some(session))
 }
 
 pub enum LimitChange<'a> {
@@ -275,7 +294,11 @@ impl Chats {
                 session.model.as_deref(),
             )) {
                 let host = self.clone();
-                tokio::spawn(async move { host.release_chat(&session.id, limit.since).await });
+                tokio::spawn(async move {
+                    let account = (&session.harness, session.profile_id.as_deref());
+                    host.release_chat(&session.id, account, FailureCause::UsageLimit, limit.since)
+                        .await
+                });
                 continue;
             }
             let wakes_queue = self
@@ -291,12 +314,110 @@ impl Chats {
         }
     }
 
-    async fn release_chat(self: &Arc<Self>, session_id: &str, since: i64) {
-        let limited = Store::open().and_then(|store| {
+    pub(crate) async fn restore_sign_in_waits(self: &Arc<Self>) -> Result<()> {
+        let mut active: HashSet<_> = self.queued.lock().unwrap().keys().cloned().collect();
+        active.extend(self.waiting_on().await?.into_keys());
+        for id in active {
+            self.hold_for_sign_in(&id);
+        }
+        Ok(())
+    }
+
+    pub(super) fn hold_for_sign_in(self: &Arc<Self>, session_id: &str) -> bool {
+        let session = match signed_out_session(session_id) {
+            Ok(Some(session)) => session,
+            Ok(None) => return false,
+            Err(error) => {
+                eprintln!("orx up: could not read chat {session_id}'s sign-in failure: {error:#}");
+                return true;
+            }
+        };
+        if self
+            .sign_in_waits
+            .lock()
+            .unwrap()
+            .insert(session.id.clone(), true)
+            .is_some()
+        {
+            return true;
+        }
+        let host = self.clone();
+        let session_id = session.id;
+        tokio::spawn(async move {
+            let interval = system::clock::paced(Duration::from_secs(5));
+            loop {
+                {
+                    let mut waits = host.sign_in_waits.lock().unwrap();
+                    let pending = waits
+                        .get_mut(&session_id)
+                        .expect("only this waiter removes its entry");
+                    if !std::mem::take(pending) || host.turns.state().exiting() {
+                        waits.remove(&session_id);
+                        return;
+                    }
+                }
+
+                while !host.turns.state().exiting() {
+                    let session = match signed_out_session(&session_id) {
+                        Ok(Some(session)) => session,
+                        Ok(None) => break,
+                        Err(error) => {
+                            eprintln!("orx up: could not check chat {session_id}'s sign-in failure: {error:#}");
+                            tokio::time::sleep(interval).await;
+                            continue;
+                        }
+                    };
+                    let account = (&session.harness, session.profile_id.as_deref());
+                    if host.signed_in(account)
+                        && host.turns.state().occupied(&session_id).await.is_none()
+                        && !host.is_paused(&session_id)
+                    {
+                        host.release_chat(&session_id, account, FailureCause::SignIn, 0)
+                            .await;
+                    }
+                    tokio::time::sleep(interval).await;
+                }
+            }
+        });
+        true
+    }
+
+    pub(super) fn signed_in(&self, (harness, profile): Account<'_>) -> bool {
+        self.harnesses
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|catalog| agents::catalog_entry(catalog, harness, profile))
+            .is_some_and(|agent| {
+                agent["authState"] == "ready"
+                    && agent["authCheckFailed"] != true
+                    && agent["catalogPending"] != true
+            })
+    }
+
+    pub(super) fn waits_for_sign_in(&self, session_id: &str) -> bool {
+        if !self.sign_in_waits.lock().unwrap().contains_key(session_id) {
+            return false;
+        }
+        signed_out_session(session_id).map(|session| session.is_some()).unwrap_or_else(|error| {
+            eprintln!("orx up: could not tell whether chat {session_id} waits for a sign-in, so it holds: {error:#}");
+            true
+        })
+    }
+
+    async fn release_chat(
+        self: &Arc<Self>,
+        session_id: &str,
+        (harness, profile): Account<'_>,
+        cause: FailureCause,
+        since: i64,
+    ) {
+        let failed = Store::open().and_then(|store| {
             let Some(session) = store.get_chat_session(session_id)? else {
                 return Ok(None);
             };
             if session.archived
+                || (&session.harness, session.profile_id.as_deref()) != (harness, profile)
                 || ChatsDb(&store).chat_limit_timer_stopped(session_id)?
                 || ChatsDb(&store)
                     .usage_limit(
@@ -311,8 +432,10 @@ impl Chats {
             Ok(turns::Turns::latest_turn(&store, session_id)?
                 .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
         });
-        let turn = match limited {
-            Ok(turn) => turn.filter(|turn| turn.updated_at >= since && waiting_for_recovery(turn)),
+        let turn = match failed {
+            Ok(turn) => {
+                turn.filter(|turn| turn.updated_at >= since && waiting_for_recovery(turn, cause))
+            }
             Err(error) => {
                 eprintln!("orx up: could not read chat {session_id}'s last turn: {error:#}");
                 return;
@@ -329,7 +452,7 @@ impl Chats {
                     .await
                 {
                     eprintln!(
-                        "orx up: chat {session_id} could not {action} after its usage reset: {error:#}"
+                        "orx up: chat {session_id} could not {action} once {harness} was available again: {error:#}"
                     );
                 }
             }
@@ -350,10 +473,13 @@ impl Chats {
             let Some(next) = queued.get(session_id).and_then(VecDeque::front) else {
                 return Ok(false);
             };
-            Ok(self.is_paused(session_id) || next.held(&store, &session)?)
+            Ok(self.is_paused(session_id)
+                || next.held(&store, &session)?
+                || self.sign_in_waits.lock().unwrap().contains_key(session_id)
+                    && waits_behind_failure(&store, &session, FailureCause::SignIn)?)
         };
         held().unwrap_or_else(|error| {
-            eprintln!("orx up: could not tell whether chat {session_id} waits for a usage reset, so its queue waits: {error:#}");
+            eprintln!("orx up: could not tell whether chat {session_id} waits for its agent, so its queue waits: {error:#}");
             true
         })
     }
@@ -375,7 +501,9 @@ impl Chats {
             )),
         });
         if !stopped {
-            self.release_chat(session_id, 0).await;
+            let account = (&session.harness, session.profile_id.as_deref());
+            self.release_chat(session_id, account, FailureCause::UsageLimit, 0)
+                .await;
         }
         Ok(())
     }

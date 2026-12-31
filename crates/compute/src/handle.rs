@@ -51,18 +51,7 @@ pub enum Handle {
     },
 }
 
-pub fn backend_json(
-    run_id: &str,
-    handle: Option<&Handle>,
-    metadata: &BackendDescriptor,
-) -> Result<serde_json::Value> {
-    let metadata = match handle {
-        Some(Handle::Legacy { descriptor } | Handle::OpenResearch { descriptor }) => {
-            descriptor.as_ref()
-        }
-        _ => metadata,
-    };
-
+pub fn backend_json(run_id: &str, handle: Option<&Handle>) -> Result<serde_json::Value> {
     let job_id = match handle {
         None => None,
         Some(
@@ -86,15 +75,6 @@ pub fn backend_json(
     let mut value = serde_json::json!({ "kind": "engine" });
     if let Some(job_id) = job_id {
         value["jobId"] = job_id.into();
-    }
-    if let Some(digest) = &metadata.source_digest {
-        value["sourceDigest"] = digest.clone().into();
-    }
-    if let Some(path) = &metadata.source_path {
-        value["sourcePath"] = path.clone().into();
-    }
-    if let Some(size) = metadata.source_size {
-        value["sourceSize"] = size.into();
     }
     if let Some(handle) = handle {
         value["handle"] = serde_json::to_value(handle)?;
@@ -149,7 +129,7 @@ impl Handle {
         matches!(self, Self::OpenResearch { .. })
     }
 
-    pub fn rental_box(&self) -> Option<remote::ssh::SshTarget> {
+    pub fn rental_box(&self) -> Option<ssh::SshTarget> {
         match self {
             Self::OpenResearch { descriptor } | Self::Legacy { descriptor }
                 if descriptor.kind == "openresearch_job" =>
@@ -316,7 +296,11 @@ impl Key {
     pub fn budget(&self) -> Duration {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
-            Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
+            Self::Api { provider, .. }
+                if matches!(provider.as_str(), "k8s_job" | "modal_job" | "vercel_job") =>
+            {
+                Duration::from_secs(25)
+            }
             Self::Local => system::clock::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
         }

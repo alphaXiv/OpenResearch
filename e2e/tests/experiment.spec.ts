@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
-test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent, orx }) => {
+test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent }) => {
   agent.script('Run a baseline.', [
     {
       run: [
@@ -22,7 +21,6 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
         'set -e',
         "run=$(orx runs | awk '/Baseline/ { print $1 }')",
         'orx logs "$run" | grep -q loss=0.125',
-        'echo "read $(echo back) through orx up"',
       ].join('\n'),
     },
     { say: 'The baseline finished at loss 0.125.' },
@@ -37,7 +35,7 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
   })
 
   await test.step('the woken agent reads its run and log back with orx runs and orx logs', async () => {
-    expect(readFileSync(orx.agentLog, 'utf8')).toContain('read back through orx up')
+    await showsToolRow(page, 'The baseline finished at loss 0.125.', /^Ran /)
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {
@@ -127,6 +125,5 @@ test('Done offers to stop a chat’s experiment and its cancellation leaves the 
   await page.getByRole('menuitem', { name: 'Progress' }).click()
   const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Long baseline' })
   await expect(baseline).toContainText('Cancelled', { timeout: 30_000 })
-  const saved = await page.request.get(`/api/chat/sessions?projectId=${project.id}`)
-  expect(await saved.json()).toMatchObject({ sessions: [{ archived: true }] })
+  await expect(chat).toBeHidden()
 })

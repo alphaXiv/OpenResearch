@@ -1,12 +1,12 @@
-import type { WorkspaceQueries } from "../workspace";
-import type { WorkspaceClient } from "./client";
+import type { WorkspaceQueries } from "@/hooks/useWorkspace";
+import type { WorkspaceClient } from "@/api/client";
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { markLiveUpdate } from "./live";
 import { reducer, type Action, type ChatState } from "./chatState";
 
-type Snapshot = Awaited<ReturnType<import("../api").Api["getChatMessages"]>>;
+type Snapshot = Awaited<ReturnType<import("@/api/api").Api["getChatMessages"]>>;
 
 export function createChatStore(
   client: WorkspaceClient,
@@ -18,20 +18,19 @@ export function createChatStore(
 
   let writeTail: Promise<unknown> = Promise.resolve();
   function reserve() {
-    let fill!: (write: (() => Promise<unknown>) | null) => void;
-    const slot = new Promise<(() => Promise<unknown>) | null>((resolve) => { fill = resolve; });
-    const result = writeTail.catch(() => {}).then(() => slot).then((write) => {
-      if (!write) return;
-      if (!isCurrentScope(workspaceScope())) throw new DOMException("Workspace changed", "AbortError");
-      return write();
-    });
-    writeTail = result.catch(() => {});
+    const before = writeTail;
+    let finish!: (last: unknown) => void;
+    writeTail = new Promise((resolve) => { finish = resolve; });
     return {
       run<T>(write: () => Promise<T>) {
-        fill(write);
-        return result as Promise<T>;
+        const result = before.then(() => {
+          if (!isCurrentScope(workspaceScope())) throw new DOMException("Workspace changed", "AbortError");
+          return write();
+        });
+        finish(result.catch(() => {}));
+        return result;
       },
-      release: () => fill(null),
+      release: () => finish(before),
     };
   }
 

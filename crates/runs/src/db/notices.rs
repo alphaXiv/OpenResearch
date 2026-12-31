@@ -3,6 +3,7 @@ use super::RunsDb;
 use super::WATCH_FLAG;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
+use std::io::Write as _;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -645,7 +646,8 @@ pub fn adopt_legacy_notices(
     for run in lost {
         let body =
             crate::notify::terminal_notice_body(owners, store, run).unwrap_or_else(|error| {
-                eprintln!(
+                let _ = writeln!(
+                    std::io::stderr(),
                     "orx up: could not read the log and signals of run {}, so its chats are \
                      told only that its outcome is unknown: {error:#}",
                     run.id
@@ -745,7 +747,8 @@ pub fn adopt_legacy_notices(
             };
             let body =
                 crate::notify::terminal_notice_body(owners, store, &run).unwrap_or_else(|error| {
-                    eprintln!(
+                    let _ = writeln!(
+                        std::io::stderr(),
                         "orx up: could not read the log and signals of run {}, so its chats are \
                          told only how it ended: {error:#}",
                         run.id

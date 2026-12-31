@@ -17,9 +17,9 @@ async-trait.workspace = true
 base64.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
-keep = { path = "../keep" }
+keeper-client = { path = "../keeper-client" }
 reqwest.workspace = true
-# File identity for Windows' hard-link fallback (native_store.rs); already in the tree via walkdir.
+# File identity for Windows' hard-link fallback (agent_home.rs); already in the tree via walkdir.
 same-file.workspace = true
 schemars.workspace = true
 semver.workspace = true

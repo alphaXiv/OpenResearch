@@ -19,7 +19,7 @@ impl Chats {
         variables: Vec<EnvRequestVar>,
         timeout: Duration,
     ) -> Result<String> {
-        if !self.turns.state().occupied(session_id).await.is_some() {
+        if !self.turns.permissions().in_turn(session_id).await? {
             bail!("This chat's turn has ended, so there is no one to show the request to.");
         }
         let prompt_id = format!("env_{}", uuid::Uuid::new_v4());
@@ -69,6 +69,11 @@ impl Chats {
             bail!("{} was not requested.", stray.name);
         }
 
+        let permissions = self.turns.permissions();
+        if !permissions.asked_again(&session.id, &req.prompt_id).await? {
+            permissions.resolve_zombie_prompt(&session.id, &req.prompt_id);
+            bail!("This request has ended. The agent can ask again.");
+        }
         let host = self.clone();
         tokio::task::spawn_blocking(move || {
             host.turns

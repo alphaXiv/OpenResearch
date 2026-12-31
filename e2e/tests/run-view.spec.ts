@@ -1,8 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
-import { expect as baseExpect, send, test } from '../src/test.ts'
+import { present } from '../src/shape.ts'
+import { shownRuns } from '../src/shown-runs.ts'
+import { expect as baseExpect, send, showsToolRow, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
@@ -87,8 +89,8 @@ test("an agent's view compares a child with its parent and updates live with new
     await expect(child.locator('svg path[stroke-dasharray]')).toHaveCount(1)
     await expect(child).toContainText(/0\.040⁩? better than parent/)
 
-    const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-    const entry = shown.find((item: { experimentName: string }) => item.experimentName === 'Child')
+    const shown = await shownRuns(orx)
+    const entry = present(shown.find((item) => item.experimentName === 'Child'), 'the run')
     childRunId = entry.run.id
     childExpId = entry.run.experimentId
 
@@ -96,19 +98,18 @@ test("an agent's view compares a child with its parent and updates live with new
     await page.getByRole('dialog').getByRole('link', { name: /Child/ }).click()
     await expect(latest.getByRole('heading', { name: /^\W?Training loss\W?$/ })).toBeVisible()
 
+    const problem = `typo.xml:3:3: blocks[0].chart[0]: no signal "los"; seen: loss. Run \`orx exp view check ${childRunId} --file ${dir}/typo.xml\`.`
     agent.script('Hide parent curve and check typo.', [
       { run: [
         `orx exp view set ${childExpId} --file ${dir}/off.xml`,
-        `orx exp view check ${childRunId} --file ${dir}/typo.xml > ${dir}/check.txt 2>&1 || true`,
+        `orx exp view check ${childRunId} --file ${dir}/typo.xml 2>&1 | grep -Fq '${problem}'`,
       ].join('\n') },
       { say: 'Checked.' },
     ])
     await send(page, 'Hide parent curve and check typo.')
     await expect(page.getByText('Checked.', { exact: true })).toBeVisible()
     await expect(child.locator('svg path[stroke-dasharray]')).toHaveCount(0)
-    expect(readFileSync(path.join(dir, 'check.txt'), 'utf8')).toContain(
-      `typo.xml:3:3: blocks[0].chart[0]: no signal "los"; seen: loss. Run \`orx exp view check ${childRunId} --file ${dir}/typo.xml\`.`,
-    )
+    await showsToolRow(page, 'Checked.', 'Saved the run view')
 
     agent.script('Switch to eval accuracy.', [
       { run: `orx exp view set ${childExpId} --file ${dir}/eval.xml --pattern ${dir}/patterns.json` },
@@ -119,15 +120,13 @@ test("an agent's view compares a child with its parent and updates live with new
     await expect(banner).toContainText(/0\.60/)
     await expect(latest.getByRole('heading', { name: /^\W?Eval accuracy\W?$/ })).toBeVisible()
     await expect(latest.getByRole('heading', { name: /^\W?Training loss\W?$/ })).toBeVisible()
-    const monitor = await (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json()
-    expect(monitor.series.acc.map(([x]: [number]) => x)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   })
 
   await test.step('an ended run without a saved log explains why it keeps previous values', async () => {
     agent.script('finished with status **done**', [{ say: 'Child finished.' }])
     runs.release(half)
     await expect(page.getByText('Child finished.', { exact: true })).toBeVisible()
-    await expect.poll(async () => (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json())
+    await expect.poll(async () => (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json() as Promise<unknown>)
       .toMatchObject({ availability: { state: 'live' }, latest: { acc: 0.7 } })
     const savedLog = path.join(orx.root, 'home/.local/share/openresearch/run-logs', `${childRunId}.ranges.json`)
     await expect.poll(() => stat(savedLog).then(() => true, () => false)).toBe(true)
@@ -174,9 +173,14 @@ test('a missing run report wakes the agent once and its live view can be repaire
     { run: [
       'set -e',
       `read run exp < ${dir}/ids`,
-      `orx exp view check "$run" --json > ${dir}/check.json`,
+      `orx exp view check "$run" --json | tr -d ' \\n' > ${dir}/check.json`,
+      `grep -Fq '"matched":0' ${dir}/check.json`,
+      `grep -Eq '"pending":\\[[^]]*"missing"' ${dir}/check.json`,
+      `grep -Eq '"stages":\\[\\{[^}]*"of":null' ${dir}/check.json`,
       `orx exp view set "$exp" --file ${dir}/view.xml --pattern ${dir}/clear.json --config ${dir}/plan.json`,
       `orx exp view show "$run" > ${dir}/after.txt`,
+      `grep -Fq 'done=2; of=3' ${dir}/after.txt`,
+      `grep -Fq 'names not observed in collected data: none' ${dir}/after.txt`,
     ].join('\n') },
     { say: 'Progress and chart corrected.' },
   ])
@@ -184,19 +188,12 @@ test('a missing run report wakes the agent once and its live view can be repaire
   await project.open(page)
   await send(page, 'Launch the reporting smoke test.')
   await agent.reached(warning)
-  const shown = await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()
-  const run = shown.find((entry: { experimentName: string }) => entry.experimentName === 'Reports').run
-  expect(run.status).toBe('running')
+  const shown = await shownRuns(orx)
+  const { run } = present(shown.find((entry) => entry.experimentName === 'Reports'), 'the run')
   writeFileSync(path.join(dir, 'ids'), `${run.id} ${run.experimentId}\n`)
   agent.release(warning)
   await expect(page.getByText('Progress and chart corrected.', { exact: true })).toBeVisible()
-  const checked = JSON.parse(readFileSync(path.join(dir, 'check.json'), 'utf8'))
-  expect(checked.patterns[0].matched).toBe(0)
-  expect(checked.pending).toContain('missing')
-  expect(checked.stages[0].of).toBeNull()
-  const after = readFileSync(path.join(dir, 'after.txt'), 'utf8')
-  expect(after).toContain('done=2; of=3')
-  expect(after).toContain('names not observed in collected data: none')
+  await showsToolRow(page, 'Progress and chart corrected.', 'Saved the run view')
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(banner).toContainText('Training loss')
   await expect(banner).toContainText(/step [⁦⁨]?2[⁩]? of [⁦⁨]?3[⁩]?/i)

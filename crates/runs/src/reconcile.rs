@@ -459,14 +459,19 @@ impl Engine {
                 }
             };
 
+            let launch_returns_running = state
+                .launch
+                .as_ref()
+                .is_some_and(|launch| matches!(launch.kind.as_str(), "modal_job" | "vercel_job"));
+            let launched_at =
+                (launch_returns_running && old_phase == Phase::Submitting).then_some(now);
             let recorded = match &change.handle {
-                Some((attempt, handle)) => {
-                    RunsDb(&store).record_run_handle(run_id, *attempt, |run| {
-                        let metadata =
-                            compute::jobs::BackendDescriptor::from_value(&run.backend_json)?;
-                        compute::handle::backend_json(run_id, Some(handle), &metadata)
-                    })?
-                }
+                Some((attempt, handle)) => RunsDb(&store).record_run_handle(
+                    run_id,
+                    *attempt,
+                    launched_at,
+                    compute::handle::backend_json(run_id, Some(handle))?,
+                )?,
                 None => false,
             };
             let phase = if recorded && old_phase == Phase::Submitting {

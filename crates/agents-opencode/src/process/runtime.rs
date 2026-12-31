@@ -9,8 +9,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use super::database::DatabaseLease;
-use crate::process::native::{agent_log_path, not_found, opencode_candidates};
-use keep::{self, KeptHandle};
+use crate::process::native::{agent_log_path, not_found, opencode_candidates, opencode_db};
+use agents_shared::agent_home::{same_home, AgentHome};
+use keeper_client::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
 pub static IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
@@ -76,7 +77,6 @@ impl ProbeEnvironment {
             .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
             .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
             .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
             .kill_on_drop(true);
     }
 }
@@ -468,19 +468,19 @@ pub async fn start_server(
 pub async fn start_kept_server(
     binary: &ResolvedBinary,
     mut cmd: Command,
-    owner: &keep::Owner,
+    owner: &keeper_client::Owner,
 ) -> Result<(KeptHandle, AgentEndpoint, String)> {
     if let Some(parent) = agent_log_path().parent() {
         std::fs::create_dir_all(parent)?;
     }
     let password = serve_command(&mut cmd);
     binary.check_unchanged()?;
-    let mut kept = keep::spawn(keep::Keep {
+    let mut kept = keeper_client::spawn(keeper_client::Keep {
         command: cmd.as_std(),
-        io: keep::Io::Pipes {
+        io: keeper_client::Io::Pipes {
             stderr: Some(agent_log_path()),
         },
-        retain: keep::Retain::Tail { bytes: 64 << 10 },
+        retain: keeper_client::Retain::Tail { bytes: 64 << 10 },
         owner: owner.to_value(),
     })
     .await
@@ -494,7 +494,7 @@ pub async fn start_kept_server(
         Ok(lines.next_line().await?.map(|(line, _)| line))
     };
     let ready = await_ready(&password, first_line, || {
-        Ok(keeper.try_wait().as_ref().map(keep::describe_exit))
+        Ok(keeper.try_wait().as_ref().map(keeper_client::describe_exit))
     })
     .await;
     match ready {
@@ -509,7 +509,7 @@ pub async fn start_kept_server(
 }
 
 pub async fn stop_kept(keeper: &KeptHandle) -> Result<()> {
-    if keeper.stop(TERMINATION_TIMEOUT).await.is_none() && !keep::handing_off() {
+    if keeper.stop(TERMINATION_TIMEOUT).await.is_none() && !keeper_client::handing_off() {
         return Err(anyhow!(
             "OpenCode (pid {}) did not stop within {}s",
             keeper.pid(),
@@ -555,7 +555,7 @@ async fn prepare_database_waiting(
         }
     };
     if !lease.requires_migration() {
-        copy_user_credentials(&lease).await;
+        copy_user_api_keys(&lease).await;
         return Ok(lease);
     }
     progress("Backing up and preparing the OpenCode database");
@@ -587,7 +587,8 @@ async fn prepare_database_waiting(
         migrated?;
         stopped?;
         progress("Validating OpenCode conversation history");
-        lease.complete_migration()
+        let orx_owned = same_home(lease.path(), &opencode_db(AgentHome::Isolated));
+        lease.complete_migration(orx_owned)
     }
     .await;
     if let Err(error) = result {
@@ -600,18 +601,16 @@ async fn prepare_database_waiting(
         }
         return Err(error);
     }
-    copy_user_credentials(&lease).await;
+    copy_user_api_keys(&lease).await;
     Ok(lease)
 }
 
-async fn copy_user_credentials(lease: &DatabaseLease) {
-    use crate::process::native::opencode_db;
-    use agents_shared::native_store::NativeStore;
-    let user = match system::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
+async fn copy_user_api_keys(lease: &DatabaseLease) {
+    let user = match system::paths::canonicalize(opencode_db(AgentHome::Personal)) {
         Ok(user) => user,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
-            let path = opencode_db(NativeStore::Legacy);
+            let path = opencode_db(AgentHome::Personal);
             eprintln!(
                 "orx up: could not read OpenCode database {}: {error}",
                 path.display()
@@ -624,11 +623,11 @@ async fn copy_user_credentials(lease: &DatabaseLease) {
         return;
     }
     let copied =
-        tokio::task::spawn_blocking(move || super::database::copy_credentials(&user, &orx)).await;
+        tokio::task::spawn_blocking(move || super::database::copy_api_keys(&user, &orx)).await;
     match copied {
         Ok(Ok(_)) => {}
-        Ok(Err(error)) => eprintln!("orx up: could not copy OpenCode sign-ins: {error:#}"),
-        Err(error) => eprintln!("orx up: OpenCode sign-in copy task failed: {error}"),
+        Ok(Err(error)) => eprintln!("orx up: could not copy OpenCode API keys: {error:#}"),
+        Err(error) => eprintln!("orx up: OpenCode API key copy task failed: {error}"),
     }
 }
 

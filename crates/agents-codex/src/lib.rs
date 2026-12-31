@@ -59,8 +59,12 @@ impl Account for Codex {
         Some(&account::chats::Chats)
     }
 
-    fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
-        process::home::profile_login_env(profile)
+    fn prepare_login_env(
+        &self,
+        profile: Option<&str>,
+    ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+        let home = process::home::prepare_login_folder(profile)?;
+        Ok(Vec::from_iter(home.map(|home| ("CODEX_HOME", home.into()))))
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
@@ -74,6 +78,12 @@ impl Account for Codex {
         identity: agents_contract::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
+    }
+
+    async fn login_changed(&self, profile: Option<&str>) {
+        if profile.is_none() && process::home::login_separate_from_terminal() {
+            host().close_first_account_clients().await;
+        }
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
@@ -142,6 +152,7 @@ impl Driver for Codex {
     }
 
     fn start(&self, _start: &agents_contract::HostStart) {
+        process::home::unlink_terminal_login();
         host().start_reaper();
     }
 

@@ -15,11 +15,12 @@ use agents_contract::playbook::PLAYBOOK_REL;
 use agents_contract::transcript::{PromptAnswer, WirePrompt};
 use agents_contract::{commit_due, DeliveryState, Record, Report, TurnHost, TurnInput};
 use agents_contract::{ResumeAction, TurnResult};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::prepare_env;
 use agents_shared::Turn;
 use agents_shared::TURN_WATCHDOG;
 use cards::plan_card;
+pub use cards::proposed_plan;
 use events::apply_event;
 use state::TurnState;
 use system::error::{anyhow, Result};
@@ -74,7 +75,7 @@ pub(super) fn answer(prompt: &WirePrompt, answer: &PromptAnswer) -> ResumeAction
 async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (
-            keep::attach(&resume.keep_id).await?,
+            keeper_client::attach(&resume.keep_id).await?,
             serde_json::from_value::<TurnState>(resume.state.clone())?,
             resume.offset,
         )
@@ -92,12 +93,12 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 .map_err(|error| anyhow!("Cursor session lookup failed: {error}"))??,
             None => None,
         };
-        let native_store = native_session
+        let agent_home = native_session
             .as_ref()
-            .map(|session| session.store)
-            .unwrap_or(NativeStore::Isolated);
+            .map(|session| session.agent_home)
+            .unwrap_or(AgentHome::Isolated);
         let cursor_home =
-            tokio::task::spawn_blocking(move || super::process::prepare_cursor(native_store))
+            tokio::task::spawn_blocking(move || super::process::prepare_cursor(agent_home))
                 .await
                 .map_err(|error| anyhow!("Cursor config preparation failed: {error}"))??;
 
@@ -151,20 +152,20 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         cmd.current_dir(&repo);
         prepare_env(&mut cmd);
         cmd.env("CURSOR_CONFIG_DIR", &cursor_home);
-        if native_store == NativeStore::Isolated {
+        if agent_home == AgentHome::Isolated {
             cmd.env("CURSOR_DATA_DIR", &cursor_home);
         }
         cmd.env("NO_COLOR", "1");
-        ctx.events.prepare_command(&mut cmd)?;
+        ctx.events.prepare_command(&mut cmd).await?;
 
         ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
-        let mut child = keep::spawn(keep::Keep {
+        let mut child = keeper_client::spawn(keeper_client::Keep {
             command: cmd.as_std(),
-            io: keep::Io::Pipes {
+            io: keeper_client::Io::Pipes {
                 stderr: Some(log_path.clone()),
             },
-            retain: keep::LOSSLESS,
-            owner: keep::Owner::Agent {
+            retain: keeper_client::LOSSLESS,
+            owner: keeper_client::Owner::Agent {
                 harness: SPEC.id.to_string(),
                 session_id: ctx.session_id.clone(),
                 state: serde_json::json!({"per_turn":true}),
@@ -221,6 +222,11 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 }
             }
             Ok(Ok(None)) => break,
+            Ok(Err(_)) if keeper.sent_oversized_message() => {
+                let harness = account::telemetry::Harness::new(&SPEC.id);
+                agents_shared::report_output_limit_hit(&keeper, harness, |_| None);
+                return Err(agents_shared::oversized_message_error("Cursor"));
+            }
             Ok(Err(error)) => {
                 return Err(anyhow!("cursor stdout: {error}"));
             }

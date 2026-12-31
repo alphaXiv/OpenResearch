@@ -34,13 +34,21 @@ impl Ledger for Engine {
     }
 
     fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
-        RunsDb(&self.store()).record_run_price(run_id, quote)
+        let recorded = RunsDb(&self.store()).record_run_price(run_id, quote)?;
+        if recorded {
+            self.bus.publish(super::bus::RunEvent::Spend);
+        }
+        Ok(recorded)
     }
 
     fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
         Ok(RunsDb(&self.store())
             .engine_run_state(run_id)?
             .and_then(|state| state.launch))
+    }
+
+    fn source(&self, run_id: &str) -> Result<compute::CommitSource> {
+        crate::env::run_source(&Engine::load(self, run_id)?.0)
     }
 
     fn observe(&self, run_id: &str, observation: Observation) -> Result<()> {
@@ -145,7 +153,7 @@ fn kept_page(
     let kept = super::logs::kept_ranges(data_dir, run)?;
     if range.start > len {
         return Ok(LogPage::Reset {
-            info: Some(orx_host_proto::LogInfo { ident, len }),
+            info: Some(supervisor_shared::messages::LogInfo { ident, len }),
         });
     }
     match super::logs::kept_page(&kept, &range, expected)? {

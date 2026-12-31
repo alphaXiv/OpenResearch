@@ -3,17 +3,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use orx_host_proto::{LogTarget, Request, Response};
+use supervisor_shared::messages::{LogTarget, Request, Response};
 
 use super::ssh::Ssh;
 use crate::backend::*;
 use crate::handle::{self, handle_of};
 use crate::jobs::{ssh, BackendDescriptor};
-use remote::ssh::Exec as _;
+use ::ssh::Exec as _;
 use system::error::{anyhow, Result};
 
 pub type TransportFactory =
-    Arc<dyn Fn(&remote::ssh::SshTarget) -> Result<Arc<LegacyTransport>> + Send + Sync>;
+    Arc<dyn Fn(&::ssh::SshTarget) -> Result<Arc<LegacyTransport>> + Send + Sync>;
 
 pub struct LegacyTransport {
     pub ssh: Arc<Ssh>,
@@ -34,12 +34,12 @@ impl LegacyTransport {
     }
 }
 
-impl remote::ssh::Exec for LegacyTransport {
+impl ::ssh::Exec for LegacyTransport {
     fn execute<'a>(
         &'a self,
         command: &'a str,
         stdin: &'a [u8],
-    ) -> remote::BoxFuture<'a, Result<String>> {
+    ) -> ::ssh::BoxFuture<'a, Result<String>> {
         Box::pin(async move {
             match self
                 .ssh
@@ -162,17 +162,17 @@ enum Refusal {
 fn refusal(
     run: &StoredRun,
     contact: &Contact,
-    host: &remote::transport::HostState,
+    host: &::ssh::transport::HostState,
     now: i64,
 ) -> Option<Refusal> {
     let Contact::NeedsAuth { since, .. } = contact else {
         return None;
     };
-    if host.status != remote::transport::Status::NeedsAuth
+    if host.status != ::ssh::transport::Status::NeedsAuth
         || !host
             .cause
             .as_deref()
-            .is_some_and(remote::transport::key_refused)
+            .is_some_and(::ssh::transport::key_refused)
     {
         return None;
     }
@@ -186,7 +186,7 @@ fn refusal(
         .then_some(Refusal::Expired)
 }
 
-fn unreached(run: &StoredRun, host: &remote::transport::HostState) -> bool {
+fn unreached(run: &StoredRun, host: &::ssh::transport::HostState) -> bool {
     matches!(handle_of(run), Some(Handle::OpenResearch { .. }))
         && host.last_live_ms.is_none_or(|live| live < run.created_at)
 }
@@ -325,8 +325,7 @@ impl OpenResearch {
             let handle = Handle::OpenResearch {
                 descriptor: Box::new(descriptor.clone()),
             };
-            let metadata = BackendDescriptor::from_value(&stored.backend_json)?;
-            stored.backend_json = handle::backend_json(&stored.id, Some(&handle), &metadata)?;
+            stored.backend_json = handle::backend_json(&stored.id, Some(&handle))?;
             self.ledger
                 .set_backend_json(&stored.id, &stored.backend_json)?;
         }
@@ -345,12 +344,19 @@ impl OpenResearch {
             .1;
         if matches!(
             summary.state,
-            orx_host_proto::RunState::Missing | orx_host_proto::RunState::Staging
+            supervisor_shared::messages::RunState::Missing
+                | supervisor_shared::messages::RunState::Staging
         ) {
             let (current, current_state) = self.ledger.load(&watched.id)?;
             if current_state.cancel_accepted_at.is_some() || phase_of(&current)?.is_terminal() {
                 return Ok(Vec::new());
             }
+            self.ledger.observe(
+                &watched.id,
+                Observation::Queued {
+                    detail: Some("Copying the source".into()),
+                },
+            )?;
             let mut intent = RunIntent::new(stored, &state, self.env)?;
             intent.launch.target = Some(transport.ssh.host.clone());
             let command = crate::staged_script(&intent.run.command);
@@ -405,9 +411,9 @@ impl OpenResearch {
         }
         if !matches!(
             summary.state,
-            orx_host_proto::RunState::Missing
-                | orx_host_proto::RunState::Staging
-                | orx_host_proto::RunState::Starting { .. }
+            supervisor_shared::messages::RunState::Missing
+                | supervisor_shared::messages::RunState::Staging
+                | supervisor_shared::messages::RunState::Starting { .. }
         ) {
             self.bootstrap.lock().await.take();
         }
@@ -488,7 +494,7 @@ impl OpenResearch {
     async fn unreached_reason(
         &self,
         descriptor: &BackendDescriptor,
-        host: &remote::transport::HostState,
+        host: &::ssh::transport::HostState,
         failure: Option<String>,
     ) -> Result<String> {
         let id = descriptor.openresearch_ref()?.1;
@@ -496,7 +502,7 @@ impl OpenResearch {
             .cause
             .as_deref()
             .unwrap_or("no connection was attempted");
-        let reason = if remote::transport::key_refused(cause) {
+        let reason = if ::ssh::transport::key_refused(cause) {
             let creds = account::credentials::load_credentials()
                 .await?
                 .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;

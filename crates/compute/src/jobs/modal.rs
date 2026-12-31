@@ -58,6 +58,25 @@ def _sandbox(modal, spec):
         "sh", "-c", 'exec 2>&1; exec bash -c "$1"', "orx", spec["script"], **kwargs
     )
 
+def _deliver(sb, spec):
+    unpack = sb.exec("sh", "-c", spec["receive"])
+    sent = 0
+    try:
+        for chunk in _source(spec):
+            unpack.stdin.write(chunk)
+            unpack.stdin.drain()
+            sent += len(chunk)
+        unpack.stdin.write_eof()
+        unpack.stdin.drain()
+    except Exception:
+        if not unpack.poll():
+            raise
+    received = unpack.stdout.read()
+    if unpack.wait() != 0 or int(received) != sent:
+        raise RuntimeError(unpack.stderr.read().strip() or "it did not arrive whole")
+    if sb.exec("touch", spec["ready"]).wait() != 0:
+        raise RuntimeError("could not mark it ready")
+
 def submit():
     modal = _modal()
     spec = json.load(sys.stdin)
@@ -68,24 +87,22 @@ def submit():
         if not isinstance(error, (AuthError, InvalidError)):
             raise
         _refuse("Modal refused the sandbox: %s" % (str(error) or type(error).__name__))
-    if spec.get("sourceArchive"):
-        try:
-            sb.filesystem.copy_from_local(spec["sourceArchive"], "/tmp/orx-source.tar")
-            sb.exec("touch", "/tmp/orx-source.tar.ready").wait()
-        except Exception as error:
-            code = sb.poll()
-            sb.terminate()
-            if code is None:
-                message = "Could not copy the run's source into the Modal sandbox: %s" % (
-                    str(error) or type(error).__name__)
-            else:
-                try:
-                    output = "".join(sb.stdout.read().splitlines(True)[-20:])
-                except Exception:
-                    output = ""
-                message = "The Modal sandbox exited with code %d before its source arrived.\n%s" % (
-                    code, output)
-            _refuse(message)
+    try:
+        _deliver(sb, spec)
+    except Exception as error:
+        code = sb.poll()
+        sb.terminate()
+        if code is None:
+            message = "Could not copy the run's source into the Modal sandbox: %s" % (
+                str(error) or type(error).__name__)
+        else:
+            try:
+                output = "".join(sb.stdout.read().splitlines(True)[-20:])
+            except Exception:
+                output = ""
+            message = "The Modal sandbox exited with code %d before its source arrived.\n%s" % (
+                code, output)
+        _refuse(message)
     print(json.dumps({"sandboxId": sb.object_id}))
 
 def _missing(error):
@@ -176,6 +193,14 @@ def billed(since):
         totals[row.description] = totals.get(row.description, 0) + row.cost
     print(json.dumps({app: str(cost) for app, cost in totals.items()}))
 
+def probe(sid):
+    modal = _modal()
+    script = sys.stdin.read()
+    proc = modal.Sandbox.from_id(sid).exec("sh", "-c", script, timeout=15)
+    out = proc.stdout.read()
+    proc.wait()
+    sys.stdout.write(out)
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "submit":
     submit()
@@ -191,6 +216,8 @@ elif cmd == "rates":
     rates()
 elif cmd == "billed":
     billed(sys.argv[2])
+elif cmd == "probe":
+    probe(sys.argv[2])
 else:
     sys.stderr.write("unknown launcher subcommand: %r" % cmd)
     sys.exit(2)
@@ -200,9 +227,8 @@ pub(crate) const MODAL_ENV: ManagedEnv = ManagedEnv {
     name: "modal",
     label: "Modal",
     min_python: (3, 10),
-    requirement: "modal>=1.4.3",
-    ready_check:
-        "import inspect, modal; assert 'tags' in inspect.signature(modal.Sandbox.create).parameters",
+    requirement: "modal>=1.6.0",
+    ready_check: "import inspect, modal; assert 'tags' in inspect.signature(modal.Sandbox.create).parameters; b = modal.Workspace.from_context().billing; assert hasattr(b, 'rates') and hasattr(b, 'report')",
     override_var: Some("ORX_MODAL_PYTHON"),
 };
 
@@ -298,7 +324,7 @@ async fn launcher_capture(
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(MODAL_ENV.interpreter());
     cmd.arg("-c")
-        .arg(LAUNCHER)
+        .arg(format!("{}{LAUNCHER}", super::SOURCE_PY))
         .args(args)
         .env(super::PYTHONUNBUFFERED, "1")
         .envs(modal_auth_env())
@@ -387,7 +413,6 @@ pub fn default_image(gpu: bool) -> String {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ModalJobSpec {
-    pub script: String,
     pub image: String,
     pub gpu: Option<String>,
     pub cpu: Option<f64>,
@@ -397,25 +422,28 @@ pub struct ModalJobSpec {
     pub timeout_seconds: u64,
     pub app: String,
     pub tags: HashMap<String, String>,
-    pub source_archive: Option<PathBuf>,
 }
 
 pub async fn run_job(
     spec: &ModalJobSpec,
+    command: &str,
+    source: &crate::CommitSource,
     fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<String> {
     let env = super::default_python_env(&spec.env);
     let body = json!({
         "app": spec.app,
         "image": spec.image,
-        "script": spec.script,
+        "script": crate::gated_script(command),
         "gpu": spec.gpu,
         "cpu": spec.cpu,
         "memory": spec.memory,
         "env": env,
         "timeoutSeconds": spec.timeout_seconds,
         "tags": spec.tags,
-        "sourceArchive": spec.source_archive,
+        "source": source.command("tar"),
+        "receive": crate::RECEIVE_SOURCE,
+        "ready": crate::SOURCE_READY,
     });
     let out = launcher_capture(&["submit"], Some(&body.to_string()), None, fence).await?;
     let v: Value = serde_json::from_slice(&out).map_err(|e| {
@@ -473,6 +501,19 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<Quote> {
         source: "modal.com".into(),
         quoted_at: system::now_ms(),
     })
+}
+
+pub async fn usage(sandbox_id: &str) -> Result<supervisor_shared::usage::MachineUsage> {
+    let out = launcher_capture(
+        &["probe", sandbox_id],
+        Some(supervisor_shared::usage::PROBE),
+        Some(Duration::from_secs(15)),
+        None,
+    )
+    .await?;
+    Ok(supervisor_shared::usage::parse_probe(
+        &String::from_utf8_lossy(&out),
+    ))
 }
 
 pub fn run_app(run_id: &str) -> String {
@@ -533,11 +574,17 @@ fn sandbox_hourly_micros(
             .trim_end_matches('!')
             .to_ascii_lowercase()
             .replace('-', "_");
-        let fallback = (name == "a100").then(|| "gpu_hour_cost_a100_40gb".to_string());
-        let names: Vec<String> = std::iter::once(format!("gpu_hour_cost_{name}"))
-            .chain(fallback)
-            .collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let fallback = match name.as_str() {
+            "a100" => Some("gpu_hour_cost_a100_40gb"),
+            "a10" => Some("gpu_hour_cost_a10g"),
+            "rtx_pro_6000" | "rtx_6000" => Some("gpu_hour_cost_rtx6000"),
+            _ => None,
+        };
+        let primary = format!("gpu_hour_cost_{name}");
+        let mut names = vec![primary.as_str()];
+        if let Some(fallback) = fallback {
+            names.push(fallback);
+        }
         dollars += count * rate(&names)?;
     }
     Ok((dollars * 1e6).round() as u64)
@@ -578,7 +625,6 @@ pub async fn stream_logs(
         .arg(LAUNCHER)
         .args(["logs", sandbox_id, &resume.from])
         .envs(modal_auth_env())
-        .stdin(Stdio::null())
         .kill_on_drop(true)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -773,7 +819,6 @@ pub async fn detect() -> ModalStatus {
     let probe = system::process::tokio_command(MODAL_ENV.interpreter())
         .arg("-c")
         .arg("import modal")
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
