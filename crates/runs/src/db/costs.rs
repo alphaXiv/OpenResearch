@@ -7,6 +7,7 @@ use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use system::error::{anyhow, Result};
 use system::usage::{Cost, TokenUsage};
 
@@ -197,6 +198,8 @@ impl RunsDb<'_> {
         let sessions = rows
             .iter()
             .filter_map(|row| row.5.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect::<Vec<_>>();
         let chats = owners.chats.chat_agents(self.0, &sessions)?;
         rows.into_iter()
