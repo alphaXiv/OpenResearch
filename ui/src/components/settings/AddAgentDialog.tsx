@@ -138,7 +138,7 @@ export function AddAgentDialog({ remote, host, scope: openingScope = "agents", t
   };
   const customAcp: AgentTile = { id: "custom-acp", name: m.harness_custom_acp(), mark: { icon: "custom" }, methods: [] };
 
-  const runsInCodex = method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
+  const runsInCodex = Boolean(fromEnv) && method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
   const running: SignIn | null = runsInCodex && runner === "codex" ? CODEX_KEY : method;
   const methodHarness = running ? harnessFor(running) : undefined;
   const recheck = useAgentRefresh(methodHarness?.id ?? "opencode", step);
