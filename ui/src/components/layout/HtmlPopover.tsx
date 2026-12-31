@@ -49,6 +49,7 @@ export function HtmlPopover({ popover: { file, sessionId }, project, mainSession
               artifacts={artifacts}
               remote={chat.runtime.kind === "ssh"}
               onOpenFile={(path, fileSessionId, ref, intent) => tabs.openChatFile(path, fileSessionId, undefined, undefined, ref, intent)}
+              onEdit={() => tabs.promoteTab(file)}
               actions={<>
                 <TooltipIconButton label={m.app_open_in_panel()} size="small" onClick={tabs.moveHtmlPopoverToPanel}><PanelRight size={14} /></TooltipIconButton>
                 {narrow && closeButton}
@@ -66,6 +67,7 @@ export function HtmlPopover({ popover: { file, sessionId }, project, mainSession
                   hideDelete
                   lockAgentSettings={isMember}
                   hidePermissions={isMember}
+                  confirmStop={isMember}
                   sharedDraftKey={sessionId === mainSessionId ? sessionId : undefined}
                   activeSessionId={sessionId}
                   headerTools={<div className="workspace-tools absolute end-3 top-2 z-30">{closeButton}</div>}
