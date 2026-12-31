@@ -2,7 +2,7 @@ import { routePath } from "@/api/apiPath";
 import { renderNote } from "@/components/chat/agentNote";
 import { SettingsCommandTerminal } from "./SshConnectTerminal";
 import { showAlert } from "@/utils/showAlert";
-import type { CommandRun } from "@/hooks/useCommandRun";
+import type { CommandRun } from "./useCommandRun";
 
 const SETTINGS_COMMANDS = new Set(["gh auth login", "hf auth login", "claude auth status"]);
 

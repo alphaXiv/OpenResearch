@@ -68,7 +68,7 @@ y utilizar los recursos de cómputo administrados de OpenResearch.
 **Usa tu agente de programación favorito.** OpenResearch se integra de forma nativa con <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
 <img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
 <img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor y
+<img src="../.github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build y
 <img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravity.
 También puedes [usar un modelo local](https://openresearch.sh/docs/agents) con OpenCode a través de
 <img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,

@@ -68,7 +68,7 @@ updates and use managed OpenResearch compute.
 **Use your favorite coding agent.** OpenResearch works natively with <img src=".github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
 <img src=".github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
 <img src=".github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src=".github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor, and
+<img src=".github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build, and
 <img src=".github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravity.
 You can also [use a local model](https://openresearch.sh/docs/agents) with OpenCode through
 <img src=".github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,

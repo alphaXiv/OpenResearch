@@ -9,9 +9,8 @@ test('a first run connects an agent, creates a project and streams its first rep
 
   await test.step('onboarding connects the agent through ACP', async () => {
     await page.getByRole('button', { name: 'Continue' }).click()
-    await page.getByRole('button', { name: /^Other providers/ }).click()
+    await page.getByRole('button', { name: /^Other agents/ }).click()
     const wizard = page.getByRole('dialog', { name: 'Add agent' })
-    await wizard.getByRole('button', { name: 'More providers and agents' }).click()
     await wizard.getByRole('button', { name: 'Custom ACP agent' }).click()
     const dialog = page.getByRole('dialog', { name: 'Connect a coding agent' })
     await dialog.getByRole('textbox', { name: 'Name' }).fill('E2E Agent')
@@ -89,8 +88,8 @@ esac
   })
   await page.goto(orx.url)
   await page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByRole('button', { name: /^Other providers/ }).click()
-  await page.getByRole('button', { name: 'More providers and agents' }).click()
+  await page.getByRole('button', { name: /^Other agents/ }).click()
+  await page.getByRole('button', { name: 'Show more' }).click()
   await page.getByRole('button', { name: /^Kiro CLI\b/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Sign in to Kiro CLI' })
   await expect(dialog.getByRole('button', { name: 'Continue' })).toBeDisabled()

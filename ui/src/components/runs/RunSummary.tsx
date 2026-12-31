@@ -12,7 +12,7 @@ import { cn } from "@/components/ui/cn";
 import { Mark } from "./Mark";
 import { Rail } from "./Rail";
 import { Sentence } from "./Sentence";
-import { useBoxSize } from "@/hooks/useBoxSize";
+import { useBoxSize } from "./useBoxSize";
 
 export function SummarySentence({ parts }: { parts: SummaryPart[] }) {
   return parts.map((part, index) => (

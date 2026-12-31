@@ -6,9 +6,11 @@ import { getLocale } from "@/paraglide/runtime.js";
 
 export type ModelSelection = AgentSelection;
 
+export const FREE_PROVIDER = "opencode";
+
 const HARNESS_LABELS: Record<HarnessId, string> = {
   "claude-code": "Claude Code",
-  codex: "OpenAI Codex",
+  codex: "Codex",
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Google Antigravity",
@@ -22,8 +24,12 @@ export function harnessLabel(id: HarnessId, name?: string | null): string {
   return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
 }
 
+function agentOff(h: Harness) {
+  return h.id === "opencode" ? Boolean(h.offProviders?.includes(FREE_PROVIDER)) : Boolean(h.off);
+}
+
 export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
-  const ready = harnesses.find((h) => h.defaultModel);
+  const ready = harnesses.find((h) => h.defaultModel && !agentOff(h));
   const model = ready?.defaultModel;
   if (!ready || !model) return null;
   return {
@@ -36,9 +42,17 @@ export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
   };
 }
 
+export function skipTurnedOffAgent(harnesses: Harness[], selection: ModelSelection): ModelSelection {
+  const harness = selectionHarness(harnesses, selection);
+  return (harness && agentOff(harness) ? defaultSelection(harnesses) : null) ?? selection;
+}
+
 export function selectionHarness(harnesses: Harness[], selection: Pick<AgentSelection, "harness" | "profile"> | null | undefined): Harness | undefined {
   return selection ? harnesses.find((h) => h.id === selection.harness && (h.profile?.id ?? null) === (selection.profile ?? null)) : undefined;
 }
+
+type Agent = { harness: string; profile?: string | null };
+export const sameAgent = (a: Agent, b: Agent) => a.harness === b.harness && (a.profile ?? null) === (b.profile ?? null);
 
 export function harnessKey(h: Harness): string {
   return h.profile?.id ?? h.id;

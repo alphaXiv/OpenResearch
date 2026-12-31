@@ -2,7 +2,7 @@ import { fmtNumber, ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import type { SignalValue } from "@/api/runMonitorTypes";
-import { useBoxSize } from "@/hooks/useBoxSize";
+import { useBoxSize } from "@/components/runs/useBoxSize";
 
 type Outcome = "correct" | "wrong" | "error" | "unknown";
 

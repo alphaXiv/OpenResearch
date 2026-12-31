@@ -10,7 +10,7 @@ import { getLocale } from "@/paraglide/runtime.js";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
 import { StatusBadge } from "./StatusBadge";
 import { RunTiming } from "./RunTiming";
-import { useBoxSize } from "@/hooks/useBoxSize";
+import { useBoxSize } from "./useBoxSize";
 import { ticks } from "@/components/runs/blocks/Chart";
 import { SEGMENTED_CLASS_NAME } from "@/components/ui";
 

@@ -10,8 +10,7 @@ export type SignIn =
   | OAuthSignIn
   | { kind: "opencode"; id: string; keyUrl?: string }
   | { kind: "profile"; harness: "claude-code" | "codex"; plan?: string }
-  | { kind: "agent"; harness: HarnessId; plan?: string; via?: string }
-  | { kind: "native"; logo: string; key?: true }
+  | { kind: "agent"; harness: HarnessId }
   | { kind: "endpoint"; guide?: true };
 
 export type AgentTile = {
@@ -26,19 +25,25 @@ const CLAUDE: AgentTile = { id: "claude-code", name: "Claude Code", mark: { harn
 const OPENAI_KEY: KeySignIn = { kind: "key", id: "openai", platform: "OpenAI", keyUrl: "https://platform.openai.com/api-keys" };
 export const CODEX_KEY: KeySignIn = { ...OPENAI_KEY, harness: "codex" };
 export const CODEX: AgentTile = {
-  id: "codex", name: "OpenAI Codex", mark: { harness: "codex" }, blurb: m.add_agent_codex_plan_or_key,
+  id: "codex", name: "Codex", mark: { harness: "codex" }, blurb: m.add_agent_codex_plan_or_key,
   methods: [{ kind: "profile", harness: "codex", plan: "ChatGPT" }, CODEX_KEY],
 };
-const OPENCODE_GO: AgentTile = {
+export const OPENCODE: AgentTile = { id: "opencode", name: "OpenCode", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_blurb, methods: [] };
+export const ANTIGRAVITY: AgentTile = { id: "antigravity", name: "Antigravity", mark: { harness: "antigravity" }, methods: [{ kind: "agent", harness: "antigravity" }] };
+export const LISTED_PRESETS = ["Grok Build", "Pi", "DeepSeek Harness", "ZCode"];
+export const OPENCODE_OFF = "opencode:*";
+export const OPENCODE_GO: AgentTile = {
   id: "opencode-go", name: "OpenCode Go", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_go_blurb,
-  methods: [{ kind: "key", id: "opencode-go", platform: "OpenCode Go", keyUrl: "https://opencode.ai/console" }],
+  methods: [
+    { kind: "oauth", integration: "opencode", plan: "OpenCode account" },
+    { kind: "key", id: "opencode-go", platform: "OpenCode Go", keyUrl: "https://opencode.ai/console" },
+  ],
 };
 export const LABS: AgentTile[] = [
   {
     id: "deepseek", name: "DeepSeek", mark: { brand: "deepseek" },
     methods: [
       { kind: "key", id: "deepseek", platform: "DeepSeek", keyUrl: "https://platform.deepseek.com/api_keys" },
-      { kind: "native", logo: "dsh", key: true },
     ],
   },
   {
@@ -46,7 +51,6 @@ export const LABS: AgentTile[] = [
     methods: [
       { kind: "key", id: "kimi-code-plan-global", plan: "Kimi Code membership", platform: "Kimi", keyUrl: "https://www.kimi.ai/code/console" },
       { kind: "key", id: "moonshotai", platform: "Moonshot", keyUrl: "https://platform.kimi.ai/console/api-keys" },
-      { kind: "native", logo: "kimi" },
     ],
   },
   {
@@ -54,16 +58,13 @@ export const LABS: AgentTile[] = [
     methods: [
       { kind: "oauth", integration: "xai", plan: "SuperGrok or X Premium+" },
       { kind: "key", id: "xai", platform: "xAI", keyUrl: "https://console.x.ai" },
-      { kind: "native", logo: "grok" },
     ],
   },
-  { id: "cursor", name: "Cursor", mark: { harness: "cursor" }, methods: [{ kind: "agent", harness: "cursor" }] },
   {
     id: "glm", name: "GLM", mark: { brand: "zai" },
     methods: [
       { kind: "key", id: "zai-coding-plan", plan: "GLM Coding Plan", platform: "Z.ai", keyUrl: "https://z.ai/subscribe" },
       { kind: "key", id: "zai", platform: "Z.ai", keyUrl: "https://z.ai/manage-apikey/apikey-list" },
-      { kind: "native", logo: "zcode-acp-server" },
     ],
   },
   {
@@ -75,13 +76,11 @@ export const LABS: AgentTile[] = [
     methods: [
       { kind: "key", id: "minimax-coding-plan", plan: "MiniMax M Plan", platform: "MiniMax", keyUrl: "https://platform.minimax.io/console/plan" },
       { kind: "key", id: "minimax", platform: "MiniMax", keyUrl: "https://platform.minimax.io/console/keys" },
-      { kind: "native", logo: "mcode" },
     ],
   },
   {
     id: "gemini", name: "Gemini", mark: { brand: "gemini" },
     methods: [
-      { kind: "agent", harness: "antigravity", plan: "Google AI plan", via: "Antigravity" },
       { kind: "key", id: "google", platform: "Google AI Studio", keyUrl: "https://aistudio.google.com/apikey" },
     ],
   },
@@ -112,9 +111,9 @@ export const MORE_PROVIDERS = [
     methods: [{ kind: "key", id: "thinkingmachines", platform: "Tinker", keyUrl: "https://tinker-console.thinkingmachines.ai/keys" }],
   } satisfies AgentTile,
 ];
+export const NAMED_LABS = ["grok", "deepseek", "kimi"].flatMap((id) => LABS.find((tile) => tile.id === id) ?? []);
 const PROVIDER_TILES = [OPENCODE_GO, ...LABS, OPENROUTER, ...MORE_PROVIDERS];
-export const RECOMMENDED_TILES = [CLAUDE, CODEX, OPENCODE_GO];
-export const NATIVE_LOGOS = new Set(LABS.flatMap((tile) => tile.methods.flatMap((method) => method.kind === "native" ? [method.logo] : [])));
+export const RECOMMENDED_TILES = [CLAUDE, CODEX, OPENCODE];
 const PROVIDER_MARKS: Record<string, AgentTile["mark"]> = {
   moonshotai: { brand: "moonshot" }, kimi: { brand: "kimi" }, zhipuai: { brand: "zai" }, alibaba: { brand: "qwen" }, minimax: { brand: "minimax" }, opencode: { harness: "opencode" },
 };

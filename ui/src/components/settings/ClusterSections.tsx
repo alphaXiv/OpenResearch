@@ -1,4 +1,5 @@
-import { useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { useQuery, type QueryKey, type UseQueryOptions } from "@tanstack/react-query";
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/components/ui/cn";
@@ -15,11 +16,43 @@ import { Badge, Button, DialogActions, Input, LoadingRow, Spinner, Switch, Texta
 import { showAlert } from "@/utils/showAlert";
 import { ComputeDiagnostic } from "./ComputeDiagnostic";
 import { ConnectingBadge, NotCheckedBadge } from "./ConnectionBadge";
-import { useSettingsForm } from "@/hooks/useSettingsForm";
-import { useSshConnectAttempt } from "@/hooks/useSshConnectAttempt";
-import { useSshMasterStatuses } from "@/hooks/useSshMasterStatuses";
+import { useAction } from "./useAction";
+import { useSshConnectAttempt } from "./useSshConnectAttempt";
+import { useSshMasterStatuses } from "./useSshMasterStatuses";
 import { errorText } from "@/utils/errorText";
 import { PreflightBadge } from "./PreflightBadge";
+
+function useSettingsForm<T extends object, Draft extends Record<string, string | boolean>, Key extends QueryKey>(options: UseQueryOptions<T, Error, T, Key>, toDraft: (settings: T | null) => Draft, clean = (draft: Draft) => draft) {
+  const query = useQuery(options);
+  const settings = query.data ?? null;
+  const [draft, setDraft] = useState(() => toDraft(null));
+  const cleaned = clean(draft);
+  const matches = (saved: T) => {
+    const values = toDraft(saved);
+    return Object.keys(values).every((key) => cleaned[key] === values[key]);
+  };
+  const show = (saved: T) => setDraft(toDraft(saved));
+
+  const previousSettings = useRef<T | null>(null);
+  const followSettings = useEffectEvent((saved: T) => {
+    if (!previousSettings.current || matches(previousSettings.current)) show(saved);
+  });
+  useEffect(() => {
+    if (settings) followSettings(settings);
+    previousSettings.current = settings;
+  }, [settings]);
+
+  return {
+    ...useAction<"save" | "check">(),
+    settings,
+    loadError: settings ? null : query.error?.message ?? null,
+    draft,
+    cleaned,
+    unchanged: settings !== null && matches(settings),
+    change: <Field extends keyof Draft>(field: Field, value: Draft[Field]) => setDraft((current) => ({ ...current, [field]: value })),
+    show,
+  };
+}
 
 function K8sHealthBadge({ s }: { s: K8sSettings }) {
   const p = s.preflight;

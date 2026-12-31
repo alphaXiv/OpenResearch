@@ -4,33 +4,37 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatAcpCommand } from "@/utils/chat/acp";
 import { AcpAuthDialog } from "./AcpAuthDialog";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
-import { useAgentRefresh } from "@/hooks/useAgentRefresh";
+import { useAgentRefresh } from "./useAgentRefresh";
 import { RefreshAgents } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
 import type { SetupAction } from "@/utils/harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
 import { useQuery } from "@tanstack/react-query";
 import { mutUpdateUiState, mutSaveAcpHarness, mutRemoveLocalModel, mutRemoveAcpHarness } from "@/mutations/settings";
-import { Link2, Plus, SquareTerminal } from "lucide-react";
+import { Laptop, Link2, Plus, SquareTerminal } from "lucide-react";
 import type { AcpDefinition, FoundProvider, AgentProfile, Harness, LocalModelConnection, OpenCodeProvider } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { claudeProviderLabel } from "@/utils/claudeProvider";
 import { foundProviderMark, harnessMark, listedSignedOut, pickerAgents, providerMark } from "@/components/chat/pickerAgents";
-import { BrandMark } from "./HarnessLogo";
-import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
-import { Button, LoadingRow, Spinner, Switch, type BadgeVariant } from "@/components/ui";
+import { Collapse } from "@/components/ui/Collapse";
+import { BrandMark, HarnessLogo } from "./HarnessLogo";
+import { FREE_PROVIDER, agentModelLines, harnessKey, keptInstall, modelsAvailable } from "@/utils/chat/modelSelection";
+import { Button, LoadingRow, Spinner, Switch, Tooltip, type BadgeVariant } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 import { SettingsNote } from "./SettingsNote";
 import { KeyValueList, KeyValue } from "./KeyValueList";
 import { settingsCommandPath, RunnableNote, CommandRunTerminal } from "./RunnableNote";
-import { useCommandRun } from "@/hooks/useCommandRun";
+import { useCommandRun } from "./useCommandRun";
 import { harnessSetupPath, sortHarnesses, canConfigureHarness, opencodeVersion } from "@/utils/harnesses";
 import { type RecordChanges, ModelCount, RecordRow, EndpointRow, type FreeModelsInstall, FreeModelsRow } from "./AgentRows";
-import { CODEX_KEY, RECOMMENDED_TILES, providerTile, providerRank, profileTile, keyKind } from "@/utils/agentProviders";
+import { CODEX_KEY, NAMED_LABS, OPENCODE_OFF, RECOMMENDED_TILES, providerTile, providerRank, profileTile, keyKind } from "@/utils/agentProviders";
 import { errorText } from "@/utils/errorText";
 import { TileMark, ChoiceGrid } from "./AgentTiles";
-import { type AddedAgent, AddAgentDialog } from "./AddAgentDialog";
+import { AgentCard, AgentCardRow } from "./AgentCard";
+import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
+import { cn } from "@/components/ui/cn";
+import { type AddedAgent, type AddScope, AddAgentDialog } from "./AddAgentDialog";
 import { OpenCodeSignInDialog } from "./AgentSignInPanels";
 
 function harnessStatus(h: Harness): { cls: string; variant: BadgeVariant; label: string } {
@@ -195,9 +199,9 @@ export function AgentList({ remote, host, onboarding }: {
     onConfirm: async () => { await action(); },
     onCancel: "close",
   });
-  const openAdd = (tile?: string) => showCustomDialog({
+  const openAdd = (tile?: string, scope: AddScope = "agents") => showCustomDialog({
     component: AddAgentDialog,
-    props: { remote, host: onboarding?.host ?? host, tile, hideRecommended: Boolean(onboarding), onCustomAcp: () => openAcp(), onEditAcp: openAcp, onAdding: setAdding },
+    props: { remote, scope, host: onboarding?.host ?? host, tile, hideRecommended: Boolean(onboarding), onCustomAcp: () => openAcp(), onEditAcp: openAcp, onAdding: setAdding },
     onConfirm: (added) => onboarding?.onAdded(added),
     onCancel: "disable",
   });
@@ -209,20 +213,29 @@ export function AgentList({ remote, host, onboarding }: {
   const hidden = uiState?.hiddenAgents ?? [];
   const legacyFound = hidden.includes("opencode") ? found.map((provider) => `opencode:${provider.id}`) : [];
   const turnedOff = new Set([...hidden, ...legacyFound]);
+  const opencodeOff = turnedOff.has(OPENCODE_OFF);
   const othersOn = (turningOff?: string) => {
     const agents = pickerAgents((harnesses ?? []).map((h) => ({ ...h, off: false, offProviders: [] })), records, endpoints.data ?? []);
-    return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key));
+    return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key)
+      && (agent.harness.id !== "opencode" || (!opencodeOff && turningOff !== OPENCODE_OFF)));
+  };
+  const saveHidden = (hiddenKeys: string[], bringBackOpenCode: boolean) => {
+    const hiddenAgents = bringBackOpenCode ? hiddenKeys.filter((id) => id !== OPENCODE_OFF) : hiddenKeys;
+    const freeModelsBack = bringBackOpenCode && !uiState?.opencodeFreeModels;
+    const reload = freeModelsBack ? () => load() : () => void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
+    mutUpdateUiState.runWithOptions(workspace, { hiddenAgents, ...(freeModelsBack ? { opencodeFreeModels: true } : {}) }, { onSuccessData: reload });
   };
   const switchAgent = (key: string, on: boolean) => {
     if (!uiState) return;
     const current = [...hidden.filter((id) => id !== "opencode" || !key.startsWith("opencode:")), ...(key.startsWith("opencode:") ? legacyFound : [])];
-    const hiddenAgents = on ? current.filter((id) => id !== key) : [...new Set([...current, key])];
-
-    const freeModelsBack = !on && !othersOn(key) && !uiState.opencodeFreeModels;
-    const reload = freeModelsBack ? () => load() : () => void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
-    mutUpdateUiState.runWithOptions(workspace, { hiddenAgents, ...(freeModelsBack ? { opencodeFreeModels: true } : {}) }, { onSuccessData: reload });
+    saveHidden(on ? current.filter((id) => id !== key) : [...new Set([...current, key])], !on && !othersOn(key));
   };
+  const confirmRemoveAgent = (key: string, name: string, action: () => Promise<unknown>) => confirmRemove(name, async () => {
+    await action();
+    if (opencodeOff && !othersOn(key)) saveHidden(hidden, true);
+  });
   const freeModelsLocked = !othersOn();
+  const opencodeLocked = !opencodeOff && !othersOn(OPENCODE_OFF);
   const agentSwitch = (key: string, name: string) => uiState && (
     <Switch type="button" checked={!turnedOff.has(key)} aria-label={m.settings_agent_use({ name })} onClick={() => switchAgent(key, turnedOff.has(key))} />
   );
@@ -258,7 +271,7 @@ export function AgentList({ remote, host, onboarding }: {
     );
     if (h.profile) {
       const { profile } = h;
-      const remove = () => confirmRemove(profile.name, () => call("agentProfiles.delete", { id: profile.id }, null));
+      const remove = () => confirmRemoveAgent(profile.id, profile.name, () => call("agentProfiles.delete", { id: profile.id }, null));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
@@ -304,8 +317,8 @@ export function AgentList({ remote, host, onboarding }: {
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
     const showCodexKey = !remote && h.id === "codex" && Boolean(h.authEnvKey) && (h.authState === "needsLogin" || h.authMethod === "apiKey");
-    const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
-      : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
+    const remove = acp ? () => confirmRemoveAgent(h.id, name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
+      : keptInstall(h) ? () => confirmRemoveAgent(h.id, name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
     return (
       <RecordRow
@@ -376,10 +389,10 @@ export function AgentList({ remote, host, onboarding }: {
   const providerRow = (provider: OpenCodeProvider) => {
     const { key } = providerTile(provider);
     const kind = provider.kind === "oauth" ? m.add_agent_signed_in() : key ? keyKind(key) : m.add_agent_api_key();
-    const installs = !opencode?.installed && !remote && opencode && setupCommands.data?.opencode;
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const missing = Boolean(opencode?.installed && !opencode.catalogPending && models.length === 0);
     const lineCount = agentModelLines("opencode", models).length;
+    const switchable = provider.id !== FREE_PROVIDER;
     const remove = () => confirmRemove(provider.name, () => call("opencode.providers.remove", { id: provider.id }, null));
     const detail = !opencode?.installed ? m.settings_needs_opencode()
       : opencode.catalogPending ? m.common_checking()
@@ -392,12 +405,9 @@ export function AgentList({ remote, host, onboarding }: {
         {...providerMark(provider)}
         name={provider.name}
         detail={`${kind} · ${detail}`}
-        off={turnedOff.has(`opencode:${provider.id}`)}
+        off={switchable && turnedOff.has(`opencode:${provider.id}`)}
         warn={missing}
-        action={<>
-          {installs && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
-          {agentSwitch(`opencode:${provider.id}`, provider.name)}
-        </>}
+        action={switchable && agentSwitch(`opencode:${provider.id}`, provider.name)}
         logo={provider.logo ?? undefined}
         onRemove={remove}
         onSave={saver((changes) => call("agents.edit", { key: `opencode:${provider.id}` }, changes), providersOptions.queryKey)}
@@ -439,9 +449,7 @@ export function AgentList({ remote, host, onboarding }: {
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const lineCount = agentModelLines("opencode", models).length;
     const has = (source: FoundProvider["sources"][number]) => provider.sources.includes(source);
-    const where = has("config") ? m.settings_found_config()
-      : has("auth") ? m.settings_found_signed_in()
-        : m.settings_found_opencode();
+    const where = has("config") ? m.settings_found_config() : has("auth") ? m.add_agent_signed_in() : null;
     const count = opencode?.catalogPending ? m.common_checking()
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
@@ -455,7 +463,7 @@ export function AgentList({ remote, host, onboarding }: {
         icon={look.icon}
         brand={look.brand}
         name={look.name}
-        detail={`${where} · ${count}`}
+        detail={[where, count].filter(Boolean).join(" · ")}
         off={turnedOff.has(key)}
         warn={false}
         action={agentSwitch(key, look.name)}
@@ -482,43 +490,75 @@ export function AgentList({ remote, host, onboarding }: {
   };
 
   const addButton = <Button onClick={() => openAdd()} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.harness_add()}</Button>;
-  const anyAdded = rows.length > 0 || records.length > 0 || Boolean(endpoints.data?.length) || found.length > 0;
-  const otherProviders = (
+  const otherAgents = (
     <span aria-hidden="true" className="flex shrink-0">
-      {(["deepseek", "kimi", "grok"] as const).map((brand) => (
-        <span key={brand} className="-ms-2 grid size-6 place-items-center rounded-full border border-border bg-background first:ms-0">
-          <BrandMark brand={brand} size={14} />
+      {(["grok", "antigravity"] as const).map((harness) => (
+        <span key={harness} className="-ms-2 grid size-6 place-items-center rounded-full border border-border bg-background first:ms-0">
+          {harness === "grok" ? <BrandMark brand="grok" size={14} /> : <HarnessLogo harness={harness} size={14} />}
         </span>
       ))}
     </span>
   );
+  const brokenOpenCode = rows.find((h) => h.id === "opencode");
+  const opencodeInstalls = opencode && !remote && setupCommands.data?.opencode && (brokenOpenCode || !opencode.installed);
+  const freeModelsRow = onboarding
+    ? <FreeModelsRow expandable={false} models={freeModels} locked={freeModelsLocked} install={offersFreeModels || onboarding.freeModels.installing ? undefined : onboarding.freeModels} onChange={() => load()} />
+    : offersFreeModels && <FreeModelsRow models={freeModels} locked={freeModelsLocked} onChange={() => load()} />;
+  const opencodeSection = (onboarding || opencode?.installed || records.length > 0 || Boolean(endpoints.data?.length)) && (
+    <section aria-label="OpenCode"><AgentCard className="bg-surface">
+      <AgentCardRow>
+        <AgentIconTile icon={BRAND_ICON} brand={(size) => <HarnessLogo harness="opencode" size={size} />} outline={!onboarding} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="font-medium">OpenCode</div>
+          <p className={cn("m-0 text-sm", brokenOpenCode ? "text-accent-amber" : "text-subtext")}>{brokenOpenCode ? harnessStatus(brokenOpenCode).label : m.settings_opencode_description()}</p>
+        </div>
+        {opencodeInstalls && !onboarding && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
+        {!onboarding && !opencodeOff && <Button size="small" onClick={() => openAdd(undefined, "providers")} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.settings_add_provider()}</Button>}
+        {opencode?.installed && uiState && (opencodeLocked ? (
+          <Tooltip interactive content={m.settings_opencode_locked()} className="rounded-full">
+            <Switch type="button" className="cursor-default opacity-45" checked aria-disabled aria-label={m.settings_agent_use({ name: "OpenCode" })} aria-description={m.settings_opencode_locked()} />
+          </Tooltip>
+        ) : agentSwitch(OPENCODE_OFF, "OpenCode"))}
+      </AgentCardRow>
+      <Collapse open={!opencodeOff}><div className="px-2 pb-2 [&>*]:mb-2 [&>*:last-child]:mb-0">
+        {freeModelsRow}
+        {records.filter((provider) => listed(provider.id)).map(providerRow)}
+        {found.filter((provider) => listed(provider.id)).map(foundRow)}
+        {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
+        {onboarding && <div className="px-1 pt-2 pb-1">
+          <h4 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.onboarding_opencode_models()}</h4>
+          <ChoiceGrid columns={3} choices={[
+            ...NAMED_LABS.map((tile) => ({ key: tile.id, name: tile.name, mark: <TileMark tile={tile} size={20} />, select: () => openAdd(tile.id, "providers") })),
+            { key: "local", name: m.local_models_guide_name(), mark: <Laptop size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd("local", "providers") },
+            { key: "endpoint", name: m.local_models_custom_endpoint(), mark: <Link2 size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd("endpoint", "providers") },
+            { key: "more", name: m.add_provider_more(), mark: <Plus size={20} className="shrink-0" aria-hidden="true" />, select: () => openAdd(undefined, "providers") },
+          ]} />
+        </div>}
+      </div></Collapse>
+    </AgentCard></section>
+  );
+  const agentRows = rows
+    .filter((h) => h !== brokenOpenCode)
+    .sort((a, b) => onboarding ? Number(b.id === "codex") - Number(a.id === "codex") : 0)
+    .map(harnessRow);
   const list = onboarding ? (
     <>
       <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{m.onboarding_installed()}</h3>
       {/* Shown as on while OpenCode installs: onboarding waits for it before a first chat that needs it. */}
-      <FreeModelsRow expandable={false} models={freeModels} locked={freeModelsLocked} install={offersFreeModels || onboarding.freeModels.installing ? undefined : onboarding.freeModels} onChange={() => load()} />
-      {rows.map(harnessRow)}
-      {records.filter((provider) => listed(provider.id)).map(providerRow)}
-      {found.filter((provider) => listed(provider.id)).map(foundRow)}
-      {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
-      <h3 className="mt-8 mb-2 text-sm font-medium text-subtext">{anyAdded ? m.onboarding_sign_in_more_accounts() : m.onboarding_sign_in_ai_provider()}</h3>
-      <ChoiceGrid featured columns={3} choices={RECOMMENDED_TILES.map((tile) => ({ key: tile.id, name: tile.name, blurb: tile.blurb?.(), mark: <TileMark tile={tile} size={24} />, select: () => openAdd(tile.id) }))} />
-      <div className="mt-2">
-        <ChoiceGrid columns={2} choices={[
-          { key: "endpoint", name: m.local_models_custom_endpoint(), blurb: m.add_agent_endpoint_blurb(), mark: <Link2 size={24} className="shrink-0" aria-hidden="true" />, select: () => openAdd("endpoint") },
-          { key: "other", name: m.add_agent_other_providers(), blurb: m.onboarding_other_providers_blurb(), mark: otherProviders, select: () => openAdd() },
-        ]} />
-      </div>
+      {agentRows}
+      {opencodeSection}
+      <h3 className="mt-8 mb-2 text-sm font-medium text-subtext">{m.onboarding_add_agents()}</h3>
+      <ChoiceGrid featured columns={3} choices={[
+        ...RECOMMENDED_TILES.filter((tile) => tile.id !== "opencode").map((tile) => ({ key: tile.id, name: tile.name, blurb: tile.blurb?.(), mark: <TileMark tile={tile} size={24} />, select: () => openAdd(tile.id) })),
+        { key: "other", name: m.add_agent_other_agents(), blurb: m.onboarding_other_agents_blurb(), mark: otherAgents, select: () => openAdd() },
+      ]} />
     </>
   ) : empty && definitions.data && !definitions.isError ? (
     <p className="text-sm text-subtext">{m.harness_none_added()}</p>
   ) : (
     <div className="mt-5">
-      {offersFreeModels && <FreeModelsRow models={freeModels} locked={freeModelsLocked} onChange={() => load()} />}
-      {rows.map(harnessRow)}
-      {records.filter((provider) => listed(provider.id)).map(providerRow)}
-      {found.filter((provider) => listed(provider.id)).map(foundRow)}
-      {endpoints.data?.filter((connection) => listed(connection.id)).map(endpointRow)}
+      {agentRows}
+      {opencodeSection}
     </div>
   );
 

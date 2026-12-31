@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { SettingsCommandTerminal } from "@/components/settings/SshConnectTerminal";
-import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
-import type { TaskRoute } from "@/hooks/useTaskRoute";
+import type { RightPaneTabs } from "./useRightPaneTabs";
+import type { TaskRoute } from "./useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { showAlert } from "@/utils/showAlert";
 import { ProjectTerminal } from "./ProjectTerminal";

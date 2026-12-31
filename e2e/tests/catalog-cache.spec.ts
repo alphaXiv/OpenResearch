@@ -163,7 +163,7 @@ async function setupCachedHarnesses(orx: Orx) {
 async function expectModelsKept(page: Page) {
   await page.getByRole('button', { name: /^Agent and model for this chat/ }).click()
   const search = page.getByRole('textbox', { name: /Search models/i })
-  for (const [model, agent] of [['Gemini 4 Neon', 'Google Antigravity'], ['Claude E2E', 'Claude Code'], ['GPT E2E', 'OpenAI Codex'], ['Cursor E2E', 'Cursor'], ['Qwen Local', 'Ollama'], ['E2E Model', 'E2E ACP']]) {
+  for (const [model, agent] of [['Gemini 4 Neon', 'Google Antigravity'], ['Claude E2E', 'Claude Code'], ['GPT E2E', 'Codex'], ['Cursor E2E', 'Cursor'], ['Qwen Local', 'Ollama'], ['E2E Model', 'E2E ACP']]) {
     await search.fill(model)
     await expect(page.getByRole('button', { name: `${model} on ${agent}`, exact: true }).first()).toBeVisible()
   }

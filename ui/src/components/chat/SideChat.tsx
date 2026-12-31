@@ -1,8 +1,8 @@
 import { useMemo, type ComponentProps } from "react";
 import { SwarmScope } from "@/components/swarm/SwarmScope";
-import type { RightPaneTabs } from "@/hooks/useRightPaneTabs";
-import type { Swarms } from "@/hooks/useSwarms";
-import type { TaskRoute } from "@/hooks/useTaskRoute";
+import type { RightPaneTabs } from "@/components/layout/useRightPaneTabs";
+import type { Swarms } from "@/components/layout/useSwarms";
+import type { TaskRoute } from "@/components/layout/useTaskRoute";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import type { SideChatViewDef } from "@/utils/workspaceTabs";
 import { ChatPanel } from "./ChatPanel";
