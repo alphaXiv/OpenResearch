@@ -308,13 +308,18 @@ impl Chats {
             .lock()
             .unwrap()
             .contains(session_id);
-        let queued = self
-            .queued
+        !cancelled
+            && !suppressed
+            && self.has_queued_messages(session_id)
+            && !self.holds_queue(session_id)
+    }
+
+    pub(crate) fn has_queued_messages(&self, session_id: &str) -> bool {
+        self.queued
             .lock()
             .unwrap()
             .get(session_id)
-            .is_some_and(|queue| !queue.is_empty());
-        !cancelled && !suppressed && queued && !self.holds_queue(session_id)
+            .is_some_and(|queue| !queue.is_empty())
     }
 
     pub(crate) fn queued_agent_switch(
@@ -469,6 +474,10 @@ impl Chats {
     }
 
     pub(crate) fn resume_persisted_queues(self: &Arc<Self>) {
+        self.resume_queues_where(|_| true);
+    }
+
+    pub(crate) fn resume_queues_where(self: &Arc<Self>, includes_session: impl Fn(&str) -> bool) {
         if self
             .resuming_quit_turns
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -479,6 +488,7 @@ impl Chats {
             let queued = self.queued.lock().unwrap();
             queued
                 .iter()
+                .filter(|(session_id, _)| includes_session(session_id))
                 .filter_map(|(session_id, queue)| {
                     let item = queue.front()?;
                     Some((

@@ -380,6 +380,14 @@ impl ChatsDb<'_> {
             .load(&mut *self.conn())?)
     }
 
+    pub fn swarm_member_paused(self, session_id: &str) -> Result<bool> {
+        let stopped_swarm = swarm_members::table
+            .inner_join(swarms::table.on(swarms::id.eq(swarm_members::swarm_id)))
+            .filter(swarm_members::session_id.eq(session_id))
+            .filter(swarms::status.ne("running"));
+        Ok(diesel::select(diesel::dsl::exists(stopped_swarm)).get_result(&mut *self.conn())?)
+    }
+
     pub fn swarm_id_of_session(self, session_id: &str) -> Result<Option<String>> {
         if let Some(id) = swarm_members::table
             .filter(swarm_members::session_id.eq(session_id))

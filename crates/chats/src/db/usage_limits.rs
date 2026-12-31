@@ -148,6 +148,10 @@ impl ChatsDb<'_> {
             .flatten())
     }
 
+    pub fn chat_or_swarm_paused(self, session_id: &str) -> Result<bool> {
+        Ok(self.chat_paused_at(session_id)?.is_some() || self.swarm_member_paused(session_id)?)
+    }
+
     pub fn chat_limit_timer_stopped(self, session_id: &str) -> Result<bool> {
         Ok(chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))

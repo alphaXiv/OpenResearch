@@ -74,6 +74,9 @@ pub fn copy_rows(conn: &mut SqliteConnection) -> Result<()> {
         }
     });
     conn.batch_execute(&transfer_sql)?;
+    conn.batch_execute(include_str!(
+        "../../store/migrations/0010_coalesce_queued_swarm_wakes/up.sql"
+    ))?;
     Ok(())
 }
 
