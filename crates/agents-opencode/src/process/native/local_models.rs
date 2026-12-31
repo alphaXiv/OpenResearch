@@ -661,7 +661,7 @@ pub fn merge_config(
                         } else {
                             format!("{} · {}", model, c.name)
                         },
-                        "limit": {"context": context, "output": 4096}
+                        "limit": {"context": context, "output": 0}
                     }),
                 )
             })
