@@ -302,8 +302,6 @@ pub struct SshHostSettings {
     pub container: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep_remote_runs: bool,
     /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,

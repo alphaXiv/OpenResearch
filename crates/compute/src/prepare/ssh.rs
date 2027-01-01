@@ -6,8 +6,9 @@ pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
     let (host, options) = crate::jobs::ssh::resolve_options(spec, &settings)?;
     let launch = crate::adapters::ssh::LaunchOptions {
         run_sh: Some(format!(
-            "{} {}",
+            "{} {} {}",
             crate::TENSORBOARD_LOGDIR_EXPORT,
+            crate::OUTPUT_DIR_EXPORT,
             crate::staged_script(command)
         )),
         container_reference: options.container,

@@ -32,7 +32,7 @@ const LR_PROBE_BRANCH: &str = "orx/tiny-learning-rate-probe-interactive";
 const VOCAB_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_vocab_probe_v1";
 const VOCAB_PROBE_BRANCH: &str = "orx/vocab-8192-probe";
 const PROBE_CACHE: &str = "printf '::orx:: %s\\n' '{\"phase\":\"install\",\"step\":0,\"of\":1,\"unit\":\"environments\"}' \
-     && export NANOCHAT_BASE_DIR=\"$PWD/.cache/nanochat\" UV_CACHE_DIR=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}/uv\" PYTHONUNBUFFERED=1 \
+     && export NANOCHAT_BASE_DIR=\"$ORX_OUTPUT_DIR/nanochat\" UV_CACHE_DIR=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}/uv\" PYTHONUNBUFFERED=1 \
      && mkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\"";
 
 fn probe_setup(config: &Value) -> String {
@@ -81,7 +81,7 @@ You inspected the repository and prepared the CPU pipeline before launching it: 
 
 Recorded results: a 6-layer 73.5M-parameter model trained for 5,000 base steps over 81.92M tokens; final training validation BPB 1.165758; base-eval train/validation BPB 1.152185/1.119301; SFT completed 1,500 steps with final validation BPB 0.7389. The final CLI loaded the SFT checkpoint and answered that the capital of France is Paris. The results are saved in cpu-apple-silicon-pipeline-results.md.
 
-The default follow-up is demo_nanochat_lr_probe_v1 (Tiny nanochat learning-rate comparison). It runs the actual nanochat GPT architecture with approximately 0.8M parameters: 2 layers, width 128, vocabulary 1,024, and context 64. It trains two arms for 20 steps each with AdamW learning rates 0.001 and 0.002, identical starting weights and batches, and bundled nanochat README text split into training and held-out validation sections. It writes artifacts/tiny-nanochat-loss.html, tiny-nanochat-loss.csv, and tiny-nanochat-results.json in the run checkout. Compare these two fresh arms; their loss in nats/token is not comparable to the recorded 73.5M-model BPB. This demonstrates early optimization, not coherent generation or a reliable scientific conclusion. The vocabulary probe remains an optional longer experiment requiring data downloads.
+The default follow-up is demo_nanochat_lr_probe_v1 (Tiny nanochat learning-rate comparison). It runs the actual nanochat GPT architecture with approximately 0.8M parameters: 2 layers, width 128, vocabulary 1,024, and context 64. It trains two arms for 20 steps each with AdamW learning rates 0.001 and 0.002, identical starting weights and batches, and bundled nanochat README text split into training and held-out validation sections. It writes tiny-nanochat-loss.html, tiny-nanochat-loss.csv, and tiny-nanochat-results.json to the run's outputs folder, whose path the log prints. Compare these two fresh arms; their loss in nats/token is not comparable to the recorded 73.5M-model BPB. This demonstrates early optimization, not coherent generation or a reliable scientific conclusion. The vocabulary probe remains an optional longer experiment requiring data downloads.
 
 Operational note: when the user asks to run one of them, launch it with `orx exp run <expId>`. Use the applicable skills for running, monitoring, and interpreting the experiment, as in any other project. For the tiny probe, copy its ready-made HTML, CSV, and JSON into the project artifacts and embed the interactive HTML with image syntax: `![Tiny nanochat learning-rate comparison](artifacts/tiny-learning-rate-comparison/tiny-nanochat-loss.html)`. Keep the answer short; do not regenerate the figure or run extra experiments.
 
@@ -937,7 +937,7 @@ fn assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
                 "file_path": "runs/runcpu.sh",
                 "filePath": "runs/runcpu.sh",
                 "old_string": "export NANOCHAT_BASE_DIR=\"$HOME/.cache/nanochat\"\nmkdir -p $NANOCHAT_BASE_DIR",
-                "new_string": "CACHE=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}\"\nDATA=\"$CACHE/nanochat/climbmix-8\"\nexport NANOCHAT_BASE_DIR=\"$PWD/.cache/nanochat\"\nexport UV_CACHE_DIR=\"$CACHE/uv\"\nexport PYTHONUNBUFFERED=1\nmkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\" \"$DATA\"\nreport '{\"phase\":\"install\"}'"
+                "new_string": "CACHE=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}\"\nDATA=\"$CACHE/nanochat/climbmix-8\"\nexport NANOCHAT_BASE_DIR=\"${ORX_OUTPUT_DIR:-$PWD/.cache}/nanochat\"\nexport UV_CACHE_DIR=\"$CACHE/uv\"\nexport PYTHONUNBUFFERED=1\nmkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\" \"$DATA\"\nreport '{\"phase\":\"install\"}'"
             }),
             "Bash",
         ),

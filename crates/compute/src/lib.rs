@@ -174,10 +174,14 @@ pub fn checkout_script(source: &CommitSource, command: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-        "set -eo pipefail; mkdir -p repo; {git} | tar -xf - -C repo; cd repo\n{}",
+        "set -eo pipefail; mkdir -p repo outputs; {git} | tar -xf - -C repo; cd repo\n{}",
         with_uv(command)
     )
 }
+
+pub const OUTPUT_DIR: &str = "ORX_OUTPUT_DIR";
+
+pub const OUTPUT_DIR_EXPORT: &str = "mkdir -p outputs; export ORX_OUTPUT_DIR=\"$PWD/outputs\";";
 
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
 
@@ -196,7 +200,7 @@ pub fn staged_script(command: &str) -> String {
 /// Bash runs each line once it has read it, so a command that does not parse fails only after
 /// the source arrived, and the provider's copy still finds the container running.
 pub fn gated_script(command: &str) -> String {
-    format!("set -eo pipefail; {SOURCE_FOLDER}; while [ ! -f {SOURCE_READY} ]; do sleep 0.1; done; cd repo\n{}", with_uv(command))
+    format!("{OUTPUT_DIR_EXPORT} set -eo pipefail; {SOURCE_FOLDER}; while [ ! -f {SOURCE_READY} ]; do sleep 0.1; done; cd repo\n{}", with_uv(command))
 }
 
 pub(crate) const SOURCE_FOLDER: &str =

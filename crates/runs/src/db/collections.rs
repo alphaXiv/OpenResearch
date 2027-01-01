@@ -1,6 +1,6 @@
 use super::schema;
 use super::RunsDb;
-use super::{remote_runs, runs_past_newest};
+use super::{placed_runs, remote_runs};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Text};
 use system::error::Result;
@@ -109,26 +109,6 @@ fn idle_remote_cleanups() -> schema::remote_cleanups::BoxedQuery<'static, diesel
                 .filter(run_collections::done.eq(false)),
         )))
         .into_boxed()
-}
-
-fn eligible_remote_cleanups(
-    conn: &mut SqliteConnection,
-    query: schema::remote_cleanups::BoxedQuery<'_, diesel::sqlite::Sqlite>,
-) -> QueryResult<Vec<RemoteCleanup>> {
-    let idle = query
-        .select(RemoteCleanup::as_select())
-        .load::<RemoteCleanup>(conn)?;
-    if idle.iter().all(|cleanup| cleanup.deleted) {
-        return Ok(idle);
-    }
-    let past_newest = runs_past_newest(conn, remote_runs())?
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect::<std::collections::HashSet<_>>();
-    Ok(idle
-        .into_iter()
-        .filter(|cleanup| cleanup.deleted || past_newest.contains(&cleanup.run_id))
-        .collect())
 }
 
 impl RunsDb<'_> {
@@ -391,7 +371,10 @@ impl RunsDb<'_> {
                 .into_boxed(),
         };
         let found = selected
-            .filter(remote_runs())
+            .filter(match deleted {
+                true => remote_runs(),
+                false => placed_runs(),
+            })
             .select((
                 schema::runs::id,
                 schema::runs::backend_json,
@@ -438,27 +421,24 @@ impl RunsDb<'_> {
         self.queue_remote_cleanups(RunsOf::Run(run_id), false)
     }
 
-    pub fn due_remote_cleanups(self, limit: usize) -> Result<Vec<RemoteCleanup>> {
+    pub fn due_remote_cleanups(self, limit: i64) -> Result<Vec<RemoteCleanup>> {
         use schema::remote_cleanups;
-        let mut eligible = eligible_remote_cleanups(
-            &mut self.conn(),
-            idle_remote_cleanups()
-                .filter(remote_cleanups::next_attempt_at.le(now_ms()))
-                .order(remote_cleanups::next_attempt_at),
-        )?;
-        eligible.truncate(limit);
-        Ok(eligible)
+        Ok(idle_remote_cleanups()
+            .filter(remote_cleanups::next_attempt_at.le(now_ms()))
+            .order(remote_cleanups::next_attempt_at)
+            .limit(limit)
+            .select(RemoteCleanup::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn remote_cleanup_eligible(self, run_id: &str, deleted: bool) -> Result<bool> {
         use schema::remote_cleanups;
-        Ok(!eligible_remote_cleanups(
-            &mut self.conn(),
-            idle_remote_cleanups()
-                .filter(remote_cleanups::run_id.eq(run_id.to_string()))
-                .filter(remote_cleanups::deleted.eq(deleted)),
-        )?
-        .is_empty())
+        Ok(idle_remote_cleanups()
+            .filter(remote_cleanups::run_id.eq(run_id.to_string()))
+            .filter(remote_cleanups::deleted.eq(deleted))
+            .count()
+            .get_result::<i64>(&mut *self.conn())?
+            > 0)
     }
 
     pub fn finish_remote_cleanup(self, run_id: &str, deleted: bool) -> Result<()> {

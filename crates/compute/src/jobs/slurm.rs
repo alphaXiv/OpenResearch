@@ -23,8 +23,6 @@ pub struct SlurmSettings {
     pub mem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep_remote_runs: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sbatch_args: Vec<String>,
     /// `Some(false)` leaves out `#SBATCH --ntasks=1`, which some clusters' submit filters refuse;
