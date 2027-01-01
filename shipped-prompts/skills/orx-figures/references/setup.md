@@ -14,9 +14,4 @@ it, since the redirect creates the target before the lookup runs.
 
 The Python plotting templates use `matplotlib` and `numpy`. Add them to the
 project's dependencies if they are missing, and run the script in the project
-environment:
-
-```sh
-uv add matplotlib numpy
-uv run figs/loss_curve.py
-```
+environment.
