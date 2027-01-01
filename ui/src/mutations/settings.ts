@@ -5,19 +5,10 @@ import type * as api from "@/api/api";
 import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, RunBannerLevel, SetEnvVarReq, SetK8sSettingsReq, SetRaySettingsReq, SetSlurmSettingsReq, SetVercelReq, UploadSkillReq } from "@/api/api.gen";
 
 export async function moveDataDir(ws: Workspace, path: string, totalBytes: number) {
-  const { queryKey } = ws.queries.dataDirMoveProgressQuery();
-  ws.setScopedQueryData(queryKey, { phase: "preparing", copied: 0, total: totalBytes });
-  try {
-    await ws.call("settings.dataDir.move", null, { path });
-  } catch (error) {
-    ws.setScopedQueryData(queryKey, null);
-    ws.invalidation.invalidateFamilies(["getDataDir"], undefined, undefined, true);
-    throw error;
-  }
-}
-
-export async function dismissDataDirMove(ws: Workspace) {
-  ws.setScopedQueryData(ws.queries.getDataDirQuery().queryKey, await ws.call("settings.dataDir.dismissMove", null, null));
+  const { dataDirMoveProgressQuery, getDataDirQuery } = ws.queries;
+  ws.setScopedQueryData(dataDirMoveProgressQuery().queryKey, { phase: "preparing", copied: 0, total: totalBytes });
+  await ws.call("settings.dataDir.move", null, { path });
+  await ws.queryClient.invalidateQueries({ queryKey: getDataDirQuery().queryKey });
 }
 
 type UiStatePatch = {

@@ -26,7 +26,7 @@ const MOVE_PHASE_LABELS: Partial<Record<string, () => string>> = {
 const movePhaseLabel = (phase: string) => MOVE_PHASE_LABELS[phase]?.() ?? phase;
 
 export function StorageTab() {
-  const { settings, loadError, path, changePath, canMove, checking, validation, moving, progress, ended, error, check, dismiss, confirmMove } = useDataDirMove();
+  const { settings, loadError, path, changePath, canMove, checking, validation, moving, progress, lastMove, error, check, dismiss, confirmMove } = useDataDirMove();
 
   return (
     <>
@@ -93,23 +93,23 @@ export function StorageTab() {
                   }
                 />
               )}
-              {ended?.state === "done" && (
-                <SettingsNote className="flex items-start justify-between gap-2">
+              {lastMove?.state === "done" && (
+                <SettingsNote role="status" className="flex items-start justify-between gap-2">
                   <span>
                     {m.settings_page_moved_orx_is_now_using_the_new_location()}
-                    {ended.oldPathLeft && (
+                    {lastMove.oldPathLeft && (
                       <>
                         {" "}
-                        {m.settings_old_copy_left({ path: ltr(ended.oldPathLeft) })}
+                        {m.settings_old_copy_left({ path: ltr(lastMove.oldPathLeft) })}
                       </>
                     )}
                   </span>
                   <TooltipIconButton type="button" label={m.settings_move_dismiss()} size="small" onClick={() => void dismiss()}><X size={14} /></TooltipIconButton>
                 </SettingsNote>
               )}
-              {ended?.state === "failed" && (
-                <div className="flex items-start justify-between gap-2 text-base text-accent-red">
-                  <span className="whitespace-pre-wrap">{m.settings_page_move_failed()} {ended.error}</span>
+              {lastMove?.state === "failed" && (
+                <div role="alert" className="flex items-start justify-between gap-2 text-base text-accent-red">
+                  <span className="whitespace-pre-wrap">{m.settings_page_move_failed()} {lastMove.error}</span>
                   <TooltipIconButton type="button" label={m.settings_move_dismiss()} size="small" onClick={() => void dismiss()}><X size={14} /></TooltipIconButton>
                 </div>
               )}

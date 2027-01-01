@@ -4,7 +4,7 @@ import type { DataDirValidation } from "@/api/api.gen";
 import { useAction } from "./useAction";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { m } from "@/paraglide/messages.js";
-import { dismissDataDirMove, moveDataDir } from "@/mutations/settings";
+import { moveDataDir } from "@/mutations/settings";
 import { ltr } from "@/utils/i18n";
 
 export function useDataDirMove() {
@@ -17,19 +17,18 @@ export function useDataDirMove() {
   const [validation, setValidation] = useState<DataDirValidation | null>(null);
   const progress = useQuery(dataDirMoveProgressQuery()).data;
   const lastMove = settings?.lastMove;
-  const moving = Boolean(progress) || lastMove?.state === "moving";
-  const ended = progress || lastMove?.state === "moving" ? null : lastMove;
+  const moving = lastMove?.state === "moving";
   const [shownCurrent, setShownCurrent] = useState<string | null>(null);
-  const [shownMove, setShownMove] = useState(ended?.state);
+  const [shownMove, setShownMove] = useState(lastMove?.state);
   const { busy, error, setError, run } = useAction();
 
   if (settings && settings.current !== shownCurrent) {
     setShownCurrent(settings.current);
     setPath(settings.current);
   }
-  if (ended?.state !== shownMove) {
-    setShownMove(ended?.state);
-    if (ended?.state === "done") setValidation(null);
+  if (lastMove?.state !== shownMove) {
+    setShownMove(lastMove?.state);
+    if (lastMove?.state === "done") setValidation(null);
   }
 
   const trimmed = path.trim();
@@ -46,7 +45,7 @@ export function useDataDirMove() {
   }
 
   function dismiss() {
-    return run("dismiss", () => dismissDataDirMove(workspace));
+    return run("dismiss", () => workspace.call("settings.dataDir.dismissMove", null, null));
   }
 
   function confirmMove() {
@@ -61,5 +60,5 @@ export function useDataDirMove() {
     });
   }
 
-  return { settings, loadError: settings ? null : settingsQuery.error?.message ?? null, path, changePath, canMove, checking: busy === "check", validation, moving, progress, ended, error, check, dismiss, confirmMove };
+  return { settings, loadError: settings ? null : settingsQuery.error?.message ?? null, path, changePath, canMove, checking: busy === "check", validation, moving, progress, lastMove, error, check, dismiss, confirmMove };
 }

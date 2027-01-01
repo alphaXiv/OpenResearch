@@ -219,29 +219,32 @@ pub fn record_move(source: &Path, target: &Path, renaming: bool) -> Result<()> {
     system::settings::update(|settings| settings.last_move = Some(moving))
 }
 
-pub fn settle_interrupted_move() -> Result<()> {
-    if system::paths::data_dir_source() == system::paths::DataDirSource::Env {
-        return Ok(());
-    }
+pub fn settle_interrupted_move(data_dir: &Path) -> Result<()> {
     let settings = system::settings::read()?;
     let Some(DataDirMove::Moving { from, to, .. }) = &settings.last_move else {
         return Ok(());
     };
     let (source, target) = (Path::new(from), Path::new(to));
     if settings.renamed_data_dir().is_some() {
-        let ended = match repair_moved(source, target) {
-            Ok(()) => DataDirMove::Done {
-                old_path_left: None,
-            },
-            Err(error) => DataDirMove::Failed {
-                error: format!(
-                    "Your data is in {to}, but its Git links could not be updated: {error}"
-                ),
-            },
+        if !paths_equal(target, data_dir) {
+            return Ok(());
+        }
+        return match repair_moved(source, target) {
+            Ok(()) => system::settings::update(|settings| {
+                let done = DataDirMove::Done {
+                    old_path_left: None,
+                };
+                settings.finish_data_dir_move(to.clone(), done);
+            }),
+            Err(error) => {
+                let error =
+                    format!("Your data is in {to}, but its links could not be updated: {error}");
+                system::settings::update(|settings| settings.fail_data_dir_move(error))
+            }
         };
-        return system::settings::update(|settings| {
-            settings.finish_data_dir_move(to.clone(), ended);
-        });
+    }
+    if !paths_equal(source, data_dir) {
+        return Ok(());
     }
     let mut error =
         format!("OpenResearch closed before the move finished. Your data is still in {from}.");
@@ -253,7 +256,7 @@ pub fn settle_interrupted_move() -> Result<()> {
     if let Err(restore) = restore_references(source, target) {
         error.push_str(&format!(" {restore}"));
     }
-    system::settings::update(|settings| settings.last_move = Some(DataDirMove::Failed { error }))
+    system::settings::update(|settings| settings.fail_data_dir_move(error))
 }
 
 fn repair_moved(source: &Path, target: &Path) -> Result<()> {

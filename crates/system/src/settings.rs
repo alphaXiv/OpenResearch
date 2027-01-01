@@ -22,7 +22,11 @@ pub struct Settings {
     pub telemetry_disabled: Option<bool>,
     #[serde(default)]
     pub data_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_move"
+    )]
     pub last_move: Option<DataDirMove>,
     #[serde(default)]
     pub cache_dir: Option<String>,
@@ -67,6 +71,12 @@ pub struct Settings {
     /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
+}
+
+fn known_move<'de, D: serde::Deserializer<'de>>(
+    raw: D,
+) -> std::result::Result<Option<DataDirMove>, D::Error> {
+    serde_json::Value::deserialize(raw).map(|raw| serde_json::from_value(raw).ok())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -131,16 +141,17 @@ impl Settings {
     pub fn renamed_data_dir(&self) -> Option<&str> {
         match self.last_move.as_ref()? {
             DataDirMove::Moving {
-                from,
-                to,
-                renaming: true,
-            } => {
-                let gone =
-                    |path: &str| matches!(std::path::Path::new(path).try_exists(), Ok(false));
-                (gone(from) && !gone(to)).then_some(to)
-            }
+                to, renaming: true, ..
+            } => std::path::Path::new(to).exists().then_some(to),
             _ => None,
         }
+    }
+
+    pub fn fail_data_dir_move(&mut self, error: String) {
+        if let Some(to) = self.renamed_data_dir().map(str::to_owned) {
+            self.set_data_dir(Some(to));
+        }
+        self.last_move = Some(DataDirMove::Failed { error });
     }
 
     pub fn cache_dir(&self) -> Option<&str> {
