@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { constants } from 'node:os'
+import path from 'node:path'
+import { installScript } from './fake-command.ts'
 import { present } from './shape.ts'
 
 export type Job = ReturnType<typeof startJob>
@@ -10,6 +12,7 @@ const QUEUED_MS = 500
 export const exitCode = ({ exitCode: code, signalCode }: ChildProcess) => code ?? 128 + constants.signals[present(signalCode, 'a signal')]
 
 export function startJob(command: string[], cwd: string, env: Record<string, string> = {}) {
+  installScript(path.join(cwd, '.local', 'bin', 'uv'), 'exit 0')
   const child = spawn('bash', ['-c', 'exec "$@" 2>&1', 'bash', ...command], {
     cwd,
     env: { PATH: process.env.PATH, HOME: cwd, ...env },

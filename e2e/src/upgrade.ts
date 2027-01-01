@@ -127,7 +127,6 @@ export const rentedBox: Place = {
     const api = await startOpenResearch('rented-box')
     return {
       seed(root) {
-        installScript(path.join(root, 'remotes', 'bin', 'uv'), 'exit 0')
         const config = path.join(root, 'home', '.config', 'openresearch')
         mkdirSync(config, { recursive: true })
         writeFileSync(path.join(config, 'credentials.json'), JSON.stringify({ apiUrl: api.url, token: OPENRESEARCH_TOKEN }))

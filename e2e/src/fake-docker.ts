@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
-import { serveCommand } from './fake-command.ts'
+import path from 'node:path'
+import { installScript, serveCommand } from './fake-command.ts'
 import { exitCode } from './fake-job.ts'
 import { anything, checked, present, record } from './shape.ts'
 
@@ -63,6 +64,7 @@ export async function startDocker() {
   return {
     install(file: string, containerHome: string) {
       home = containerHome
+      installScript(path.join(home, '.local', 'bin', 'uv'), 'exit 0')
       mkdirSync(home, { recursive: true })
       daemon.install(file)
     },

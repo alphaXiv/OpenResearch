@@ -173,21 +173,30 @@ pub fn checkout_script(source: &CommitSource, command: &str) -> String {
         .map(|arg| shell_quote(&system::process::bash_path(Path::new(arg))))
         .collect::<Vec<_>>()
         .join(" ");
-    format!("set -eo pipefail; mkdir -p repo; {git} | tar -xf - -C repo; cd repo; {command}")
+    format!(
+        "set -eo pipefail; mkdir -p repo; {git} | tar -xf - -C repo; cd repo\n{}",
+        with_uv(command)
+    )
 }
 
 pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
 
 pub const TENSORBOARD_LOGDIR_EXPORT: &str = "export TENSORBOARD_LOGDIR=\"$PWD/tensorboard\";";
 
+pub(crate) const ENSURE_UV: &str = include_str!("ensure_uv.sh");
+
+pub(crate) fn with_uv(command: &str) -> String {
+    format!("{ENSURE_UV}orx_ensure_uv || true\n{command}")
+}
+
 pub fn staged_script(command: &str) -> String {
-    format!("set -eo pipefail; cd repo; {command}")
+    format!("set -eo pipefail; cd repo\n{}", with_uv(command))
 }
 
 /// Bash runs each line once it has read it, so a command that does not parse fails only after
 /// the source arrived, and the provider's copy still finds the container running.
 pub fn gated_script(command: &str) -> String {
-    format!("set -eo pipefail; {SOURCE_FOLDER}; while [ ! -f {SOURCE_READY} ]; do sleep 0.1; done; cd repo\n{command}")
+    format!("set -eo pipefail; {SOURCE_FOLDER}; while [ ! -f {SOURCE_READY} ]; do sleep 0.1; done; cd repo\n{}", with_uv(command))
 }
 
 pub(crate) const SOURCE_FOLDER: &str =
