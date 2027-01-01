@@ -151,7 +151,7 @@ function RichLabel({
     return (
       <InlineLink
         as="a"
-        href={paperUrl(activity.litCall.source, activity.litCall.id)}
+        href={paperUrl(activity.litCall.source, activity.litCall.id, activity.paperOutput)}
         target="_blank"
         rel="noopener noreferrer"
       >

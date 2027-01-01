@@ -11,7 +11,7 @@ import { LitSourceLogo, LIT_SOURCE_NAME, type LitSource } from "@/components/pro
 import { IconButton, MenuItem, SwitchIndicator, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
 
-export const LIT_SOURCES: LitSource[] = ["alphaxiv", "openalex", "biorxiv", "pubmed"];
+export const LIT_SOURCES: LitSource[] = ["alphaxiv", "openalex", "biorxiv", "pubmed", "gigalean"];
 
 const showError = (error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error");
 
@@ -72,7 +72,7 @@ export function useChatLitSources(
       saveForAll: () => {
         const disabled = own ?? inherited;
         const enabled = (source: LitSource) => !disabled.includes(source);
-        const sources = { alphaxiv: enabled("alphaxiv"), openalex: enabled("openalex"), biorxiv: enabled("biorxiv"), pubmed: enabled("pubmed") };
+        const sources = { alphaxiv: enabled("alphaxiv"), openalex: enabled("openalex"), biorxiv: enabled("biorxiv"), pubmed: enabled("pubmed"), gigalean: enabled("gigalean") };
         void mutSetLitSources.runAsHeadlessPromise(workspace, sources, {})
           .then(() => project.sources.own ? mutUpdateProjectSettings.runAsHeadlessPromise(workspace, projectId, { disabledLitSources: null }, {}) : undefined)
           .then(() => setOwn(null), showError);

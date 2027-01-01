@@ -26,7 +26,7 @@ import {
 import { ToolActivityIcon } from "./glyphs";
 import { baseName } from "@/utils/chat/worklog/stepTargets";
 import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
-import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
+import { PaperShelf, shelfKey, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
 import type { PaperMeta } from "@/utils/chat/researchActivity";
 import { Md } from "@/components/files/Md";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "@/utils/tabPreview";
@@ -638,6 +638,19 @@ export function reportPaths(activity: ToolActivity): string[] {
 export function shelvedPapers(part: ChatPart, activity: ToolActivity): ShelfPaper[] {
   const lit = activity.litCall;
   if (lit?.kind !== "paper" || part.state?.status !== "completed") return [];
+  if (lit.source === "gigalean") {
+    const output = part.state.output ?? "";
+    return output.split(/^# /m).slice(1).flatMap((block) => {
+      const id = /^(\S+)\r?\nRepository: /.exec(block)?.[1];
+      if (!id) return [];
+      return Array.from(block.matchAll(/^Repository: (.+)\r?\nFormalization: \S+/gm), (match) => ({
+        source: lit.source,
+        id: `gigalean:${id}`,
+        repository: match[1],
+        output: `# ${id}\n${match[0]}`,
+      }));
+    });
+  }
   const ids = activity.paperIds ?? (lit.id ? [lit.id] : []);
   return ids.map((id) => ({
     source: ids.length === 1 ? lit.source : parseOrxLit(["orx", "paper", id])?.source ?? lit.source,
@@ -699,7 +712,7 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
         for (const part of facetParts) {
           const papers = shelvedPapers(part, toolActivity(part));
           for (const paper of papers) {
-            const key = `${paper.source}:${paper.id}`;
+            const key = shelfKey(paper);
             const shelved = shelf.get(key) ?? { ...paper, partIds: [] };
             shelved.partIds?.push(part.id);
             shelf.set(key, shelved);

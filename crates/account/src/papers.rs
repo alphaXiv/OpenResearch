@@ -548,6 +548,8 @@ pub struct LitHit {
     pub citations: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snippets: Vec<PaperSnippet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formalization: Option<crate::gigalean::Paper>,
 }
 
 impl From<PaperHit> for LitHit {
@@ -561,6 +563,7 @@ impl From<PaperHit> for LitHit {
             votes: Some(h.votes),
             citations: None,
             snippets: h.snippets,
+            formalization: None,
         }
     }
 }
@@ -685,6 +688,7 @@ impl OpenAlexWork {
             votes: None,
             citations: self.cited_by_count,
             snippets: Vec::new(),
+            formalization: None,
         }
     }
 }
@@ -911,6 +915,7 @@ impl PubmedArticle {
             votes: None,
             citations: None,
             snippets: Vec::new(),
+            formalization: None,
         }
     }
 }
@@ -1272,7 +1277,7 @@ pub fn parse_paper_id(input: &str) -> String {
     }
 }
 
-fn strip_arxiv_citation_prefix(s: &str) -> &str {
+pub fn strip_arxiv_citation_prefix(s: &str) -> &str {
     s.get(..6)
         .filter(|prefix| prefix.eq_ignore_ascii_case("arxiv:"))
         .map(|_| s[6..].trim_start())

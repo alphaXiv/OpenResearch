@@ -11,6 +11,7 @@ import { CITED_ID } from "@/utils/chat/agentMessages";
 import { PAPER_LINK } from "@/utils/chat/fileMentions";
 import { CitedRef, PaperPill } from "./ChatLinks";
 import { commandDisplayName, isComposerCommand, splitCommandTokens, type ComposerCommandName } from "@/utils/chat/composerCommands";
+import { LitSourceLogo } from "@/components/projects/LitSourceLogo";
 import { Md } from "@/components/files/Md";
 import { SwarmIcon } from "@/components/swarm/SwarmIcon";
 import { Badge } from "@/components/ui";
@@ -30,6 +31,9 @@ const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
 export function CommandIcon({ name, className }: { name: string; className?: string }) {
   if (name === "swarm") {
     return <SwarmIcon size={15} className={className} />;
+  }
+  if (name === "orx-gigalean") {
+    return <LitSourceLogo source="gigalean" size={16} decorative className={className} />;
   }
   if (name === "lit-review") {
     return <BookOpen size={15} strokeWidth={1.75} className={className} aria-hidden="true" />;
