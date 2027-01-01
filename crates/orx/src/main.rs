@@ -109,7 +109,7 @@ enum Command {
     /// The source is auto-detected from the id (override with `--source`).
     Paper(PaperArgs),
 
-    /// Show the CLI version; `--check` compares it to the latest release.
+    /// Show the CLI version.
     Version(VersionArgs),
 
     /// Update orx to the latest release (installer-script installs only).
@@ -733,9 +733,6 @@ pub struct UpArgs {
     /// Keep the engine running without opening a window.
     #[arg(long, hide = true)]
     pub headless: bool,
-    /// Don't spawn the opencode agent on startup (for tests).
-    #[arg(long)]
-    pub no_agent: bool,
     /// opencode model override, e.g. `anthropic/claude-sonnet-4-5`.
     #[arg(long)]
     pub model: Option<String>,
@@ -1090,22 +1087,16 @@ impl DiscoveryPriority {
 #[derive(Args, Debug)]
 pub struct VersionArgs {
     /// Print the version, build identity and dashboard protocol together.
-    #[arg(long, hide = true, conflicts_with_all = ["check", "json", "build_channel", "build_id", "dashboard_protocol"])]
+    #[arg(long, hide = true, conflicts_with_all = ["build_channel", "build_id", "dashboard_protocol"])]
     pub identity: bool,
     /// Print the desktop build identity.
-    #[arg(long, hide = true, conflicts_with_all = ["check", "json", "build_channel", "dashboard_protocol"])]
+    #[arg(long, hide = true, conflicts_with_all = ["build_channel", "dashboard_protocol"])]
     pub build_id: bool,
     /// Print the embedded telemetry build channel.
-    #[arg(long, hide = true, conflicts_with_all = ["check", "json"])]
+    #[arg(long, hide = true)]
     pub build_channel: bool,
-    /// Also check the latest released version on GitHub.
-    #[arg(long)]
-    pub check: bool,
-    /// Emit a JSON object instead of text (implies --check).
-    #[arg(long)]
-    pub json: bool,
     /// Print the dashboard protocol understood by this binary.
-    #[arg(long, hide = true, conflicts_with_all = ["check", "json", "build_channel"])]
+    #[arg(long, hide = true, conflicts_with_all = ["build_channel"])]
     pub dashboard_protocol: bool,
 }
 
