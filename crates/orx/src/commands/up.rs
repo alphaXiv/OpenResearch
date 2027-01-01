@@ -1166,6 +1166,7 @@ pub(crate) async fn require_caller_settings(
 }
 
 fn spawn_background_tasks(check_updates: bool) {
+    tokio::spawn(compute::ensure_uv_on_this_machine());
     if check_updates {
         tokio::spawn(async {
             loop {

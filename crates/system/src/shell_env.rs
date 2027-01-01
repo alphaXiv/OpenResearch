@@ -14,6 +14,10 @@ pub fn child_path() -> Option<OsString> {
         path.push(PATH_LIST_SEPARATOR);
         path.push(existing);
     }
+    if let Some(home) = crate::paths::home_dir() {
+        path.push(PATH_LIST_SEPARATOR);
+        path.push(home.join(".local/bin"));
+    }
     Some(path)
 }
 

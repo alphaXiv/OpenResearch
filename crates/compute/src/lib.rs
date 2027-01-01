@@ -189,6 +189,21 @@ pub(crate) fn with_uv(command: &str) -> String {
     format!("{ENSURE_UV}orx_ensure_uv || true\n{command}")
 }
 
+pub async fn ensure_uv_on_this_machine() {
+    let installed = system::process::tokio_command(system::process::bash_program())
+        .args(["-c", &format!("{ENSURE_UV}orx_ensure_uv")])
+        .output()
+        .await;
+    match installed {
+        Ok(output) => {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                eprintln!("orx up: {line}");
+            }
+        }
+        Err(error) => eprintln!("orx up: Couldn't install uv: {error}"),
+    }
+}
+
 pub fn staged_script(command: &str) -> String {
     format!("set -eo pipefail; cd repo\n{}", with_uv(command))
 }
