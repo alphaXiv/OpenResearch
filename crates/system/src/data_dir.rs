@@ -215,6 +215,6 @@ fn settings_data_dir() -> Option<PathBuf> {
     let settings = crate::settings::read_for_paths()?;
     settings
         .renamed_data_dir()
-        .or(settings.data_dir())
+        .or_else(|| settings.data_dir().map(str::to_owned))
         .map(PathBuf::from)
 }

@@ -216,15 +216,15 @@ pub fn record_move(source: &Path, target: &Path, renaming: bool) -> Result<()> {
         to: to.into_owned(),
         renaming,
     };
-    system::settings::update(|settings| settings.last_move = Some(moving))
+    system::settings::update(|settings| settings.set_last_move(Some(moving)))
 }
 
 pub fn settle_interrupted_move(data_dir: &Path) -> Result<()> {
     let settings = system::settings::read()?;
-    let Some(DataDirMove::Moving { from, to, .. }) = &settings.last_move else {
+    let Some(DataDirMove::Moving { from, to, .. }) = settings.last_move() else {
         return Ok(());
     };
-    let (source, target) = (Path::new(from), Path::new(to));
+    let (source, target) = (Path::new(&from), Path::new(&to));
     if settings.renamed_data_dir().is_some() {
         if !paths_equal(target, data_dir) {
             return Ok(());

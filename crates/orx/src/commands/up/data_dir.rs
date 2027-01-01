@@ -16,7 +16,7 @@ fn data_dir_json(lifecycle: &Lifecycle) -> Result<DataDirSettings> {
     use system::paths::DataDirSource;
     let running = || lifecycle.data_dir_move_in_progress.load(Ordering::SeqCst);
     let was_running = running();
-    let mut last_move = system::settings::read()?.last_move;
+    let mut last_move = system::settings::read()?.last_move();
     if matches!(last_move, Some(DataDirMove::Moving { .. })) && !was_running && !running() {
         last_move = Some(DataDirMove::Failed {
             error: "The move stopped, but orx could not save why.".into(),
@@ -80,7 +80,7 @@ impl command::Command for DismissDataDirMove {
             let lifecycle = &cx.state.lifecycle;
             system::settings::update(|settings| {
                 if !lifecycle.data_dir_move_in_progress.load(Ordering::SeqCst) {
-                    settings.last_move = None;
+                    settings.set_last_move(None);
                 }
             })?;
             data_dir_json(lifecycle)
@@ -468,7 +468,9 @@ async fn move_data_dir(
         let finished = tokio::task::spawn_blocking(move || {
             let locks = (source_locks, next_lock, move_lock);
             let result = crate::local::datadir::move_data_dir(target_for_move, on_progress);
-            (result, locks)
+            let moved = result.is_ok()
+                || system::settings::read().is_ok_and(|saved| saved.renamed_data_dir().is_some());
+            (result, moved, locks)
         })
         .await;
 
@@ -481,23 +483,23 @@ async fn move_data_dir(
             }
             UiEvent::DataDirMoveError { error }
         };
-        let (result, _move_lock) = match finished {
-            Ok((result, (source_locks, next_lock, move_lock))) => {
+        let (result, moved, _move_lock) = match finished {
+            Ok((result, moved, (source_locks, next_lock, move_lock))) => {
                 let mut held = dashboard_locks.lock().unwrap();
                 held.extend(source_locks);
-                if result.is_ok() {
+                if moved {
                     held.push(next_lock);
                 }
-                (result, Some(move_lock))
+                (result, moved, Some(move_lock))
             }
-            Err(error) => (Err(anyhow!("move task panicked: {error}")), None),
+            Err(error) => (Err(anyhow!("move task panicked: {error}")), false, None),
         };
+        if moved {
+            agents::shutdown().await;
+            reopen.store(true, Ordering::SeqCst);
+        }
         let ended = match result {
-            Ok(outcome) => {
-                agents::shutdown().await;
-                reopen.store(true, Ordering::SeqCst);
-                UiEvent::DataDirMoveDone(outcome)
-            }
+            Ok(outcome) => UiEvent::DataDirMoveDone(outcome),
             Err(e) => fail(e.to_string()),
         };
         let _ = leases

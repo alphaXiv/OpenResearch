@@ -22,12 +22,8 @@ pub struct Settings {
     pub telemetry_disabled: Option<bool>,
     #[serde(default)]
     pub data_dir: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "known_move"
-    )]
-    pub last_move: Option<DataDirMove>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_move: Option<serde_json::Value>,
     #[serde(default)]
     pub cache_dir: Option<String>,
     #[serde(default)]
@@ -71,12 +67,6 @@ pub struct Settings {
     /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
-}
-
-fn known_move<'de, D: serde::Deserializer<'de>>(
-    raw: D,
-) -> std::result::Result<Option<DataDirMove>, D::Error> {
-    serde_json::Value::deserialize(raw).map(|raw| serde_json::from_value(raw).ok())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -133,25 +123,36 @@ impl Settings {
         self.last_move = None;
     }
 
-    pub fn finish_data_dir_move(&mut self, to: String, ended: DataDirMove) {
-        self.set_data_dir(Some(to));
-        self.last_move = Some(ended);
+    pub fn last_move(&self) -> Option<DataDirMove> {
+        serde_json::from_value(self.last_move.clone()?).ok()
     }
 
-    pub fn renamed_data_dir(&self) -> Option<&str> {
-        match self.last_move.as_ref()? {
+    pub fn set_last_move(&mut self, last_move: Option<DataDirMove>) {
+        self.last_move = last_move.map(|last_move| serde_json::json!(last_move));
+    }
+
+    pub fn finish_data_dir_move(&mut self, to: String, ended: DataDirMove) {
+        self.set_data_dir(Some(to));
+        self.set_last_move(Some(ended));
+    }
+
+    pub fn renamed_data_dir(&self) -> Option<String> {
+        match self.last_move()? {
             DataDirMove::Moving {
                 to, renaming: true, ..
-            } => std::path::Path::new(to).exists().then_some(to),
+            } => {
+                let missing = matches!(std::path::Path::new(&to).try_exists(), Ok(false));
+                (!missing).then_some(to)
+            }
             _ => None,
         }
     }
 
     pub fn fail_data_dir_move(&mut self, error: String) {
-        if let Some(to) = self.renamed_data_dir().map(str::to_owned) {
+        if let Some(to) = self.renamed_data_dir() {
             self.set_data_dir(Some(to));
         }
-        self.last_move = Some(DataDirMove::Failed { error });
+        self.set_last_move(Some(DataDirMove::Failed { error }));
     }
 
     pub fn cache_dir(&self) -> Option<&str> {
