@@ -360,7 +360,7 @@ impl OpenResearch {
             let mut intent = RunIntent::new(stored, &state, self.env)?;
             intent.launch.target = Some(transport.ssh.host.clone());
             let script = format!(
-                "set -eo pipefail; cd repo\n{}orx_ensure_uv\n{}",
+                "set -eo pipefail; cd repo\nexport PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"\n{}orx_ensure_uv\n{}",
                 crate::ENSURE_UV,
                 intent.run.command
             );

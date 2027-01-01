@@ -25,7 +25,7 @@ orx_install_uv() (
       if command -v curl >/dev/null; then
         fetch="curl --proto =https --tlsv1.2 --connect-timeout 10 -LsSf"
       else
-        fetch="wget -T 10 -qO-"
+        fetch="wget -T 10 -nv -O-"
       fi
       UV_UNMANAGED_INSTALL="$staged" $limit bash -o pipefail -c "$fetch $release/install.sh | sh"
       ;;
