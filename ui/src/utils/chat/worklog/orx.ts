@@ -251,6 +251,7 @@ export function orxShellActivity({ command, commandArgv, output, runIds: resourc
         openalex: m.activity_searched_openalex(),
         biorxiv: m.activity_searched_biorxiv(),
         pubmed: m.activity_searched_pubmed(),
+        gigalean: m.activity_searched_gigalean(),
       }[litCall.strategy]
       : null;
     const paperIds = [...new Set([
@@ -271,7 +272,12 @@ export function orxShellActivity({ command, commandArgv, output, runIds: resourc
       : query
         ? m.activity_searching_literature_for({ query })
         : m.activity_searching_literature();
-    return { kind: litCall.kind === "paper" ? "read" : "search", label, progressLabel, litCall, queries, paperIds: litCall.kind === "paper" ? paperIds : undefined };
+    return {
+      kind: litCall.kind === "paper" ? "read" : "search",
+      label, progressLabel, litCall, queries,
+      paperOutput: litCall.kind === "paper" && litCall.source === "gigalean" && paperIds.length === 1 ? output : undefined,
+      paperIds: litCall.kind === "paper" ? paperIds : undefined,
+    };
   }
 
   const lit = litCall ?? undefined;

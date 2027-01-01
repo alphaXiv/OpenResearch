@@ -1,8 +1,11 @@
 # Reading selected papers
 
 `orx paper <id>` auto-detects an arXiv id/URL, bioRxiv DOI, other DOI, OpenAlex
-`W…` id, or PubMed PMID/URL; `orx paper <id> --source <source>` overrides the
+`W…` id, PubMed PMID/URL or `gigalean:<paper_id>`; `orx paper <id> --source <source>` overrides the
 guess.
+
+For GigaLean, `orx paper --source gigalean <id>` returns matching formalization
+records and source links. Cite the returned revision separately from the paper.
 
 For alphaXiv it returns a compact structured report; use `orx paper <id> --full`
 for exact wording and surrounding context, even when a report exists. Without

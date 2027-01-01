@@ -39,6 +39,28 @@ pub async fn run(args: crate::DiscoverArgs) -> Result<()> {
             )
             .await?
         }
+        crate::DiscoverCommand::Gigalean {
+            query,
+            domain,
+            limit,
+        } => {
+            ensure_source_enabled(LitSource::Gigalean, &disabled)?;
+            crate::gigalean::papers(&query, domain.as_deref(), limit)
+                .await?
+                .into_iter()
+                .map(|paper| LitHit {
+                    source: "gigalean".into(),
+                    id: format!("gigalean:{}", paper.paper_id),
+                    title: format!("{} ({})", paper.subarea, paper.repo),
+                    abstract_: String::new(),
+                    publication_date: None,
+                    votes: None,
+                    citations: None,
+                    snippets: Vec::new(),
+                    formalization: Some(paper),
+                })
+                .collect()
+        }
         crate::DiscoverCommand::Pubmed(args) => {
             ensure_source_enabled(LitSource::Pubmed, &disabled)?;
             let (hits, feedback) = discover_pubmed(&args.query, pubmed_options(&args)).await?;
