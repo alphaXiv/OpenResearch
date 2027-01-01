@@ -7,9 +7,7 @@ use std::path::Path;
 
 use system::error::Result;
 
-pub use bundled::{
-    find, find_resource, remove_global_copies, AgentSkill, AgentSkillResource, BUNDLED,
-};
+pub use bundled::{find, find_resource, AgentSkill, AgentSkillResource, BUNDLED};
 pub use catalog::{Skill, CATALOG};
 pub use templates::{list as templates, save_upload as save_template, LatexTemplate};
 pub use uploaded::{

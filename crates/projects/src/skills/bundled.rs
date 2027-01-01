@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::git::Repo;
-use system::error::{anyhow, Error, Result};
+use system::error::{anyhow, Result};
 
 pub struct AgentSkillResource {
     pub path: &'static str,
@@ -101,24 +101,6 @@ fn is_users_own(worktree: &Path, dir: &Path) -> Result<bool> {
         return Ok(true);
     };
     Repo::open(&worktree).is_tracked(&path.to_string_lossy())
-}
-
-pub fn remove_global_copies() -> Vec<Error> {
-    agents::all()
-        .iter()
-        .filter_map(|agent| agent.skills().roots.into_iter().next())
-        .filter_map(|base| remove_copies_in(&base).err())
-        .collect()
-}
-
-fn remove_copies_in(base: &Path) -> Result<()> {
-    let copies = orx_skill_dirs(base)?;
-    if copies.iter().any(|dir| is_shipped(dir)) {
-        for dir in copies {
-            remove_dir(&dir)?;
-        }
-    }
-    Ok(())
 }
 
 fn orx_skill_dirs(base: &Path) -> Result<Vec<PathBuf>> {
