@@ -8923,6 +8923,14 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "outputLimit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
         }
       },
       "required": [
