@@ -5,7 +5,7 @@ import { MessageSquareQuote, X } from "lucide-react";
 import { fmtNumber } from "@/api/api";
 import type { ComposerAnnotation } from "@/utils/chat/composerStash";
 import { Md } from "@/components/files/Md";
-import { usePopover } from "./ModelPicker";
+import { usePopover } from "@/hooks/usePopover";
 import {
   escapeMarkdownText,
   fencedCodeMarkdown,

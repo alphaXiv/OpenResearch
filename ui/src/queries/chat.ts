@@ -3,6 +3,7 @@ import type { Api, ChatSession, SidebarCard, SidebarChatPage } from "@/api/api";
 import type { SidebarTotals } from "@/api/api.gen";
 import type { LiveEventHandlers, LiveEvents } from "@/api/events";
 import type { WorkspaceClient } from "@/api/client";
+import type { Requests } from "@/api/requests";
 import { promptsChanged, LOCAL_PREFIX, outlastsNewMessage } from "./chatState";
 import { streamsSidebarRows } from "./invalidation";
 import { coalesce, readLiveSnapshot, mergeLiveList, markLiveUpdate, upsertNewer } from "./live";
@@ -15,6 +16,7 @@ import type { ShownRun } from "@/api/runMonitorTypes";
 export function createChatQueries(
   client: WorkspaceClient,
   api: Api,
+  call: Requests["call"],
   events: WorkspaceEvents,
 ) {
   const { workspaceKey, deletedSessionIds } = client;
@@ -22,9 +24,9 @@ export function createChatQueries(
   const listChatSessionsQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("listChatSessions", projectId),
     queryFn: ({ signal, client, queryKey }) => readLiveSnapshot(client, queryKey, async (): Promise<api.ChatSession[]> => {
-      const rows = await api.listChatSessions(projectId, signal);
+      const { sessions } = await call("chats.list", null, { projectId }, signal);
       const previous = client.getQueryData<api.ChatSession[]>(queryKey);
-      return rows.filter((row) => !deletedSessionIds.has(row.id)).map((row) => ({
+      return sessions.filter((row) => !deletedSessionIds.has(row.id)).map((row) => ({
         ...row, contextUsage: row.contextUsage ?? previous?.find((old) => old.id === row.id)?.contextUsage,
       }));
     }, (incoming, current, changed) => {
@@ -49,7 +51,7 @@ export function createChatQueries(
   const listAllChatSessionsQuery = () => queryOptions({
     queryKey: workspaceKey("listAllChatSessions"),
     queryFn: async ({ signal }) =>
-      (await api.listAllChatSessions(signal)).filter((row) => !deletedSessionIds.has(row.id)),
+      (await call("chats.list", null, { scope: "all" }, signal)).sessions.filter((row) => !deletedSessionIds.has(row.id)),
     staleTime: 0,
   });
 
@@ -58,7 +60,7 @@ export function createChatQueries(
     return infiniteQueryOptions({
       queryKey,
       initialPageParam: null as string | null,
-      queryFn: ({ pageParam, signal }) => api.searchChatMessages(params, pageParam, signal),
+      queryFn: ({ pageParam, signal }) => call("search", null, { q: params.q, scope: params.scope, sessionId: params.sessionId || null, projectId: params.projectId || null, cursor: pageParam || null }, signal),
       getNextPageParam: (last) => last.cursor,
       enabled: params.q.length > 0,
       staleTime: 0,
@@ -172,7 +174,7 @@ export function createChatQueries(
 
   const citedMessageQuery = (cited: string) => queryOptions({
     queryKey: workspaceKey("citedMessage", cited),
-    queryFn: () => api.citedMessage(cited),
+    queryFn: () => call("chats.citedMessage", { cited }, null),
     staleTime: Infinity,
     retry: false,
   });
@@ -212,7 +214,7 @@ export function createChatQueries(
 
   const listProjectSwarmsQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("listProjectSwarms", projectId),
-    queryFn: ({ signal }) => api.listProjectSwarms(projectId, signal),
+    queryFn: ({ signal }) => call("swarms.list", { id: projectId }, null, signal).then((r) => r.swarms),
     staleTime: 10_000,
   });
 

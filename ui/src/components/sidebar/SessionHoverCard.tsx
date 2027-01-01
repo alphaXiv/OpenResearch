@@ -23,7 +23,7 @@ import { liveChart, type StripMonitor } from "@/components/runs/RunStrip";
 import { SummarySentence } from "@/components/runs/RunSummary";
 import { Sentence } from "@/components/runs/Sentence";
 import { useRunMonitors } from "@/hooks/useRunMonitor";
-import { harnessLabel } from "@/components/chat/ModelPicker";
+import { harnessLabel } from "@/utils/chat/modelSelection";
 import { HarnessLogo } from "@/components/settings/HarnessLogo";
 import { statusStyle } from "@/components/runs/StatusBadge";
 import { statusLabel } from "@/utils/runs/runText";

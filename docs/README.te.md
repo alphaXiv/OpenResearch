@@ -68,7 +68,7 @@ orx up
 **మీకు ఇష్టమైన కోడింగ్ ఏజెంట్‌ను ఉపయోగించండి.** OpenResearch <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
 <img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
 <img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor మరియు
+<img src="../.github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build మరియు
 <img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravityతో నేరుగా పనిచేస్తుంది.
 OpenCodeతో
 <img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,

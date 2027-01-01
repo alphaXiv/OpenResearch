@@ -5,7 +5,7 @@ import { Info, RotateCw } from "lucide-react";
 import type { Harness, PlanUsage } from "@/api/api";
 import type { PlanResets, PlanWindow, ResetCredit } from "@/api/api.gen";
 import { fmtClock } from "@/utils/i18n";
-import { harnessDisplayName } from "@/utils/chat/modelSelection";
+import { harnessDisplayName, harnessLabel } from "@/utils/chat/modelSelection";
 import { m } from "@/paraglide/messages.js";
 import { getLocale } from "@/paraglide/runtime.js";
 import { mutRefreshUsage } from "@/mutations/settings";
@@ -13,7 +13,6 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { BRAND_ICON, AgentIconTile } from "./AgentIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { HarnessSetupDialog } from "./HarnessSetupDialog";
-import { harnessLabel } from "@/components/chat/ModelPicker";
 import { harnessMark } from "@/components/chat/pickerAgents";
 import { Button, Tooltip } from "@/components/ui";
 import { showAlert } from "@/utils/showAlert";
@@ -192,7 +191,7 @@ export function useSpendReset(plan: PlanUsage, resets: PlanResets) {
       onCancel: "close",
       onConfirm: async () => {
         attempt ??= crypto.randomUUID();
-        const outcome = await workspace.api.resetUsage({ profile: plan.profile, creditId: credit?.id, attempt });
+        const { outcome } = await workspace.call("usage.reset", null, { profile: plan.profile, creditId: credit?.id, attempt });
         attempt = null;
         if (outcome === "nothingToReset") throw new Error(m.usage_reset_nothing());
         if (outcome === "noCredit") throw new Error(m.usage_reset_none_left());

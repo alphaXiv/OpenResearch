@@ -1,4 +1,4 @@
-import type { ComputeTargetId } from "@/api/api";
+import type { ComputeDefault, ComputeSettings, ComputeTargetId } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 
 export const TARGET_LABELS: Record<ComputeTargetId, () => string> = {
@@ -39,4 +39,16 @@ export function backendName(kind: string): string {
     default:
       return kind || "—";
   }
+}
+
+export function machineDefault(settings: ComputeSettings): ComputeDefault {
+  return {
+    backend: settings.configuredDefaultBackend ?? settings.defaultBackend,
+    flavor: settings.configuredDefaultFlavor ?? settings.defaultFlavor,
+  };
+}
+
+export function computeLabel(target: ComputeDefault, targetLabel: (id: ComputeTargetId) => string) {
+  const destination = targetLabel(target.backend);
+  return target.flavor ? `${destination} · ${target.flavor}` : destination;
 }

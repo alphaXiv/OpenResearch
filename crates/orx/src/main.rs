@@ -764,8 +764,7 @@ pub struct UpArgs {
     #[arg(long, hide = true)]
     pub remote_host: bool,
     /// Serve the desktop window that started this, which only restarts when asked: its
-    /// stdin is the window's lease, and end of input means the window is gone. A contract
-    /// with every window shipped (src/commands/app/FROZEN.md).
+    /// stdin is the window's lease, and end of input means the window is gone.
     #[arg(long, hide = true, conflicts_with_all = ["remote", "remote_host", "headless"])]
     pub app_window: bool,
 }

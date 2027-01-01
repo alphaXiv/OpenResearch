@@ -18,7 +18,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "@/api/api";
+import type { FileAction, Project } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/files";
 import type { ArtifactEntry, ArtifactsListing } from "@/api/api.gen";
 import { mutDeleteArtifact, mutManageArtifactFile } from "@/mutations/files";
 import { CodeView } from "./CodeView";
@@ -26,8 +27,9 @@ import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { MediaPreview, mediaPreviewKind, type MediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
+import { findArtifactEntry } from "@/utils/files/findArtifactEntry";
 import { documentAssetTarget, isExternalMarkdownTarget, resolveMarkdownTarget, splitLineSuffix, type ImageCandidate } from "@/utils/files/markdownTarget";
-import { useFileVersion } from "@/hooks/useFileVersion";
+import { useFileVersion } from "./useFileVersion";
 import {
   FileContextMenu,
   FileRenameInput,
@@ -66,17 +68,6 @@ function initialCollapsed(projectId: string): Set<string> {
   } catch {
     return new Set();
   }
-}
-
-export function findArtifactEntry(entries: ArtifactEntry[], path: string): ArtifactEntry | null {
-  for (const e of entries) {
-    if (e.path === path) return e;
-    if (e.isDir && path.startsWith(`${e.path}/`)) {
-      const hit = findArtifactEntry(e.children ?? [], path);
-      if (hit) return hit;
-    }
-  }
-  return null;
 }
 
 type PreviewKind = "markdown" | MediaPreviewKind | "text" | "download";
@@ -484,7 +475,7 @@ export function ArtifactsTab({
   const { showConfirmDialog } = useWorkspace().dialogs;
 
   const workspace = useWorkspace();
-  const { revealArtifactInManager } = workspace.api;
+  const { call } = workspace;
 
   const runtime = useRuntime();
   const storageProjectId = runtime.kind === "ssh" ? `${encodeURIComponent(runtime.session.host)}:${project.id}` : project.id;
@@ -556,7 +547,7 @@ export function ArtifactsTab({
 
   const reveal = async (path: string) => {
     try {
-      await revealArtifactInManager(project.id, path);
+      await call("artifacts.reveal", { id: project.id }, { path });
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }

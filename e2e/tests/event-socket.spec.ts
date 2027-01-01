@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { globSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import path from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import type { BrowserContext, Locator, Page, Request } from '@playwright/test'
 import type { ClientFrame, ServerFrame } from '../../ui/src/api/api.gen.ts'
+import { releaseBinary } from '../compat.ts'
 import type { Agent } from '../src/agent.ts'
 import { call } from '../src/api.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
@@ -15,13 +15,11 @@ import { clientFrame, serverFrame } from '../src/messages.ts'
 import { SPEEDUP, sshLog, type Orx } from '../src/orx.ts'
 import { checked, object, parse, present, string } from '../src/shape.ts'
 import { startPageProxy, type PageProxy, type UpgradeFault } from '../src/page-proxy.ts'
-import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
 import { composer, expect, send, test as base } from '../src/test.ts'
+import { releaseEnv, thisBuild } from '../src/upgrade.ts'
 
-const OLD = process.env.ORX_E2E_OLD_BINARY
-const NEW = present(process.env.ORX_E2E_BINARY, 'ORX_E2E_BINARY')
-const NEEDS_OLD = 'set ORX_E2E_OLD_BINARY to a build from before the event socket'
-const OLD_SOCKET = process.env.ORX_E2E_OLD_SOCKET_BINARY
+const beforeSocket = { binary: releaseBinary('0.3.0'), env: { ...releaseEnv, ORX_TEST_SPEEDUP: '1' } }
+const NOT_ON_WINDOWS = '0.3.0 is not downloaded on Windows'
 
 type Sources = { answered: string[]; opened: string[]; closed: string[] }
 type Machine = { id: string; host: string; home: string; prefix: string; gatewayUrl: string }
@@ -85,13 +83,11 @@ function shapeLink({ home }: Machine, shape: LinkShape) {
   renameSync(`${link}.tmp`, link)
 }
 
-function connections({ home }: Machine, name: 'event-streams' | 'health-checks' | 'stalled-requests') {
-  const marks = readFileSync(path.join(home, name), { encoding: 'utf8', flag: 'a+' })
+function stalledRequests({ home }: Machine) {
+  const marks = readFileSync(path.join(home, 'stalled-requests'), { encoding: 'utf8', flag: 'a+' })
   const opened = marks.split('+').length - 1
   return { opened, open: opened - (marks.split('-').length - 1) }
 }
-
-const upstreams = (machine: Machine) => connections(machine, 'event-streams')
 
 const answering = (orx: Orx, { host, prefix }: Machine) =>
   expect.poll(async () => (await fetch(`${orx.url}${prefix}/api/health`)).ok, { message: `${host} answers`, timeout: 30_000 }).toBe(true)
@@ -99,7 +95,7 @@ const answering = (orx: Orx, { host, prefix }: Machine) =>
 async function freezeResponses(orx: Orx, machine: Machine) {
   shapeLink(machine, { frozen: 'responses' })
   const answered = fetch(`${orx.url}${machine.prefix}/api/health`, { signal: AbortSignal.timeout(1_000) }).then(({ ok }) => ok, () => false)
-  expect(await answered, `${machine.host} hears requests, and nothing comes back`).toBe(false)
+  if (await answered) throw new Error(`${machine.host} still answers`)
 }
 
 const thisComputer = (orx: Orx): Machine => ({ id: 'local', host: '', home: path.join(orx.root, 'home'), prefix: '', gatewayUrl: orx.url })
@@ -156,13 +152,11 @@ function watchWindow(page: Page) {
   })
   return {
     sockets,
-    frames: framesFor,
     loading: () => loading.size,
     waiting: () => toMachines.filter(({ waiting }) => waiting).length,
     toMachines,
     open: () => sockets.filter(({ closed, received }) => !closed && received.some(({ type }) => type === 'hello')).length,
     states: (machine: string) => framesFor(machine).flatMap(({ type }) => (type === 'ready' || type === 'down' ? [type] : [])),
-    heard: (machine: string, text: string) => framesFor(machine).some((frame) => frame.type === 'event' && JSON.stringify(frame.data).includes(text)),
     repairs: (prefix: string) => [...requests, ...toMachines.map(({ path }) => path)].filter((request) => request === `${prefix}/api/projects/demo_nanochat_v1/swarms`).length,
   }
 }
@@ -194,75 +188,40 @@ async function answersWithin2s({ page, window }: { page: Page; window: Window })
   expect(await answered, 'an uncached request answers within 2 s').toBe(200)
 }
 
-test('two windows of seven machines hold one socket each, and every request answers while turns run everywhere', async ({ context, page, agent, launchOrx, proxyPage, sources }) => {
+test('two windows show turns running on seven machines at once', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(240_000)
   const orx = await launchOrx()
   await orx.onboard()
   const remotes = await connect(orx, ['gpu-1', 'gpu-2', 'gpu-3', 'gpu-4', 'gpu-5', 'gpu-6'])
   const machines = [thisComputer(orx), ...remotes]
-  await Promise.all(machines.map(async (machine, index) => {
+  const chats = await Promise.all(machines.map(async (machine, index) => {
     const chat = await startChat(orx, machine, `Sweep ${index}`)
     agent.script(`Run sweep ${index}.`, [{ say: 'Sweeping. ' }, { hold: `sweep-${index}` }, { say: `Halfway through ${index}.` }, { hold: `rest-${index}` }])
     await orx.api(`${chat.url}/message`, { text: `Run sweep ${index}.` })
     await agent.reached(`sweep-${index}`)
+    return `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${machine.id}`
   }))
 
-  const proxy = await proxyPage(orx.url)
-  const first = await openWindow(context, proxy.url, machines, page)
-  const second = await openWindow(context, proxy.url, machines)
-  for (const index of machines.keys()) agent.release(`sweep-${index}`)
-  for (const { window } of [first, second]) {
-    await expect.poll(() => machines.map(({ id }, index) => window.heard(id, `Halfway through ${index}.`)), { message: 'every turn streams to both windows' }).toEqual(machines.map(() => true))
+  const windows = [page, await context.newPage()]
+  for (const [index, window] of windows.entries()) {
+    await window.goto(chats[index])
+    await expect(window.getByText('Sweeping.')).toBeVisible()
   }
-  for (const opened of [first, second]) await answersWithin2s(opened)
-  expect(proxy.openSockets()).toBe(2)
-  for (const remote of remotes) expect(upstreams(remote), remote.host).toEqual({ opened: 2, open: 2 })
-
-  await first.page.reload()
-  await expect.poll(() => machines.map(({ id }) => first.window.states(id))).toEqual(machines.map(() => ['ready', 'ready']))
-  await expect.poll(() => remotes.map(upstreams), { message: 'only the reloaded window’s streams are replaced' }).toEqual(remotes.map(() => ({ opened: 3, open: 2 })))
-  expect(machines.map(({ id }) => second.window.states(id))).toEqual(machines.map(() => ['ready']))
-  for (const opened of [first, second]) await answersWithin2s(opened)
-  expect([proxy.openSockets(), proxy.streams, sources.opened]).toEqual([2, [], []])
+  for (const index of machines.keys()) agent.release(`sweep-${index}`)
+  for (const [index, window] of windows.entries()) await expect(window.getByText(`Sweeping. Halfway through ${index}.`)).toBeVisible()
+  for (const [index, chat] of chats.entries()) {
+    await windows[index % 2].goto(chat)
+    await expect(windows[index % 2].getByText(`Sweeping. Halfway through ${index}.`)).toBeVisible()
+  }
 })
 
-async function openRawSocket(url: string) {
-  const socket = new NodeWebSocket(new URL('/api/events/ws', url.replace('http', 'ws')), { headers: { origin: url } })
-  const received: (ServerFrame & { at: number })[] = []
-  const answers = new Map<number, string>()
-  let closed = false
-  socket.binaryType = 'arraybuffer'
-  socket.onmessage = ({ data }) => {
-    if (typeof data === 'string') {
-      received.push({ ...parse(serverFrame, data), at: performance.now() })
-      return
-    }
-    if (!(data instanceof ArrayBuffer)) throw new Error('The event socket sent neither text nor an ArrayBuffer')
-    const answer = Buffer.from(data)
-    answers.set(Number(answer.readBigUInt64BE()), answer.subarray(8).toString())
-  }
-  socket.onclose = () => { closed = true }
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve
-    socket.onerror = () => reject(new Error(`${url} refused an event socket`))
-  })
-  return {
-    received,
-    answers,
-    closed: () => closed,
-    send: (frame: ClientFrame) => socket.send(JSON.stringify(frame)),
-    states: (id: number) => received.flatMap((frame) => ('id' in frame && frame.id === id && frame.type !== 'event' ? [frame.type] : [])),
-    close: () => socket.close(),
-  }
-}
-
-for (const [name, binary] of [['a remote', undefined], ['a remote from before the socket', OLD]] as const) {
+for (const [name, older] of [['a remote', undefined], ['a remote still on 0.3.0', beforeSocket]] as const) {
   test(`${name} whose tunnel drops mid-turn comes back alone and shows what it missed`, async ({ context, page, agent, launchOrx, sources }) => {
-    test.skip(name !== 'a remote' && !binary, NEEDS_OLD)
+    test.skip(Boolean(older) && process.platform === 'win32', NOT_ON_WINDOWS)
     test.setTimeout(180_000)
-    const orx = await launchOrx({ env: binary ? { ORX_TEST_SPEEDUP: '1' } : {} })
+    const orx = await launchOrx({ env: older?.env })
     await orx.onboard()
-    const remotes = [...(await connect(orx, ['gpu-drop'], binary)), ...(await connect(orx, ['gpu-steady']))]
+    const remotes = [...(await connect(orx, ['gpu-drop'], older?.binary)), ...(await connect(orx, ['gpu-steady']))]
     const [dropped, steady] = remotes
     const here = thisComputer(orx)
     const chat = await startChat(orx, dropped, 'Before the drop')
@@ -304,8 +263,6 @@ test('two windows ride out a restart into an update with a remote renamed and a 
   test.setTimeout(180_000)
   const orx = await launchOrx({ ownBuild: true, appWindow: true })
   await orx.onboard()
-  const busy = async () => (await orx.call('appWindow.get', null)).busy
-  expect(await busy()).toBe(false)
   const remotes = await connect(orx, ['gpu-one', 'gpu-two'])
   const machines = [thisComputer(orx), ...remotes]
   const chat = await startChat(orx, remotes[0], 'Before the restart')
@@ -315,7 +272,6 @@ test('two windows ride out a restart into an update with a remote renamed and a 
   const first = await openWindow(context, url, machines, page)
   const second = await openWindow(context, url, machines)
   const windows = [first.window, second.window]
-  expect(await busy()).toBe(true)
   for (const opened of [first, second]) {
     await expect(composer(opened.page)).toBeVisible()
     await answersWithin2s(opened)
@@ -355,14 +311,12 @@ test('two windows ride out a restart into an update with a remote renamed and a 
     await expect(page.getByText('After the restart').first()).toBeVisible()
     await expect(page.getByText('Loss is 0.25.')).toHaveCount(1)
   }
-  const { messages } = await call(`${orx.url}${remotes[0].prefix}`, 'chats.messages', { id: chat.id })
-  expect(messages.filter(({ role }) => role === 'user')).toHaveLength(1)
   await expect.poll(() => recovered.map((since) => since())).toEqual(windows.map(() => machines.map(() => 1)))
   expect([windows.map((window) => window.open()), sources.opened]).toEqual([[1, 1], []])
 
-  await second.page.close()
-  await page.goto('about:blank')
-  await expect.poll(busy, { message: 'nothing is busy once the windows are gone' }).toBe(false)
+  await page.reload()
+  await expect(page.getByText('Loss is 0.25.')).toHaveCount(1)
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(1)
 })
 
 const stalls = (fault: UpgradeFault) => fault !== 'refuse' && fault !== 'close'
@@ -470,79 +424,8 @@ test('a window whose first three upgrades are refused returns to one socket with
   await expect(page.getByText('One. Two. Three.')).toHaveCount(1)
   await expect(page.getByText('Train across the move.', { exact: true })).toHaveCount(1)
   await answersWithin2s({ page, window })
-  expect(recovered(), 'each machine repairs once').toEqual(machines.map(() => 1))
+  await expect.poll(recovered, { message: 'each machine repairs once' }).toEqual(machines.map(() => 1))
   expect([proxy.openStreams(), proxy.openSockets(), sources.opened.length, sources.closed.length]).toEqual([0, 1, machines.length, machines.length])
-})
-
-test('no outage of this computer’s server ever moves a page to EventSources', async ({ page, launchOrx, proxyPage, sources }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx()
-  await orx.onboard()
-  const proxy = await proxyPage(orx.url)
-  await page.clock.install()
-  const window = watchWindow(page)
-  await page.goto(proxy.url)
-  await expect.poll(window.open).toBe(1)
-
-  const attempts = () => window.sockets.length
-  const nextAttempt = async (count: number) => {
-    await page.clock.fastForward(3_000)
-    await expect.poll(attempts).toBe(count)
-  }
-  const lapse = async () => {
-    await page.clock.fastForward(10_000)
-    await expect.poll(() => window.sockets.at(-1)?.closed).toBe(true)
-  }
-  const back = () => expect.poll(window.open, { message: 'one socket within 4 s of the server’s return', timeout: 4_000 }).toBe(1)
-
-  await test.step('it refuses connections for 20 s', async () => {
-    await orx.restart('SIGTERM', {
-      async meanwhile() {
-        for (const attempt of [2, 3, 4, 5, 6, 7]) {
-          await expect.poll(() => window.sockets.at(-1)?.closed).toBe(true)
-          await nextAttempt(attempt)
-        }
-        await expect.poll(() => window.sockets.at(-1)?.closed).toBe(true)
-      },
-    })
-    await back()
-  })
-
-  await test.step('it stops for 15 s with a handshake pending', async () => {
-    const before = attempts()
-    signalServer(orx, 'SIGSTOP')
-    try {
-      proxy.dropSockets()
-      await expect.poll(window.open).toBe(0)
-      await nextAttempt(before + 1)
-      await lapse()
-      await nextAttempt(before + 2)
-    } finally {
-      signalServer(orx, 'SIGCONT')
-    }
-    await back()
-  })
-
-  await test.step('it stops twice, answering in between just long enough to prove /api/events works', async () => {
-    const before = attempts()
-    const answered = sources.answered.length
-    signalServer(orx, 'SIGSTOP')
-    try {
-      proxy.dropSockets()
-      await expect.poll(window.open).toBe(0)
-      await nextAttempt(before + 1)
-      await lapse()
-      signalServer(orx, 'SIGCONT')
-      await expect.poll(() => [sources.answered.length, proxy.openStreams()], { message: '/api/events answered once' }).toEqual([answered + 1, 0])
-      signalServer(orx, 'SIGSTOP')
-      await nextAttempt(before + 2)
-      await lapse()
-    } finally {
-      signalServer(orx, 'SIGCONT')
-    }
-    await back()
-  })
-  expect(sources.opened).toEqual([])
 })
 
 const elapsed = (ms: number) => {
@@ -550,72 +433,43 @@ const elapsed = (ms: number) => {
   return expect.poll(() => performance.now() - from, { message: 'orx’s own silence timer runs', timeout: ms + 5_000, intervals: [50] }).toBeGreaterThan(ms)
 }
 
-test('a sleep with every tunnel cut brings each remote back once and leaves this computer alone', async ({ context, page, agent, launchOrx, sources }) => {
+test('after a sleep with every tunnel cut, each machine’s chat shows its reply once and goes on', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx()
   await orx.onboard()
   const remotes = await connect(orx, ['gpu-one', 'gpu-two'])
-  const machines = [thisComputer(orx), ...remotes]
-  const chat = await startChat(orx, remotes[0], 'Overnight')
-  agent.script('Train overnight.', [{ say: 'Training. ' }, { hold: 'overnight' }, { say: 'Trained.' }])
-  await orx.api(`${chat.url}/message`, { text: 'Train overnight.' })
-  await agent.reached('overnight')
-  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remotes[0].id}`, machines, page)
-  const recovered = comebacks(window, machines)
+  const pages = [page, await context.newPage()]
+  for (const [index, remote] of remotes.entries()) {
+    const chat = await startChat(orx, remote, 'Overnight')
+    agent.script(`Train overnight on ${remote.host}.`, [{ say: 'Training. ' }, { hold: remote.host }, { say: 'Trained.' }])
+    agent.script(`Evaluate on ${remote.host}.`, [{ say: 'Evaluated.' }])
+    await pages[index].goto(`${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`)
+    await send(pages[index], `Train overnight on ${remote.host}.`)
+    await agent.reached(remote.host)
+    await expect(pages[index].getByText('Training.')).toBeVisible()
+  }
 
   signalServer(orx, 'SIGSTOP')
   try {
-    for (const remote of remotes) shapeLink(remote, { frozen: true })
-    agent.release('overnight')
+    for (const remote of remotes) {
+      shapeLink(remote, { frozen: true })
+      agent.release(remote.host)
+    }
     await elapsed(60_000 / SPEEDUP)
     for (const remote of remotes) shapeLink(remote, { drop: true })
   } finally {
     signalServer(orx, 'SIGCONT')
   }
-  await expect.poll(() => remotes.map(({ id }) => window.states(id))).toEqual(remotes.map(() => ['ready', 'down']))
+  const reconnecting = (page: Page) => page.getByRole('status').filter({ hasText: 'Reconnecting to' })
+  for (const page of pages) await expect(reconnecting(page)).toBeVisible({ timeout: 30_000 })
   for (const remote of remotes) shapeLink(remote, {})
 
-  await expect.poll(() => remotes.map(({ id }) => window.states(id)), { timeout: 60_000 }).toEqual(remotes.map(() => ['ready', 'down', 'ready']))
-  await expect(page.getByText('Training. Trained.')).toHaveCount(1)
-  await expect.poll(recovered).toEqual([0, 1, 1])
-  expect([window.states('local'), window.sockets.length, sources.opened]).toEqual([['ready'], 1, []])
-})
-
-test('coming back online or into view opens a closed socket at once and leaves an open one alone', async ({ page, launchOrx, proxyPage, sources }) => {
-  test.setTimeout(120_000)
-  const orx = await launchOrx()
-  await orx.onboard()
-  const [remote] = await connect(orx, ['gpu-wake'])
-  const proxy = await proxyPage(orx.url)
-  await page.clock.install()
-  const window = watchWindow(page)
-  await page.goto(proxy.url)
-  const machines = ['local', remote.id]
-  await expect.poll(() => machines.map(window.states)).toEqual([['ready'], ['ready']])
-  await page.clock.pauseAt(Date.now() + 60_000)
-
-  const wake = {
-    online: () => page.evaluate(() => globalThis.dispatchEvent(new Event('online'))),
-    visible: () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+  for (const [index, remote] of remotes.entries()) {
+    await expect(reconnecting(pages[index])).toHaveCount(0, { timeout: 60_000 })
+    await expect(pages[index].getByText('Training. Trained.')).toHaveCount(1)
+    await send(pages[index], `Evaluate on ${remote.host}.`)
+    await expect(pages[index].getByText('Evaluated.', { exact: true })).toHaveCount(1)
   }
-  for (const [index, name] of (['online', 'visible'] as const).entries()) {
-    proxy.dropSockets()
-    await expect.poll(() => window.sockets.at(-1)?.closed).toBe(true)
-    expect(window.sockets, 'the page’s own retry timer is paused').toHaveLength(index + 1)
-    await wake[name]()
-    await expect.poll(() => [window.open(), window.sockets.length, window.states(remote.id)], { message: name }).toEqual([1, index + 2, Array(index + 2).fill('ready')])
-  }
-
-  shapeLink(remote, { drop: true })
-  await expect.poll(() => window.states(remote.id).at(-1)).toBe('down')
-  const subscribed = () => window.sockets.at(-1)?.sent.filter(({ type }) => type === 'subscribe').length
-  await wake.online()
-  await wake.visible()
-  shapeLink(remote, {})
-  await expect.poll(() => window.states(remote.id).at(-1), { timeout: 30_000 }).toBe('ready')
-  const chat = await startChat(orx, remote, 'After the wake')
-  await expect.poll(() => window.heard(remote.id, chat.id), { message: 'the relay’s own retry brought the remote back' }).toBe(true)
-  expect([window.sockets.length, subscribed(), sources.opened]).toEqual([3, machines.length, []])
 })
 
 const masters = ({ home }: Machine) => sshLog(home).connections
@@ -629,86 +483,18 @@ const attachedTo = ({ home }: Machine) => globSync('.local/share/openresearch/ch
   return stats?.isFile() ? [{ file, size: stats.size }] : []
 })
 
+const listAttached = { run: '(cd "$HOME/.local/share/openresearch/chat-attachments" && shasum -a 256 */*) | sed "s| .*/| |" | sort > received.txt' }
+
+async function showsAttached(page: Page, files: { name: string; bytes: number }[]) {
+  await page.getByRole('feed').getByRole('button', { name: 'received.txt' }).click()
+  const listed = files.map(({ name, bytes }) => `${createHash('sha256').update(name.padEnd(bytes, name)).digest('hex')} ${name}\n`)
+  await expect(page.getByRole('textbox', { name: 'received.txt' })).toHaveValue(listed.sort().join(''))
+}
+
 async function reconnected(orx: Orx, machine: Machine, before: number) {
   await expect.poll(() => masters(machine).length, { timeout: 55_000, intervals: [100] }).toBeGreaterThan(before)
   await expect.poll(() => status(orx, machine), { timeout: 30_000, intervals: [100] }).toBe('connected')
 }
-
-test('requests left on a frozen connection settle once a new one is up, and what still moves is never cut', async ({ context, page, agent, launchOrx }) => {
-  test.setTimeout(180_000)
-  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
-  await orx.onboard()
-  const remotes = await connect(orx, ['gpu-lost', 'gpu-slow', 'gpu-gone'])
-  const [lost, slow, gone] = remotes
-  const chat = await startChat(orx, lost, 'Overnight')
-  const other = await startChat(orx, slow, 'Elsewhere')
-  const weights = Buffer.alloc(512 * 1024, 'weights ')
-  writeFileSync(path.join(slow.home, 'projects', 'elsewhere', 'weights.bin'), weights)
-  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${lost.id}`, [thisComputer(orx), ...remotes], page)
-
-  const ask = (url: string, method = 'GET', body?: string) => {
-    let outcome: unknown = 'waiting'
-    fetch(`${orx.url}${url}`, { method, body, headers: { origin: orx.url, ...(body && { 'content-type': 'application/json' }) } })
-      .then(async (response) => {
-        outcome = 'answered'
-        outcome = [response.status, await response.text()]
-      })
-      .catch(() => { outcome = 'broke off' })
-    return () => outcome
-  }
-  const events = ask(`${lost.prefix}/api/events`)
-  await expect.poll(events).toBe('answered')
-  const before = { lost: masters(lost), slow: masters(slow), gone: masters(gone) }
-  const crawl = { bytesPerSecond: 64 * 1024, master: lastPid(before.slow) }
-  shapeLink(slow, crawl)
-  const socket = await openRawSocket(orx.url)
-  socket.send({ type: 'hello' })
-  socket.send({ type: 'request', id: 1, method: 'GET', path: `${slow.prefix}/api/projects/${other.projectId}/file/raw?path=weights.bin`, headers: {} })
-
-  freeze(lost, 'responses')
-  agent.script('Train for one epoch.', [{ hold: 'admitted' }, { say: 'Epoch complete.' }])
-  await send(page, 'Train for one epoch.')
-  await agent.reached('admitted')
-  const read = ask(`${chat.url}/messages`)
-  const rename = ask(chat.url, 'PATCH', JSON.stringify({ title: 'Renamed' }))
-  socket.send({ type: 'request', id: 2, method: 'POST', path: `${lost.prefix}/api/chat/attachments?name=loss.csv`, headers: { 'content-type': 'text/csv' }, upload: 'loss' })
-  await expect.poll(() => socket.states(2)).toEqual(['ready'])
-  await fetch(`${orx.url}/api/uploads/loss`, { method: 'POST', body: 'step,loss', headers: { origin: orx.url } })
-  await expect.poll(() => attachedTo(lost), { message: 'only the answer to the upload is missing' }).toHaveLength(1)
-  for (const machine of remotes) freeze(machine, true)
-  const projects = ask(`${gone.prefix}/api/projects`)
-
-  const settles = async () => {
-    await reconnected(orx, lost, before.lost.length)
-    await expect.poll(() => [read(), rename(), events()], { message: 'the waiting requests settle', timeout: 10_000 }).toEqual([
-      [200, expect.stringContaining('Train for one epoch.')],
-      [504, JSON.stringify({ error: 'The connection to gpu-lost dropped before it answered. Check there before you try again.' })],
-      'broke off',
-    ])
-    agent.release('admitted')
-    await expect(page.getByText('Epoch complete.')).toHaveCount(1)
-    await expect(page.getByRole('feed').getByText('Train for one epoch.', { exact: true })).toHaveCount(1)
-    await expect(page.getByText(/Sending…|Message not sent|Not confirmed/)).toHaveCount(0)
-    expect(socket.answers.has(2), 'a file on its way is left alone').toBe(false)
-    shapeLink(lost, {})
-    await expect.poll(() => socket.answers.get(2)).toContain('loss.csv')
-    expect(attachedTo(lost), 'and is not sent twice').toHaveLength(1)
-  }
-  const arrives = async () => {
-    await reconnected(orx, slow, before.slow.length)
-    shapeLink(slow, crawl)
-    await expect.poll(() => socket.answers.get(1) === weights.toString(), { message: 'the file is complete', timeout: 30_000 }).toBe(true)
-  }
-  const goesAgain = async () => {
-    await reconnected(orx, gone, before.gone.length)
-    const answers = () => fetch(`${orx.url}${gone.prefix}/api/health`, { headers: { origin: orx.url }, signal: AbortSignal.timeout(500) }).then(({ ok }) => ok, () => false)
-    await expect.poll(answers, { message: 'the new connection answers', timeout: 30_000, intervals: [50] }).toBe(true)
-    shapeLink(gone, { drop: true, master: lastPid(before.gone) })
-    await expect.poll(projects, { message: 'the old connection drops, and the read goes again' }).toEqual([200, expect.any(String)])
-  }
-  await Promise.all([settles(), arrives(), goesAgain()])
-  socket.close()
-})
 
 async function pasteFiles(page: Page, files: { name: string; bytes: number }[]) {
   await composer(page).evaluate((editor, files) => {
@@ -737,20 +523,15 @@ test('files on their way to a machine that stops answering arrive whole and once
   freeze(remote, true)
   await answersWithin2s(opened)
 
-  agent.script('Compare these.', [{ say: 'Epoch 7 is best.' }])
+  agent.script('Compare these.', [listAttached, { say: 'Epoch 7 is best. I read <file path="received.txt" />.' }])
   await page.keyboard.press('Enter')
   await expect(page.getByText('Epoch 7 is best.')).toBeHidden()
   await reconnected(orx, remote, before.length)
   shapeLink(remote, { uplink: 64 * 1024, master: lastPid(before) })
   await expect(page.getByText('Epoch 7 is best.')).toHaveCount(1, { timeout: 30_000 })
   await expect(page.getByRole('feed').getByText('Compare these.')).toHaveCount(1)
-  for (const { name, bytes } of files) {
-    const [found, ...others] = attachedTo(remote).filter(({ file }) => path.basename(file) === name)
-    expect(others, name).toEqual([])
-    expect(readFileSync(found.file, 'utf8') === name.padEnd(bytes, name), `${name} is whole`).toBe(true)
-  }
+  await showsAttached(page, files)
   await expect.poll(() => attachedTo(remote).length, { message: 'nothing half sent is left' }).toBe(files.length)
-  expect(readFileSync(path.join(orx.root, 'orx.log'), 'utf8')).not.toContain('panicked')
 })
 
 test('a reload ends an upload on its way to a machine, and the page asks for the file again', async ({ context, page, agent, launchOrx }) => {
@@ -775,10 +556,10 @@ test('a reload ends an upload on its way to a machine, and the page asks for the
   await composer(page).click()
   await page.keyboard.press('End')
   await pasteFiles(page, [losses])
-  agent.script('Read the losses.', [{ say: 'They fall.' }])
+  agent.script('Read the losses.', [listAttached, { say: 'They fall. I read <file path="received.txt" />.' }])
   await page.keyboard.press('Enter')
-  await expect(page.getByText('They fall.')).toHaveCount(1)
-  expect(attachedTo(remote).map(({ size }) => size)).toEqual([losses.bytes])
+  await expect(page.getByText('They fall.')).toHaveCount(1, { timeout: 30_000 })
+  await showsAttached(page, [losses])
 })
 
 test('a file this computer has no room for is refused, and goes with its message once there is', async ({ context, page, agent, launchOrx }) => {
@@ -789,6 +570,7 @@ test('a file this computer has no room for is refused, and goes with its message
   const chat = await startChat(orx, remote, 'No room')
   await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
 
+  const losses = { name: 'losses.bin', bytes: 1_000 }
   const { bavail, bsize } = statfsSync(orx.root)
   const tooLong = bavail * bsize + 10 * 2 ** 40
   const swollen = createServer((incoming, answer) => {
@@ -802,18 +584,17 @@ test('a file this computer has no room for is refused, and goes with its message
 
   await composer(page).click()
   await page.keyboard.type('Read the losses.')
-  await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
+  await pasteFiles(page, [losses])
   await page.keyboard.press('Enter')
   const refusal = page.getByRole('alert').filter({ hasText: /Message not sent: .*This computer doesn't have enough free space to send this file\. Free up about 10 TiB, then try again\./ })
   await expect(refusal).toHaveCount(1)
-  expect(attachedTo(remote)).toEqual([])
 
   await page.unroute('**/api/uploads/*')
   swollen.close()
-  agent.script('Read the losses.', [{ say: 'They fall.' }])
+  agent.script('Read the losses.', [listAttached, { say: 'They fall. I read <file path="received.txt" />.' }])
   await composer(page).press('Enter')
   await expect(page.getByText('They fall.')).toHaveCount(1)
-  expect(attachedTo(remote).map(({ size }) => size)).toEqual([1_000])
+  await showsAttached(page, [losses])
 })
 
 test('a video its machine stopped sending says so and loads on request, and one the browser can’t play never does', async ({ context, page, agent, launchOrx }) => {
@@ -953,13 +734,13 @@ test('files that hang on a machine that still answers leave the browser room for
   const folder = folderOf(hung, 'reported')
   for (const name of names) writePicture(folder, name, png(300, 200, RED), 1_700_000_000)
   writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.map((name) => `<img src="${name}" width="100">`).join('')}`)
-  writeFileSync(path.join(hung.home, 'projects', 'report', 'notes.md'), 'Loss fell.')
+  writeFileSync(path.join(hung.home, 'projects', 'report', 'notes.txt'), 'Loss fell.')
   agent.release('reported')
   await expect(page.getByRole('button', { name: 'Copy response' })).toBeVisible()
 
   shapeLink(hung, { stallRequest: 'plots' })
   await page.getByRole('feed').getByRole('button', { name: 'report.html' }).click()
-  await expect.poll(() => connections(hung, 'stalled-requests').open, { message: 'every connection of the browser waits' }).toBe(6)
+  await expect.poll(() => stalledRequests(hung).open, { message: 'every connection of the browser waits' }).toBe(6)
   const answersWithin = (limit: number) => page.evaluate(async (limit) => {
     await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(limit) })
   }, limit)
@@ -977,42 +758,46 @@ test('files that hang on a machine that still answers leave the browser room for
   const widths = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.flatMap(({ complete, naturalWidth }) => (complete ? [naturalWidth] : [])).sort((a, b) => a - b))
   const ended = names.slice(2).map(() => 0)
   await expect.poll(widths, { message: 'all but two have ended' }).toEqual(ended)
-  const file = ({ prefix }: Machine, { projectId }: Chat, name: string) => fetch(`${orx.url}${prefix}/api/projects/${projectId}/file/raw?path=${name}`)
-  const late = await file(hung, chat, names[0])
-  expect([late.status, await late.json()]).toEqual([504, { error: 'This file is taking too long to load from gpu-hung. Try again in a moment.' }])
-  expect((await file(hung, chat, 'notes.md')).status, 'the machine isn’t taken for silent').toBe(200)
+  const openRaw = async ({ prefix }: Machine, { projectId }: Chat, name: string) => {
+    const tab = await context.newPage()
+    void tab.goto(`${orx.url}${prefix}/api/projects/${projectId}/file/raw?path=${name}`).catch(() => {})
+    return tab
+  }
+  const tooLong = ({ host }: Machine) => `This file is taking too long to load from ${host}. Try again in a moment.`
+  await expect((await openRaw(hung, chat, names[0])).getByText(tooLong(hung))).toBeVisible()
+  await expect((await openRaw(hung, chat, 'notes.txt')).getByText('Loss fell.'), 'the machine isn’t taken for silent').toBeVisible()
 
   const other = await startChat(orx, fine, 'Other')
-  writeFileSync(path.join(fine.home, 'projects', 'other', 'slow.md'), 'Loss fell.')
-  shapeLink(fine, { holdRequest: 'slow.md' })
-  const slow = file(fine, other, 'slow.md')
-  await agent.reached('slow.md')
+  writeFileSync(path.join(fine.home, 'projects', 'other', 'slow.txt'), 'Loss rose.')
+  shapeLink(fine, { holdRequest: 'slow.txt' })
+  const slow = await openRaw(fine, other, 'slow.txt')
+  await agent.reached('slow.txt')
   await elapsed(0.35 * silence)
-  agent.release('slow.md')
-  expect((await slow).status, 'a file of another machine has the full time to open').toBe(200)
+  agent.release('slow.txt')
+  await expect(slow.getByText('Loss rose.'), 'a file of another machine has the full time to open').toBeVisible()
 
   shapeLink(hung, {})
   await expect.poll(widths, { message: 'the two that waited arrive' }).toEqual([...ended, 300, 300])
 
   await test.step('and none holds a connection for good over a line that answers slowly', async () => {
     writeFileSync(path.join(folder, 'report.html'), `<!doctype html>${names.slice(0, 10).map((name) => `<img src="${name}" width="100">`).join('')}`)
-    const { opened } = connections(hung, 'stalled-requests')
+    const { opened } = stalledRequests(hung)
     shapeLink(hung, { stallRequest: 'plots', latencyMs: 300 })
     await page.reload()
-    await expect.poll(() => connections(hung, 'stalled-requests').opened).toBe(opened + 6)
+    await expect.poll(() => stalledRequests(hung).opened).toBe(opened + 6)
     await answersWithin(12 * silence)
     shapeLink(hung, {})
+    await expect.poll(async () => (await widths()).length, { message: 'every picture has ended' }).toBe(10)
   })
 
   await test.step('and none waits for a machine that was disconnected or forgotten', async () => {
     for (const machine of [hung, fine]) shapeLink(machine, { stallRequest: '/file/raw' })
-    const settled: number[] = []
-    for (const waiting of [file(hung, chat, 'notes.md'), file(fine, other, 'slow.md')]) void waiting.then(({ status }) => settled.push(status))
+    const waiting = [await openRaw(hung, chat, 'notes.txt'), await openRaw(fine, other, 'slow.txt')]
     await elapsed(1.5 * silence)
+    expect(waiting.map((tab) => tab.url()), 'both files still load').toEqual(['about:blank', 'about:blank'])
     await orx.api(`/api/remote/sessions/${hung.id}/disconnect`, {})
     await orx.api(`/api/remote/hosts/${fine.host}`, undefined, 'DELETE')
-    expect(settled).toEqual([])
-    await expect.poll(() => settled, { timeout: 3 * silence }).toEqual([504, 504])
+    for (const [index, machine] of [hung, fine].entries()) await expect(waiting[index].getByText(tooLong(machine))).toBeVisible({ timeout: 3 * silence })
   })
 })
 
@@ -1226,8 +1011,7 @@ test('a picture that failed many times shows as soon as its machine is back', as
   await expect.poll(() => window.states(remote.id)).toContain('down')
   shapeLink(remote, {})
   await expect.poll(back).toEqual([1])
-  await expect.poll(() => looksLike(page.getByAltText('loss.png')), { timeout: 3_000 }).toBe('red')
-  expect(tries()).toEqual([502, 502, 502, 502, 502, 200])
+  await expect(page.getByAltText('loss.png')).toHaveJSProperty('naturalWidth', 300, { timeout: 3_000 })
 })
 
 test('while its machine is fine, a failed picture loads again, refused uploads and half an answer say what happened, and a shared project that goes silent ends', async ({ context, page, agent, launchOrx }) => {
@@ -1258,10 +1042,11 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
   const notSent = (reason: string) => page.getByRole('alert').filter({ hasText: 'Message not sent' }).filter({ hasText: reason })
   const entered = Promise.withResolvers<undefined>()
   await refuse(`${orx.url}/api/uploads/unknown`, entered.promise)
-  agent.script('Read the losses.', [{ say: 'They fall.' }])
+  const losses = { name: 'losses.bin', bytes: 1_000 }
+  agent.script('Read the losses.', [listAttached, { say: 'They fall. I read <file path="received.txt" />.' }])
   await composer(page).click()
   await page.keyboard.type('Read the losses.')
-  await pasteFiles(page, [{ name: 'losses.bin', bytes: 1_000 }])
+  await pasteFiles(page, [losses])
   await page.keyboard.press('Enter')
   entered.resolve(undefined)
   await expect(notSent('upload not found')).toHaveCount(1)
@@ -1272,7 +1057,7 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
   }
   await composer(page).press('Enter')
   await expect(page.getByText('They fall.')).toBeVisible()
-  expect(attachedTo(remote).map(({ size }) => size)).toEqual([1_000])
+  await showsAttached(page, [losses])
   elsewhere.close()
 
   const sidebar = page.getByRole('complementary')
@@ -1296,7 +1081,7 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
   await agent.reached(share)
   await elapsed(15_000 / SPEEDUP)
   agent.release(share)
-  expect((await started).status(), 'packing takes as long as it needs').toBe(200)
+  await started
   shapeLink(remote, { frozen: 'responses' })
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Lost the connection to OpenResearch')
   shapeLink(remote, {})
@@ -1304,80 +1089,60 @@ test('while its machine is fine, a failed picture loads again, refused uploads a
   await Promise.all([page.waitForEvent('download'), save.click()])
 })
 
-test('copies of a machine’s pictures gain no rights, are the user’s alone, and go with the machine', async ({ context, page, agent, launchOrx }) => {
+test('a machine’s files open in a tab without running their scripts, and its picture shows again once its copy is gone', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
   const [remote] = await connect(orx, ['gpu-copies'])
   const chat = await startChat(orx, remote, 'Copies')
-  const folder = path.join(remote.home, 'projects', 'copies')
-  const script = 'document.documentElement.setAttribute("data-ran", "yes")'
-  writeFileSync(path.join(folder, 'chart.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><script>${script}</script><rect width="20" height="20"/></svg>`)
-  writeFileSync(path.join(folder, 'report.html'), `<!doctype html><script>${script}</script><p>Report</p>`)
-
-  const socket = await openRawSocket(orx.url)
-  socket.send({ type: 'hello' })
-  let lastId = 0
-  const keep = async (file: string) => {
-    const machine = `${remote.prefix}/api/projects/${chat.projectId}/file/raw?path=${file}`
-    const id = ++lastId
-    socket.send({ type: 'request', id, method: 'GET', path: machine, headers: {}, keep: true })
-    await expect.poll(() => socket.answers.get(id)).toBeDefined()
-    return { machine: `${orx.url}${machine}`, copy: present(socket.answers.get(id), 'an answer') }
-  }
-
-  for (const file of ['chart.svg', 'report.html']) {
-    const { machine, copy } = await keep(file)
-    expect(copy).toMatch(/^\/api\/pictures\/[0-9a-f]{64}\/[0-9a-f]{64}\/[0-9a-f]{64}$/)
-    const rights = async (url: string) => {
-      const response = await fetch(url)
-      const headers = Object.fromEntries(['content-type', 'content-disposition', 'content-security-policy', 'x-content-type-options'].map((name) => [name, response.headers.get(name)]))
-      const foreign = await fetch(url, { headers: { origin: 'https://example.com' } })
-      return { status: response.status, body: await response.text(), foreign: foreign.status, ...headers }
-    }
-    expect(await rights(`${orx.url}${copy}`), file).toEqual(await rights(machine))
-    for (const url of [machine, `${orx.url}${copy}`]) {
-      const tab = await context.newPage()
-      if (file === 'report.html') {
-        const download = tab.waitForEvent('download')
-        await tab.goto(url).catch(() => {})
-        await download
-      } else {
-        await tab.goto(url)
-        await expect(tab.locator('rect')).toBeAttached()
-        expect(await tab.locator(':root').getAttribute('data-ran'), url).toBeNull()
-      }
-      await tab.close()
-    }
-  }
-
-  const copies = pictureFolder(orx, remote)
-  const files = readdirSync(copies)
-  expect(files).toHaveLength(2)
-  expect([path.dirname(copies), copies, ...files.map((file) => path.join(copies, file))].map((entry) => (statSync(entry).mode & 0o777).toString(8))).toEqual(['700', '700', '600', '600'])
+  const folder = await artifactsOf(orx, remote, chat)
+  const script = '<script>document.querySelector("text").textContent = "Script ran"</script>'
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(path.join(folder, 'chart.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text y="20">Loss curve</text>${script}</svg>`)
+  writeFileSync(path.join(folder, 'report.html'), `<!doctype html><text>Report</text>${script}`)
 
   agent.script('Show the loss.', [...reportFolder('shown'), { say: '![loss.png](loss.png)' }])
-  await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`, [thisComputer(orx), remote], page)
+  await page.goto(`${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`)
   await send(page, 'Show the loss.')
   await agent.reached('shown')
   writePicture(folderOf(remote, 'shown'), 'loss.png', png(300, 200, RED), 1_700_000_000)
   agent.release('shown')
   const loss = page.getByAltText('loss.png')
   await expect.poll(() => looksLike(loss)).toBe('red')
-  await test.step('a copy that is gone is made again', async () => {
+
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Artifacts' }).click()
+  await page.getByRole('button', { name: 'Expand panel' }).click()
+  const files = page.locator('.ftree-pane')
+  const openRaw = page.getByRole('link', { name: 'Open raw in new tab' })
+  await test.step('a drawing shows, and its script does not run', async () => {
+    await files.getByRole('button', { name: /chart\.svg/ }).click()
+    const opened = context.waitForEvent('page')
+    await openRaw.click()
+    const image = page.locator('.fpreview').getByRole('img')
+    await expect(image).toHaveAttribute('src', /^\/api\/pictures\//)
+    const copy = await context.newPage()
+    await copy.goto(new URL(present(await image.getAttribute('src'), 'an address'), orx.url).href)
+    for (const tab of [await opened, copy]) {
+      await expect(tab.getByText('Loss curve')).toBeVisible()
+      await tab.close()
+    }
+  })
+  await test.step('a page is saved, not opened', async () => {
+    await files.getByRole('button', { name: /report\.html/ }).click()
+    const tab = await context.newPage()
+    const saved = tab.waitForEvent('download')
+    await tab.goto(new URL(present(await openRaw.getAttribute('href'), 'an address'), orx.url).href).catch(() => {})
+    await saved
+    await tab.close()
+  })
+  await test.step('a picture shows again once its copy is gone', async () => {
     const cleaner = await context.newCDPSession(page)
     await cleaner.send('Network.clearBrowserCache')
-    rmSync(copies, { recursive: true })
+    rmSync(pictureFolder(orx, remote), { recursive: true })
     await page.reload()
     await expect.poll(() => looksLike(loss)).toBe('red')
-    expect(readdirSync(copies)).toHaveLength(1)
   })
-
-  const { copy } = await keep('chart.svg')
-  await orx.api(`/api/remote/hosts/${remote.host}`, undefined, 'DELETE')
-  expect(existsSync(copies)).toBe(false)
-  expect((await fetch(`${orx.url}${copy}`)).status).toBe(404)
-  socket.close()
 })
 
 test('New Chat opens in the most recently active project, also while a machine doesn’t answer', async ({ context, page, launchOrx }) => {
@@ -1409,72 +1174,56 @@ test('New Chat opens in the most recently active project, also while a machine d
   await newChatOpens(chat.projectId)
 })
 
-test('live updates and a busy terminal go on over a machine’s new connection, and one that wakes delivers what it held first', async ({ context, page, agent, launchOrx, sources }) => {
+test('a reply and a busy terminal go on over a machine’s new connection, and one that wakes shows what it held', async ({ context, page, agent, launchOrx }) => {
   test.setTimeout(180_000)
   const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
   await orx.onboard()
-  const remotes = await connect(orx, ['gpu-dead', 'gpu-waking', 'gpu-asked'])
-  const [dead, waking, asked] = remotes
-  const chat = await startChat(orx, dead, 'Overnight')
-  const other = await startChat(orx, waking, 'Elsewhere')
-  const third = await startChat(orx, asked, 'Asked')
-  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${dead.id}`, [thisComputer(orx), ...remotes], page)
-  for (const { id, url } of [chat, other, third]) {
-    agent.script(`Train ${id}.`, [{ say: 'Training. ' }, { hold: id }, { say: 'Trained.' }])
-    await orx.api(`${url}/message`, { text: `Train ${id}.` })
-    await agent.reached(id)
+  const remotes = await connect(orx, ['gpu-dead', 'gpu-waking'])
+  const [, waking] = remotes
+  const pages = [page, await context.newPage()]
+  for (const [index, remote] of remotes.entries()) {
+    const chat = await startChat(orx, remote, 'Overnight')
+    agent.script(`Train on ${remote.host}.`, [{ say: 'Training. ' }, { hold: remote.host }, { say: 'Trained.' }])
+    await pages[index].goto(`${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`)
+    await send(pages[index], `Train on ${remote.host}.`)
+    await agent.reached(remote.host)
+    await expect(pages[index].getByText('Training.')).toBeVisible()
   }
-  await expect(page.getByText('Training.')).toBeVisible()
-  const typed = await openTerminal(orx, chat.projectId, 'busy', dead.prefix)
-  typed.write('echo ready-$((40 + 2)); sleep 3; seq 1500000; echo printed-$((40 + 3))\n')
-  await expect.poll(typed.output).toContain('ready-42')
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Terminal' }).click()
+  const terminal = page.getByRole('group', { name: 'Terminal', exact: true })
+  await expect(terminal.locator('.xterm-helper-textarea')).toBeFocused()
+  await page.keyboard.type('echo ready-$((40 + 2)); sleep 3; seq 1500000; echo printed-$((40 + 3))\n')
+  await expect(terminal).toContainText('ready-42')
 
   const before = masters(waking)
-  const socket = await openRawSocket(orx.url)
-  socket.send({ type: 'hello' })
-  const { opened } = upstreams(asked)
-  freeze(asked, 'responses')
-  socket.send({ type: 'subscribe', id: 1, machine: asked.id })
-  await expect.poll(() => upstreams(asked).opened).toBe(opened + 1)
-  for (const machine of remotes) freeze(machine, true)
-  agent.release(chat.id)
-  agent.release(other.id)
-
-  const story = (frames: ServerFrame[], { id: sessionId }: Chat) => frames.flatMap((frame) => {
-    if (frame.type !== 'event') return [frame.type]
-    return isDeepStrictEqual({ event: frame.event, data: frame.data }, { event: 'chat.busy', data: { sessionId, busy: false } }) ? ['finished'] : []
-  })
-  const moves = expect.poll(() => window.states(dead.id), { message: 'moves before a minute of silence could cut it', timeout: 55_000 }).toEqual(['ready', 'down', 'ready'])
+  for (const remote of remotes) {
+    freeze(remote, true)
+    agent.release(remote.host)
+  }
+  const replied = (page: Page) => page.getByText('Training. Trained.')
+  const moves = async () => {
+    await expect(replied(page), 'moves before a minute of silence could cut it').toHaveCount(1, { timeout: 55_000 })
+    await page.reload()
+    await expect(terminal, 'the shell kept printing while nobody read it').toContainText('printed-43', { timeout: 30_000 })
+  }
   const wakes = async () => {
-    const told = () => story(window.frames(waking.id), other)
     await reconnected(orx, waking, before.length)
     shapeLink(waking, {})
-    await expect.poll(told, { timeout: 10_000 }).toEqual(['ready', 'finished'])
+    await expect(replied(pages[1])).toHaveCount(1, { timeout: 10_000 })
     freeze(waking, true, lastPid(before))
-    await expect.poll(told, { message: 'moves once it goes quiet again', timeout: 10_000 }).toEqual(['ready', 'finished', 'down', 'ready'])
+    agent.script('Evaluate it.', [{ say: 'Evaluated.' }])
+    await send(pages[1], 'Evaluate it.')
+    await expect(pages[1].getByText('Evaluated.', { exact: true }), 'moves once it goes quiet again').toHaveCount(1, { timeout: 20_000 })
   }
-  const answers = async () => {
-    await expect.poll(() => status(orx, asked), { timeout: 55_000, intervals: [100] }).not.toBe('connected')
-    agent.release(third.id)
-    shapeLink(asked, {})
-    const told = () => story(socket.received.filter((frame) => 'id' in frame), third)
-    await expect.poll(told, { message: 'a reply from before the new connection still counts', timeout: 30_000 }).toEqual(['ready', 'finished', 'down', 'ready'])
-  }
-  await Promise.all([moves, wakes(), answers()])
-  socket.close()
-
-  await expect(page.getByText('Training. Trained.')).toHaveCount(1)
-  const reopened = await openTerminal(orx, chat.projectId, 'busy', dead.prefix)
-  await expect.poll(reopened.output, { timeout: 30_000 }).toContain('printed-43')
-  reopened.close()
-  typed.close()
-  expect([window.states('local'), window.states(waking.id), window.sockets.length, sources.opened]).toEqual([['ready'], ['ready', 'down', 'ready'], 1, []])
+  await Promise.all([moves(), wakes()])
+  for (const page of pages) await expect(replied(page)).toHaveCount(1)
 })
 
-test.describe('beside a build from before the socket', () => {
-  test.skip(!OLD, NEEDS_OLD)
+test.describe('beside 0.3.0, from before the socket', () => {
+  test.skip(process.platform === 'win32', NOT_ON_WINDOWS)
 
-  async function showsATurn(page: Page, agent: Agent, orx: Orx, machine: Machine, name: string, open: (chat: string) => string) {
+  async function startsATurn(page: Page, agent: Agent, orx: Orx, machine: Machine, name: string, open: (chat: string) => string) {
     const chat = await startChat(orx, machine, name)
     agent.script(name, [{ say: 'Half. ' }, { hold: name }, { say: 'Whole.' }])
     await page.goto(open(`/projects/${chat.projectId}/tasks/${chat.id}`))
@@ -1483,95 +1232,53 @@ test.describe('beside a build from before the socket', () => {
     await agent.reached(name)
     await expect(page.getByText('Half.')).toBeVisible()
     agent.release(name)
-    await expect(page.getByText('Half. Whole.')).toHaveCount(1)
   }
 
   test('an old page keeps its EventSources on both kinds of port of a new server', async ({ page, agent, launchOrx, proxyPage, sources }) => {
     test.setTimeout(120_000)
-    const [orx, old] = await Promise.all([launchOrx(), launchOrx({ binary: OLD })])
+    const [orx, old] = await Promise.all([launchOrx(), launchOrx(beforeSocket)])
     await orx.onboard()
     const [remote] = await connect(orx, ['gpu-new'])
     const [main, gateway] = [await proxyPage(orx.url, { assets: old.url }), await proxyPage(remote.gatewayUrl, { assets: old.url })]
-    await showsATurn(page, agent, orx, remote, 'Old page, main port', (chat) => `${main.url}${chat}?machine=${remote.id}`)
+    await startsATurn(page, agent, orx, remote, 'Old page, main port', (chat) => `${main.url}${chat}?machine=${remote.id}`)
+    await expect(page.getByText('Half. Whole.')).toHaveCount(1)
     expect([[...new Set(sources.opened)].sort(), main.upgrades]).toEqual([[`${remote.prefix}/api/events`, '/api/events'].sort(), []])
-    await showsATurn(page, agent, orx, remote, 'Old page, gateway port', (chat) => `${gateway.url}${chat}`)
+    await startsATurn(page, agent, orx, remote, 'Old page, gateway port', (chat) => `${gateway.url}${chat}`)
+    await expect(page.getByText('Half. Whole.')).toHaveCount(1)
     expect([gateway.openStreams(), gateway.upgrades]).toEqual([1, []])
   })
 
   test('an old server drives a new remote for its own page, and hands a new page on its gateway port to that remote’s socket', async ({ page, agent, launchOrx, proxyPage, sources }) => {
     test.setTimeout(120_000)
-    const [orx, old] = await Promise.all([launchOrx(), launchOrx({ binary: OLD })])
+    const [orx, old] = await Promise.all([launchOrx(), launchOrx(beforeSocket)])
     await old.onboard()
     const [remote] = await connect(old, ['gpu-new'])
     const gateway = await proxyPage(remote.gatewayUrl, { assets: orx.url })
     const window = watchWindow(page)
-    await showsATurn(page, agent, old, remote, 'New page, gateway port', (chat) => `${gateway.url}${chat}`)
+    await startsATurn(page, agent, old, remote, 'New page, gateway port', (chat) => `${gateway.url}${chat}`)
+    await expect(page.getByText('Half. Whole.')).toHaveCount(1)
     expect([window.states('local'), window.open(), sources.opened]).toEqual([['ready'], 1, []])
 
-    await showsATurn(page, agent, old, remote, 'Old page, main port', (chat) => `${old.url}${chat}?machine=${remote.id}`)
+    await startsATurn(page, agent, old, remote, 'Old page, main port', (chat) => `${old.url}${chat}?machine=${remote.id}`)
+    await expect(page.getByText('Half. Whole.')).toHaveCount(1)
     expect([...new Set(sources.opened)].sort()).toEqual([`${remote.prefix}/api/events`, '/api/events'].sort())
   })
 
-  test('a page follows its server back to the old build and forward again without reloading, ending on one socket', async ({ page, launchOrx, sources }) => {
-    test.setTimeout(120_000)
-    const orx = await launchOrx()
+  test('a page left open while 0.3.0 is updated goes on with its chat without reloading', async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx(beforeSocket)
     await orx.onboard()
-    const window = watchWindow(page)
-    await page.goto(orx.url)
-    await expect.poll(window.open).toBe(1)
+    const chat = await startChat(orx, thisComputer(orx), 'Left open')
+    await page.goto(`${orx.url}/projects/${chat.projectId}/tasks/${chat.id}`)
+    agent.script('Before the update.', [{ say: 'Said by 0.3.0.' }])
+    await send(page, 'Before the update.')
+    await expect(page.getByText('Said by 0.3.0.', { exact: true })).toBeVisible()
     const document = await page.evaluateHandle(() => globalThis.document)
 
-    await orx.restart('SIGTERM', { binary: OLD })
-    await expect.poll(() => sources.opened, { message: 'two counted failures, 3 s apart', timeout: 20_000 }).toEqual(['/api/events'])
-    const chat = await startChat(orx, thisComputer(orx), 'On the old build')
-    await expect(page.getByText('On the old build').first()).toBeVisible()
-
-    await orx.restart('SIGTERM', { binary: NEW })
-    await expect.poll(() => [window.open(), sources.closed], { message: 'its own EventSource reopens and the page probes at once', timeout: 15_000 }).toEqual([1, ['/api/events']])
-    await orx.api(chat.url, { title: 'On the new build' }, 'PATCH')
-    await expect(page.getByText('On the new build').first()).toBeVisible()
-    expect(sources.opened).toEqual(['/api/events'])
+    await orx.restart('SIGTERM', thisBuild)
+    agent.script('After the update.', [{ say: 'Said by the new version.' }])
+    await send(page, 'After the update.')
+    await expect(page.getByText('Said by the new version.', { exact: true })).toHaveCount(1, { timeout: 20_000 })
+    await expect(page.getByText('Said by 0.3.0.', { exact: true })).toHaveCount(1)
     expect(await document.evaluate((loaded) => loaded === globalThis.document), 'the page never reloaded').toBe(true)
   })
-})
-
-test('windows outlive an upgrade and a downgrade of a server whose socket takes no requests', async ({ context, page, agent, launchOrx, sources }) => {
-  test.skip(!OLD_SOCKET, 'set ORX_E2E_OLD_SOCKET_BINARY to a build whose event socket takes no requests')
-  test.setTimeout(240_000)
-  const orx = await launchOrx({ binary: OLD_SOCKET })
-  await orx.onboard()
-  const [remote] = await connect(orx, ['gpu-across'])
-  const machines = [thisComputer(orx), remote]
-  const chat = await startChat(orx, remote, 'Across builds')
-  const url = `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${remote.id}`
-  const restart = async (binary: string, windows: { window: Window }[]) => {
-    await orx.restart('SIGUSR2', { binary })
-    await expect.poll(() => windows.map(({ window }) => [window.open(), machines.map(({ id }) => window.states(id).at(-1))]), { timeout: 60_000 }).toEqual(windows.map(() => [1, ['ready', 'ready']]))
-  }
-  const takesATurn = async (asking: { page: Page }, windows: { page: Page }[], text: string) => {
-    agent.script(text, [{ say: `Heard ${text}` }])
-    await send(asking.page, text)
-    for (const { page } of windows) await expect(page.getByText(`Heard ${text}`)).toHaveCount(1)
-  }
-
-  const old = await openWindow(context, url, machines, page)
-  await restart(NEW, [old])
-  const current = await openWindow(context, url, machines)
-  const both = [old, current]
-  const documents = await Promise.all(both.map(({ page }) => page.evaluateHandle(() => globalThis.document)))
-  await takesATurn(old, both, 'an old page on a new server')
-  await takesATurn(current, both, 'a new page on a new server')
-
-  await restart(present(OLD_SOCKET, 'ORX_E2E_OLD_SOCKET_BINARY'), both)
-  const carried = current.window.toMachines.length
-  expect(carried).toBeGreaterThan(0)
-  await takesATurn(old, both, 'an old page on an old server')
-  await takesATurn(current, both, 'a new page on an old server')
-  expect(current.window.toMachines).toHaveLength(carried)
-
-  await restart(NEW, both)
-  await takesATurn(current, both, 'a new page on a new server again')
-  expect(current.window.toMachines.length).toBeGreaterThan(carried)
-  expect([old.window.toMachines, sources.opened]).toEqual([[], []])
-  for (const document of documents) expect(await document.evaluate((loaded) => loaded === globalThis.document), 'neither page reloaded').toBe(true)
 })

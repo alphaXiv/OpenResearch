@@ -1,14 +1,13 @@
-import type { ChatMessage, Project, Run } from "./api";
+import type { ChatMessage, Run } from "./api";
 import type { UiEventMap } from "./api.gen";
 import { openEventFeed } from "./eventSocket";
 import type { WorkspaceClient } from "./client";
 import type { RunMonitorEvent } from "./runMonitorTypes";
-import { toMessage, toProject, toRun, toRunMonitorEvent } from "./wire";
+import { toMessage, toRun, toRunMonitorEvent } from "./wire";
 
 interface NarrowedEvents {
   "run.updated": { run: Run };
   "run.monitor": RunMonitorEvent;
-  "project.updated": { project: Project };
   "chat.message": { sessionId: string; message: ChatMessage };
 }
 
@@ -82,9 +81,6 @@ export function createEvents({ url, isCurrentScope, workspaceScope }: WorkspaceC
             if (event?.runId) emit(name, event);
             break;
           }
-          case "project.updated":
-            emit(name, { project: toProject(data.project) });
-            break;
           case "chat.message":
             emit(name, { ...data, message: toMessage(data.message) });
             break;

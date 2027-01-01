@@ -1,23 +1,27 @@
 import { object, parse, present, string } from '../src/shape.ts'
-import { chatState, expect, send, test } from '../src/test.ts'
+import { expect, send, test } from '../src/test.ts'
 
-test('chats an agent starts at the same time in its own worktree all answer', async ({ page, project, agent, orx }) => {
-  const tasks = Array.from({ length: 16 }, (_, index) => ({ task: `Check split number ${index + 1}.`, notify: false }))
-  for (const { task } of tasks) agent.script(task, [
+test('chats an agent starts at the same time in its own worktree all answer', async ({ page, project, agent }) => {
+  test.slow()
+  const splits = Array.from({ length: 16 }, (_, index) => ({ title: `Split ${index + 1}`, task: `Check split number ${index + 1}.`, answer: `Split ${index + 1} checked.` }))
+  for (const { task, answer } of splits) agent.script(task, [
     { run: "grep -q '^name: orx-experiment-runs$' .agents/skills/orx-experiment-runs/SKILL.md" },
-    { say: 'Split checked.' },
+    { say: answer },
   ])
-  agent.script('Check every split.', [{ delegate: tasks }, { say: 'Checks started.' }])
+  agent.script('Check every split.', [{ delegate: splits.map(({ title, task }) => ({ title, task, notify: false })) }, { say: 'Checks started.' }])
 
   await project.open(page)
   await send(page, 'Check every split.')
-  await expect(page.getByText('Checks started.')).toBeVisible()
-  await expect.poll(async () => {
-    const { sessions } = await orx.call('chats.list', null, { projectId: project.id })
-    const sideChats = sessions.filter((session) => session.sideParentSessionId)
-    const states = await Promise.all(sideChats.map(({ id }) => chatState(page, id)))
-    return states.map(({ messages }) => messages.find(({ role }) => role === 'assistant')?.parts)
-  }).toMatchObject(tasks.map(() => [{ state: { status: 'completed' } }, { text: 'Split checked.' }]))
+  await expect(page.getByText('Checks started.')).toBeVisible({ timeout: 60_000 })
+  for (const { title, answer } of splits) {
+    await page.getByRole('button', { name: 'Side chats (16)' }).click()
+    await page.getByRole('dialog', { name: 'Side chats (16)' }).getByRole('button', { name: new RegExp(`^${title}\\b`) }).click()
+    const chat = page.getByRole('region', { name: new RegExp(`^${title}\\b`) }).getByRole('feed', { name: 'Messages' })
+    await expect(chat.getByText(answer)).toBeVisible({ timeout: 60_000 })
+    await chat.getByRole('button', { name: /^Worked for/ }).click()
+    await expect(chat.getByText('Ran a command')).toBeVisible()
+    await expect(chat.getByText('Failed:')).toHaveCount(0)
+  }
 })
 
 test('a side chat and its sub-agent open in tabs beside the main chat', async ({ page, project, agent }) => {

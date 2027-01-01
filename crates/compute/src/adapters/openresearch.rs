@@ -359,12 +359,12 @@ impl OpenResearch {
             )?;
             let mut intent = RunIntent::new(stored, &state, self.env)?;
             intent.launch.target = Some(transport.ssh.host.clone());
-            let command = format!(
-                "{} {}",
+            let script = format!(
+                "{} set -eo pipefail; cd repo\nexport PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"\n{}orx_ensure_uv\n{}",
                 crate::OUTPUT_DIR_EXPORT,
-                crate::staged_script(&intent.run.command)
+                crate::ENSURE_UV,
+                intent.run.command
             );
-            let script = format!("export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; if ! command -v uv >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -LsSf https://astral.sh/uv/0.8.22/install.sh | env UV_NO_MODIFY_PATH=1 sh || exit; fi; {command}");
             let script = crate::jobs::openresearch::wrap_with_timeout(
                 &script,
                 descriptor.timeout_secs.unwrap_or(4 * 3600),

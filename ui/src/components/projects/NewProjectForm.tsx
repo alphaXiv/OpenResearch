@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { useQuery } from "@tanstack/react-query";
 import { mutCreateProject } from "@/mutations/projects";
@@ -13,16 +14,7 @@ import type { Project, AgentSelection } from "@/api/api";
 import type { FastPaperHit, ResolvedPaper } from "@/api/api.gen";
 import { Button, SEGMENTED_CLASS_NAME } from "@/components/ui";
 import { PaperTitle } from "./PaperTitle";
-import { defaultSelection } from "@/components/chat/ModelPicker";
-
-export function useDebouncedValue(value: string, delay: number) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
+import { defaultSelection } from "@/utils/chat/modelSelection";
 
 export const defaultProjectPath = (name: string) => name.trim() ? `~/OpenResearch/${slugify(name, 48)}` : "";
 
@@ -97,7 +89,7 @@ export function NewProjectForm({
     resolvePaperQuery,
   } = useWorkspace().queries;
   const workspace = useWorkspace();
-  const { pickProjectFolder, prewarmStarterPrompts } = workspace.api;
+  const { call } = workspace;
   const { queryClient } = workspace;
 
   const { data: harnesses = [] } = useQuery(getHarnessesQuery());
@@ -244,7 +236,7 @@ export function NewProjectForm({
     setPickingFolder(true);
     setError(null);
     try {
-      const selected = await pickProjectFolder();
+      const { path: selected } = await call("projectPath.pick", null, null);
       if (request !== folderPickSeq.current || !selected) return;
       setPathTouched(true);
       setPath(selected);
@@ -305,7 +297,7 @@ export function NewProjectForm({
   useEffect(() => {
     if (!prewarmReady) return undefined;
     const timer = window.setTimeout(() => {
-      prewarmStarterPrompts({
+      call("projects.prewarmStarterPrompts", null, {
         name: prewarmName,
         paperId: prewarmPaperId ?? undefined,
         path: prewarmPath ?? undefined,
@@ -314,7 +306,7 @@ export function NewProjectForm({
       }).catch(() => {});
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [prewarmReady, prewarmName, prewarmPaperId, prewarmPath, starterAgent, prewarmStarterPrompts]);
+  }, [prewarmReady, prewarmName, prewarmPaperId, prewarmPath, starterAgent, call]);
 
   const gitMissing = pathStatus?.gitVersion === null;
   const missingLocalFolder =

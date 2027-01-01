@@ -22,6 +22,8 @@ pub struct Connection {
     #[serde(default)]
     pub api_key: String,
     pub models: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub output_limits: BTreeMap<String, usize>,
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
@@ -42,6 +44,7 @@ pub struct Connect {
     pub probe: Probe,
     pub model: String,
     pub context_window: usize,
+    pub output_limit: Option<usize>,
 }
 
 fn path() -> PathBuf {
@@ -397,6 +400,7 @@ pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
         let mut connections = read()?;
         if let (Some(model), Some(connection)) = (model, connections.get_mut(id)) {
             connection.models.remove(model);
+            connection.output_limits.remove(model);
             if !connection.models.is_empty() {
                 return save(&connections);
             }
@@ -661,7 +665,7 @@ pub fn merge_config(
                         } else {
                             format!("{} · {}", model, c.name)
                         },
-                        "limit": {"context": context, "output": 4096}
+                        "limit": {"context": context, "output": c.output_limits.get(model).unwrap_or(&0)}
                     }),
                 )
             })

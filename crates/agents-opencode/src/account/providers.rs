@@ -75,8 +75,18 @@ pub(crate) fn found_providers<'a>(
     let catalog: HashSet<&str> = catalog.into_iter().collect();
     let skip = |id: &str| owned(id) || !provider_enabled(&gates, id);
     let mut found = std::collections::BTreeMap::new();
+    let connected = |id: &str| {
+        integrations["data"].as_array().is_none_or(|all| {
+            all.iter().any(|integration| {
+                integration["id"] == id
+                    && integration["connections"]
+                        .as_array()
+                        .is_some_and(|connections| !connections.is_empty())
+            })
+        })
+    };
     for id in opencode_providers() {
-        if !skip(&id) {
+        if !skip(&id) && connected(&id) {
             add_source(&mut found, &id, "auth");
         }
     }

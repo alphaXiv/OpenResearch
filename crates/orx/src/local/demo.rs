@@ -31,27 +31,16 @@ const LR_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_lr_probe_v1";
 const LR_PROBE_BRANCH: &str = "orx/tiny-learning-rate-probe-interactive";
 const VOCAB_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_vocab_probe_v1";
 const VOCAB_PROBE_BRANCH: &str = "orx/vocab-8192-probe";
-fn probe_uv() -> String {
-    let install_uv = if cfg!(windows) {
-        "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://astral.sh/uv/install.ps1 | iex\""
-    } else {
-        "curl -LsSf https://astral.sh/uv/install.sh | sh"
-    };
-    format!(
-        "printf '::orx:: %s\\n' '{{\"phase\":\"install\",\"step\":0,\"of\":1,\"unit\":\"environments\"}}' \
-         && export NANOCHAT_BASE_DIR=\"$ORX_OUTPUT_DIR/nanochat\" UV_CACHE_DIR=\"${{ORX_CACHE_DIR:-$HOME/.cache/openresearch}}/uv\" PYTHONUNBUFFERED=1 \
-         && mkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\" \
-         && {{ command -v uv >/dev/null || {{ {install_uv} && export PATH=\"$HOME/.local/bin:$PATH\"; }}; }}"
-    )
-}
+const PROBE_CACHE: &str = "printf '::orx:: %s\\n' '{\"phase\":\"install\",\"step\":0,\"of\":1,\"unit\":\"environments\"}' \
+     && export NANOCHAT_BASE_DIR=\"$ORX_OUTPUT_DIR/nanochat\" UV_CACHE_DIR=\"${ORX_CACHE_DIR:-$HOME/.cache/openresearch}/uv\" PYTHONUNBUFFERED=1 \
+     && mkdir -p \"$NANOCHAT_BASE_DIR\" \"$UV_CACHE_DIR\"";
 
 fn probe_setup(config: &Value) -> String {
     format!(
-        "printf '::orx:: %s\\n' '{config}' && {} && ([ -d .venv ] || uv venv) && uv sync --extra cpu \
+        "printf '::orx:: %s\\n' '{config}' && {PROBE_CACHE} && ([ -d .venv ] || uv venv) && uv sync --extra cpu \
          && {{ . .venv/bin/activate 2>/dev/null || . .venv/Scripts/activate; }} \
          && printf '::orx:: %s\\n' '{{\"step\":1}}' \
-         && python -m nanochat.dataset -n 8",
-        probe_uv()
+         && python -m nanochat.dataset -n 8"
     )
 }
 
@@ -451,7 +440,7 @@ fn seed_at(
                 "Train a real 0.8M-parameter nanochat model for 20 steps per arm on bundled text, comparing AdamW LR 0.001 with 0.002 from identical initialization and batches. Saves training/held-out validation loss, an interactive HTML loss chart, and raw metrics. No dataset download or full tokenizer training. Demonstrates early optimization, not coherent generation; results are separate from the recorded 73.5M baseline. First use prepares Python dependencies."
                     .into(),
             ),
-            run_command: format!("{} && uv run --script scripts/demo_probe.py", probe_uv()),
+            run_command: format!("{PROBE_CACHE} && uv run --script scripts/demo_probe.py"),
             created_at: ago(seeded_at, 8, 0),
             updated_at: ago(seeded_at, 8, 0),
             chat_session_id: None,

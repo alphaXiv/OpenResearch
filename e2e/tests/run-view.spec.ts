@@ -1,14 +1,12 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { RunStep } from '../src/run.ts'
-import { array, checked, either, nothing, number, object, parse, present, string } from '../src/shape.ts'
+import { present } from '../src/shape.ts'
 import { shownRuns } from '../src/shown-runs.ts'
-import { expect as baseExpect, send, test } from '../src/test.ts'
+import { expect as baseExpect, send, showsToolRow, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
-const accuracy = object({ series: object({ acc: array(array(either(number, nothing))) }) })
-const viewCheck = object({ patterns: array(object({ matched: number })), pending: array(string), stages: array(object({ of: either(number, nothing) })) })
 
 const VIEW = `<signal name="loss" label="Training loss" digits="3" better="lower" />
 <view headline="loss">
@@ -100,19 +98,18 @@ test("an agent's view compares a child with its parent and updates live with new
     await page.getByRole('dialog').getByRole('link', { name: /Child/ }).click()
     await expect(latest.getByRole('heading', { name: /^\W?Training loss\W?$/ })).toBeVisible()
 
+    const problem = `typo.xml:3:3: blocks[0].chart[0]: no signal "los"; seen: loss. Run \`orx exp view check ${childRunId} --file ${dir}/typo.xml\`.`
     agent.script('Hide parent curve and check typo.', [
       { run: [
         `orx exp view set ${childExpId} --file ${dir}/off.xml`,
-        `orx exp view check ${childRunId} --file ${dir}/typo.xml > ${dir}/check.txt 2>&1 || true`,
+        `orx exp view check ${childRunId} --file ${dir}/typo.xml 2>&1 | grep -Fq '${problem}'`,
       ].join('\n') },
       { say: 'Checked.' },
     ])
     await send(page, 'Hide parent curve and check typo.')
     await expect(page.getByText('Checked.', { exact: true })).toBeVisible()
     await expect(child.locator('svg path[stroke-dasharray]')).toHaveCount(0)
-    expect(readFileSync(path.join(dir, 'check.txt'), 'utf8')).toContain(
-      `typo.xml:3:3: blocks[0].chart[0]: no signal "los"; seen: loss. Run \`orx exp view check ${childRunId} --file ${dir}/typo.xml\`.`,
-    )
+    await showsToolRow(page, 'Checked.', 'Saved the run view')
 
     agent.script('Switch to eval accuracy.', [
       { run: `orx exp view set ${childExpId} --file ${dir}/eval.xml --pattern ${dir}/patterns.json` },
@@ -123,8 +120,6 @@ test("an agent's view compares a child with its parent and updates live with new
     await expect(banner).toContainText(/0\.60/)
     await expect(latest.getByRole('heading', { name: /^\W?Eval accuracy\W?$/ })).toBeVisible()
     await expect(latest.getByRole('heading', { name: /^\W?Training loss\W?$/ })).toBeVisible()
-    const monitor = checked(accuracy, await (await page.request.get(`${orx.url}/api/runs/${childRunId}/monitor`)).json())
-    expect(monitor.series.acc.map(([x]) => x)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   })
 
   await test.step('an ended run without a saved log explains why it keeps previous values', async () => {
@@ -178,9 +173,14 @@ test('a missing run report wakes the agent once and its live view can be repaire
     { run: [
       'set -e',
       `read run exp < ${dir}/ids`,
-      `orx exp view check "$run" --json > ${dir}/check.json`,
+      `orx exp view check "$run" --json | tr -d ' \\n' > ${dir}/check.json`,
+      `grep -Fq '"matched":0' ${dir}/check.json`,
+      `grep -Eq '"pending":\\[[^]]*"missing"' ${dir}/check.json`,
+      `grep -Eq '"stages":\\[\\{[^}]*"of":null' ${dir}/check.json`,
       `orx exp view set "$exp" --file ${dir}/view.xml --pattern ${dir}/clear.json --config ${dir}/plan.json`,
       `orx exp view show "$run" > ${dir}/after.txt`,
+      `grep -Fq 'done=2; of=3' ${dir}/after.txt`,
+      `grep -Fq 'names not observed in collected data: none' ${dir}/after.txt`,
     ].join('\n') },
     { say: 'Progress and chart corrected.' },
   ])
@@ -190,17 +190,10 @@ test('a missing run report wakes the agent once and its live view can be repaire
   await agent.reached(warning)
   const shown = await shownRuns(orx)
   const { run } = present(shown.find((entry) => entry.experimentName === 'Reports'), 'the run')
-  expect(run.status).toBe('running')
   writeFileSync(path.join(dir, 'ids'), `${run.id} ${run.experimentId}\n`)
   agent.release(warning)
   await expect(page.getByText('Progress and chart corrected.', { exact: true })).toBeVisible()
-  const checked = parse(viewCheck, readFileSync(path.join(dir, 'check.json'), 'utf8'))
-  expect(checked.patterns[0].matched).toBe(0)
-  expect(checked.pending).toContain('missing')
-  expect(checked.stages[0].of).toBeNull()
-  const after = readFileSync(path.join(dir, 'after.txt'), 'utf8')
-  expect(after).toContain('done=2; of=3')
-  expect(after).toContain('names not observed in collected data: none')
+  await showsToolRow(page, 'Progress and chart corrected.', 'Saved the run view')
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   await expect(banner).toContainText('Training loss')
   await expect(banner).toContainText(/step [⁦⁨]?2[⁩]? of [⁦⁨]?3[⁩]?/i)

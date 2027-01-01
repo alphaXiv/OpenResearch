@@ -131,7 +131,7 @@ pub fn home(id: &str, harness: &Harness) -> Result<PathBuf> {
             read()?;
             agents_shared::accounts::profiles::home(id, agent.spec())
         }
-        None => Err(removed("OpenAI Codex")),
+        None => Err(removed("Codex")),
     }
 }
 

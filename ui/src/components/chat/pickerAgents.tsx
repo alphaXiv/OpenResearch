@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import type { AgentIcon, AgentSelection, FoundProvider, Harness, LocalModelConnection, OpenCodeProvider } from "@/api/api";
 import { m } from "@/paraglide/messages.js";
 import { groupModelLines, type ModelOffer } from "@/utils/chat/modelLines";
-import { harnessDisplayName, harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
+import { FREE_PROVIDER, harnessDisplayName, harnessKey, selectionHarness } from "@/utils/chat/modelSelection";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { BRAND_ICON, type Logo } from "@/components/settings/AgentIcon";
-import { profileTile, providerRank, providerTile, sortHarnesses, TileMark } from "@/components/settings/AddAgentDialog";
+import { profileTile, providerRank, providerTile } from "@/utils/agentProviders";
+import { sortHarnesses } from "@/utils/harnesses";
+import { TileMark } from "@/components/settings/AgentTiles";
 import { HarnessLogo, logoMark } from "@/components/settings/HarnessLogo";
 import { EndpointMark, endpointServer } from "@/components/settings/LocalModelSetup";
 import { foundProviderLook, hostLogo } from "@/components/settings/providerIdentity";
@@ -21,7 +23,6 @@ export interface PickerAgent {
   provider?: string;
 }
 
-const FREE_PROVIDER = "opencode";
 const HOSTED_PREFIX = "openresearch-";
 
 const modelProvider = (model: string) => {
@@ -80,7 +81,7 @@ export function pickerAgents(harnesses: Harness[], providers: OpenCodeProvider[]
     return [
       ...records.map((provider) => ({ key: `opencode:${provider.id}`, name: provider.name, ...providerMark(provider), harness: h, provider: provider.id })),
       ...connections.map((connection) => ({ key: `opencode:${connection.id}`, name: connection.name, ...endpointMark(connection), harness: h, provider: connection.id })),
-      ...(used.has(FREE_PROVIDER) ? [{ key: `opencode:${FREE_PROVIDER}`, name: m.settings_free_models(), ...FREE_MODELS_MARK, harness: h, provider: FREE_PROVIDER }] : []),
+      ...(shown(FREE_PROVIDER) ? [{ key: `opencode:${FREE_PROVIDER}`, name: m.settings_free_models(), ...FREE_MODELS_MARK, harness: h, provider: FREE_PROVIDER }] : []),
       ...found.filter((provider) => shown(provider.id)).map((provider) => ({ key: `opencode:${provider.id}`, ...foundProviderMark(provider), harness: h, provider: provider.id })),
     ];
   });
