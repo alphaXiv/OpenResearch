@@ -22,6 +22,8 @@ pub struct Settings {
     pub telemetry_disabled: Option<bool>,
     #[serde(default)]
     pub data_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_move: Option<DataDirMove>,
     #[serde(default)]
     pub cache_dir: Option<String>,
     #[serde(default)]
@@ -68,6 +70,26 @@ pub struct Settings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DataDirMove {
+    Moving {
+        from: String,
+        to: String,
+        renaming: bool,
+    },
+    Done {
+        old_path_left: Option<String>,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfilePaper {
     pub paper_id: String,
@@ -98,6 +120,27 @@ impl Settings {
 
     pub fn set_data_dir(&mut self, data_dir: Option<String>) {
         self.data_dir = data_dir.filter(|v| !v.is_empty());
+        self.last_move = None;
+    }
+
+    pub fn finish_data_dir_move(&mut self, to: String, ended: DataDirMove) {
+        self.set_data_dir(Some(to));
+        self.last_move = Some(ended);
+    }
+
+    pub fn renamed_data_dir(&self) -> Option<&str> {
+        match self.last_move.as_ref()? {
+            DataDirMove::Moving {
+                from,
+                to,
+                renaming: true,
+            } => {
+                let gone =
+                    |path: &str| matches!(std::path::Path::new(path).try_exists(), Ok(false));
+                (gone(from) && !gone(to)).then_some(to)
+            }
+            _ => None,
+        }
     }
 
     pub fn cache_dir(&self) -> Option<&str> {

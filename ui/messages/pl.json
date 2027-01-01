@@ -1156,6 +1156,7 @@
   "settings_storage_description": "Lokalna baza danych, logi uruchomień, artefakty i załączniki czatów. Przeniesienie tego katalogu kopiuje cały magazyn.",
   "settings_data_dir_forced": "Katalog danych jest wymuszony przez zmienną środowiskową {variable}, która zastępuje to ustawienie. Usuń tę zmienną, aby wybrać lokalizację tutaj.",
   "settings_old_copy_left": "Stara kopia pozostała w {path} na innym dysku. Możesz ją usunąć po upewnieniu się, że wszystko działa.",
+  "settings_move_dismiss": "Zamknij",
   "compute_target_local": "Ten komputer",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

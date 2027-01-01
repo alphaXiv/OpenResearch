@@ -505,6 +505,7 @@ commands![
     super::instructions::GetInstructions,
     agents::commands::RemoveHarnessInstall,
     super::lit_sources::EffectiveLitSources,
+    super::data_dir::DismissDataDirMove,
     super::data_dir::MoveDataDir,
     super::project_terminal::CloseProjectTerminal,
     runs::commands::engine::Abandon,

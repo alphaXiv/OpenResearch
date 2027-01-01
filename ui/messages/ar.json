@@ -1155,6 +1155,7 @@
   "settings_storage_description": "قاعدة البيانات المحلية وسجلات التشغيل والمُخرَجات ومرفقات المحادثة. نقل هذا الدليل ينسخ المخزن بالكامل.",
   "settings_data_dir_forced": "دليل البيانات مثبّت عبر متغيّر البيئة {variable} الذي يتجاوز هذا الإعداد. ألغِ ضبطه لاختيار موقع هنا.",
   "settings_old_copy_left": "تُركت النسخة القديمة في {path} على قرص مختلف. يمكنك حذفها بعد التأكد من أن كل شيء يعمل.",
+  "settings_move_dismiss": "تجاهل",
   "compute_target_local": "هذا الجهاز",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

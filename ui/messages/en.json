@@ -1156,6 +1156,7 @@
   "settings_storage_description": "The local database, run logs, artifacts, and chat attachments. Moving this directory copies the entire store.",
   "settings_data_dir_forced": "The data directory is pinned by the {variable} environment variable, which overrides this setting. Unset it to choose a location here.",
   "settings_old_copy_left": "The old copy was left at {path} on a different disk. You can delete it after confirming everything works.",
+  "settings_move_dismiss": "Dismiss",
   "compute_target_local": "This machine",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

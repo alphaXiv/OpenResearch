@@ -32,8 +32,6 @@ pub(in crate::commands::up) struct Lifecycle {
     pub(in crate::commands::up) publication_locks: projects::routes::Locks,
     pub(in crate::commands::up) operations: publish::Operations,
     pub(in crate::commands::up) data_dir_move_in_progress: Arc<AtomicBool>,
-    pub(in crate::commands::up) last_data_dir_move:
-        Arc<std::sync::Mutex<Option<data_dir::DataDirMoveStatus>>>,
     pub(in crate::commands::up) data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     pub(in crate::commands::up) stopping: Arc<AtomicBool>,
     pub(in crate::commands::up) dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,

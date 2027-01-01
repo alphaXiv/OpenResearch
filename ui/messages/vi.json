@@ -1156,6 +1156,7 @@
   "settings_storage_description": "Cơ sở dữ liệu cục bộ, nhật ký lượt chạy, tệp đầu ra và tệp đính kèm trong cuộc trò chuyện. Di chuyển thư mục này sẽ sao chép toàn bộ kho dữ liệu.",
   "settings_data_dir_forced": "Thư mục dữ liệu được ghim bởi biến môi trường {variable}, biến này ghi đè cài đặt này. Bỏ đặt biến này để chọn vị trí tại đây.",
   "settings_old_copy_left": "Bản sao cũ được để lại ở {path} trên một đĩa khác. Bạn có thể xóa nó sau khi xác nhận mọi thứ hoạt động.",
+  "settings_move_dismiss": "Đóng",
   "compute_target_local": "Máy này",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

@@ -1156,6 +1156,7 @@
   "settings_storage_description": "ローカルのデータベース、実行ログ、成果物、チャットの添付ファイルです。このディレクトリを移動するとストア全体がコピーされます。",
   "settings_data_dir_forced": "データディレクトリは環境変数 {variable} により固定され、この設定より優先されます。ここで場所を選ぶには、その環境変数を解除してください。",
   "settings_old_copy_left": "以前のコピーは別のディスクの {path} に残っています。すべてが動作することを確認してから削除できます。",
+  "settings_move_dismiss": "閉じる",
   "compute_target_local": "このコンピューター",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

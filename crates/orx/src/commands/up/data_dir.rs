@@ -1,3 +1,5 @@
+use system::settings::DataDirMove;
+
 use super::*;
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -7,54 +9,22 @@ pub(super) struct DataDirSettings {
     default_path: String,
     is_default: bool,
     source: system::paths::DataDirSource,
-    last_move: Option<DataDirMoveStatus>,
+    last_move: Option<DataDirMove>,
 }
 
-#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(
-    tag = "state",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub(super) enum DataDirMoveStatus {
-    Moving,
-    Done { old_path_left: Option<String> },
-    Failed { error: String },
-}
-
-const FINISHED_MOVE_ENV: &str = "ORX_FINISHED_DATA_DIR_MOVE";
-
-pub(super) fn take_move_finished_before_restart() -> Option<DataDirMoveStatus> {
-    let finished = std::env::var(FINISHED_MOVE_ENV).ok()?;
-    std::env::remove_var(FINISHED_MOVE_ENV);
-    match serde_json::from_str(&finished) {
-        Ok(status) => Some(status),
-        Err(error) => {
-            eprintln!("orx up: could not read how the data directory move ended: {error}");
-            None
-        }
-    }
-}
-
-pub(super) fn keep_finished_move_for_restart(state: &Server) {
-    match &*state.lifecycle.last_data_dir_move.lock().unwrap() {
-        None | Some(DataDirMoveStatus::Moving) => {}
-        Some(finished) => std::env::set_var(FINISHED_MOVE_ENV, json!(finished).to_string()),
-    }
-}
-
-fn data_dir_json(state: &Server) -> DataDirSettings {
+fn data_dir_json() -> Result<DataDirSettings> {
     use system::paths::DataDirSource;
+    let last_move = system::settings::read()?.last_move;
     let current = system::paths::data_dir();
     let default = system::paths::default_data_dir();
     let source = system::paths::data_dir_source();
-    DataDirSettings {
+    Ok(DataDirSettings {
         current: current.to_string_lossy().into_owned(),
         default_path: default.to_string_lossy().into_owned(),
         is_default: matches!(source, DataDirSource::Xdg | DataDirSource::Default),
         source,
-        last_move: state.lifecycle.last_data_dir_move.lock().unwrap().clone(),
-    }
+        last_move,
+    })
 }
 
 pub(super) struct GetDataDir;
@@ -70,13 +40,40 @@ impl command::Command for GetDataDir {
     type Cx = command::Cx;
 
     async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<DataDirSettings, ApiError> {
+        Ok(tokio::task::spawn_blocking(data_dir_json)
+            .await
+            .map_err(|e| anyhow!("data-dir task failed: {e}"))??)
+    }
+}
+
+pub(super) struct DismissDataDirMove;
+
+impl command::Command for DismissDataDirMove {
+    const NAME: &'static str = "settings.dataDir.dismissMove";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir/move/dismiss";
+    type Path = ();
+    type Input = ();
+    type Output = DataDirSettings;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    async fn handle(
         cx: command::Cx,
         (): (),
         (): (),
     ) -> std::result::Result<DataDirSettings, ApiError> {
-        tokio::task::spawn_blocking(move || data_dir_json(&cx.state))
-            .await
-            .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))
+        cx.state.lifecycle.reject_if_moving()?;
+        Ok(tokio::task::spawn_blocking(|| {
+            system::settings::update(|settings| settings.last_move = None)?;
+            data_dir_json()
+        })
+        .await
+        .map_err(|e| anyhow!("data-dir task failed: {e}"))??)
     }
 }
 
@@ -213,7 +210,7 @@ impl command::Command for SetDataDir {
         agents::shutdown().await;
         state.lifecycle.reopen.store(true, Ordering::SeqCst);
         state.lifecycle.restart.notify_one();
-        Ok(data_dir_json(&state))
+        Ok(data_dir_json()?)
     }
 }
 
@@ -272,11 +269,8 @@ async fn move_data_dir(
         ));
     }
     let held = Hold::session(PendingSession::new(SessionKind::DataDirectoryMove, None));
-    let last_move = state.lifecycle.last_data_dir_move.clone();
-    *last_move.lock().unwrap() = Some(DataDirMoveStatus::Moving);
 
     let release = |state: &Server| {
-        *state.lifecycle.last_data_dir_move.lock().unwrap() = None;
         state
             .lifecycle
             .data_dir_move_in_progress
@@ -422,6 +416,13 @@ async fn move_data_dir(
             }
         };
 
+    let target = std::path::PathBuf::from(path);
+    if let Err(error) = crate::local::datadir::record_move(&source_data_dir, &target, false) {
+        release_move_claim(&move_token);
+        release(&state);
+        return Err(ApiError::from(error));
+    }
+
     let events = state.events.clone();
     agents::shutdown().await;
     state.turns.stop_kept_for_data_dir_move().await;
@@ -434,7 +435,6 @@ async fn move_data_dir(
         state.lifecycle.restart.clone(),
         state.lifecycle.reopen.clone(),
     );
-    let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
         let _held = held;
         let _data_dir_guard = data_dir_guard;
@@ -458,16 +458,18 @@ async fn move_data_dir(
         .await;
 
         let fail = |error: String| {
-            *last_move.lock().unwrap() = Some(DataDirMoveStatus::Failed {
+            let failed = DataDirMove::Failed {
                 error: error.clone(),
-            });
+            };
+            if let Err(error) =
+                system::settings::update(|settings| settings.last_move = Some(failed))
+            {
+                eprintln!("orx up: could not save that the data folder move failed: {error}");
+            }
             events.emit(UiEvent::DataDirMoveError { error });
         };
         match result {
             Ok(Ok(outcome)) => {
-                *last_move.lock().unwrap() = Some(DataDirMoveStatus::Done {
-                    old_path_left: outcome.old_path_left.clone(),
-                });
                 dashboard_locks.lock().unwrap().push(next_lock);
                 agents::shutdown().await;
                 events.emit(UiEvent::DataDirMoveDone(outcome));

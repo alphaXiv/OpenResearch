@@ -1156,6 +1156,7 @@
   "settings_storage_description": "로컬 데이터베이스, 실행 로그, 결과물, 채팅 첨부 파일입니다. 이 디렉터리를 이동하면 전체 저장소가 복사됩니다.",
   "settings_data_dir_forced": "{variable} 환경 변수가 데이터 디렉터리를 고정하며 이 설정보다 우선합니다. 여기서 위치를 선택하려면 해당 환경 변수를 해제하세요.",
   "settings_old_copy_left": "다른 디스크의 {path}에 이전 사본이 남아 있습니다. 정상 작동을 확인한 뒤 삭제할 수 있습니다.",
+  "settings_move_dismiss": "닫기",
   "compute_target_local": "이 컴퓨터",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

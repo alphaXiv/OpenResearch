@@ -257,6 +257,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
     let _store_owner = store::claim_owner();
     crate::store_import::prepare(&system::paths::data_dir())?;
+    if let Err(error) = local::datadir::settle_interrupted_move() {
+        eprintln!("orx up: could not settle an interrupted data folder move: {error}");
+    }
     let took_over_remote_host = std::env::var_os(TOOK_OVER_REMOTE_HOST_ENV).is_some();
     if window.is_finished() && !took_over_remote_host {
         return Ok(());
@@ -562,9 +565,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
             publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             operations: Default::default(),
             data_dir_move_in_progress,
-            last_data_dir_move: Arc::new(std::sync::Mutex::new(
-                data_dir::take_move_finished_before_restart(),
-            )),
             data_dir_gate,
             stopping: stopping.clone(),
             dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
@@ -968,7 +968,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         if let Some(nonce) = restart_protocol_pin_nonce.as_deref() {
             std::env::set_var(updates::PROTOCOL_PIN_NONCE_ENV, nonce);
         }
-        data_dir::keep_finished_move_for_restart(&state);
         #[cfg(unix)]
         if let Some(instance) = remote_instance_id.as_deref() {
             let error = crate::commands::remote_host::relaunch(instance, actual_port);

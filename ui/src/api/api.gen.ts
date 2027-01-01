@@ -220,11 +220,11 @@ export type CurrentUser = { id: string; email: string; firstName: string | null;
 
 export type DashboardLocale = { locale: string };
 
-export type DataDirMoveStatus = { state: "moving" } | { oldPathLeft?: string | null; state: "done" } | { error: string; state: "failed" };
+export type DataDirMove = { from: string; to: string; renaming: boolean; state: "moving" } | { oldPathLeft?: string | null; state: "done" } | { error: string; state: "failed" };
 
 export type DataDirReq = { path: string };
 
-export type DataDirSettings = { current: string; defaultPath: string; isDefault: boolean; source: DataDirSource; lastMove?: DataDirMoveStatus | null };
+export type DataDirSettings = { current: string; defaultPath: string; isDefault: boolean; source: DataDirSource; lastMove?: DataDirMove | null };
 
 export type DataDirSource = "env" | "config" | "xdg" | "default";
 
@@ -2373,6 +2373,12 @@ export interface Commands {
     output: ComputeSettings;
     error: ApiError;
   };
+  "settings.dataDir.dismissMove": {
+    params: null;
+    input: null;
+    output: DataDirSettings;
+    error: ApiError;
+  };
   "settings.dataDir.get": {
     params: null;
     input: null;
@@ -3129,6 +3135,7 @@ export const commands = {
   "settings.bugReports.get": { method: "GET", path: "/api/settings/bug-reports" },
   "settings.bugReports.set": { method: "POST", path: "/api/settings/bug-reports" },
   "settings.compute": { method: "GET", path: "/api/settings/compute" },
+  "settings.dataDir.dismissMove": { method: "POST", path: "/api/settings/data-dir/move/dismiss" },
   "settings.dataDir.get": { method: "GET", path: "/api/settings/data-dir" },
   "settings.dataDir.move": { method: "POST", path: "/api/settings/data-dir/move" },
   "settings.dataDir.set": { method: "POST", path: "/api/settings/data-dir" },

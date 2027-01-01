@@ -4450,6 +4450,27 @@
       }
     },
     {
+      "name": "settings.dataDir.dismissMove",
+      "method": "POST",
+      "path": "/api/settings/data-dir/move/dismiss",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DataDirSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.dataDir.get",
       "method": "GET",
       "path": "/api/settings/data-dir",
@@ -9613,18 +9634,30 @@
         "locale"
       ]
     },
-    "DataDirMoveStatus": {
+    "DataDirMove": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "renaming": {
+              "type": "boolean"
+            },
             "state": {
               "type": "string",
               "const": "moving"
             }
           },
           "required": [
-            "state"
+            "state",
+            "from",
+            "to",
+            "renaming"
           ]
         },
         {
@@ -9692,7 +9725,7 @@
         "lastMove": {
           "anyOf": [
             {
-              "$ref": "#/$defs/DataDirMoveStatus"
+              "$ref": "#/$defs/DataDirMove"
             },
             {
               "type": "null"

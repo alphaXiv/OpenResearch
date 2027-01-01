@@ -4,6 +4,8 @@ import { m } from "@/paraglide/messages.js";
 import { fmtBytes, ltr } from "@/utils/i18n";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Button, LoadingRow, Spinner } from "@/components/ui";
+import { TooltipIconButton } from "@/components/ui/TooltipIconButton";
+import { X } from "lucide-react";
 import { SettingsCard } from "./SettingsCard";
 import { SettingsNote } from "./SettingsNote";
 import { KeyValueList, KeyValue } from "./KeyValueList";
@@ -24,7 +26,7 @@ const MOVE_PHASE_LABELS: Partial<Record<string, () => string>> = {
 const movePhaseLabel = (phase: string) => MOVE_PHASE_LABELS[phase]?.() ?? phase;
 
 export function StorageTab() {
-  const { settings, loadError, path, changePath, canMove, checking, validation, move, error, check, confirmMove } = useDataDirMove();
+  const { settings, loadError, path, changePath, canMove, checking, validation, moving, progress, ended, error, check, dismiss, confirmMove } = useDataDirMove();
 
   return (
     <>
@@ -61,7 +63,7 @@ export function StorageTab() {
                   placeholder="/absolute/path/to/openresearch"
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={move.kind === "moving"}
+                  disabled={moving}
                 />
               </label>
 
@@ -77,32 +79,40 @@ export function StorageTab() {
               )}
               {error && <div className="text-base text-accent-red whitespace-pre-wrap">{error}</div>}
 
-              {move.kind === "moving" && (
+              {moving && (
                 <ProgressBar
-                  value={move.copied}
-                  max={move.total}
-                  label={movePhaseLabel(move.phase)}
+                  value={progress?.copied ?? 0}
+                  max={progress?.total ?? 0}
+                  label={progress ? movePhaseLabel(progress.phase) : m.storage_moving()}
                   caption={
-                    move.total > 0 ? (
+                    progress && progress.total > 0 ? (
                       <span className="text-sm">
-                        {fmtBytes(move.copied)} / {fmtBytes(move.total)}
+                        {fmtBytes(progress.copied)} / {fmtBytes(progress.total)}
                       </span>
                     ) : undefined
                   }
                 />
               )}
-              {move.kind === "done" && (
-                <SettingsNote>
-                  {m.settings_page_moved_orx_is_now_using_the_new_location()}
-                  {move.oldPathLeft && (
-                    <>
-                      {" "}
-                      {m.settings_old_copy_left({ path: ltr(move.oldPathLeft) })}
-                    </>
-                  )}
+              {ended?.state === "done" && (
+                <SettingsNote className="flex items-start justify-between gap-2">
+                  <span>
+                    {m.settings_page_moved_orx_is_now_using_the_new_location()}
+                    {ended.oldPathLeft && (
+                      <>
+                        {" "}
+                        {m.settings_old_copy_left({ path: ltr(ended.oldPathLeft) })}
+                      </>
+                    )}
+                  </span>
+                  <TooltipIconButton type="button" label={m.settings_move_dismiss()} size="small" onClick={() => void dismiss()}><X size={14} /></TooltipIconButton>
                 </SettingsNote>
               )}
-              {move.kind === "error" && <div className="text-base text-accent-red whitespace-pre-wrap">{m.settings_page_move_failed()} {move.message}</div>}
+              {ended?.state === "failed" && (
+                <div className="flex items-start justify-between gap-2 text-base text-accent-red">
+                  <span className="whitespace-pre-wrap">{m.settings_page_move_failed()} {ended.error}</span>
+                  <TooltipIconButton type="button" label={m.settings_move_dismiss()} size="small" onClick={() => void dismiss()}><X size={14} /></TooltipIconButton>
+                </div>
+              )}
 
               <div className="mt-1.5 flex justify-end gap-2.5">
                 <Button
@@ -118,7 +128,7 @@ export function StorageTab() {
 
                   disabled={!canMove}
                 >
-                  {move.kind === "moving" ? m.storage_moving() : m.storage_move_here()}
+                  {moving ? m.storage_moving() : m.storage_move_here()}
                 </Button>
               </div>
             </form>

@@ -1156,6 +1156,7 @@
   "settings_storage_description": "लोकल डेटाबेस, रन लॉग, आर्टिफ़ैक्ट और चैट अटैचमेंट। इस डायरेक्टरी को स्थानांतरित करने पर पूरा स्टोर कॉपी होता है।",
   "settings_data_dir_forced": "डेटा डायरेक्टरी {variable} एनवायरनमेंट वेरिएबल से तय है, जो इस सेटिंग को ओवरराइड करता है। यहाँ स्थान चुनने के लिए इसे अनसेट करें।",
   "settings_old_copy_left": "पुरानी कॉपी एक अलग डिस्क पर {path} पर छोड़ दी गई थी। सब कुछ ठीक होने की पुष्टि के बाद आप इसे हटा सकते हैं।",
+  "settings_move_dismiss": "खारिज करें",
   "compute_target_local": "यह मशीन",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

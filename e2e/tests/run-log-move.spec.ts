@@ -51,6 +51,8 @@ test('moving the data folder in Settings', async ({ page, agent, runs, launchOrx
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   await askToMove(moved)
   await expect(page.getByText('Moved. orx is now using the new location.')).toBeVisible()
+  await page.locator('form').getByRole('button', { name: 'Dismiss' }).click()
+  await expect(page.getByText('Moved. orx is now using the new location.')).toBeHidden()
   await showLogs()
 
   const saved = path.join(moved, 'run-logs')

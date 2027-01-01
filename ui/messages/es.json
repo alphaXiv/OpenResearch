@@ -1156,6 +1156,7 @@
   "settings_storage_description": "La base de datos local, los logs de las ejecuciones, los artefactos y los adjuntos de los chats. Mover este directorio copia todo el almacén.",
   "settings_data_dir_forced": "El directorio de datos está fijado por la variable de entorno {variable}, que tiene prioridad sobre este ajuste. Elimínala para elegir una ubicación aquí.",
   "settings_old_copy_left": "La copia anterior se dejó en {path}, en otro disco. Puedes eliminarla cuando confirmes que todo funciona.",
+  "settings_move_dismiss": "Cerrar",
   "compute_target_local": "Este equipo",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",
