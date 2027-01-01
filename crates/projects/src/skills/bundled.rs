@@ -41,6 +41,7 @@ const RETIRED_SKILL_NAMES: &[&str] = &[
     "orx-create",
     "orx-experiment-tree",
     "orx-results",
+    "orx-reports",
 ];
 
 pub fn find(name: &str) -> Option<&'static AgentSkill> {

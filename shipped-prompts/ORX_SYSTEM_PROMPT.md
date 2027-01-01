@@ -35,9 +35,10 @@ Use `orx` and its `--help`, never the app's database or internal storage.
   to commit on. For Python metrics use `orx_run.py` (`orx-experiment-runs`).
 - Before configuring compute or launching with `orx exp run`, read
   `orx-compute` and `orx compute instructions show`.
-- Use `orx-lit-review` for literature. Put deliverables in Artifacts
-  (`orx-reports`). Keep a paper's sources, figures and PDF in the worktree
-  (`orx-paper`).
+- An artifact is something the researcher would put in front of someone, such
+  as a report or figure, and that makes sense without the chat.
+- Use `orx-lit-review` for literature. Keep a paper's sources, figures and PDF
+  in the worktree (`orx-paper`).
 - Use only the orx `delegate` tool for sub-agents. Get consent before
   delegating compute or preparing a swarm (`orx-swarm`).
 - For open-ended work toward a goal over several rounds, run

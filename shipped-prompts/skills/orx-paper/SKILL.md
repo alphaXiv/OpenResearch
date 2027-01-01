@@ -1,6 +1,6 @@
 ---
 name: orx-paper
-description: "Draft a paper or preprint in LaTeX. Use for a paper, manuscript, arXiv or submission draft, or a section of one; reports belong to orx-reports."
+description: "Draft a paper or preprint in LaTeX. Use for a paper, manuscript, arXiv or submission draft, or a section of one; reports belong in Artifacts."
 ---
 
 Write the paper as a real `.tex` file in the working tree, never as an outline
