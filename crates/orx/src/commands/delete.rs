@@ -46,7 +46,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
                     }
                     Err(_) if Instant::now() >= deadline => {
                         return Err(anyhow!(
-                            "OpenResearch was still running a minute after its background server (process {pid}) agreed to stop. End that process, quit the OpenResearch app, close `orx up` and `orx serve`, then run `orx delete` again."
+                            "OpenResearch was still running a minute after its background server (process {pid}) agreed to stop. End that process, quit the OpenResearch app, close `orx up`, then run `orx delete` again."
                         ))
                     }
                     Err(_) => {}
@@ -88,7 +88,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
 fn lock_error(error: io::Error) -> system::error::Error {
     if error.kind() == io::ErrorKind::WouldBlock {
         anyhow!(
-            "Another OpenResearch process is running. Quit the OpenResearch app, close `orx up` and `orx serve`, and end any active runs, then run `orx delete` again."
+            "Another OpenResearch process is running. Quit the OpenResearch app, close `orx up`, and end any active runs, then run `orx delete` again."
         )
     } else {
         anyhow!("Could not lock OpenResearch for deletion: {error}")

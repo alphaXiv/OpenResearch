@@ -226,10 +226,7 @@ impl Driver for ClaudeCode {
             plugins: || {
                 process::native::installed_plugin_skills_dirs(&process::native::config_home())
             },
-            ..SkillPaths::new(
-                Some(process::native::config_home()),
-                vec![process::native::config_home().join("skills")],
-            )
+            ..SkillPaths::new(vec![process::native::config_home().join("skills")])
         }
     }
 }

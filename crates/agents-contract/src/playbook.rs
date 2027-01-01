@@ -10,14 +10,6 @@ description: Drive ML research with OpenResearch's `orx` CLI. Use whenever the u
 Run `orx skill` for the current CLI guide and list of skills.
 "#;
 
-pub const CODEX_PROMPT: &str = r#"Drive automated ML research on OpenResearch using the `orx` CLI.
-
-Run `orx skill` for the current CLI guide and list of skills.
-
-Research goal:
-$ARGUMENTS
-"#;
-
 pub fn skills_changed(started: Option<u64>, current: Option<u64>) -> bool {
     current.is_some() && current != started
 }

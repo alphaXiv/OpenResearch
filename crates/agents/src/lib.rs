@@ -33,7 +33,7 @@ pub use agents_antigravity::invocation_sample_id as gate_invocation_sample_id;
 pub use agents_contract::options::{
     HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
-pub use agents_contract::playbook::{CLAUDE_SKILL, CODEX_PROMPT, PLAYBOOK_REL};
+pub use agents_contract::playbook::{CLAUDE_SKILL, PLAYBOOK_REL};
 pub use agents_contract::{
     Adoption, CompactOutcome, FailureCause, HarnessAuthState, HarnessInfo, OneShot,
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,

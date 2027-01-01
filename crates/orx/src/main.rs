@@ -102,10 +102,6 @@ enum Command {
     /// Interact with the active OpenResearch swarm board from an agent chat.
     Swarm(SwarmArgs),
 
-    /// Install the OpenResearch skill into local coding agents (Claude Code, Codex, OpenCode, Cursor, Antigravity).
-    #[command(name = "install-skills")]
-    InstallSkills(InstallSkillsArgs),
-
     /// Call one paper-retrieval primitive; the caller owns the search loop.
     Discover(DiscoverArgs),
 
@@ -119,15 +115,8 @@ enum Command {
     /// Update orx to the latest release (installer-script installs only).
     Update(UpdateArgs),
 
-    /// Link the macOS app's `orx` onto your PATH (macOS app installs only).
-    InstallCli(InstallCliArgs),
-
     /// Permanently delete the local database, CLI executable, or both.
     Delete(DeleteArgs),
-
-    /// Loopback HTTP/SSE daemon over the local run store (jobs sibling of
-    /// `opencode serve`); the api tunnels to it on agent boxes.
-    Serve(ServeArgs),
 
     /// Start the local autoresearch dashboard on 127.0.0.1: embedded UI,
     /// JSON/SSE API over the local store, and the opencode agent proxy.
@@ -207,9 +196,6 @@ pub struct LoginArgs {
     /// Override the API base URL (or set OPENRESEARCH_API_URL).
     #[arg(long = "api-url")]
     pub api_url: Option<String>,
-    /// The app's sign-in: skips the agent-skills offer.
-    #[arg(long, hide = true)]
-    pub non_interactive: bool,
     /// Connect alphaXiv to an existing OpenResearch sign-in.
     #[arg(long)]
     pub alphaxiv: bool,
@@ -718,13 +704,6 @@ pub(crate) fn agent_origin() -> Option<String> {
 }
 
 #[derive(Args, Debug)]
-pub struct ServeArgs {
-    /// Port to bind on 127.0.0.1 (default 4790 — what the api proxies to).
-    #[arg(long)]
-    pub port: Option<u16>,
-}
-
-#[derive(Args, Debug)]
 pub struct UpArgs {
     /// Port to listen on. With `--remote`, the local presentation port.
     #[arg(long, default_value_t = 4791)]
@@ -949,19 +928,6 @@ pub enum SwarmTriageAction {
 }
 
 #[derive(Args, Debug)]
-pub struct InstallSkillsArgs {
-    /// Which agent(s) to install into: `claude`, `codex`, `opencode`, `cursor`,
-    /// `antigravity`, or `all`. Defaults to every agent already set up on this machine.
-    #[arg(long)]
-    pub agent: Option<String>,
-
-    /// Install every bundled skill in the agent's global skills directory.
-    /// By default, only the entry point for `orx skill` is installed.
-    #[arg(long)]
-    pub full: bool,
-}
-
-#[derive(Args, Debug)]
 pub struct TelemetryArgs {
     #[command(subcommand)]
     pub command: TelemetryCommand,
@@ -1162,13 +1128,6 @@ pub struct UpdateArgs {
     /// Internal: override the release channel for this update invocation.
     #[arg(long, hide = true)]
     pub channel: Option<String>,
-}
-
-#[derive(Args, Debug)]
-pub struct InstallCliArgs {
-    /// Replace an existing `orx` on your PATH.
-    #[arg(long)]
-    pub force: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1556,7 +1515,6 @@ fn ends_with_its_stdout(command: &Command) -> bool {
     !matches!(
         command,
         Command::Up(_)
-            | Command::Serve(_)
             | Command::Mcp
             | Command::AlphaxivMcp
             | Command::AntigravityGate
@@ -1604,14 +1562,11 @@ fn command_name(command: &Command) -> &'static str {
         Command::Templates(_) => "templates",
         Command::Instructions(_) => "instructions",
         Command::Swarm(_) => "swarm",
-        Command::InstallSkills(_) => "install-skills",
         Command::Discover(_) => "discover",
         Command::Paper(_) => "paper",
         Command::Version(_) => "version",
         Command::Update(_) => "update",
-        Command::InstallCli(_) => "install-cli",
         Command::Delete(_) => "delete",
-        Command::Serve(_) => "serve",
         Command::Up(_) => "up",
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
@@ -1679,14 +1634,11 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         Command::Templates(args) => commands::library::templates(args),
         Command::Instructions(args) => commands::instructions::run(args).await,
         Command::Swarm(args) => commands::swarm::run(args).await,
-        Command::InstallSkills(args) => commands::install_skills::run(args).await,
         Command::Discover(args) => commands::discover::run(args).await,
         Command::Paper(args) => commands::paper::run(args).await,
         Command::Version(args) => commands::version::run(args).await,
         Command::Update(args) => commands::update::run(args).await,
-        Command::InstallCli(args) => commands::install_cli::run(args).await,
         Command::Delete(args) => commands::delete::run(args).await,
-        Command::Serve(args) => commands::serve::run(args).await,
         Command::Up(mut args) => {
             if args.headless {
                 args.no_browser = true;

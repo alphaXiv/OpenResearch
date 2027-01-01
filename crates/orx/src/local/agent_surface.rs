@@ -29,7 +29,6 @@ fn fixed_prompts() -> Vec<(String, String)> {
     [
         ("orx skill", crate::commands::skill::SKILL_MD),
         ("global orx skill", agents::CLAUDE_SKILL),
-        ("Codex /orx prompt", agents::CODEX_PROMPT),
         (
             "alphaXiv MCP instructions",
             crate::commands::alphaxiv_mcp::INSTRUCTIONS,

@@ -31,7 +31,6 @@ pub(crate) static SPEC: AgentSpec = {
         reports_own_cost: true,
         ..AgentCaps::NONE
     };
-    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
     spec.login = Some(("opencode auth login", &["auth", "login"]));
     spec.update = Some(("opencode upgrade", &["upgrade"]));
     spec.origin_env = Some("OPENCODE");

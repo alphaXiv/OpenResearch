@@ -27,7 +27,6 @@ pub(crate) static SPEC: AgentSpec = {
         skills_ignore_config_dir: true,
         ..AgentCaps::NONE
     };
-    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
     spec.login = Some(("agent login", &["login"]));
     spec.update = Some(("agent update", &["update"]));
     spec.sign_in_hosts = &["cursor.com"];

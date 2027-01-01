@@ -94,13 +94,11 @@ pub struct AgentSpec {
     pub options: fn() -> HarnessOptions,
     pub session_skills_dir: &'static str,
     pub unsupported_skills: &'static [&'static str],
-    pub skill_shim: Option<&'static str>,
     pub login: Option<CliCommand>,
     pub update: Option<CliCommand>,
     pub plan_provider: Option<&'static str>,
     pub profile_prefix: Option<&'static str>,
     pub model_maker: Option<&'static str>,
-    pub aliases: &'static [&'static str],
     pub sign_in_hosts: &'static [&'static str],
     pub wait_limit_secs: Option<u64>,
     pub origin_env: Option<&'static str>,
@@ -128,13 +126,11 @@ impl AgentSpec {
             options,
             session_skills_dir,
             unsupported_skills,
-            skill_shim: None,
             login: None,
             update: None,
             plan_provider: None,
             profile_prefix: None,
             model_maker: None,
-            aliases: &[],
             sign_in_hosts: &[],
             wait_limit_secs: None,
             origin_env: None,
@@ -740,21 +736,14 @@ pub trait NativeConfig: Send + Sync {
 }
 
 pub struct SkillPaths {
-    pub config_home: Option<PathBuf>,
     pub roots: Vec<PathBuf>,
-    pub target: Option<PathBuf>,
-    pub extra_targets: Vec<(PathBuf, &'static str)>,
     pub plugins: fn() -> Vec<(String, PathBuf)>,
 }
 
 impl SkillPaths {
-    pub fn new(config_home: Option<PathBuf>, roots: Vec<PathBuf>) -> Self {
-        let target = roots.first().map(|root| root.join("orx").join("SKILL.md"));
+    pub fn new(roots: Vec<PathBuf>) -> Self {
         Self {
-            config_home,
             roots,
-            target,
-            extra_targets: Vec::new(),
             plugins: Vec::new,
         }
     }
