@@ -113,7 +113,7 @@ const remoteEnv = (home: string) => ({
   XDG_DATA_HOME: path.join(home, '.local', 'share'),
   XDG_CACHE_HOME: path.join(home, '.cache'),
   TMPDIR: path.join(home, 'tmp'),
-  PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+  PATH: `${path.join(home, '../bin')}:/usr/bin:/bin:/usr/sbin:/sbin`,
   LANG: 'en_US.UTF-8',
   ORX_SKIP_DEMO_PREWARM: '1',
   ORX_TEST_SPEEDUP: '20',
