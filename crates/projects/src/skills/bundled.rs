@@ -42,6 +42,7 @@ const RETIRED_SKILL_NAMES: &[&str] = &[
     "orx-experiment-tree",
     "orx-results",
     "orx-reports",
+    "orx-python-env",
 ];
 
 pub fn find(name: &str) -> Option<&'static AgentSkill> {

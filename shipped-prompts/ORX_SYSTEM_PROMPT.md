@@ -32,6 +32,8 @@ Use `orx` and its `--help`, never the app's database or internal storage.
 - `orx project view --all` shows the experiment tree. Record findings,
   including negative results, with `orx exp desc`. Only delete experiments
   at the researcher’s request.
+- Use `uv` for Python unless the project already uses something else. Commit
+  `pyproject.toml` and `uv.lock` so runs can recreate the environment.
 - Run comparisons as experiments. `orx create-experiment` prints the branch
   to commit on. For Python metrics use `orx_run.py` (`orx-experiment-runs`).
 - Before configuring compute or launching with `orx exp run`, read
