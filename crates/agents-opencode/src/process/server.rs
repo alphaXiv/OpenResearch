@@ -11,7 +11,7 @@ use std::sync::Arc;
 use keeper_client::KeptHandle;
 
 use super::runtime::{self, AgentEndpoint, ResolvedBinary};
-use crate::process::native::{native_skill_root, SPEC};
+use crate::process::native::SPEC;
 use agents_contract::options::PermissionMode;
 use agents_contract::playbook::PLAYBOOK_REL;
 use agents_contract::{InterruptOutcome, OrxTools, SessionHost, SkillsFingerprint};
@@ -208,15 +208,6 @@ impl AgentChild {
     }
 }
 
-async fn install_shim() -> Result<()> {
-    let target = native_skill_root().join("orx").join("SKILL.md");
-    if let Some(parent) = target.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    tokio::fs::write(&target, agents_contract::playbook::CLAUDE_SKILL).await?;
-    Ok(())
-}
-
 async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool, ()> {
     let active: Value = endpoint
         .client
@@ -243,9 +234,6 @@ async fn spawn_agent(
     skills: Option<u64>,
 ) -> Result<AgentChild> {
     let (repo, config_override) = write_agent_files(model, launch).await?;
-    if let Err(err) = install_shim().await {
-        eprintln!("warning: could not install the orx opencode skill: {err}");
-    }
     let mut cmd = system::process::tokio_command(&binary.path);
     cmd.current_dir(&repo);
     prepare_chat_env(&mut cmd, model, launch.permission_mode)?;

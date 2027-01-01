@@ -82,34 +82,12 @@ pub fn install(force: bool) -> Result<Installed> {
     })
 }
 
-pub async fn run(args: crate::InstallCliArgs) -> Result<()> {
-    let installed = install(args.force)?;
-    if installed.already_current {
-        println!("orx is already linked at {}.", installed.link.display());
-    } else {
-        println!(
-            "✓ Linked {} -> {}",
-            installed.link.display(),
-            installed.target.display()
-        );
-    }
-    if !installed.on_path {
-        let dir = installed.link.parent().unwrap_or(&installed.link);
-        println!(
-            "\n{} is not on your PATH. Add this to your shell profile:\n\n  export PATH=\"{}:$PATH\"",
-            dir.display(),
-            dir.display()
-        );
-    }
-    Ok(())
-}
-
 fn bundle_cli_path() -> Result<PathBuf> {
     match updates::current_channel()? {
         InstallChannel::AppBundle(root) => Ok(root.join("Contents/MacOS/orx")),
         channel => Err(anyhow!(
-            "`orx install-cli` links the macOS app's binary onto your PATH, but this orx is a \
-             {} install that is already on it.",
+            "Only the macOS app can add its `orx` to your PATH, and this orx is a {} install that \
+             is already on it.",
             channel.as_str()
         )),
     }

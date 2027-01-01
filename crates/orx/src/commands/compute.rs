@@ -758,7 +758,6 @@ async fn connect(args: &CheckArgs) -> Result<()> {
             super::login::run(crate::LoginArgs {
                 alphaxiv: false,
                 api_url: None,
-                non_interactive: false,
                 device: false,
             })
             .await?;

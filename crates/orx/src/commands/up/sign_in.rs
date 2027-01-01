@@ -4,7 +4,7 @@ pub(crate) async fn openresearch_login(headers: HeaderMap, ws: WebSocketUpgrade)
     let program = system::paths::spawnable_exe()
         .map(|exe| exe.to_string_lossy().into_owned())
         .map_err(anyhow::Error::from);
-    let mut args = vec!["login".into(), "--non-interactive".into()];
+    let mut args = vec!["login".into()];
     if signs_in_with_code(&headers) {
         args.push("--device".into());
     }

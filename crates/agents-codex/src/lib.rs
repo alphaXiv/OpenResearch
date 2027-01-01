@@ -158,10 +158,7 @@ impl Driver for Codex {
 
     fn skills(&self) -> SkillPaths {
         SkillPaths {
-            config_home: Some(process::native::config_home()),
             roots: process::native::native_skill_roots(),
-            target: process::native::skill_target(),
-            extra_targets: process::native::extra_skill_targets(),
             plugins: plugin_skills_dirs,
         }
     }

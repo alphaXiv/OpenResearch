@@ -1,5 +1,6 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use crate::git::Repo;
 use system::error::{anyhow, Result};
 
 pub struct AgentSkillResource {
@@ -31,19 +32,6 @@ impl AgentSkill {
 
 pub static BUNDLED: &[AgentSkill] = include!(concat!(env!("OUT_DIR"), "/agent_skills.rs"));
 
-const RETIRED_SKILL_NAMES: &[&str] = &[
-    "orx-lit",
-    "orx-compute-k8s",
-    "orx-evidence",
-    "orx-logs",
-    "orx-instances",
-    "orx-agent-delegation",
-    "orx-create",
-    "orx-experiment-tree",
-    "orx-results",
-    "orx-reports",
-];
-
 pub fn find(name: &str) -> Option<&'static AgentSkill> {
     let want = name.trim();
     BUNDLED
@@ -63,15 +51,9 @@ pub fn find_resource(path: &str) -> Option<(&'static AgentSkill, &'static AgentS
         .map(|resource| (skill, resource))
 }
 
-pub fn install(base: &Path) -> Result<()> {
-    let remove = |dir: &Path| match std::fs::remove_dir_all(dir) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(anyhow!("Could not remove {}: {}", dir.display(), error)),
-    };
-    for name in RETIRED_SKILL_NAMES {
-        remove(&base.join(name))?;
-    }
+pub fn install(worktree: &Path, skills_dir: &str) -> Result<()> {
+    let base = worktree.join(skills_dir);
+    remove_skills_no_longer_shipped(worktree, &base)?;
     for skill in BUNDLED {
         let dir = base.join(skill.name);
         let current = skill.files().all(|(path, content)| {
@@ -83,7 +65,7 @@ pub fn install(base: &Path) -> Result<()> {
             continue;
         }
 
-        remove(&dir)?;
+        remove_dir(&dir)?;
         for (path, content) in skill.files() {
             let file = dir.join(path);
             let parent = file
@@ -96,4 +78,53 @@ pub fn install(base: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn remove_skills_no_longer_shipped(worktree: &Path, base: &Path) -> Result<()> {
+    for dir in orx_skill_dirs(base)? {
+        if is_shipped(&dir) || is_users_own(worktree, &dir)? {
+            continue;
+        }
+        remove_dir(&dir)?;
+    }
+    Ok(())
+}
+
+fn is_shipped(dir: &Path) -> bool {
+    BUNDLED.iter().any(|skill| dir.ends_with(skill.name))
+}
+
+fn is_users_own(worktree: &Path, dir: &Path) -> Result<bool> {
+    let dir = system::paths::canonicalize(dir)?;
+    let worktree = system::paths::canonicalize(worktree)?;
+    let Ok(path) = dir.strip_prefix(&worktree) else {
+        return Ok(true);
+    };
+    Repo::open(&worktree).is_tracked(&path.to_string_lossy())
+}
+
+fn orx_skill_dirs(base: &Path) -> Result<Vec<PathBuf>> {
+    let unreadable = |error| anyhow!("Could not read {}: {error}", base.display());
+    let entries = match std::fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(unreadable(error)),
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(unreadable)?;
+        let is_dir = entry.file_type().map_err(unreadable)?.is_dir();
+        if is_dir && entry.file_name().to_string_lossy().starts_with("orx-") {
+            dirs.push(entry.path());
+        }
+    }
+    Ok(dirs)
+}
+
+fn remove_dir(dir: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(anyhow!("Could not remove {}: {}", dir.display(), error)),
+    }
 }

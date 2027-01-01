@@ -112,6 +112,6 @@ impl Driver for Antigravity {
     }
 
     fn skills(&self) -> SkillPaths {
-        SkillPaths::new(process::config_home(), process::native_skill_roots())
+        SkillPaths::new(process::native_skill_roots())
     }
 }

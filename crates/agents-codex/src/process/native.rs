@@ -35,7 +35,6 @@ pub(crate) static SPEC: AgentSpec = {
         flagship: Some(agents_contract::Family::Sol),
         ..AgentCaps::NONE
     };
-    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
     spec.login = Some(("codex login", &["login"]));
     spec.update = Some(("codex update", &["update"]));
     spec.plan_provider = Some("ChatGPT");
@@ -242,23 +241,6 @@ pub(crate) fn native_skill_roots() -> Vec<PathBuf> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-pub(crate) fn skill_target() -> Option<PathBuf> {
-    Some(
-        system::paths::home_dir()?
-            .join(".agents")
-            .join("skills")
-            .join("orx")
-            .join("SKILL.md"),
-    )
-}
-
-pub(crate) fn extra_skill_targets() -> Vec<(PathBuf, &'static str)> {
-    vec![(
-        config_home().join("prompts").join("orx.md"),
-        agents_contract::playbook::CODEX_PROMPT,
-    )]
 }
 
 pub(crate) const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);

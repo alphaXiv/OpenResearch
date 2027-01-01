@@ -37,12 +37,6 @@ pub async fn run(args: crate::LoginArgs) -> Result<()> {
     let api_url = args.api_url.unwrap_or_else(default_api_url);
     sign_in(api_url, None, device, show).await?;
     println!("\u{2713} Logged in. Credentials saved.");
-    if args.non_interactive {
-        return Ok(());
-    }
-
-    crate::commands::install_skills::offer_install_after_login().await;
-
     Ok(())
 }
 

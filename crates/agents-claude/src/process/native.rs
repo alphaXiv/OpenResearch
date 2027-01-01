@@ -40,13 +40,11 @@ pub(crate) static SPEC: AgentSpec = {
         flagship: Some(agents_contract::Family::Opus),
         ..AgentCaps::NONE
     };
-    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
     spec.login = Some(("claude auth login", &["auth", "login"]));
     spec.update = Some(("claude update", &["update"]));
     spec.plan_provider = Some("Claude");
     spec.profile_prefix = Some("claude");
     spec.model_maker = Some("anthropic");
-    spec.aliases = &["claude"];
     spec.sign_in_hosts = &["claude.ai", "claude.com", "anthropic.com"];
     spec.origin_env = Some("CLAUDECODE");
     spec.placeholder_model = Some("<synthetic>");

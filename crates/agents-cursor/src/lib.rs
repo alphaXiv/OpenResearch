@@ -15,11 +15,10 @@ use agents_contract::{
     SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use agents_contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use agents_shared::agent_home::AgentHome;
 pub use driver::proposed_plan;
 pub use process::isolated_session_files;
 pub use process::native::COPY;
-use process::native::{cursor_home, cursor_skills_dir, SPEC};
+use process::native::{cursor_skills_dir, SPEC};
 use std::sync::Arc;
 use system::error::Result;
 
@@ -89,9 +88,6 @@ impl Driver for Cursor {
     async fn shutdown(&self) {}
 
     fn skills(&self) -> SkillPaths {
-        SkillPaths::new(
-            Some(cursor_home(AgentHome::Personal)),
-            vec![cursor_skills_dir()],
-        )
+        SkillPaths::new(vec![cursor_skills_dir()])
     }
 }

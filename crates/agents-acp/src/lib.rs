@@ -115,7 +115,7 @@ impl Driver for Acp {
     }
 
     fn skills(&self) -> SkillPaths {
-        SkillPaths::new(None, Vec::new())
+        SkillPaths::new(Vec::new())
     }
 
     fn native_config(&self) -> Option<&dyn NativeConfig> {

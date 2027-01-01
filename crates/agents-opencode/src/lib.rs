@@ -126,9 +126,6 @@ impl Driver for OpenCode {
     }
 
     fn skills(&self) -> SkillPaths {
-        SkillPaths::new(
-            Some(process::native::config_home()),
-            vec![process::native::native_skill_root()],
-        )
+        SkillPaths::new(vec![process::native::native_skill_root()])
     }
 }
