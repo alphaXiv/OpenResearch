@@ -37,10 +37,13 @@ pub async fn launch_spec(
     let address = ray::resolve_address(None);
     let working_dir = ray::stage_working_dir(&address, source).await?;
     let submission = ray::JobSubmission {
-        entrypoint: format!("bash -c {}", sh_quote(command)),
+        entrypoint: format!(
+            "bash -c {}",
+            sh_quote(&format!("eval \"$ORX_ENSURE_UV\"\n{command}"))
+        ),
         submission_id: run_id.to_string(),
         resources,
-        env: HashMap::new(),
+        env: HashMap::from([("ORX_ENSURE_UV".to_string(), crate::with_uv(""))]),
         metadata: super::run_labels(spec, run_id),
         working_dir: Some(working_dir),
     };

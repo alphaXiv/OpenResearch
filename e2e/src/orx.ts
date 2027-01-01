@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { expect, type Page } from '@playwright/test'
 import { version } from '../compat.ts'
 import type { Agent } from './agent.ts'
+import { installScript } from './fake-command.ts'
 import type { Commands, RemoteSessionInfo } from '../../ui/src/api/api.gen.ts'
 import { call as callCommand, type Command } from './api.ts'
 import { remoteSession, sshEvents } from './messages.ts'
@@ -162,8 +163,10 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
     mkdirSync(path.join(home, '.codex'))
     writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-e2e' }))
   }
+  installScript(path.join(bin, 'uv'), 'exit 0')
   writeFileSync(path.join(bin, 'ssh'), `#!/bin/sh\nexec '${process.execPath}' '${FAKE_SSH}' "$@"\n`, { mode: 0o755 })
   const remotes = path.join(root, 'remotes')
+  installScript(path.join(remotes, 'bin', 'uv'), 'exit 0')
   const log = path.join(root, 'orx.log')
   const env = {
     HOME: home,
