@@ -12,14 +12,6 @@ script lives in: a report's script under the artifacts directory needs its own
 copy there, or the import fails. Check the file is non-empty before importing
 it, since the redirect creates the target before the lookup runs.
 
-Load `orx-python-env` for the environment. The Python plotting templates
-use `matplotlib` and `numpy`. For independent plots using uv:
-
-```sh
-uv run --no-project --with matplotlib --with numpy python figs/loss_curve.py
-```
-
-For saved scripts with inline dependency metadata, use
-`uv run --no-project figs/loss_curve.py` so uv reads that metadata.
-Plots importing project code must run in the project environment, not the
-isolated environment above.
+The Python plotting templates use `matplotlib` and `numpy`. Add them to the
+project's dependencies if they are missing, and run the script in the project
+environment.
