@@ -174,6 +174,7 @@ export default defineConfig({
         "orx/no-sleep": "error",
         "orx/no-to-pass": "error",
         "orx/no-unconditional-skip": "error",
+        "orx/require-on-screen-check": "error",
       },
     },
   ],

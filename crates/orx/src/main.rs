@@ -764,8 +764,7 @@ pub struct UpArgs {
     #[arg(long, hide = true)]
     pub remote_host: bool,
     /// Serve the desktop window that started this, which only restarts when asked: its
-    /// stdin is the window's lease, and end of input means the window is gone. A contract
-    /// with every window shipped (src/commands/app/FROZEN.md).
+    /// stdin is the window's lease, and end of input means the window is gone.
     #[arg(long, hide = true, conflicts_with_all = ["remote", "remote_host", "headless"])]
     pub app_window: bool,
 }
@@ -1211,7 +1210,7 @@ const OWNERS: store::Owners = store::Owners {
 
 fn main() {
     #[cfg(unix)]
-    if let Some(error) = remote::ssh::shell::stand_in() {
+    if let Some(error) = ssh::shell::stand_in() {
         eprintln!("orx: could not start a shell for ssh: {error}");
         std::process::exit(1);
     }
@@ -1251,16 +1250,16 @@ async fn run_cli() {
         return;
     }
     if std::env::var_os("ORX_ENGINE_ASKPASS").is_some() {
-        if remote::transport::askpass::relay().await.is_err() {
+        if ssh::transport::askpass::relay().await.is_err() {
             std::process::exit(1);
         }
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("ssh-service") {
         let result = if std::env::args().nth(2).as_deref() == Some("stop") {
-            remote::ssh::service::shutdown_idle().await
+            ssh::service::shutdown_idle().await
         } else {
-            remote::ssh::service::run(commands::remote_host::ask_active_runs).await
+            ssh::service::run(commands::remote_host::ask_active_runs).await
         };
         if let Err(error) = result {
             eprintln!("{error}");
@@ -1466,7 +1465,6 @@ fn relaunch_as_app(no_telemetry: bool) {
             app.env(commands::app::APP_NO_TELEMETRY_ENV, "1");
         }
         app.arg(commands::app::APP_ARG)
-            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)

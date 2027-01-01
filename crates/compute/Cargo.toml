@@ -19,8 +19,7 @@ base64.workspace = true
 clap = { version = "4", features = ["derive"] }
 fd-lock.workspace = true
 futures.workspace = true
-glob = "0.3"
-remote = { path = "../remote" }
+ssh = { path = "../ssh" }
 reqwest.workspace = true
 supervisor-shared = { path = "../supervisor-shared" }
 schemars.workspace = true

@@ -7,7 +7,7 @@ import { autoDir, pluralMessage } from "@/utils/i18n";
 import { ChevronRight, CircleX, Gauge, Hourglass, LogIn, TriangleAlert, WifiOff } from "lucide-react";
 import { fmtNumber, type ChatPart, type ChatToolState, type Harness } from "@/api/api";
 import type { FailureCause } from "@/api/api.gen";
-import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart } from "@/utils/chat/chatRendering";
+import { isParentUpdate, parentUpdateText, isUsageLimitPart, isModelAccessLimitPart, isSignInFailure } from "@/utils/chat/chatRendering";
 import { recoveryAction as parseRecoveryAction, retryStatusLabel } from "@/utils/chat/chatRecovery";
 import { parseOrxLit } from "@/components/projects/LitSourceLogo";
 import {
@@ -24,7 +24,7 @@ import {
   type OpenTranscriptTarget,
 } from "./ActivityLabel";
 import { ToolActivityIcon } from "./glyphs";
-import { baseName } from "@/utils/chat/worklog/steps";
+import { baseName } from "@/utils/chat/worklog/stepTargets";
 import { codeSummary, leadActivity, mixedSummary } from "@/utils/chat/worklog/summary";
 import { PaperShelf, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "./ResearchCards";
 import type { PaperMeta } from "@/utils/chat/researchActivity";
@@ -168,10 +168,6 @@ const FIX_LABEL: Partial<Record<FailureCause, () => string>> = {
   usage_limit: () => m.model_picker_choose_model(),
   context_full: () => m.usage_compact(),
 };
-
-export function isSignInFailure(part: ChatPart) {
-  return part.state?.input?.cause === "sign_in";
-}
 
 export function TurnStatusRow({
   part,

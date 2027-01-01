@@ -4,22 +4,21 @@ import { Popover } from "@base-ui/react/popover";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowUpRight, Check, FileText, Folder, Search } from "lucide-react";
 import { useContext, useRef, useState } from "react";
-import { AlphaXivNotConnectedError, type AlphaXivPaper } from "@/api/api";
+import type { AlphaXivPaper } from "@/api/api";
+import { AlphaXivNotConnectedError } from "@/api/apiErrors";
 import { fmtNumber } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 import { useSignIn } from "@/components/sidebar/AccountChip";
 import { EscapeScope } from "@/components/ui/EscapeScope";
 import { LitSourceLogo } from "@/components/projects/LitSourceLogo";
-import { useDebouncedValue } from "@/components/projects/NewProjectForm";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Button, IconButton, Input, SEGMENTED_CLASS_NAME, Spinner, Tooltip } from "@/components/ui";
+import { BarButton } from "./BarButton";
 
 const STATE_CLASS_NAME =
   "flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-subtext";
 
-type Props = {
-  onAdd: (papers: AlphaXivPaper[]) => void;
-  className: string;
-};
+type Props = { onAdd: (papers: AlphaXivPaper[]) => void };
 
 export function LibraryPicker(props: Props) {
   const { useOpenResearchAccount } = useMachines().owner.queries;
@@ -29,13 +28,7 @@ export function LibraryPicker(props: Props) {
   return <SignedInLibraryPicker key={user.id} user={user} {...props} />;
 }
 
-function SignedInLibraryPicker({
-  onAdd,
-  className,
-  user,
-}: Props & {
-  user: { id: string; alphaxivUrl: string | null };
-}) {
+function SignedInLibraryPicker({ onAdd, user }: Props & { user: { id: string; alphaxivUrl: string | null } }) {
   const workspace = useMachines().owner;
   const openSignIn = useSignIn();
   const { workspaceKey } = workspace;
@@ -85,7 +78,7 @@ function SignedInLibraryPicker({
         <Tooltip interactive disabled={open} content={m.library_picker()}>
           <Popover.Trigger
             ref={trigger}
-            render={<IconButton size="small" className={className} aria-label={m.library_picker()} />}
+            render={<BarButton as={IconButton} className="composer-bare" aria-label={m.library_picker()} />}
           >
             <LitSourceLogo source="alphaxiv" decorative framed={false} className="text-subtext [&_svg_*]:fill-current" />
           </Popover.Trigger>

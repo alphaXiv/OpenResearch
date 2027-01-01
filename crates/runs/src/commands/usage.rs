@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -654,7 +653,7 @@ fn plan(runs: &Runs) -> Result<(Vec<Plan>, Vec<LiveRun>)> {
     entry(&mut plans, "local", String::new());
     let slurm = compute::jobs::slurm::load_settings()?.and_then(|slurm| slurm.host);
     for host in runs.live_hosts() {
-        if !remote::transport::managed(&host) && slurm.as_ref() != Some(&host) {
+        if !ssh::transport::managed(&host) && slurm.as_ref() != Some(&host) {
             entry(&mut plans, "ssh", host);
         }
     }
@@ -1480,7 +1479,6 @@ async fn kubectl(context: Option<&str>, args: &[&str]) -> std::result::Result<St
     }
     cmd.arg("--request-timeout=10s")
         .args(args)
-        .stdin(Stdio::null())
         .kill_on_drop(true);
     let out = tokio::time::timeout(KUBECTL_TIMEOUT, cmd.output())
         .await

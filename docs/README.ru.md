@@ -68,7 +68,7 @@ orx up
 **Работайте с любимым агентом для программирования.** OpenResearch напрямую поддерживает <img src="../.github/readme-assets/claude.svg" alt="" width="18" height="18" align="texttop" /> Claude Code,
 <img src="../.github/readme-assets/codex.svg" alt="" width="18" height="18" align="texttop" /> Codex,
 <img src="../.github/readme-assets/opencode.svg" alt="" width="18" height="18" align="texttop" /> OpenCode,
-<img src="../.github/readme-assets/cursor.svg" alt="" width="18" height="18" align="texttop" /> Cursor и
+<img src="../.github/readme-assets/grok-build.svg" alt="" width="18" height="18" align="texttop" /> Grok Build и
 <img src="../.github/readme-assets/antigravity.svg" alt="" width="18" height="18" align="texttop" /> Google Antigravity.
 Можно также [использовать локальную модель](https://openresearch.sh/docs/agents) с OpenCode через
 <img src="../.github/readme-assets/lmstudio.svg" alt="" width="18" height="18" align="texttop" /> LM Studio,

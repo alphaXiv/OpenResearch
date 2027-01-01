@@ -9,7 +9,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use super::database::DatabaseLease;
-use crate::process::native::{agent_log_path, not_found, opencode_candidates};
+use crate::process::native::{agent_log_path, not_found, opencode_candidates, opencode_db};
+use agents_shared::agent_home::{same_home, AgentHome};
 use keeper_client::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
@@ -76,7 +77,6 @@ impl ProbeEnvironment {
             .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
             .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
             .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
             .kill_on_drop(true);
     }
 }
@@ -555,7 +555,7 @@ async fn prepare_database_waiting(
         }
     };
     if !lease.requires_migration() {
-        copy_user_credentials(&lease).await;
+        copy_user_api_keys(&lease).await;
         return Ok(lease);
     }
     progress("Backing up and preparing the OpenCode database");
@@ -587,7 +587,8 @@ async fn prepare_database_waiting(
         migrated?;
         stopped?;
         progress("Validating OpenCode conversation history");
-        lease.complete_migration()
+        let orx_owned = same_home(lease.path(), &opencode_db(AgentHome::Isolated));
+        lease.complete_migration(orx_owned)
     }
     .await;
     if let Err(error) = result {
@@ -600,13 +601,11 @@ async fn prepare_database_waiting(
         }
         return Err(error);
     }
-    copy_user_credentials(&lease).await;
+    copy_user_api_keys(&lease).await;
     Ok(lease)
 }
 
-async fn copy_user_credentials(lease: &DatabaseLease) {
-    use crate::process::native::opencode_db;
-    use agents_shared::agent_home::AgentHome;
+async fn copy_user_api_keys(lease: &DatabaseLease) {
     let user = match system::paths::canonicalize(opencode_db(AgentHome::Personal)) {
         Ok(user) => user,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
@@ -624,11 +623,11 @@ async fn copy_user_credentials(lease: &DatabaseLease) {
         return;
     }
     let copied =
-        tokio::task::spawn_blocking(move || super::database::copy_credentials(&user, &orx)).await;
+        tokio::task::spawn_blocking(move || super::database::copy_api_keys(&user, &orx)).await;
     match copied {
         Ok(Ok(_)) => {}
-        Ok(Err(error)) => eprintln!("orx up: could not copy OpenCode sign-ins: {error:#}"),
-        Err(error) => eprintln!("orx up: OpenCode sign-in copy task failed: {error}"),
+        Ok(Err(error)) => eprintln!("orx up: could not copy OpenCode API keys: {error:#}"),
+        Err(error) => eprintln!("orx up: OpenCode API key copy task failed: {error}"),
     }
 }
 

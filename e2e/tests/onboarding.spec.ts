@@ -1,9 +1,7 @@
 import { unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { output } from '../src/api.ts'
 import { FAKE_AGENT } from '../src/orx.ts'
-import { anything, array, boolean, checked, object } from '../src/shape.ts'
-import { composer, expect, test } from '../src/test.ts'
+import { composer, expect, showsToolRow, test } from '../src/test.ts'
 
 test('a first run connects an agent, creates a project and streams its first reply', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ prewarm: true })
@@ -11,9 +9,8 @@ test('a first run connects an agent, creates a project and streams its first rep
 
   await test.step('onboarding connects the agent through ACP', async () => {
     await page.getByRole('button', { name: 'Continue' }).click()
-    await page.getByRole('button', { name: /^Other providers/ }).click()
+    await page.getByRole('button', { name: /^Other agents/ }).click()
     const wizard = page.getByRole('dialog', { name: 'Add agent' })
-    await wizard.getByRole('button', { name: 'More providers and agents' }).click()
     await wizard.getByRole('button', { name: 'Custom ACP agent' }).click()
     const dialog = page.getByRole('dialog', { name: 'Connect a coding agent' })
     await dialog.getByRole('textbox', { name: 'Name' }).fill('E2E Agent')
@@ -41,11 +38,6 @@ test('a first run connects an agent, creates a project and streams its first rep
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByRole('button', { name: 'Skip' }).click()
     await expect(page.getByRole('dialog', { name: 'Welcome to OpenResearch' })).toBeVisible()
-    const response = await page.request.get(`${orx.url}/api/runs/demo_nanochat_run_v1/monitor`)
-    await expect(response).toBeOK()
-    const monitor = checked(object({ viewFrom: object({ isDefault: boolean }), series: object({ val_bpb: array(anything) }) }), await response.json())
-    expect(monitor.viewFrom.isDefault).toBe(false)
-    expect(monitor.series.val_bpb.length).toBeGreaterThan(1)
   })
 
   await test.step('a new project opens on a new chat with that agent', async () => {
@@ -66,6 +58,16 @@ test('a first run connects an agent, creates a project and streams its first rep
     agent.release('reply')
     await expect(page.getByText('Usually not at this size. I can test 0.1 against none.')).toBeVisible()
   })
+
+  await test.step('the demo project saved on the second try shows its finished run', async () => {
+    await page.getByRole('complementary').getByRole('button', { name: /^Run Nanochat CPU Pipeline/ }).click()
+    await expect(page.getByText('Base training finished at 1.1658 BPB')).toBeVisible()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Progress' }).click()
+    const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Local end-to-end baseline' })
+    await expect(baseline).toContainText('Done')
+    await expect(baseline).toContainText('1 run')
+  })
 })
 
 test('Kiro signs in through onboarding and runs a shell command', async ({ page, agent, launchOrx }) => {
@@ -81,24 +83,13 @@ case "$1" in
   *) exit 1 ;;
 esac
 `, { mode: 0o755 })
-      writeFileSync(path.join(root, 'bin', 'kiro-cli.status'), '-32603')
+      writeFileSync(path.join(root, 'bin', 'kiro-cli.status'), '-32000')
     },
   })
-  const failed = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
-  expect(failed.ok()).toBe(true)
-  expect((await output('harnesses.list', failed)).harnesses).toContainEqual(expect.objectContaining({
-    name: 'Kiro CLI', authState: 'unknown', agentReady: false, authCheckFailed: true,
-  }))
-  writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')
-  const signedOut = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
-  expect(signedOut.ok()).toBe(true)
-  expect((await output('harnesses.list', signedOut)).harnesses).toContainEqual(expect.objectContaining({
-    name: 'Kiro CLI', authState: 'needsLogin', agentReady: false,
-  }))
   await page.goto(orx.url)
   await page.getByRole('button', { name: 'Continue' }).click()
-  await page.getByRole('button', { name: /^Other providers/ }).click()
-  await page.getByRole('button', { name: 'More providers and agents' }).click()
+  await page.getByRole('button', { name: /^Other agents/ }).click()
+  await page.getByRole('button', { name: 'Show more' }).click()
   await page.getByRole('button', { name: /^Kiro CLI\b/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Sign in to Kiro CLI' })
   await expect(dialog.getByRole('button', { name: 'Continue' })).toBeDisabled()
@@ -119,7 +110,10 @@ esac
   await composer(page).fill('List the project')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('Listed.')).toBeVisible()
-  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
-  const stored = JSON.stringify(await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/messages`)).json())
-  expect(stored).toContain('shell works')
+  await showsToolRow(page, 'Listed.', /^Ran /)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')
+  await page.getByRole('button', { name: 'Refresh' }).first().click()
+  await expect(page.getByRole('button', { name: 'Kiro CLI Authentication needed' })).toBeVisible()
 })

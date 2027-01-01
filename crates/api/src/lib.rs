@@ -65,6 +65,29 @@ pub enum SwarmToolAccess {
     Member,
 }
 
+#[macro_export]
+macro_rules! command {
+    ($name:ident, $key:literal, $method:ident, $path:literal, $agent:expr, $params:ty, $input:ty, $output:ty, |$cx:pat_param, $p:pat_param, $i:pat_param| $body:expr) => {
+        pub struct $name;
+
+        impl $crate::Command for $name {
+            const NAME: &'static str = $key;
+            const METHOD: Option<$crate::Method> = Some($crate::Method::$method);
+            const PATH: &'static str = $path;
+            const AGENT: $crate::Agent = $agent;
+            type Path = $params;
+            type Input = $input;
+            type Output = $output;
+            type Error = ApiError;
+            type Cx = Cx;
+
+            async fn handle($cx: Cx, $p: $params, $i: $input) -> Answer<$output> {
+                $body
+            }
+        }
+    };
+}
+
 pub trait Command: 'static {
     const NAME: &'static str;
     const METHOD: Option<Method>;

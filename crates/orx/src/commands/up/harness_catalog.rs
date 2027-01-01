@@ -51,7 +51,7 @@ pub(super) fn spawn_agent_preflight(state: Server) {
             .as_array()
             .is_some_and(|all| all.iter().any(|h| h["agentReady"].as_bool() == Some(true)));
         if !payload_is_provisional(&settled) && !any_ready {
-            eprintln!("orx up: warning: no coding agent ready — install Claude Code, Codex, OpenCode, Cursor or Antigravity, then connect a local model or sign in.");
+            eprintln!("orx up: warning: no coding agent ready — install Claude Code, Codex, OpenCode, Grok Build or Antigravity, then connect a local model or sign in.");
         }
     });
 }

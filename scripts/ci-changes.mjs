@@ -14,10 +14,12 @@ export function classifyChanges(paths) {
     if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || path.startsWith('scripts/ci-')) return all()
     if (/\.[cm]?[jt]sx?$/.test(path)) checks['typescript-lint'] = true
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
+    if (/^ui\/(public\/update-overlay\.js|src\/components\/layout\/)/.test(path)) checks.windows = true
     if (path.startsWith('ui/')) checks.frontend = true
     else if (/^(crates\/|shipped-prompts\/|Cargo\.(toml|lock)$)/.test(path)) {
       Object.assign(checks, { rust: true, windows: true, linux: true })
     } else if (path.startsWith('.github/readme-assets/') || path.startsWith('.github/ISSUE_TEMPLATE/') || path.startsWith('docs/') || /\.(md|txt)$/.test(path) || /^(LICENSE|NOTICE|\.gitignore)$/.test(path)) continue
+    else if (/^e2e\/(src|tests)\/desktop\./.test(path)) Object.assign(checks, { harness: true, windows: true })
     else if (path.startsWith('e2e/')) checks.harness = true
     else if (path.startsWith('packaging/windows/')) checks.windows = true
     else if (path.startsWith('packaging/linux/') || /scripts\/(build|smoke-test)-linux/.test(path)) checks.linux = true

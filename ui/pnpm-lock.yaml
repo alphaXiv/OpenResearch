@@ -761,10 +761,10 @@ packages:
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
   '@jsr/clo__lib@3.0.0':
-    resolution: {integrity: sha512-oseZwHCAcXNPbqnGZ37l7+wAoj6ikIXE1VM0s6eD6fz4DcgM030Slf0T7Lgtn7fIdas5hlfx4JF54TR+vo4THw==, tarball: https://npm.jsr.io/~/11/@jsr/clo__lib/3.0.0.tgz}
+    resolution: {integrity: sha512-rW9ctVA+OGpnDW9AQcZEjicF4uDSFtwYthQI2/6IQwCg7gUhLbmey3jQ3OC7nFJnPZLMQRN1BCku4qkA4RK48g==, tarball: https://npm.jsr.io/@jsr/clo__lib/-/clo__lib-3.0.0.tgz}
 
   '@jsr/clo__react-markdown@1.1.1':
-    resolution: {integrity: sha512-no2p+01aol5OiHGUwzYGkAKDWWPGpNAlumZezytP+zidXMGSTFChHs7k7j3ILM8SYaTK0HyVg1to4yumyuX97A==, tarball: https://npm.jsr.io/~/11/@jsr/clo__react-markdown/1.1.1.tgz}
+    resolution: {integrity: sha512-6NDULtcaaGGC1lAktIfzZ4u/nTJ7kulZYfMjFlnWAbHGRV+TGSmFollcjkRmtOqOo44eBBb1KxPd2tBmYvo+Qw==, tarball: https://npm.jsr.io/@jsr/clo__react-markdown/-/clo__react-markdown-1.1.1.tgz}
 
   '@jsr/clo__react-mutation@4.0.0':
     resolution: {integrity: sha512-To5WnhprB3y5YxDQDYFWPHCwC5ajFC317CsPBPjuRfN0NzOnwknzrGISVy6KgaZsAUh525R6aGYuWyWwr2jQgA==, tarball: https://npm.jsr.io/~/11/@jsr/clo__react-mutation/4.0.0.tgz}

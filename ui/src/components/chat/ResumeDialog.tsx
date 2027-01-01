@@ -19,7 +19,7 @@ import { ltr } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";
 
 import { HarnessLogo } from "@/components/settings/HarnessLogo";
-import { harnessLabel } from "./ModelPicker";
+import { harnessLabel } from "@/utils/chat/modelSelection";
 import { DialogContent, Input, LoadingRow, MenuItem, Spinner } from "@/components/ui";
 
 function renderRows(

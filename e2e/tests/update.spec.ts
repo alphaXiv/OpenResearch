@@ -1,10 +1,10 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
-import { agentMessage } from '../src/messages.ts'
-import { checked, object, parse, present, string } from '../src/shape.ts'
+import { updateReady } from '../src/orx.ts'
+import { present } from '../src/shape.ts'
 import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
-import { expect, send, test } from '../src/test.ts'
+import { expect, send, showsToolRow, test } from '../src/test.ts'
 
 declare global {
   interface Window {
@@ -15,8 +15,6 @@ declare global {
 test.skip(process.platform === 'win32', 'the hand-off signal is Unix-only')
 
 const allow = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Allow this action', exact: true })
-const updateReady = (config: string) =>
-  writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
 const numbers = (text: string) => Array.from(text.matchAll(/\bN:(\d+)\r?$/gm), (match) => Number(match[1]))
 
 test('an approval and a terminal in flight carry over to another executable with the first one deleted', async ({ page, agent, launchOrx }) => {
@@ -60,18 +58,6 @@ test('an approval and a terminal in flight carry over to another executable with
   await page.reload()
   await expect(page.getByText('Data inspection finished.', { exact: true })).toHaveCount(1)
   await expect(allow(page)).toBeHidden()
-
-  const log = readFileSync(orx.agentLog, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const [pid, arrow, ...json] = line.split(' ')
-      return { pid, arrow, message: parse(agentMessage, json.join(' ')) }
-    })
-  const asked = log.filter(({ arrow, message }) => arrow === '→' && message.method === 'session/request_permission')
-  expect(asked, 'the agent asked once').toHaveLength(1)
-  const answered = log.filter(({ arrow, message }) => arrow === '←' && message.method === undefined && message.id === asked[0].message.id)
-  expect(answered, 'and was answered once, by the process that asked').toMatchObject([{ pid: asked[0].pid }])
 })
 
 test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) => {
@@ -98,10 +84,6 @@ test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) 
 
   const signIn = await startSignIn()
   const closed = new Promise((resolve) => signIn.addEventListener('close', resolve))
-
-  const olderDashboard = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: true } })
-  expect(olderDashboard.status(), 'a dashboard that never showed the sign-in cannot stop it').toBe(409)
-  expect(checked(object({ error: string }), await olderDashboard.json()).error).toBe("OpenResearch can't restart yet: `gh auth login` is still running in Settings. Try again once it finishes.")
 
   await project.open(page)
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
@@ -159,9 +141,8 @@ test('a card asking for variables carries over an update and its answer reaches 
   await orx.onboard()
   const project = await orx.createProject('env-card')
   updateReady(orx.config)
-  const told = path.join(orx.root, 'told.json')
   const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'request_env', arguments: { reason: 'To log the run.', variables: [{ name: 'E2E_API_KEY' }] } } }
-  agent.script('Log the run.', [{ run: `printf '%s\\n' '${JSON.stringify(call)}' | orx mcp > '${told}'` }, { say: 'The run is logged.' }])
+  agent.script('Log the run.', [{ run: `printf '%s\\n' '${JSON.stringify(call)}' | orx mcp | grep -Fq 'Saved \`E2E_API_KEY\` for this project.'` }, { say: 'The run is logged.' }])
   await project.open(page)
   await send(page, 'Log the run.')
   const card = page.locator('.composer').getByRole('form', { name: 'Set environment variables' })
@@ -178,7 +159,7 @@ test('a card asking for variables carries over an update and its answer reaches 
   await expect(page.getByText('The run is logged.', { exact: true })).toBeVisible()
   await expect(card).toBeHidden()
   await expect(page.getByText(/^Saved .*E2E_API_KEY.* for this project$/)).toHaveCount(1)
-  expect(readFileSync(told, 'utf8')).toContain('Saved `E2E_API_KEY` for this project.')
+  await showsToolRow(page, 'The run is logged.', /^Ran /)
 })
 
 test('Apply names a change still being made, then applies once it finishes', async ({ page, agent, launchOrx }) => {

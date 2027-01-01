@@ -45,6 +45,9 @@ pub enum AgentsCommand {
         /// The model's context window in tokens.
         #[arg(long, default_value_t = 32768)]
         context: usize,
+        /// The most tokens the model may output per response, if the endpoint rejects OpenCode's default. 0 goes back to the default.
+        #[arg(long)]
+        output: Option<usize>,
         /// The endpoint's API key.
         #[arg(long, conflicts_with = "key_env")]
         key: Option<String>,
@@ -96,6 +99,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
             url,
             model,
             context,
+            output,
             key,
             key_env,
             logo,
@@ -115,6 +119,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
                 },
                 model,
                 context_window: context,
+                output_limit: output,
             };
             let row = add_endpoint(&client, request, logo).await?;
             show(&row, args.json)?;
@@ -152,7 +157,11 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
     let off_providers: Vec<String> = opencode
         .and_then(|entry| serde_json::from_value(entry["offProviders"].clone()).ok())
         .unwrap_or_default();
-    let provider_on = |id: &Value| !off_providers.iter().any(|off| id == off.as_str());
+    let opencode_on = !off_providers
+        .iter()
+        .any(|off| off == agents::models::routes::FREE_PROVIDER);
+    let provider_on =
+        |id: &Value| opencode_on && !off_providers.iter().any(|off| id == off.as_str());
 
     let mut rows = Vec::new();
     for entry in &harnesses {
@@ -171,7 +180,7 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
             let name = entry["label"]["name"]
                 .as_str()
                 .unwrap_or("OpenCode free models");
-            let free = ui["opencodeFreeModels"] != false;
+            let free = opencode_on && ui["opencodeFreeModels"] != false;
             rows.push(row(
                 &json!(id),
                 "free-models",

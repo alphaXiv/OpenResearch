@@ -71,14 +71,14 @@ impl Command for SetAgentProfileKey {
         cx.host.admit(api::Admit::DataDir)?;
         let profile = (id != Harness::Codex.to_string()).then_some(id.as_str());
         if profile.is_some_and(|id| crate::profiles::harness_of(id) != Some(Harness::Codex)) {
-            return Err(bad_request("Choose an existing OpenAI Codex account"));
+            return Err(bad_request("Choose an existing Codex account"));
         }
         let key = req.api_key.trim();
         if key.is_empty() {
             return Err(bad_request("Enter your OpenAI API key."));
         }
         let bin = agents_codex::find_codex()
-            .ok_or_else(|| bad_request("Install OpenAI Codex before adding an OpenAI API key."))?;
+            .ok_or_else(|| bad_request("Install Codex before adding an OpenAI API key."))?;
         let agent = crate::registry::require(&Harness::Codex)?;
         let env = agent.prepare_login_env(profile).map_err(bad_request)?;
         if env.is_empty() {
@@ -211,7 +211,6 @@ impl Command for DeleteAgentProfile {
                 agents_shared::prepare_env(&mut command);
                 command
                     .envs(env)
-                    .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .kill_on_drop(true);

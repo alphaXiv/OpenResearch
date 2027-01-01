@@ -15,7 +15,7 @@ import {
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FILE_PREVIEW_BYTES } from "@/api/api";
+import { FILE_PREVIEW_BYTES } from "@/api/files";
 import { detectDelimiter, parseCsv } from "@/utils/files/csv";
 import { fmtBytes } from "@/utils/i18n";
 import { m } from "@/paraglide/messages.js";

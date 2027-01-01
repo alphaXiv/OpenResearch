@@ -892,14 +892,13 @@ dependencies = [
  "clap",
  "fd-lock",
  "futures",
- "glob",
  "libc",
- "remote",
  "reqwest",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "sha2",
+ "ssh",
  "store",
  "supervisor-binary",
  "supervisor-shared",
@@ -3223,7 +3222,7 @@ dependencies = [
  "projects",
  "raw-window-handle",
  "regex",
- "remote",
+ "remote-app",
  "reqwest",
  "rfd",
  "runs",
@@ -3235,6 +3234,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "ssh",
  "store",
  "store-sql",
  "supervisor-binary",
@@ -3860,35 +3860,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "remote"
+name = "remote-app"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "api",
  "axum",
  "base64 0.22.1",
- "diesel",
- "fd-lock",
  "futures",
  "hyper",
  "hyper-util",
- "libc",
  "reqwest",
- "rusqlite",
  "rustix",
  "schemars 1.2.2",
  "semver",
  "serde",
  "serde_json",
  "sha2",
- "shell-words",
+ "ssh",
  "store",
- "supervisor-binary",
- "supervisor-shared",
  "system",
  "tokio",
  "tower",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4014,13 +4008,13 @@ dependencies = [
  "once_cell",
  "projects",
  "regex",
- "remote",
  "reqwest",
  "roxmltree",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "sha2",
+ "ssh",
  "store",
  "store-sql",
  "supervisor-shared",
@@ -4576,6 +4570,32 @@ name = "sqlstate"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "858cea190fe7555971c35a5eb336858f1bf962a2bd7ceb8704fb1759b36af2cd"
+
+[[package]]
+name = "ssh"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "api",
+ "base64 0.22.1",
+ "diesel",
+ "fd-lock",
+ "glob",
+ "libc",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "store",
+ "supervisor-binary",
+ "supervisor-shared",
+ "system",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "stable_deref_trait"

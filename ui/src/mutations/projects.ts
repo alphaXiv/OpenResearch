@@ -82,7 +82,11 @@ export const mutUpdateProject = mutations.define({
 
 export const mutDeleteProject = mutations.define({
   id: "projects/delete",
-  mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean) => ws.api.deleteProject(projectId, deleteArtifacts),
+  mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean) =>
+    ws.call("projects.delete", { id: projectId }, { deleteArtifacts }).then((r) => {
+      ws.invalidation.removeProject(projectId);
+      return r.artifactsError ?? undefined;
+    }),
   optimistic: () => {},
   key: ({ args: [ws, projectId] }) => [ws.identity, projectId],
   describe: "delete the project",
@@ -108,8 +112,8 @@ type ExperimentRef = Pick<LocalExperiment, "id" | "projectId">;
 
 export const mutSetExperimentArchived = mutations.define({
   id: "projects/experiment-archived",
-  mutate: (ws: Workspace, experiment: ExperimentRef, direction: Parameters<Api["setExperimentArchived"]>[1], archived: boolean) =>
-    ws.api.setExperimentArchived(experiment.id, direction, archived),
+  mutate: (ws: Workspace, experiment: ExperimentRef, direction: "ancestors" | "descendants" | "only", archived: boolean) =>
+    ws.call("experiments.archive", { id: experiment.id }, { direction, archived }),
   optimistic({ helpers, args: [ws, experiment, direction, archived], onSuccess }) {
     const options = ws.queries.listExperimentsQuery(experiment.projectId);
     if (direction === "only") {
@@ -131,7 +135,7 @@ export const mutSetExperimentArchived = mutations.define({
 
 export const mutDeleteExperiment = mutations.define({
   id: "projects/experiment-delete",
-  mutate: (ws: Workspace, experiment: ExperimentRef) => ws.api.deleteExperiment(experiment.id),
+  mutate: (ws: Workspace, experiment: ExperimentRef) => ws.call("experiments.delete", { id: experiment.id }, null),
   optimistic({ helpers, args: [ws, experiment] }) {
     const cache = helpers(ws.queryClient);
     cache.arrayRemove(ws.queries.listExperimentsQuery(experiment.projectId), (row) => row.id === experiment.id);
@@ -145,7 +149,7 @@ export const mutDeleteExperiment = mutations.define({
 
 export const mutCancelRun = mutations.define({
   id: "projects/run-cancel",
-  mutate: (ws: Workspace, run: Pick<api.Run, "id" | "projectId">) => ws.api.cancelRun(run.id),
+  mutate: (ws: Workspace, run: Pick<api.Run, "id" | "projectId">) => ws.call("runs.cancel", { id: run.id }, null),
   optimistic({ helpers, args: [ws, run] }) {
     const cache = helpers(ws.queryClient);
     cache.arrayUpdate(ws.queries.listRunsQuery(run.projectId), {
@@ -165,7 +169,7 @@ export const mutCancelRun = mutations.define({
 
 export const mutDismissShownRun = mutations.define({
   id: "chat/shown-run-dismiss",
-  mutate: (ws: Workspace, sessionId: string, runId: string) => ws.api.dismissShownRun(sessionId, runId),
+  mutate: (ws: Workspace, sessionId: string, runId: string) => ws.call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null),
   optimistic({ helpers, args: [ws, sessionId, runId] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.listChatShownRunsQuery(), (shown) => ({
       ...shown,
@@ -180,7 +184,7 @@ export const mutDismissShownRun = mutations.define({
 
 export const mutLookNow = mutations.define({
   id: "runs/look-now",
-  mutate: (ws: Workspace, runId: string) => ws.api.lookNow(runId),
+  mutate: (ws: Workspace, runId: string) => ws.call("runs.look", { id: runId }, null),
   optimistic: () => {},
   key: ({ args: [ws, runId] }) => [ws.identity, runId, "look"],
   describe: "look at the run now",
@@ -249,7 +253,7 @@ export async function chooseFlag(ws: Workspace, run: Pick<api.Run, "id">, flagId
 
 export const mutCleanupRun = mutations.define({
   id: "projects/run-cleanup",
-  mutate: (ws: Workspace, runId: string) => ws.api.cleanupRun(runId),
+  mutate: (ws: Workspace, runId: string) => ws.call("runs.cleanup", { id: runId }, null),
   optimistic: () => {},
   key: ({ args: [ws, runId] }) => [ws.identity, runId],
   describe: "stop the run's leftover job",

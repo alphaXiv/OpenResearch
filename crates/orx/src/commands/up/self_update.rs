@@ -1,4 +1,4 @@
-use remote::host::RestartReq;
+use remote_app::host::RestartReq;
 
 use super::*;
 

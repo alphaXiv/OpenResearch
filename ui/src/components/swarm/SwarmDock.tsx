@@ -158,7 +158,7 @@ export function SwarmDock({
     setControlling(true);
     setControlError(null);
     try {
-      await workspace.api.controlSwarm(swarm.id, action, options);
+      await workspace.call("swarms.control", { id: swarm.id }, { action, ...options });
     } catch (err) {
       setControlError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -171,7 +171,7 @@ export function SwarmDock({
     setControlling(true);
     setControlError(null);
     try {
-      await workspace.api.switchSwarmMemberAgent(swarm.id, member.id, agent);
+      await workspace.call("swarms.switchMemberAgent", { id: swarm.id, member_id: member.id }, { agent });
     } catch (err) {
       setControlError(err instanceof Error ? err.message : String(err));
     } finally {

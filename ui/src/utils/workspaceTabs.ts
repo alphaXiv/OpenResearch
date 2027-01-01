@@ -25,7 +25,7 @@ export function paneTab(pane: Pane): RightTab {
     case "code": return { code: true, experimentId: pane.experimentId, branch: pane.branch, view: pane.view, toggled: new Set() };
     case "plan": return { kind: "plan", sessionId: pane.sessionId, promptId: pane.promptId, plan: "" };
     case "subagent": return { kind: "subagent", sessionId: pane.sessionId, spawnPartId: pane.spawnPartId };
-    case "side": return { kind: "side", sessionId: pane.sessionId };
+    case "side": return { kind: "side", sessionId: pane.sessionId ?? null };
     default: return pane satisfies never;
   }
 }
@@ -94,20 +94,10 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
 export interface ExpViewDef {
   id: string;
   view: ExperimentView;
-  runId?: string;
+  runId?: string | null;
 }
 
-export const sameExpTab = (a: ExpViewDef, b: ExpViewDef) => a.id === b.id && a.view === b.view;
-
-export interface FileViewDef {
-  path: string;
-  source?: "repo" | "artifacts" | "abs";
-  sessionId?: string;
-  ref?: string;
-  branchLabel?: string;
-  line?: number;
-  lineScrollRequest?: number;
-}
+export type FileViewDef = Omit<Extract<Pane, { kind: "file" }>, "kind"> & { lineScrollRequest?: number };
 
 export const sameFileTab = (a: FileViewDef, b: FileViewDef) =>
   a.path === b.path &&
@@ -159,8 +149,6 @@ export interface CodeTabDef {
   toggled: ReadonlySet<string>;
 }
 
-export const sameCodeTab = (a: CodeTabDef, b: CodeTabDef) => a.branch === b.branch;
-
 export type RightTab =
   | "experiments"
   | "files"
@@ -189,6 +177,12 @@ export function rightTabKey(tab: RightTab): string {
 export function withoutTab<T extends RightTab>(tabs: T[], key: string): T[] {
   const next = tabs.filter((tab) => rightTabKey(tab) !== key);
   return next.length === tabs.length ? tabs : next;
+}
+
+export function withTab<T extends RightTab>(tabs: T[], tab: T, replace = false): T[] {
+  const key = rightTabKey(tab);
+  if (!tabs.some((item) => rightTabKey(item) === key)) return [...tabs, tab];
+  return replace ? tabs.map((item) => rightTabKey(item) === key ? tab : item) : tabs;
 }
 
 export function isPresent<T>(value: T | undefined): value is T {

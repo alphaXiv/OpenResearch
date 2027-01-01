@@ -163,7 +163,7 @@ export function partIsVisible(part: ChatPart, activePermissionId?: string | null
   if (part.type === "tool" && part.tool?.toLowerCase() === "interrupted") return false;
   if (part.type === "prompt") {
     if (!part.prompt) return false;
-    if (part.prompt.kind === "env") return part.prompt.resolved;
+    if (part.prompt.kind === "env") return part.prompt.resolved === true;
     if (part.prompt.kind === "permission") {
       if (part.prompt.resolved) return false;
       if (activePermissionId !== undefined) return part.id === activePermissionId;
@@ -399,4 +399,8 @@ export function isUsageLimitPart(part: ChatPart): boolean {
   if (part.type === "tool" && part.tool === "error") return isUsageLimitError(part.state?.input?.errorKind, part.state?.error ?? "");
   if (part.state?.input?.errorKind === "claude_usage_limit") return true;
   return part.type === "text" && Boolean(part.text && isClaudeQuotaNotice(part.text));
+}
+
+export function isSignInFailure(part: ChatPart) {
+  return part.state?.input?.cause === "sign_in";
 }
