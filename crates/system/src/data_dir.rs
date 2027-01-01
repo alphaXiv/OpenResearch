@@ -212,7 +212,9 @@ pub fn human_bytes(n: u64) -> String {
 /// naive whole-object write here would clobber `installId`/`telemetryDisabled`
 /// (and vice-versa). Sync because `store::data_dir()` calls it on every open.
 fn settings_data_dir() -> Option<PathBuf> {
-    crate::settings::read_for_paths()?
-        .data_dir()
+    let settings = crate::settings::read_for_paths()?;
+    settings
+        .renamed_data_dir()
+        .or_else(|| settings.data_dir().map(str::to_owned))
         .map(PathBuf::from)
 }

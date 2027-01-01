@@ -1150,6 +1150,7 @@
   "settings_storage_description": "本地数据库、运行日志、产物和聊天附件。移动此目录会复制整个存储。",
   "settings_data_dir_forced": "数据目录由环境变量 {variable} 固定，该变量会覆盖此设置。取消设置后即可在此选择位置。",
   "settings_old_copy_left": "旧副本保留在另一磁盘的 {path}。确认一切正常后即可删除。",
+  "settings_move_dismiss": "关闭",
   "compute_target_local": "此计算机",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",

@@ -290,6 +290,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "settings.addOpenresearchSshKey": settings.openresearch,
     "settings.addSshHost": settings.ssh,
     "settings.bugReports.set": none,
+    "settings.dataDir.dismissMove": settings.dataDir,
     "settings.dataDir.move": settings.dataDir,
     "settings.dataDir.set": settings.dataDir,
     "settings.dataDir.validate": none,

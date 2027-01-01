@@ -22,6 +22,8 @@ pub struct Settings {
     pub telemetry_disabled: Option<bool>,
     #[serde(default)]
     pub data_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_move: Option<serde_json::Value>,
     #[serde(default)]
     pub cache_dir: Option<String>,
     #[serde(default)]
@@ -68,6 +70,26 @@ pub struct Settings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DataDirMove {
+    Moving {
+        from: String,
+        to: String,
+        renaming: bool,
+    },
+    Done {
+        old_path_left: Option<String>,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfilePaper {
     pub paper_id: String,
@@ -98,6 +120,39 @@ impl Settings {
 
     pub fn set_data_dir(&mut self, data_dir: Option<String>) {
         self.data_dir = data_dir.filter(|v| !v.is_empty());
+        self.last_move = None;
+    }
+
+    pub fn last_move(&self) -> Option<DataDirMove> {
+        serde_json::from_value(self.last_move.clone()?).ok()
+    }
+
+    pub fn set_last_move(&mut self, last_move: Option<DataDirMove>) {
+        self.last_move = last_move.map(|last_move| serde_json::json!(last_move));
+    }
+
+    pub fn finish_data_dir_move(&mut self, to: String, ended: DataDirMove) {
+        self.set_data_dir(Some(to));
+        self.set_last_move(Some(ended));
+    }
+
+    pub fn renamed_data_dir(&self) -> Option<String> {
+        match self.last_move()? {
+            DataDirMove::Moving {
+                to, renaming: true, ..
+            } => {
+                let missing = matches!(std::path::Path::new(&to).try_exists(), Ok(false));
+                (!missing).then_some(to)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn fail_data_dir_move(&mut self, error: String) {
+        if let Some(to) = self.renamed_data_dir() {
+            self.set_data_dir(Some(to));
+        }
+        self.set_last_move(Some(DataDirMove::Failed { error }));
     }
 
     pub fn cache_dir(&self) -> Option<&str> {

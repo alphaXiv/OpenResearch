@@ -10,11 +10,7 @@ import { useEffect, useRef } from "react";
 import type * as api from "@/api/api";
 import type { HostView } from "@/api/api.gen";
 
-export type DataDirMove =
-  | { kind: "idle" }
-  | { kind: "moving"; phase: string; copied: number; total: number }
-  | { kind: "done"; oldPathLeft?: string | null }
-  | { kind: "error"; message: string };
+export type DataDirMoveProgress = { phase: string; copied: number; total: number };
 
 export function createSettingsQueries(client: WorkspaceClient, api: Api, call: Requests["call"]) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
@@ -154,10 +150,11 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     queryKey: workspaceKey("getDataDir"),
     queryFn: ({ signal }) => call("settings.dataDir.get", null, null, signal),
     staleTime: 300_000,
+    refetchInterval: (query) => query.state.data?.lastMove?.state === "moving" ? 1_000 : false,
   });
 
-  const dataDirMoveQuery = () => queryOptions<DataDirMove>({
-    queryKey: workspaceKey("dataDirMove"),
+  const dataDirMoveProgressQuery = () => queryOptions<DataDirMoveProgress | null>({
+    queryKey: workspaceKey("dataDirMoveProgress"),
     queryFn: skipToken,
   });
 
@@ -409,7 +406,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     useTrackioRuns,
     getTrackioRunMetricsQuery,
     getDataDirQuery,
-    dataDirMoveQuery,
+    dataDirMoveProgressQuery,
     getSshSettingsQuery,
     getEngineHostsQuery,
     setEngineHost,
@@ -453,16 +450,15 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
 export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
   const { queryClient } = ws;
   const { invalidateFamilies } = ws.invalidation;
-  const { dataDirMoveQuery, getEngineHostsQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
+  const { dataDirMoveProgressQuery, getDataDirQuery, getEngineHostsQuery, getUpdateStatusQuery, refreshHarness, refreshHarnesses } = ws.queries;
   const scope = ws.workspaceScope();
-  const { queryKey: moveKey } = dataDirMoveQuery();
-  const shownMove = () => queryClient.getQueryData(moveKey);
-  const showMove = (move: DataDirMove) => { queryClient.setQueryData(moveKey, move); };
+  const { queryKey: progressKey } = dataDirMoveProgressQuery();
+  const { queryKey: dataDirKey } = getDataDirQuery();
+  const rereadDataDir = () => invalidateFamilies(["getDataDir"], scope, undefined, true);
 
   return {
     resync({ cause }) {
       if (cause === "interrupted") void refreshHarnesses(true).catch(() => {});
-      if (shownMove()?.kind === "moving") showMove({ kind: "idle" });
     },
     "host.updated"(host) {
       const { queryKey } = getEngineHostsQuery();
@@ -473,14 +469,11 @@ export function settingsLiveUpdates(ws: Workspace): LiveEventHandlers {
     },
     "usage.changed": () => invalidateFamilies(["getUsage"], scope),
     "datadir.move.progress": ({ phase, copiedBytes, totalBytes }) => {
-      const move = shownMove();
-      showMove({ kind: "moving", phase, copied: copiedBytes, total: totalBytes || (move?.kind === "moving" ? move.total : 0) });
+      queryClient.setQueryData(progressKey, (shown) => ({ phase, copied: copiedBytes, total: totalBytes || shown?.total || 0 }));
+      if (queryClient.getQueryData(dataDirKey)?.lastMove?.state !== "moving") invalidateFamilies(["getDataDir"], scope);
     },
-    "datadir.move.done": ({ oldPathLeft }) => {
-      showMove({ kind: "done", oldPathLeft });
-      invalidateFamilies(["getDataDir"], scope);
-    },
-    "datadir.move.error": ({ error }) => showMove({ kind: "error", message: error }),
+    "datadir.move.done": rereadDataDir,
+    "datadir.move.error": rereadDataDir,
     "harness.auth": ({ harness }) => { void refreshHarness(harness).catch(() => {}); },
     "harness.catalog": () => invalidateFamilies(["getHarnesses"], scope, undefined, true),
     "update.status": (status) => {

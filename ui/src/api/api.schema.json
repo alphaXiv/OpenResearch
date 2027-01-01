@@ -4450,6 +4450,27 @@
       }
     },
     {
+      "name": "settings.dataDir.dismissMove",
+      "method": "POST",
+      "path": "/api/settings/data-dir/move/dismiss",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DataDirSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.dataDir.get",
       "method": "GET",
       "path": "/api/settings/data-dir",
@@ -9613,6 +9634,68 @@
         "locale"
       ]
     },
+    "DataDirMove": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "renaming": {
+              "type": "boolean"
+            },
+            "state": {
+              "type": "string",
+              "const": "moving"
+            }
+          },
+          "required": [
+            "state",
+            "from",
+            "to",
+            "renaming"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "oldPathLeft": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "const": "done"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "state",
+            "error"
+          ]
+        }
+      ]
+    },
     "DataDirReq": {
       "type": "object",
       "properties": {
@@ -9638,6 +9721,16 @@
         },
         "source": {
           "$ref": "#/$defs/DataDirSource"
+        },
+        "lastMove": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataDirMove"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

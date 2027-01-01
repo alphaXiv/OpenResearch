@@ -257,6 +257,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
     let _store_owner = store::claim_owner();
     crate::store_import::prepare(&system::paths::data_dir())?;
+    if let Err(error) = local::datadir::settle_interrupted_move(&data_dir) {
+        eprintln!("orx up: could not settle an interrupted data folder move: {error}");
+    }
     let took_over_remote_host = std::env::var_os(TOOK_OVER_REMOTE_HOST_ENV).is_some();
     if window.is_finished() && !took_over_remote_host {
         return Ok(());

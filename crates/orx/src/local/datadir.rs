@@ -5,6 +5,7 @@ use serde::Serialize;
 use store::Store;
 use system::error::{anyhow, Result};
 use system::output::human_bytes;
+use system::settings::DataDirMove;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +151,7 @@ pub fn move_data_dir(
             copied_bytes: 0,
             total_bytes: total,
         });
+        record_move(&source, &target, true)?;
         match std::fs::rename(&source, &target) {
             Ok(()) => {
                 finalize_rename(&source, &target, total, &on_progress)?;
@@ -161,7 +163,9 @@ pub fn move_data_dir(
             // EXDEV: the ancestor-walk mis-judged the device (e.g. the volume
             // mounts *at* the target). Fall through to the copy path.
             #[cfg(unix)]
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                record_move(&source, &target, false)?;
+            }
             Err(e) => return Err(anyhow!("Rename to {} failed: {e}", target.display())),
         }
     }
@@ -193,21 +197,78 @@ pub fn move_data_dir(
         ));
     }
 
-    if let Err(error) = finalize(&source, &target, total, &on_progress) {
+    let old_path_left = Some(source.to_string_lossy().into_owned());
+    if let Err(error) = finalize(&source, &target, total, old_path_left.clone(), &on_progress) {
         restore_references(&source, &target)
             .map_err(|restore| anyhow!("Move failed: {error}. {restore}"))?;
         return Err(error);
     }
     Ok(MoveOutcome {
         path: target.to_string_lossy().into_owned(),
-        old_path_left: Some(source.to_string_lossy().into_owned()),
+        old_path_left,
     })
+}
+
+pub fn record_move(source: &Path, target: &Path, renaming: bool) -> Result<()> {
+    let (from, to) = (source.to_string_lossy(), target.to_string_lossy());
+    let moving = DataDirMove::Moving {
+        from: from.into_owned(),
+        to: to.into_owned(),
+        renaming,
+    };
+    system::settings::update(|settings| settings.set_last_move(Some(moving)))
+}
+
+pub fn settle_interrupted_move(data_dir: &Path) -> Result<()> {
+    let settings = system::settings::read()?;
+    let Some(DataDirMove::Moving { from, to, .. }) = settings.last_move() else {
+        return Ok(());
+    };
+    let (source, target) = (Path::new(&from), Path::new(&to));
+    if settings.renamed_data_dir().is_some() {
+        if !paths_equal(target, data_dir) {
+            return Ok(());
+        }
+        return match repair_moved(source, target) {
+            Ok(()) => system::settings::update(|settings| {
+                let done = DataDirMove::Done {
+                    old_path_left: None,
+                };
+                settings.finish_data_dir_move(to.clone(), done);
+            }),
+            Err(error) => {
+                let error =
+                    format!("Your data is in {to}, but its links could not be updated: {error}");
+                system::settings::update(|settings| settings.fail_data_dir_move(error))
+            }
+        };
+    }
+    if !paths_equal(source, data_dir) {
+        return Ok(());
+    }
+    let mut error =
+        format!("OpenResearch closed before the move finished. Your data is still in {from}.");
+    if std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_some()) {
+        error.push_str(&format!(
+            " Delete the partial copy in {to} before you move to that folder again."
+        ));
+    }
+    if let Err(restore) = restore_references(source, target) {
+        error.push_str(&format!(" {restore}"));
+    }
+    system::settings::update(|settings| settings.fail_data_dir_move(error))
+}
+
+fn repair_moved(source: &Path, target: &Path) -> Result<()> {
+    super::storage::repair_paths(target, &[(source.to_path_buf(), target.to_path_buf())])?;
+    super::demo::repair_installed_origin(target)
 }
 
 fn finalize(
     source: &Path,
     target: &Path,
     total: u64,
+    old_path_left: Option<String>,
     on_progress: &impl Fn(MoveProgress),
 ) -> Result<()> {
     on_progress(MoveProgress {
@@ -215,10 +276,11 @@ fn finalize(
         copied_bytes: total,
         total_bytes: total,
     });
-    super::storage::repair_paths(target, &[(source.to_path_buf(), target.to_path_buf())])?;
-    super::demo::repair_installed_origin(target)?;
+    repair_moved(source, target)?;
     let target = target.to_string_lossy().into_owned();
-    system::settings::update(|settings| settings.set_data_dir(Some(target)))
+    system::settings::update(|settings| {
+        settings.finish_data_dir_move(target, DataDirMove::Done { old_path_left });
+    })
 }
 
 fn finalize_rename(
@@ -227,7 +289,7 @@ fn finalize_rename(
     total: u64,
     on_progress: &impl Fn(MoveProgress),
 ) -> Result<()> {
-    if let Err(error) = finalize(source, target, total, on_progress) {
+    if let Err(error) = finalize(source, target, total, None, on_progress) {
         std::fs::rename(target, source).map_err(|restore| {
             anyhow!(
                 "Move failed: {error}. Could not restore {}: {restore}. Data remains at {}.",

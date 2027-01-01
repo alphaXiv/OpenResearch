@@ -1,3 +1,5 @@
+use system::settings::DataDirMove;
+
 use super::*;
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -7,19 +9,29 @@ pub(super) struct DataDirSettings {
     default_path: String,
     is_default: bool,
     source: system::paths::DataDirSource,
+    last_move: Option<DataDirMove>,
 }
 
-fn data_dir_json() -> DataDirSettings {
+fn data_dir_json(lifecycle: &Lifecycle) -> Result<DataDirSettings> {
     use system::paths::DataDirSource;
+    let running = || lifecycle.data_dir_move_in_progress.load(Ordering::SeqCst);
+    let was_running = running();
+    let mut last_move = system::settings::read()?.last_move();
+    if matches!(last_move, Some(DataDirMove::Moving { .. })) && !was_running && !running() {
+        last_move = Some(DataDirMove::Failed {
+            error: "The move stopped, but orx could not save why.".into(),
+        });
+    }
     let current = system::paths::data_dir();
     let default = system::paths::default_data_dir();
     let source = system::paths::data_dir_source();
-    DataDirSettings {
+    Ok(DataDirSettings {
         current: current.to_string_lossy().into_owned(),
         default_path: default.to_string_lossy().into_owned(),
         is_default: matches!(source, DataDirSource::Xdg | DataDirSource::Default),
         source,
-    }
+        last_move,
+    })
 }
 
 pub(super) struct GetDataDir;
@@ -35,13 +47,46 @@ impl command::Command for GetDataDir {
     type Cx = command::Cx;
 
     async fn handle(
-        _: command::Cx,
+        cx: command::Cx,
         (): (),
         (): (),
     ) -> std::result::Result<DataDirSettings, ApiError> {
-        tokio::task::spawn_blocking(data_dir_json)
-            .await
-            .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))
+        Ok(
+            tokio::task::spawn_blocking(move || data_dir_json(&cx.state.lifecycle))
+                .await
+                .map_err(|e| anyhow!("data-dir task failed: {e}"))??,
+        )
+    }
+}
+
+pub(super) struct DismissDataDirMove;
+
+impl command::Command for DismissDataDirMove {
+    const NAME: &'static str = "settings.dataDir.dismissMove";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir/move/dismiss";
+    type Path = ();
+    type Input = ();
+    type Output = DataDirSettings;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<DataDirSettings, ApiError> {
+        Ok(tokio::task::spawn_blocking(move || {
+            let lifecycle = &cx.state.lifecycle;
+            system::settings::update(|settings| {
+                if !lifecycle.data_dir_move_in_progress.load(Ordering::SeqCst) {
+                    settings.set_last_move(None);
+                }
+            })?;
+            data_dir_json(lifecycle)
+        })
+        .await
+        .map_err(|e| anyhow!("data-dir task failed: {e}"))??)
     }
 }
 
@@ -178,7 +223,7 @@ impl command::Command for SetDataDir {
         agents::shutdown().await;
         state.lifecycle.reopen.store(true, Ordering::SeqCst);
         state.lifecycle.restart.notify_one();
-        Ok(data_dir_json())
+        Ok(data_dir_json(&state.lifecycle)?)
     }
 }
 
@@ -384,6 +429,13 @@ async fn move_data_dir(
             }
         };
 
+    let target = std::path::PathBuf::from(path);
+    if let Err(error) = crate::local::datadir::record_move(&source_data_dir, &target, false) {
+        release_move_claim(&move_token);
+        release(&state);
+        return Err(ApiError::from(error));
+    }
+
     let events = state.events.clone();
     agents::shutdown().await;
     state.turns.stop_kept_for_data_dir_move().await;
@@ -396,11 +448,9 @@ async fn move_data_dir(
         state.lifecycle.restart.clone(),
         state.lifecycle.reopen.clone(),
     );
-    let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
         let _held = held;
         let _data_dir_guard = data_dir_guard;
-        let _move_lock = move_lock;
         use crate::local::datadir::MoveProgress;
         let events_for_progress = events.clone();
         let last = std::sync::Mutex::new(0i64);
@@ -414,25 +464,44 @@ async fn move_data_dir(
             }
         };
         let target_for_move = target.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            crate::local::datadir::move_data_dir(target_for_move, on_progress)
+        let source_locks = std::mem::take(&mut *dashboard_locks.lock().unwrap());
+        let finished = tokio::task::spawn_blocking(move || {
+            let locks = (source_locks, next_lock, move_lock);
+            let result = crate::local::datadir::move_data_dir(target_for_move, on_progress);
+            let moved = result.is_ok()
+                || system::settings::read().is_ok_and(|saved| saved.renamed_data_dir().is_some());
+            (result, moved, locks)
         })
         .await;
 
-        match result {
-            Ok(Ok(outcome)) => {
-                dashboard_locks.lock().unwrap().push(next_lock);
-                agents::shutdown().await;
-                events.emit(UiEvent::DataDirMoveDone(outcome));
-                reopen.store(true, Ordering::SeqCst);
+        let fail = |error: String| {
+            let saved = error.clone();
+            if let Err(error) =
+                system::settings::update(|settings| settings.fail_data_dir_move(saved))
+            {
+                eprintln!("orx up: could not save that the data folder move failed: {error}");
             }
-            Ok(Err(e)) => events.emit(UiEvent::DataDirMoveError {
-                error: e.to_string(),
-            }),
-            Err(e) => events.emit(UiEvent::DataDirMoveError {
-                error: format!("move task panicked: {e}"),
-            }),
+            UiEvent::DataDirMoveError { error }
+        };
+        let (result, moved, _move_lock) = match finished {
+            Ok((result, moved, (source_locks, next_lock, move_lock))) => {
+                let mut held = dashboard_locks.lock().unwrap();
+                held.extend(source_locks);
+                if moved {
+                    held.push(next_lock);
+                }
+                (result, moved, Some(move_lock))
+            }
+            Err(error) => (Err(anyhow!("move task panicked: {error}")), false, None),
+        };
+        if moved {
+            agents::shutdown().await;
+            reopen.store(true, Ordering::SeqCst);
         }
+        let ended = match result {
+            Ok(outcome) => UiEvent::DataDirMoveDone(outcome),
+            Err(e) => fail(e.to_string()),
+        };
         let _ = leases
             .at(&source_data_dir)
             .release_data_dir_move(&move_token);
@@ -440,6 +509,7 @@ async fn move_data_dir(
             .at(&system::paths::data_dir())
             .release_data_dir_move(&move_token);
         flag.store(false, Ordering::SeqCst);
+        events.emit(ended);
         harnesses.flush_disk_cache();
         if reopen.load(Ordering::SeqCst) {
             restart.notify_one();

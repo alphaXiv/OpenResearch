@@ -1182,6 +1182,7 @@
   "settings_storage_description": "Yerel veritabanı, çalıştırma günlükleri, çıktılar ve sohbet ekleri. Bu dizini taşımak tüm depoyu kopyalar.",
   "settings_data_dir_forced": "Veri dizini, bu ayarı geçersiz kılan {variable} ortam değişkeniyle sabitlenmiş. Burada bir konum seçmek için değişkeni kaldırın.",
   "settings_old_copy_left": "Eski kopya farklı bir diskte {path} konumunda bırakıldı. Her şeyin çalıştığını doğruladıktan sonra silebilirsiniz.",
+  "settings_move_dismiss": "Kapat",
   "compute_target_local": "Bu makine",
   "compute_target_tinker": "Tinker",
   "compute_target_hf": "HF Jobs",
