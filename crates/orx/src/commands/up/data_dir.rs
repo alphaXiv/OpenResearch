@@ -76,10 +76,14 @@ impl command::Command for DismissDataDirMove {
         (): (),
         (): (),
     ) -> std::result::Result<DataDirSettings, ApiError> {
-        cx.state.lifecycle.reject_if_moving()?;
         Ok(tokio::task::spawn_blocking(move || {
-            system::settings::update(|settings| settings.last_move = None)?;
-            data_dir_json(&cx.state.lifecycle)
+            let lifecycle = &cx.state.lifecycle;
+            system::settings::update(|settings| {
+                if !lifecycle.data_dir_move_in_progress.load(Ordering::SeqCst) {
+                    settings.last_move = None;
+                }
+            })?;
+            data_dir_json(lifecycle)
         })
         .await
         .map_err(|e| anyhow!("data-dir task failed: {e}"))??)
