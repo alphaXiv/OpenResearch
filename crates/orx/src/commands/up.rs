@@ -450,7 +450,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             },
         )
     };
-    if let Err(error) = projects::skills::remove_global_copies() {
+    for error in projects::skills::remove_global_copies() {
         eprintln!("orx up: could not remove old skill copies: {error:#}");
     }
     agents::start(args.model.clone(), harnesses.clone(), crate::OWNERS.chats);
