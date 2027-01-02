@@ -61,10 +61,12 @@ pub(in crate::commands::up) fn router(
         .route("/api/chat/attachments/{*name}", get(chat_attachment));
     #[cfg(unix)]
     let app = app.route("/api/headless/hand-off", post(headless_hand_off));
+    let notes_state = state.notes.clone();
     let app = command::mount(app)
         .fallback(spa)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
-        .with_state(state);
+        .with_state(state)
+        .nest("/__notes", notes::router(notes_state));
     server_router(app.merge(api_v2::routes(api)), remote_auth, reach)
 }
 
@@ -398,7 +400,11 @@ pub(in crate::commands::up) fn asset_response(
 
 pub(crate) async fn spa(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if path.starts_with("api/") || path == "api" {
+    if path.starts_with("api/")
+        || path == "api"
+        || path.starts_with("__notes/")
+        || path == "__notes"
+    {
         return not_found("route").into_response();
     }
     let candidate = if path.is_empty() { "index.html" } else { path };

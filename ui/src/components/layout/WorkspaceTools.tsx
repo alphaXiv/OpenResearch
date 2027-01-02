@@ -2,7 +2,7 @@ import { useWorkspace } from "@/hooks/useWorkspace";
 import { type ChatSession, type WorkspacePane, timeAgo } from "@/api/api";
 import { WorkspaceDomContext } from "@/components/ui/WorkspaceDom";
 import { useContext, useRef, useState, type ComponentProps } from "react";
-import { Ellipsis, FlaskConical, FolderOpen, Package, Cpu, MessageSquarePlus, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
+import { Ellipsis, NotebookText, FlaskConical, FolderOpen, Package, Cpu, MessageSquarePlus, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
@@ -18,7 +18,7 @@ import { appHotkeys } from "@/utils/hotkeys";
 import { isImeKey } from "@/utils/imeKey";
 
 type WorkspaceTool = {
-  id: WorkspacePane | "board";
+  id: WorkspacePane | "board" | "notes";
   label: string;
   Icon: React.ComponentType<{ size: number; className?: string }>;
   menuKey?: string;
@@ -27,7 +27,7 @@ type WorkspaceTool = {
   pressed?: boolean;
 };
 
-export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, onCompute, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onBoard, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat }: {
+export function WorkspaceTools({ onNotes, placement, showAddMenu, activeView, sessionId, onCompute, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onBoard, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat }: {
   placement: "corner" | "tabs" | "max" | "mobile";
   showAddMenu?: boolean;
   activeView: "files" | "artifacts" | "experiments" | "terminal" | null;
@@ -39,6 +39,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
   onFind: () => void;
   onArtifacts: () => void;
   onExperiments: () => void;
+  onNotes?: () => void;
   onBoard?: () => void;
   onSideChat?: () => void;
   sessions: ChatSession[];
@@ -59,6 +60,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
     { id: "artifacts", label: m.app_artifacts(), Icon: Package, menuKey: "A", onClick: opened("artifacts", onArtifacts), shortcut: appHotkeys["artifacts.open"].hotkey, pressed: activeView === "artifacts" },
     { id: "experiments", label: m.app_progress(), Icon: FlaskConical, menuKey: "P", onClick: opened("experiments", onExperiments), shortcut: appHotkeys["experiments.open"].hotkey, pressed: activeView === "experiments" },
   ];
+  if (onNotes) tools.push({ id: "notes", label: m.notes_tab_title(), Icon: NotebookText, menuKey: "N", onClick: onNotes });
   if (onBoard) tools.push({ id: "board", label: m.swarm_board_tab(), Icon: SwarmIcon, menuKey: "B", onClick: onBoard });
   if (sideChat) tools.push({ id: "side_chat", label: m.side_chat_new(), Icon: MessagesSquare, menuKey: "S", onClick: sideChat });
   tools.push({ id: "compute", label: m.workspace_default_compute(), Icon: Cpu, menuKey: "C", onClick: opened("compute", onCompute), shortcut: appHotkeys["compute.open"].hotkey });
@@ -67,7 +69,7 @@ export function WorkspaceTools({ placement, showAddMenu, activeView, sessionId, 
 
   if (placement === "mobile") {
     const search: WorkspaceTool = { id: "search", label: m.chat_search_title(), Icon: Search, onClick: opened("search", onFind), pressed: findOpen };
-    const mobileTools = [search, ...(["files", "artifacts", "experiments", "terminal"] as const).flatMap((id) => tools.filter((tool) => tool.id === id))];
+    const mobileTools = [search, ...(["notes", "files", "artifacts", "experiments", "terminal"] as const).flatMap((id) => tools.filter((tool) => tool.id === id))];
     return (
       <nav aria-label={m.workspace_tools_heading()} className="fixed inset-x-0 bottom-0 z-65 flex min-h-16 border-t border-border bg-background px-2 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
         {mobileTools.map(({ id, label, Icon, onClick, pressed }) => (

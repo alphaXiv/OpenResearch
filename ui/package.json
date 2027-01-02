@@ -18,6 +18,9 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@blocknote/core": "^0.57.0",
+    "@blocknote/react": "^0.57.0",
+    "@blocknote/shadcn": "^0.57.0",
     "@clo/react-markdown": "jsr:1.1.1",
     "@clo/react-mutation": "jsr:4.0.0",
     "@codemirror/commands": "^6.11.1",
@@ -37,6 +40,7 @@
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/xterm": "^5.5.0",
+    "@xyflow/react": "^12.12.1",
     "gemoji": "^8.1.0",
     "katex": "^0.16.22",
     "lucide-react": "^1.23.0",

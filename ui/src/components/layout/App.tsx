@@ -47,6 +47,7 @@ import { RightPaneTabStrip } from "./RightPaneTabStrip";
 import { TabBody } from "./TabBody";
 import { TerminalTab } from "./TerminalTab";
 import { WorkspaceConnection } from "./WorkspaceConnection";
+import { NotedDock, openNoted } from "@/notes/NotedDock";
 import { WorkspaceTools } from "./WorkspaceTools";
 
 const EMPTY_STATE_CLASS_NAME = [
@@ -387,6 +388,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }
   const workspaceToolProps = {
     activeView,
+    onNotes: runtime.kind === "local" ? openNoted : undefined,
     sessionId: activeSessionId,
     onCompute: () => focusOpenedView("compute"),
     onFiles: () => focusHomeTab("files"),
@@ -599,6 +601,16 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               {tabs.terminalTabOpen && <TerminalTab route={route} tabs={tabs} setup={setupRun} onSetupClose={() => setSetupRun(null)} />}
             </div>
           </aside>
+        )}
+        {runtime.kind === "local" && mainView === "chat" && (
+          <NotedDock
+            currentProjectId={projectId}
+            currentSessionId={activeSessionId}
+            preferredHarness={(projectSettings?.agent ?? uiState.preferredAgent)?.harness}
+            preferredModel={(projectSettings?.agent ?? uiState.preferredAgent)?.model}
+            onOpenSession={(sid, pid) => onActiveSessionChange(sid, pid ? { projectId: pid } : undefined)}
+            onOpenFile={tabs.openFile}
+          />
         )}
       </div>
     </div>
