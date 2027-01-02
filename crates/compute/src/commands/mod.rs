@@ -539,6 +539,32 @@ async fn vercel_settings() -> VercelSettings {
 }
 
 command!(
+    GetKaggleSettings,
+    "settings.kaggle",
+    GET,
+    "/api/settings/kaggle",
+    Agent::CLI,
+    (),
+    (),
+    crate::kaggle::KaggleSettings,
+    |_, (), ()| crate::kaggle::settings().await.map_err(ApiError::from)
+);
+
+command!(
+    SetKaggle,
+    "settings.setKaggle",
+    POST,
+    "/api/settings/kaggle",
+    Agent::NO,
+    (),
+    crate::kaggle::KaggleChange,
+    crate::kaggle::KaggleSettings,
+    |_, (), req| crate::kaggle::change(req)
+        .await
+        .map_err(|error| bad_request(error.to_string()))
+);
+
+command!(
     GetVercelSettings,
     "settings.vercel",
     GET,
@@ -1903,6 +1929,7 @@ fn compute_settings_view(ssh: SshReadiness) -> Result<ComputeSettings> {
         target("k8s", k8s_settings.is_some(), k8s_summary),
         target("slurm", slurm_host.is_some(), slurm_summary),
         target("ray", ray_configured, ray_summary),
+        target("kaggle", crate::kaggle::configured()?, "Kaggle (gputty)"),
         ComputeTarget {
             from_environment_tab: Some(vercel_source == Some("syncedEnv")),
             ..target("vercel", vercel_source.is_some(), vercel_summary)
@@ -2048,6 +2075,7 @@ async fn show(wiring: &Arc<Wiring>, backend: &str) -> Answer<Value> {
         "ray" => value(ray_settings().await),
         "hf" => value(Ok(hf_token_status().await)),
         "modal" => value(modal_settings()),
+        "kaggle" => value(crate::kaggle::settings().await.map_err(ApiError::from)),
         "vercel" => value(Ok(vercel_settings().await)),
         "tinker" => value(tinker_settings().await),
         "k8s" => value(Ok(k8s_settings().await)),
@@ -2251,6 +2279,9 @@ pub async fn check(
                 && value["sshKeyStatus"] == "matched"
                 && value["error"].is_null()
         }
+        "kaggle" => value["accounts"]
+            .as_array()
+            .is_some_and(|accounts| accounts.iter().any(|a| a["error"].is_null())),
         "modal" | "vercel" => value["ready"] == true,
         _ => false,
     };

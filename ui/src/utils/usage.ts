@@ -49,6 +49,7 @@ export interface MachineSample {
   key: string;
   name: string;
   hardware: string;
+  tpu?: UsageMachine["tpu"];
   live: boolean;
   stale: boolean;
   readAt: number | null;
@@ -230,7 +231,11 @@ function fromComputeMachine(key: string, machine: UsageMachine, names: RunNames,
     runs: Object.entries(machine.allocation.runs).map(([runId, count]) => ({ runId, name: names.get(runId) ?? runId, count })),
     others: machine.allocation.others,
   };
-  if (machine.usage) return { ...fromUsage(key, machine.name, machine.usage, names), allocation, gap: machine.gap };
+  if (machine.usage) {
+    const sample = fromUsage(key, machine.name, machine.usage, names);
+    const hardware = machine.tpu ? `TPU ${machine.tpu.topology} · ${sample.hardware}` : sample.hardware;
+    return { ...sample, hardware, tpu: machine.tpu, allocation, gap: machine.gap };
+  }
 
   const gpus = (machine.gpus ?? []).map((gpu) => gpuSample(key, gpu, names, null));
   if (!allocation && gpus.length === 0) return unavailable(key, machine.name, machine.gap ?? m.metrics_not_reported());

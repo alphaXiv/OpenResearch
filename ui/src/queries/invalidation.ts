@@ -314,6 +314,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "settings.setSlurm": settings.slurm,
     "settings.setTinker": settings.tinker,
     "settings.setVercel": settings.vercel,
+    "settings.setKaggle": families("getKaggleSettings", "getComputeSettings"),
     "settings.slurmPreflight": none,
     "settings.sshDefault": settings.ssh,
     "settings.sshPreflight": none,

@@ -104,7 +104,7 @@ pub const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
 pub fn machine_cost_unknown(kind: &str) -> bool {
     matches!(
         kind,
-        "openresearch_job" | "hf_job" | "modal_job" | "vercel_job"
+        "openresearch_job" | "hf_job" | "modal_job" | "vercel_job" | "kaggle_job"
     )
 }
 
@@ -297,7 +297,10 @@ impl Key {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
             Self::Api { provider, .. }
-                if matches!(provider.as_str(), "k8s_job" | "modal_job" | "vercel_job") =>
+                if matches!(
+                    provider.as_str(),
+                    "k8s_job" | "modal_job" | "vercel_job" | "kaggle_job"
+                ) =>
             {
                 Duration::from_secs(25)
             }

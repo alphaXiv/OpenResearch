@@ -19,6 +19,7 @@ import { ltr } from "@/utils/i18n";
 import { AgentCard, AgentCardRow } from "./AgentCard";
 import { K8sSection, SlurmSection, RaySection } from "./ClusterSections";
 import { ModalSection, VercelSection, OpenResearchSection, TinkerSection, HfSection } from "./CloudSections";
+import { KaggleSection } from "./KaggleSection";
 import { SshSection } from "./SshSection";
 import { useTargetLabel, TargetLogo } from "./TargetLogo";
 import { DefaultComputeSection } from "./ComputeDefaults";
@@ -35,10 +36,11 @@ const TARGET_CARD_DESCRIPTIONS: Record<ComputeTargetId, () => string> = {
   slurm: m.compute_description_slurm,
   ray: m.compute_description_ray,
   vercel: m.compute_description_vercel,
+  kaggle: m.kaggle_description,
   openresearch: m.compute_description_openresearch,
 };
 
-const QUICK_SETUP_TARGETS: ComputeTargetId[] = ["tinker", "hf", "modal", "ray", "k8s", "vercel"];
+const QUICK_SETUP_TARGETS: ComputeTargetId[] = ["tinker", "hf", "modal", "ray", "k8s", "vercel", "kaggle"];
 
 function ComputeRow({ target, name, isDefault, detail, attention, onOpen, onOpenEnvironment }: {
   target: ComputeTargetSummary;
@@ -128,7 +130,7 @@ function BackendDetailPage({ target, isDefault, onBack, remote }: { target: Comp
 
 const COMPUTE_CATALOG: { heading: () => string; targets: ComputeTargetId[] }[] = [
   { heading: m.compute_catalog_own, targets: ["ssh", "slurm", "k8s", "ray"] },
-  { heading: m.compute_catalog_cloud, targets: ["openresearch", "modal", "hf", "vercel", "tinker"] },
+  { heading: m.compute_catalog_cloud, targets: ["openresearch", "modal", "hf", "vercel", "tinker", "kaggle"] },
 ];
 
 type EditState = { dirty: boolean; saving: boolean };
@@ -173,8 +175,8 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
       return;
     }
     dialogs.showConfirmDialog({
-      title: TARGET_LABELS.k8s(),
-      description: m.settings_k8s_discard_changes(),
+      title: m.compute_add(),
+      description: m.kaggle_discard(),
       destructive: true,
       onConfirm: leave,
       onCancel: "close",
@@ -227,6 +229,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
             {targetId === "ray" && <RaySection />}
             {targetId === "k8s" && <K8sSection onEditState={updateEditState} />}
             {targetId === "vercel" && <VercelSection />}
+            {targetId === "kaggle" && <KaggleSection onEditState={updateEditState} />}
             {targetId === "slurm" && <div className="font-sans text-base text-text"><SlurmSection /></div>}
             {targetId === "openresearch" && <div className="font-sans text-base text-text"><OpenResearchSection remote={remote} /></div>}
           </DialogActionsSlot>
@@ -304,8 +307,8 @@ export function ComputeTab({ project, onViewHistory, onOpenEnvironment, remote }
         if (editState.saving) return Promise.reject(new Error("Compute setup is still saving"));
         if (!editState.dirty) return undefined;
         return new Promise<void>((resolve, reject) => showConfirmDialog({
-          title: TARGET_LABELS.k8s(),
-          description: m.settings_k8s_discard_changes(),
+          title: m.compute_add(),
+          description: m.kaggle_discard(),
           destructive: true,
           onConfirm: resolve,
           onCancel: reject,
@@ -356,7 +359,7 @@ export function ComputeTab({ project, onViewHistory, onOpenEnvironment, remote }
                 target={target}
                 name={targetLabel(target.id)}
                 isDefault={defaultBackend === target.id}
-                detail={target.id === "local"
+                detail={target.id === "kaggle" ? m.kaggle_description() : target.id === "local"
                   ? localMachine ? localMachineSummary(localMachine) : localMachineError ?? m.settings_page_detecting_hardware()
                   : target.summary}
                 attention={target.unverified

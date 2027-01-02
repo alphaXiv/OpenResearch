@@ -49,6 +49,14 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     staleTime: 300_000,
   });
 
+  const getKaggleSettingsQuery = () => queryOptions({
+    queryKey: workspaceKey("getKaggleSettings"),
+    queryFn: ({ signal }) => call("settings.kaggle", null, null, signal),
+    refetchInterval: (query) => query.state.data?.accounts.some((account) =>
+      account.sessions.some((session) => session.status === "starting")) ? 5_000 : 60_000,
+    retry: false,
+  });
+
   const getVercelSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getVercelSettings"),
     queryFn: ({ signal }) => call("settings.vercel", null, null, signal),
@@ -394,6 +402,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, call: R
     getK8sSettingsQuery,
     getModalSettingsQuery,
     getVercelSettingsQuery,
+    getKaggleSettingsQuery,
     getSlurmSettingsQuery,
     getRaySettingsQuery,
     getComputeSettingsQuery,

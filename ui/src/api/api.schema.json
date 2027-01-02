@@ -1,5 +1,5 @@
 {
-  "protocol": 10,
+  "protocol": 11,
   "restartRefused": "OpenResearch can't restart yet:",
   "apiPrefix": "/api/",
   "routes": [
@@ -4723,6 +4723,27 @@
       }
     },
     {
+      "name": "settings.kaggle",
+      "method": "GET",
+      "path": "/api/settings/kaggle",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/KaggleSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.litSources.effective",
       "method": "GET",
       "path": "/api/settings/lit-sources/effective",
@@ -5158,6 +5179,27 @@
       },
       "output": {
         "$ref": "#/$defs/K8sSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setKaggle",
+      "method": "POST",
+      "path": "/api/settings/kaggle",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/KaggleChange"
+      },
+      "output": {
+        "$ref": "#/$defs/KaggleSettings"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -8828,6 +8870,7 @@
         "slurm",
         "ray",
         "vercel",
+        "kaggle",
         "openresearch"
       ]
     },
@@ -10294,7 +10337,7 @@
             "string",
             "null"
           ],
-          "description": "orx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
+          "description": "Use --backend kaggle --flavor USER:cpu (or :gpu, :tpu) for a connected gputty profile.\norx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
         },
         "flavor": {
           "type": [
@@ -12241,6 +12284,277 @@
         "context",
         "namespace",
         "preflight"
+      ]
+    },
+    "KaggleAccount": {
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "quota": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KaggleQuota"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KaggleSession"
+          }
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "username",
+        "enabled",
+        "sessions"
+      ]
+    },
+    "KaggleChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "action": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "required": [
+            "action",
+            "token",
+            "enabled"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "username": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "token": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "action": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "action",
+            "username",
+            "enabled"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "username": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "required": [
+            "action",
+            "username"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "refresh"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "username": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "start"
+            }
+          },
+          "required": [
+            "action",
+            "username",
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "username": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string",
+              "const": "stop"
+            }
+          },
+          "required": [
+            "action",
+            "username",
+            "kind",
+            "session"
+          ]
+        }
+      ]
+    },
+    "KaggleQuota": {
+      "type": "object",
+      "properties": {
+        "checkedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "refreshAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KaggleResource"
+          }
+        }
+      },
+      "required": [
+        "checkedAt",
+        "resources"
+      ]
+    },
+    "KaggleResource": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "used": {
+          "type": "number",
+          "format": "double"
+        },
+        "reserved": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "total": {
+          "type": "number",
+          "format": "double"
+        },
+        "remaining": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "kind",
+        "used",
+        "total",
+        "remaining"
+      ]
+    },
+    "KaggleSession": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "started": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "kind",
+        "sessionId",
+        "status",
+        "started"
+      ]
+    },
+    "KaggleSettings": {
+      "type": "object",
+      "properties": {
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KaggleAccount"
+          }
+        }
+      },
+      "required": [
+        "accounts"
       ]
     },
     "KeyStatus": {
@@ -21582,6 +21896,60 @@
         "maskedKey"
       ]
     },
+    "TpuDevice": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "dutyCycle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "memoryUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "index"
+      ]
+    },
+    "TpuUsage": {
+      "type": "object",
+      "properties": {
+        "topology": {
+          "type": "string"
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TpuDevice"
+          }
+        }
+      },
+      "required": [
+        "topology",
+        "devices"
+      ]
+    },
     "TrackioPreflight": {
       "type": "object",
       "properties": {
@@ -22988,6 +23356,16 @@
       "properties": {
         "name": {
           "type": "string"
+        },
+        "tpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TpuUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "usage": {
           "anyOf": [

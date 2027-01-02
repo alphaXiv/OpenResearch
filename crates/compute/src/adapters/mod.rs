@@ -25,5 +25,6 @@ providers! {
         account.context.clone(), account.target()?.into(), ledger
     )),
     ray => ("ray_job", |account, _ledger| ray::RayAccount { address: account.target()?.into() }),
+    kaggle => ("kaggle_job", |account, _ledger| kaggle::KaggleAccount(account.target()?.into())),
     vercel => ("vercel_job", |_account, _ledger| vercel::VercelAccount),
 }

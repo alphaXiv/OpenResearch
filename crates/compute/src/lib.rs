@@ -3,6 +3,7 @@ pub mod backend;
 pub mod commands;
 pub mod handle;
 pub mod jobs;
+pub mod kaggle;
 pub mod prepare;
 mod run;
 pub mod ssh_identity;
@@ -34,12 +35,24 @@ pub const BACKENDS: &[&str] = &[
     "slurm",
     "ray",
     "vercel",
+    "kaggle",
     "openresearch",
 ];
 
-pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
+pub const FLAVORED_BACKENDS: &[&str] = &[
+    "hf",
+    "modal",
+    "slurm",
+    "ray",
+    "vercel",
+    "kaggle",
+    "openresearch",
+];
 
 pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
+    if backend == "kaggle" {
+        kaggle::destination(flavor)?;
+    }
     if !BACKENDS.contains(&backend) {
         return Err(anyhow!(
             "Unknown backend '{backend}'. Valid backends: {}.",
@@ -328,6 +341,22 @@ backend_adapter!(
 );
 
 backend_adapter!(
+    KaggleCompute,
+    "kaggle",
+    "Kaggle (gputty)",
+    true,
+    true,
+    preflight | spec | {
+        kaggle::prepare(spec)?;
+        ready()
+    },
+    prepare | spec,
+    _source,
+    _run_id,
+    _command | kaggle::prepare(spec)
+);
+
+backend_adapter!(
     VercelCompute,
     "vercel",
     "Vercel Sandbox",
@@ -473,6 +502,7 @@ fn kind(id: &str) -> Result<Box<dyn ComputeBackend>> {
         "slurm" => Ok(Box::new(SlurmCompute)),
         "ray" => Ok(Box::new(RayCompute)),
         "vercel" => Ok(Box::new(VercelCompute)),
+        "kaggle" => Ok(Box::new(KaggleCompute)),
         "openresearch" => Ok(Box::new(OpenResearchCompute)),
         _ => Err(anyhow!("Unknown compute backend '{id}'.")),
     }
@@ -648,7 +678,7 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
                 "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
                  modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
                  slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
-                 vercel (Vercel Sandbox microVMs), \
+                 kaggle (gputty), vercel (Vercel Sandbox microVMs), \
                  openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
                  local (this machine)."
             ));

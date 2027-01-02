@@ -1,5 +1,6 @@
 import { Laptop, Server } from "lucide-react";
 import { backendDetail, backendKind, type Run } from "@/api/api";
+import kaggleLogo from "@/assets/kaggle.svg";
 import slurmLogo from "@/assets/slurm-logo.svg";
 import thinkingMachinesLogo from "@/assets/thinking-machines.png";
 import { backendName } from "@/utils/computeTargets";
@@ -123,6 +124,8 @@ export function BackendLogo({ kind, size = 16 }: { kind: string; size?: number }
   switch (kind) {
     case "modal_job":
       return <ModalLogo size={size} />;
+    case "kaggle_job":
+      return <img src={kaggleLogo} width={size} height={size} alt="" />;
     case "vercel_job":
       return <VercelLogo size={size} />;
     case "hf_job":

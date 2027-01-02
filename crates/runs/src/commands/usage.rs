@@ -37,9 +37,9 @@ const K8S_LIVE: &str = "--field-selector=status.phase!=Succeeded,status.phase!=F
 const KUBECTL_TIMEOUT: Duration = Duration::from_secs(12);
 const DCGM_PORT: u16 = 9400;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 pub struct UsageQuery {
-    backend: Option<String>,
+    pub backend: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -119,6 +119,8 @@ struct Target {
 #[schemars(rename = "UsageMachine")]
 struct Machine {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tpu: Option<compute::kaggle::TpuUsage>,
     #[schemars(schema_with = "system::schema::nullable::<MachineUsage>")]
     usage: Option<MachineUsage>,
     #[schemars(schema_with = "system::schema::nullable::<Allocation>")]
@@ -184,6 +186,7 @@ struct LiveRun {
 }
 
 struct Plan {
+    kaggle: Option<compute::kaggle::SessionMonitor>,
     backend: String,
     target: String,
     namespace: Option<String>,
@@ -299,7 +302,7 @@ where
     V: Clone + Send + 'static,
 {
     let ttl = match backend {
-        "modal" | "vercel" | "k8s" | "slurm" => COMMAND_TTL,
+        "modal" | "vercel" | "k8s" | "slurm" | "kaggle" => COMMAND_TTL,
         _ => REQUEST_TTL,
     };
     let refresh = {
@@ -561,6 +564,24 @@ async fn usage(
     });
     live.retain(|run| backend.is_none_or(|backend| backend == run.backend));
 
+    if backend.is_none_or(|name| name == "kaggle") {
+        for session in compute::kaggle::monitors().await? {
+            let target = session.name();
+            if let Some(run) = live
+                .iter_mut()
+                .find(|run| run.backend == "kaggle" && session.run_id() == Some(&run.id))
+            {
+                run.target = target.clone();
+            }
+            plans.push(Plan {
+                backend: "kaggle".into(),
+                target,
+                kaggle: Some(session),
+                runs: Vec::new(),
+                namespace: None,
+            });
+        }
+    }
     let reads = plans.into_iter().map(|plan| {
         let runs = runs.clone();
         async move {
@@ -643,6 +664,7 @@ fn plan(runs: &Runs) -> Result<(Vec<Plan>, Vec<LiveRun>)> {
         plans
             .entry((rank, backend.to_owned(), target.clone()))
             .or_insert_with(|| Plan {
+                kaggle: None,
                 backend: backend.to_owned(),
                 target,
                 namespace: None,
@@ -715,6 +737,23 @@ fn plan(runs: &Runs) -> Result<(Vec<Plan>, Vec<LiveRun>)> {
 async fn read(runs: &Runs, plan: Plan) -> Option<Target> {
     let read = async {
         match plan.backend.as_str() {
+            "kaggle" => {
+                let monitor = plan.kaggle.as_ref()?;
+                let mut target = Target::new(&plan);
+                let mut machine = Machine {
+                    name: monitor.name(),
+                    ..Machine::default()
+                };
+                match monitor.sample().await {
+                    Ok((sample, tpu)) => {
+                        machine.usage = Some(sample);
+                        machine.tpu = tpu;
+                    }
+                    Err(error) => machine.gap = Some(error.to_string()),
+                }
+                target.machines.push(machine);
+                Some(target)
+            }
             "local" => Some(local(&plan).await),
             "ssh" => host(runs, &plan).await,
             "slurm" => slurm(runs, &plan).await,
@@ -757,6 +796,28 @@ async fn places(runs: &Arc<Runs>, run: &LiveRun, targets: &[Target]) -> Reading 
                 ..Place::on(&name, "")
             };
             (vec![place], None)
+        }
+        ("kaggle", target) => {
+            let Some(machine) = target.and_then(|t| t.machines.first()) else {
+                return (
+                    Vec::new(),
+                    target
+                        .and_then(|t| t.gap.clone())
+                        .or_else(|| Some("Waiting for Kaggle session metrics.".into())),
+                );
+            };
+            (
+                vec![Place {
+                    usage: machine.usage.clone(),
+                    gpus: machine
+                        .usage
+                        .as_ref()
+                        .and_then(|usage| u32::try_from(usage.gpus.len()).ok()),
+                    gap: machine.gap.clone(),
+                    ..Place::on(&machine.name, &run.target)
+                }],
+                None,
+            )
         }
         ("ssh" | "slurm", None) => (
             Vec::new(),

@@ -82,6 +82,7 @@ pub struct ExpRunArgs {
     /// cheapest qualified offer is selected.
     #[arg(long)]
     pub provider: Option<String>,
+    /// Use --backend kaggle --flavor USER:cpu (or :gpu, :tpu) for a connected gputty profile.
     /// orx-supervised executor: `hf` (Hugging Face Jobs,
     /// billed to your HF account), `modal` (a Modal Sandbox on your own Modal
     /// account, billed per second), `k8s` (a Job on your own Kubernetes

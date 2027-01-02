@@ -71,22 +71,7 @@ const outFile = new URL("../src/api/api.gen.ts", import.meta.url);
 const check = process.argv.includes("--check");
 const baselineRef = process.argv.find((arg) => arg.startsWith("--baseline="))?.slice("--baseline=".length) ?? "origin/main";
 
-const deprecations: Partial<Record<string, string[]>> = {
-  10: [
-    "chat.milestone",
-    "chats.report",
-    "chats.report.markRead",
-    "chats.report.models",
-    "chats.report.refresh",
-    "chats.report.setEnabled",
-    "chats.report.setModel",
-    "compute.backends",
-    "remote.update",
-    "settings.uiState.get output.statusForNewChats",
-    "settings.uiState.set input.statusForNewChats",
-    'events{event="chat.report"}',
-  ],
-};
+const deprecations: Partial<Record<string, string[]>> = {};
 
 function parseSchema<T>(check: Check<T>, text: string, file: string): T {
   const value: unknown = JSON.parse(text);

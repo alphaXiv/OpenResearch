@@ -16,4 +16,6 @@
 - Amazon: amazon.com's site icon; Meituan: meituan.com's site icon; inclusionAI: inclusionai.github.io's site icon, each at its largest size (48 or 64 px); SenseTime: the mark cropped from sensetime.com's logo, downscaled to 64 px
 - Stealth models no lab owns (`emoji-*.svg`): Twemoji 15.0.0 by Twitter, Inc. and contributors, CC-BY 4.0 (https://github.com/jdecked/twemoji)
 
+- Kaggle: [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/kaggle.svg), using the brand blue.
+
 Monochrome SVG marks inherit the UI text color through a CSS mask. Vendor names and marks belong to their respective owners.

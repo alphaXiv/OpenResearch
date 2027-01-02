@@ -459,10 +459,12 @@ impl Engine {
                 }
             };
 
-            let launch_returns_running = state
-                .launch
-                .as_ref()
-                .is_some_and(|launch| matches!(launch.kind.as_str(), "modal_job" | "vercel_job"));
+            let launch_returns_running = state.launch.as_ref().is_some_and(|launch| {
+                matches!(
+                    launch.kind.as_str(),
+                    "modal_job" | "vercel_job" | "kaggle_job"
+                )
+            });
             let launched_at =
                 (launch_returns_running && old_phase == Phase::Submitting).then_some(now);
             let recorded = match &change.handle {

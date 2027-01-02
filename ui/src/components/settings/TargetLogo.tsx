@@ -17,6 +17,7 @@ const TARGET_KIND: Record<ComputeTargetId, string> = {
   slurm: "slurm_job",
   ray: "ray_job",
   vercel: "vercel_job",
+  kaggle: "kaggle_job",
   openresearch: "openresearch_job",
 };
 

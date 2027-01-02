@@ -3,7 +3,7 @@ import { m } from "@/paraglide/messages.js";
 import { ltr } from "@/utils/i18n";
 import { FlaskConical, CircleStop, FolderTree, Terminal } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { fmtNumber, type Run } from "@/api/api";
+import { backendDetail, backendKind, fmtNumber, type Run } from "@/api/api";
 import type { LocalExperiment } from "@/api/api.gen";
 import { runActive, runDisplay, runStoppable } from "@/utils/runs/runDisplay";
 import { StatusBadge } from "./StatusBadge";
@@ -132,6 +132,11 @@ export function ExperimentsTable({
                 >
                   {experiment.title || experiment.slug}
                 </button>
+                {logsRun && backendKind(logsRun.backend) === "kaggle_job" && (
+                  <div className="truncate text-xs text-subtext">
+                    {m.kaggle_title()} · <bdi dir="ltr">{backendDetail(logsRun.backend)}</bdi>
+                  </div>
+                )}
                 {experiment.archived && <span className="text-muted text-xs">{m.tree_archived()}</span>}
               </div>
               {/* Columns when wide; one full-width line under the title when narrow, clear of the actions. */}

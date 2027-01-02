@@ -42,7 +42,7 @@ use version::RemoteNewer;
 pub use routes::{gateway_error, RuntimeInfo, StopHostPreview};
 pub use version::{laptop_outdated, set_keeps_matched, updates_itself};
 
-pub const DASHBOARD_PROTOCOL: u32 = 10;
+pub const DASHBOARD_PROTOCOL: u32 = 11;
 
 pub const BUILD_HEADER: &str = "x-orx-build";
 
