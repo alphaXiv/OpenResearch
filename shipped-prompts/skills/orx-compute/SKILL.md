@@ -76,6 +76,7 @@ If an installed reference cannot be read, `orx skill compute/<name>` prints
 - references/ssh.md — SSH (`ssh`)
 - references/slurm.md — Slurm (`slurm`), including `--cpus`, `--mem` and `--flavor cpu`
 - references/ray.md — Ray Jobs (`ray`)
+- references/kaggle.md — Kaggle via gputty. Read `orx compute kaggle --json` for enabled hardware, remaining quota and sessions before a Kaggle launch.
 - references/vercel.md — Vercel Sandbox (`vercel`)
 - references/openresearch.md — OpenResearch (`openresearch`)
 - references/tinker.md — Tinker (`tinker`)

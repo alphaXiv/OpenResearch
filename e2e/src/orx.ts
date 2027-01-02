@@ -304,7 +304,7 @@ gemini-pro-orchestrator Orchestrator (Carbon)`
           `echo "$*" >> "$HOME/calls"`,
           `real='${real}'`,
           script,
-          reports && `[ "$*" = '--no-telemetry version --identity' ] && printf 'ORX_VERSION=${reports}\nORX_BUILD_ID=${reports}\nORX_DASHBOARD_PROTOCOL=${protocol ?? 10}\n' && exit 0`,
+          reports && `[ "$*" = '--no-telemetry version --identity' ] && printf 'ORX_VERSION=${reports}\nORX_BUILD_ID=${reports}\nORX_DASHBOARD_PROTOCOL=${protocol ?? 11}\n' && exit 0`,
           reports && `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0`,
           reports && `[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0`,
           protocol && `[ "$*" = '--no-telemetry version --dashboard-protocol' ] && echo 'ORX_DASHBOARD_PROTOCOL=${protocol}' && exit 0`,

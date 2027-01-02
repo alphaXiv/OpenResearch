@@ -34,7 +34,7 @@ pub mod lock {
 }
 
 pub mod secrets {
-    pub use crate::keychain::{load, save, Answers};
+    pub use crate::keychain::{kaggle_token, load, save, set_kaggle_token, Answers};
     pub use crate::secret_files::find_secret;
 }
 

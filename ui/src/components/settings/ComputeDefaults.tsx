@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { mutUpdateProjectSettings, mutSetComputeDefault } from "@/mutations/settings";
@@ -21,9 +22,10 @@ const FLAVORED_TARGETS: ComputeTargetId[] = [
   "slurm",
   "ray",
   "vercel",
+  "kaggle",
   "openresearch",
 ];
-const FLAVOR_REQUIRED: ComputeTargetId[] = ["hf", "modal", "openresearch"];
+const FLAVOR_REQUIRED: ComputeTargetId[] = ["hf", "modal", "openresearch", "kaggle"];
 
 const FLAVOR_SUGGESTIONS: Partial<Record<ComputeTargetId, string[]>> = {
   hf: ["cpu-basic", "t4-small", "a10g-small", "a10g-large", "a100-large", "h100", "h200"],
@@ -45,7 +47,7 @@ const CUSTOM_FLAVOR_ID = "__custom__";
 
 function isCustomFlavor(backend: ComputeTargetId | typeof DEFAULT_TARGET_ID, flavor: string) {
   const suggestions = backend === DEFAULT_TARGET_ID ? undefined : FLAVOR_SUGGESTIONS[backend];
-  return Boolean(flavor && !(suggestions ?? []).includes(flavor));
+  return backend !== "kaggle" && Boolean(flavor && !(suggestions ?? []).includes(flavor));
 }
 
 export function ProjectComputeDefault({ settings, project, title }: { settings: ComputeSettings; project: Project; title: string }) {
@@ -108,7 +110,11 @@ function DestinationPicker({ settings, value, fallback, label, onSave }: {
   const picked = backend === DEFAULT_TARGET_ID ? null : backend;
   const flavored = picked !== null && FLAVORED_TARGETS.includes(picked);
   const flavorRequired = picked !== null && FLAVOR_REQUIRED.includes(picked);
-  const flavorSuggestions = picked ? FLAVOR_SUGGESTIONS[picked] ?? [] : [];
+  const workspace = useWorkspace();
+  const kaggle = useQuery({ ...workspace.queries.getKaggleSettingsQuery(), enabled: picked === "kaggle" });
+  const flavorSuggestions = picked === "kaggle"
+    ? kaggle.data?.accounts.flatMap((profile) => profile.enabled.map((kind) => `${profile.username}:${kind}`)) ?? []
+    : picked ? FLAVOR_SUGGESTIONS[picked] ?? [] : [];
   const unchanged =
     backend === savedBackend && (!flavored || flavor.trim() === savedFlavor);
   const destination = picked ? targetLabel(picked) : "";
@@ -237,16 +243,16 @@ function DestinationPicker({ settings, value, fallback, label, onSave }: {
                   choices={[
                     {
                       id: "",
-                      label: flavorRequired ? m.settings_choose_flavor() : m.settings_no_default_flavor(),
+                      label: picked === "kaggle" ? m.kaggle_choose() : flavorRequired ? m.settings_choose_flavor() : m.settings_no_default_flavor(),
                     },
                     ...(flavor && !flavorSuggestions.includes(flavor)
-                      ? [{ id: flavor, label: m.settings_custom_value({ value: ltr(flavor) }) }]
+                      ? [{ id: flavor, label: picked === "kaggle" ? ltr(flavor) : m.settings_custom_value({ value: ltr(flavor) }) }]
                       : []),
                     ...flavorSuggestions.map((suggestion) => ({
                       id: suggestion,
                       label: suggestion,
                     })),
-                    { id: CUSTOM_FLAVOR_ID, label: m.settings_page_custom_flavor_1c8a207() },
+                    ...(picked === "kaggle" ? [] : [{ id: CUSTOM_FLAVOR_ID, label: m.settings_page_custom_flavor_1c8a207() }]),
                   ]}
                   value={flavor}
                   disabled={saving}
@@ -257,7 +263,8 @@ function DestinationPicker({ settings, value, fallback, label, onSave }: {
           )}
         </form>
         {error && <div className="mt-2.5">{error}</div>}
-        {target && !target.configured && (
+        {picked === "kaggle" && kaggle.error && <div role="alert">{kaggle.error.message}</div>}
+        {target && (!target.configured || (picked === "kaggle" && kaggle.data && flavor && !flavorSuggestions.includes(flavor))) && (
           <SettingsNote className="mt-1 text-sm leading-relaxed text-text">
             {m.settings_page_this_saved_destination_is_not_configured_set_it()}
           </SettingsNote>

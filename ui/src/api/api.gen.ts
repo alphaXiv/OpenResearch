@@ -174,7 +174,7 @@ export type ComputeSettingsQuery = { projectId?: string | null };
 
 export type ComputeTarget = { id: ComputeTargetId; configured: boolean; fromEnvironmentTab?: boolean | null; unverified?: boolean | null; signedIn?: boolean | null; summary: string; enabled: boolean; disabledReason?: string | null };
 
-export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "openresearch";
+export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "kaggle" | "openresearch";
 
 export type ComputeUsage = { sampledAt: number; targets: UsageTarget[]; runs: UsageRun[] };
 
@@ -413,6 +413,18 @@ export type IntegrationMethod = { type: MethodKind; id?: string | null; label?: 
 export type InvocationRecorded = Record<string, unknown>;
 
 export type K8sSettings = { configured: boolean; contexts: string[]; currentContext: string | null; context: string | null; namespace: string; preflight: Preflight };
+
+export type KaggleAccount = { username: string; enabled: string[]; quota?: KaggleQuota | null; sessions: KaggleSession[]; error?: string | null };
+
+export type KaggleChange = { token: string; enabled: string[]; action: "add" } | { username: string; enabled: string[]; token?: string | null; action: "update" } | { username: string; action: "remove" } | { action: "refresh" } | { username: string; kind: string; action: "start" } | { username: string; kind: string; session: string; action: "stop" };
+
+export type KaggleQuota = { checkedAt: number; refreshAt?: string | null; resources: KaggleResource[] };
+
+export type KaggleResource = { kind: string; used: number; reserved?: number | null; total: number; remaining: number };
+
+export type KaggleSession = { kind: string; sessionId: string; runId?: string | null; status: string; started: number };
+
+export type KaggleSettings = { accounts: KaggleAccount[] };
 
 export type KeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
 
@@ -1064,6 +1076,10 @@ export type TextAnnotation = { text: string };
 
 export type TinkerSettings = { validationStatus: KeyStatus; processEnv: boolean; maskedKey: string | null };
 
+export type TpuDevice = { index: number; dutyCycle?: number | null; memoryUsedBytes?: number | null; memoryTotalBytes?: number | null };
+
+export type TpuUsage = { topology: string; devices: TpuDevice[] };
+
 export type TrackioPreflight = { reachable: boolean; version?: string | null; writeAccess?: boolean | null; error?: string | null; spaceStage?: string | null };
 
 export type TrackioRunPath = { id: string; run: string };
@@ -1102,7 +1118,7 @@ export type UploadedAttachment = { fileName: string; displayName: string; size: 
 
 export type UsageLimit = { harness: HarnessId; profile?: string | null; model?: string | null; resetAt: number };
 
-export type UsageMachine = { name: string; usage: MachineUsage | null; allocation: Allocation | null; gap: string | null; gpus?: GpuUsage[] | null };
+export type UsageMachine = { name: string; tpu?: TpuUsage | null; usage: MachineUsage | null; allocation: Allocation | null; gap: string | null; gpus?: GpuUsage[] | null };
 
 export type UsagePlace = { name: string; target: string | null; gpus: number | null; usage: MachineUsage | null; gap: string | null };
 
@@ -2449,6 +2465,12 @@ export interface Commands {
     output: K8sSettings;
     error: ApiError;
   };
+  "settings.kaggle": {
+    params: null;
+    input: null;
+    output: KaggleSettings;
+    error: ApiError;
+  };
   "settings.litSources.effective": {
     params: null;
     input: null;
@@ -2573,6 +2595,12 @@ export interface Commands {
     params: null;
     input: SetK8sSettingsReq;
     output: K8sSettings;
+    error: ApiError;
+  };
+  "settings.setKaggle": {
+    params: null;
+    input: KaggleChange;
+    output: KaggleSettings;
     error: ApiError;
   };
   "settings.setModal": {
@@ -2919,7 +2947,7 @@ export interface Commands {
   };
 }
 
-export const dashboardProtocol = 10;
+export const dashboardProtocol = 11;
 
 export const restartRefused = "OpenResearch can't restart yet:";
 
@@ -3140,6 +3168,7 @@ export const commands = {
   "settings.instructions.get": { method: "GET", path: "/api/settings/instructions" },
   "settings.instructions.save": { method: "PUT", path: "/api/settings/instructions" },
   "settings.k8s": { method: "GET", path: "/api/settings/k8s" },
+  "settings.kaggle": { method: "GET", path: "/api/settings/kaggle" },
   "settings.litSources.effective": { method: "GET", path: "/api/settings/lit-sources/effective" },
   "settings.litSources.get": { method: "GET", path: "/api/settings/lit-sources" },
   "settings.litSources.set": { method: "POST", path: "/api/settings/lit-sources" },
@@ -3161,6 +3190,7 @@ export const commands = {
   "settings.setHf": { method: "POST", path: "/api/settings/hf" },
   "settings.setHfNamespace": { method: "POST", path: "/api/settings/hf/namespace" },
   "settings.setK8s": { method: "POST", path: "/api/settings/k8s" },
+  "settings.setKaggle": { method: "POST", path: "/api/settings/kaggle" },
   "settings.setModal": { method: "POST", path: "/api/settings/modal" },
   "settings.setRay": { method: "POST", path: "/api/settings/ray" },
   "settings.setRunEngine": { method: "POST", path: "/api/settings/run-engine" },

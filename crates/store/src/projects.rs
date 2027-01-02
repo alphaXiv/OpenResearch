@@ -29,6 +29,7 @@ pub enum ComputeTargetId {
     Slurm,
     Ray,
     Vercel,
+    Kaggle,
     OpenResearch,
 }
 

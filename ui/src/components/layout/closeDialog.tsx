@@ -29,6 +29,7 @@ const needsAppReasons: Record<string, () => string> = {
   local_job: m.close_pending_reason_local,
   tinker_job: m.close_pending_reason_tinker,
   vercel_job: m.close_pending_reason_vercel,
+  kaggle_job: m.kaggle_close,
   openresearch_job: m.close_pending_reason_box,
 };
 

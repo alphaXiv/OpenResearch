@@ -11,6 +11,7 @@ export const TARGET_LABELS: Record<ComputeTargetId, () => string> = {
   slurm: m.compute_target_slurm,
   ray: m.compute_target_ray,
   vercel: m.compute_target_vercel,
+  kaggle: m.kaggle_title,
   openresearch: m.compute_target_openresearch,
 };
 
@@ -18,6 +19,8 @@ export function backendName(kind: string): string {
   switch (kind) {
     case "modal_job":
       return "Modal";
+    case "kaggle_job":
+      return m.kaggle_title();
     case "vercel_job":
       return "Vercel Sandbox";
     case "hf_job":

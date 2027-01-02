@@ -36,7 +36,7 @@ import { Button, IconButton, MenuItem, Spinner, Tooltip } from "@/components/ui"
 import { showAlert } from "@/utils/showAlert";
 import { cn } from "@/components/ui/cn";
 import { MachineGlance, RunningMenuSection, showFleetDialog, UsageLine } from "@/components/settings/MachineViews";
-import { usageBlocked, useActiveRuns, useAgentMachines, useMachineSample, type AgentMachine } from "@/utils/usage";
+import { usageBlocked, useActiveRuns, useAgentMachines, useComputeGroups, useMachineSample, type AgentMachine } from "@/utils/usage";
 
 const ITEM = "justify-start data-highlighted:bg-surface";
 const ICON = "shrink-0 text-subtext";
@@ -321,10 +321,47 @@ function MachineUsageText({ agent }: { agent: AgentMachine }) {
   return sample && !usageBlocked(agent) && <UsageLine sample={sample} />;
 }
 
+function KaggleMachines({ agent, onOpen }: { agent: AgentMachine; onOpen: () => void }) {
+  const { dialogs } = useWorkspace();
+  const compute = useComputeGroups(agent, true);
+  const groups = compute.groups.filter((group) => group.backend === "kaggle");
+  if (!groups.length) return null;
+  return (
+    <div role="group" aria-label={m.kaggle_title()} className="mt-1 flex flex-col gap-0.5 border-t border-border-variant pt-1">
+      <span className="truncate px-2 py-1 text-xs font-medium text-subtext">{m.kaggle_title()}{agent.session && ` · ${agent.name}`}</span>
+      {groups.map((group) => {
+        const sample = group.machines.at(0);
+        return (
+          <button
+            key={group.key}
+            type="button"
+            className="flex min-w-0 flex-col gap-0.5 rounded-sm px-2 py-1.5 text-start hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus"
+            onClick={() => {
+              onOpen();
+              showFleetDialog(dialogs, sample
+                ? { kind: "machine", machine: agent.id, key: sample.key }
+                : { kind: "group", machine: agent.id, group: group.key });
+            }}
+          >
+            <span className="max-w-full truncate text-sm text-text" dir="ltr">{group.name}</span>
+            {sample?.hardware && <span className="max-w-full truncate text-xs text-subtext">{sample.hardware}</span>}
+            {sample ? <UsageLine sample={sample} /> : <span className="text-xs text-subtext">{group.gap ?? m.metrics_loading()}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function MenuRunning({ agents, onOpen }: { agents: AgentMachine[]; onOpen: () => void }) {
   const workspace = useWorkspace();
   const runs = useActiveRuns(agents, true);
-  return <RunningMenuSection runs={runs} dialogs={workspace.dialogs} onOpen={onOpen} />;
+  return (
+    <>
+      {agents.map((agent) => <KaggleMachines key={agent.id} agent={agent} onOpen={onOpen} />)}
+      <RunningMenuSection runs={runs} dialogs={workspace.dialogs} onOpen={onOpen} />
+    </>
+  );
 }
 
 export function WorkspaceConnection({ runtime, inline = false }: { runtime: RuntimeInfo; inline?: boolean }) {

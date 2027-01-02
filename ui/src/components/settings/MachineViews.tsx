@@ -58,11 +58,13 @@ export function UsageLine({ sample, gpus = true }: { sample: MachineSample; gpus
 
   const mem = memPercent(sample);
   const counts = gpuCounts([sample]);
+  const duty = average(sample.tpu?.devices.map((device) => device.dutyCycle ?? null) ?? []);
   const busy = average(sample.gpus.map((gpu) => gpu.util));
   return (
     <span className={cn("flex h-4 min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden text-xs whitespace-nowrap tabular-nums text-subtext", sample.stale && "opacity-60")}>
       {sample.cpu && <span>{m.metrics_line_cpu({ percent: fmtPercent(sample.cpu.percent) })}</span>}
       {mem !== null && <span className={memTone(mem)}>{m.metrics_line_mem({ percent: fmtPercent(mem) })}</span>}
+      {duty !== null && <span>TPU {fmtPercent(duty)}</span>}
       {gpus && busy !== null && <span>{m.metrics_line_gpu({ percent: fmtPercent(busy) })}</span>}
       {gpus && busy === null && counts.total > 1 && counts.unknown === 0 && (
         <Tooltip content={m.metrics_gpus_in_use({ used: fmtNumber(counts.total - counts.free), total: fmtNumber(counts.total) })}>
@@ -449,7 +451,21 @@ export function MachineDetail({ sample, backend, onBack }: { sample: MachineSamp
       {sample.gaps.map((gap) => <Gap key={gap} text={gap} />)}
       {sample.live && (
         <>
-          <GpuSection sample={sample} />
+          {sample.tpu && (
+            <section>
+              <SectionTitle title={`TPU · ${sample.tpu.topology}`} detail={m.metrics_busy()} />
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {sample.tpu.devices.map((device) => (
+                  <Stat key={device.index} label={`TPU ${device.index}`} value={device.dutyCycle == null ? "—" : fmtPercent(device.dutyCycle)}
+                    sub={device.memoryUsedBytes != null && device.memoryTotalBytes
+                      ? m.metrics_of({ used: fmtBytes(device.memoryUsedBytes), total: fmtBytes(device.memoryTotalBytes) }) : undefined}>
+                    {device.dutyCycle != null && <MeterBar percent={device.dutyCycle} />}
+                  </Stat>
+                ))}
+              </div>
+            </section>
+          )}
+          <GpuSection sample={sample} owner={backend !== "kaggle"} />
           <SystemStats sample={sample} />
           <Processes sample={sample} />
         </>
@@ -648,7 +664,8 @@ export function ComputeFleetSection({ machine, dialogs }: { machine: AgentMachin
               )}
               {group.machines.length === 1 && (
                 <div className="flex items-center gap-3 border-t border-border-variant px-2 py-1.5">
-                  <UsageLine sample={only} gpus={false} />
+                  <UsageLine sample={only} gpus={group.backend === "kaggle"} />
+                  {group.backend === "kaggle" && only.hardware && <span className="min-w-0 flex-1 truncate text-xs text-subtext">{only.hardware}</span>}
                   {only.live && <MachineCells sample={only} />}
                 </div>
               )}

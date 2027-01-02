@@ -148,6 +148,7 @@ pub enum Backend {
     Tinker,
     K8s,
     Vercel,
+    Kaggle,
     Openresearch,
 }
 impl Backend {
@@ -161,6 +162,7 @@ impl Backend {
             Self::Modal => "modal",
             Self::Tinker => "tinker",
             Self::K8s => "k8s",
+            Self::Kaggle => "kaggle",
             Self::Vercel => "vercel",
             Self::Openresearch => "openresearch",
         }
@@ -171,6 +173,8 @@ impl Backend {
 pub enum ComputeCommand {
     /// Browse cloud offers (also the behavior without a subcommand).
     Catalog(CatalogArgs),
+    /// Show Kaggle accounts, enabled hardware, quotas and gputty sessions.
+    Kaggle,
     /// List backends and the default for the chat's or folder's project.
     Status,
     /// Inspect backend configuration and hardware or credential sources.
@@ -523,6 +527,7 @@ async fn show(backend: Backend) -> Result<Value> {
         Backend::Modal => relay::<settings::GetModalSettings>(&(), &()).await,
         Backend::Tinker => relay::<settings::GetTinkerSettings>(&(), &()).await,
         Backend::K8s => relay::<settings::GetK8sSettings>(&(), &()).await,
+        Backend::Kaggle => relay::<settings::GetKaggleSettings>(&(), &()).await,
         Backend::Vercel => relay::<settings::GetVercelSettings>(&(), &()).await,
         Backend::Openresearch => {
             relay::<crate::commands::up::openresearch_settings::GetOpenResearchSettings>(&(), &())
@@ -562,6 +567,21 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 },
             )
             .await?
+        }
+        ComputeCommand::Kaggle => {
+            use runs::commands::usage::{GetComputeUsage, UsageQuery};
+            let mut status = show(Backend::Kaggle).await?;
+            let query = UsageQuery {
+                backend: Some("kaggle".into()),
+            };
+            match relay::<GetComputeUsage>(&(), &query).await {
+                Ok(mut usage) => {
+                    let targets = usage["targets"].take();
+                    status["hardware"] = targets;
+                }
+                Err(error) => status["hardwareError"] = json!(error.to_string()),
+            }
+            status
         }
         ComputeCommand::Show { backend } => show(backend).await?,
         ComputeCommand::Default { command } => match command {
@@ -770,6 +790,11 @@ async fn connect(args: &CheckArgs) -> Result<()> {
                  VERCEL_OIDC_TOKEN from `vercel env pull`) from the environment or Settings → \
                  Environment. Check them with `orx compute test vercel`."
             );
+        }
+        Backend::Kaggle => {
+            return Err(anyhow!(
+                "Connect Kaggle in Settings → Compute → Add compute."
+            ))
         }
         Backend::Local | Backend::Ray | Backend::K8s | Backend::Ssh | Backend::Slurm => {}
     }

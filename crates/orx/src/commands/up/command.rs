@@ -628,6 +628,8 @@ commands![
     projects::routes::skills::GetUserSkill,
     compute::commands::GetVercelScopes,
     compute::commands::GetVercelSettings,
+    compute::commands::GetKaggleSettings,
+    compute::commands::SetKaggle,
     projects::routes::git::GithubAccount,
     projects::routes::git::GithubOrganizations,
     projects::routes::git::GithubProjectRepoPreview,

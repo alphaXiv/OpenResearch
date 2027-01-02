@@ -229,9 +229,13 @@ impl RunsDb<'_> {
                 Phase::parse(&status).ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
             let after_quit = match (phase.is_terminal(), backend.as_deref()) {
                 (true, _) => continue,
-                (false, Some("local_job" | "tinker_job" | "vercel_job" | "openresearch_job")) => {
-                    AfterQuit::NeedsApp
-                }
+                (
+                    false,
+                    Some(
+                        "local_job" | "tinker_job" | "vercel_job" | "kaggle_job"
+                        | "openresearch_job",
+                    ),
+                ) => AfterQuit::NeedsApp,
                 (false, _) => AfterQuit::Continues,
             };
             let name = title

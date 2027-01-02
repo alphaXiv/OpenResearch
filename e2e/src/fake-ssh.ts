@@ -145,7 +145,7 @@ const shapeTraffic = (direction: 'requests' | 'responses', client: Socket) => as
     if (direction === 'responses' && shape.health && chunk.includes('"dashboardProtocol"')) {
       const reply = chunk.toString()
       yield Buffer.from(shape.health === 'protocol'
-        ? reply.replace('"dashboardProtocol":10', '"dashboardProtocol":11')
+        ? reply.replace('"dashboardProtocol":11', '"dashboardProtocol":12')
         : reply.replace('"ok":true', '"ok":null'))
     } else {
       yield chunk
