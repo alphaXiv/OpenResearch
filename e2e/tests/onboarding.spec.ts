@@ -1,7 +1,7 @@
 import { unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { FAKE_AGENT } from '../src/orx.ts'
-import { composer, expect, showsToolRow, test } from '../src/test.ts'
+import { chatState, composer, expect, showsToolRow, test } from '../src/test.ts'
 
 test('a first run connects an agent, creates a project and streams its first reply', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ prewarm: true })
@@ -116,4 +116,64 @@ esac
   writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')
   await page.getByRole('button', { name: 'Refresh' }).first().click()
   await expect(page.getByRole('button', { name: 'Kiro CLI Authentication needed' })).toBeVisible()
+})
+
+test('oh-my-pi signs in through its login command and runs a shell command', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({
+    seed(root) {
+      writeFileSync(path.join(root, 'bin', 'omp'), `#!/bin/sh
+case "$1" in
+  login)
+    echo 'Press Enter to sign in'
+    read -r answer || exit 1
+    echo 0 > "$0.status" ;;
+  auth)
+    [ "$2" = export ] || exit 1
+    if [ -f "$0.status" ]; then echo '{"version":1,"credentials":[{"provider":"anthropic","credential":{"type":"api_key","key":"sk-e2e"}}]}'
+    else echo '{"version":1,"credentials":[]}'; fi ;;
+  acp) exec '${process.execPath}' '${FAKE_AGENT}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 })
+    },
+  })
+  const signedOut = await orx.call('harnesses.list', null, { refresh: 1, retry: 1 })
+  expect(signedOut.harnesses).toContainEqual(expect.objectContaining({
+    name: 'oh-my-pi', authState: 'needsLogin', agentReady: false,
+  }))
+  await page.goto(orx.url)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: /^Other agents/ }).click()
+  await page.getByRole('button', { name: 'Show more' }).click()
+  await page.getByRole('button', { name: /^oh-my-pi\b/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sign in to oh-my-pi' })
+  await expect(dialog.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  const terminal = dialog.getByRole('group', { name: 'omp login' })
+  await expect(terminal).toContainText('Press Enter to sign in')
+  await terminal.getByRole('textbox').press('Enter')
+  const models = page.getByRole('dialog', { name: 'Models from oh-my-pi' })
+  const signedIn = dialog.getByRole('status').filter({ hasText: 'Signed in' })
+  await expect(models.or(signedIn)).toBeVisible()
+  if (await signedIn.isVisible()) await dialog.getByRole('button', { name: 'Continue' }).click()
+  const signedInState = await orx.call('harnesses.list', null, { refresh: 1, retry: 1 })
+  expect(signedInState.harnesses).toContainEqual(expect.objectContaining({
+    name: 'oh-my-pi', authState: 'ready', agentReady: true,
+  }))
+  await models.getByRole('button', { name: 'Add oh-my-pi' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Skip' }).click()
+  await page.getByRole('dialog', { name: 'Welcome to OpenResearch' }).getByRole('button', { name: 'Create a new project' }).click()
+  await page.getByRole('textbox', { name: 'Project name' }).fill('omp')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  agent.script('List the project', [{ run: 'printf "shell %s" works' }, { say: 'Listed.' }])
+  await composer(page).fill('List the project')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Listed.')).toBeVisible()
+  await showsToolRow(page, 'Listed.', /^Ran /)
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  await expect.poll(async () => {
+    const { messages } = await chatState(page, sessionId)
+    const run = messages.flatMap((message) => message.parts).find((part) => part.state?.output?.includes('shell works'))
+    return run?.state?.status === 'completed'
+  }).toBe(true)
 })

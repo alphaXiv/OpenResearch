@@ -34,6 +34,7 @@ const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
     ("grok login", &["grok", "login"]),
     ("kiro-cli login", &["kiro-cli", "login"]),
     ("fx login", &["fx", "login"]),
+    ("omp login", &["omp", "login"]),
     ("pi-acp --terminal-login", &["pi-acp", "--terminal-login"]),
     ("zcode login zai", &["zcode", "login", "zai"]),
     ("zcode login bigmodel", &["zcode", "login", "bigmodel"]),

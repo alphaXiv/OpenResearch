@@ -188,6 +188,10 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo, copies: Co
                     config_auth::zcode(&context)
                 }
             }
+            "omp" => native_output(&definition.executable, &["auth", "export"], copies)
+                .await
+                .map(|output| omp_status(&output.stdout))
+                .unwrap_or(Status::Unknown),
             _ => Status::Unknown,
         }
     };
@@ -201,6 +205,7 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo, copies: Co
         "mcode" => "Run `mcode login --region global`, or configure a provider with `mcode provider`, then re-check.",
         "pi-acp" => "Run `pi` and use `/login`, or configure a provider API key or local model, then re-check.",
         "zcode-acp-server" => "Connect an account or model provider in ZCode's model settings, then re-check.",
+        "omp" => "Run `omp login`, then re-check.",
         _ => "Use the agent's own setup instructions, then re-check.",
     };
     match status {
@@ -365,6 +370,18 @@ fn pi_status(output: &[u8]) -> Status {
         Status::Configured
     } else {
         Status::Unknown
+    }
+}
+
+fn omp_status(export: &[u8]) -> Status {
+    #[derive(serde::Deserialize)]
+    struct Export {
+        credentials: Vec<serde::de::IgnoredAny>,
+    }
+    match serde_json::from_slice::<Export>(export) {
+        Ok(export) if !export.credentials.is_empty() => Status::Configured,
+        Ok(_) => Status::Missing,
+        Err(_) => Status::Unknown,
     }
 }
 

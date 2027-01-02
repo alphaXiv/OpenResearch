@@ -44,7 +44,8 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
     : harness.logo === "grok" ? ["grok login"]
     : harness.logo === "kiro-cli" ? ["kiro-cli login"]
     : harness.logo === "fx" ? ["fx login"]
-    : harness.logo === "pi-acp" ? ["pi-acp --terminal-login"] : [];
+    : harness.logo === "pi-acp" ? ["pi-acp --terminal-login"]
+    : harness.logo === "omp" ? ["omp login"] : [];
 
   const mountCommand = useRef(!harness.authEnvKey && commands.length === 1 ? commands[0] : null);
 
