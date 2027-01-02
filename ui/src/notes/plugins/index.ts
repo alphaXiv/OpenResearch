@@ -1,5 +1,7 @@
 import { getNotePlugin, registerNotePlugin } from "../pluginRegistry.ts";
 import type { NotePlugin } from "../pluginTypes.ts";
+import { chatPlugin } from "./chatPlugin.tsx";
+import { paperPlugin } from "./paperPlugin.tsx";
 
 export interface OfficialExtensionSpec {
   readonly id: string;
@@ -13,9 +15,19 @@ export interface OfficialExtensionSpec {
   readonly blocks: readonly string[];
 }
 
+/**
+ * Core built-in OpenResearch Note plugins (strictly mature research bridges):
+ * - chat (@openresearch/plugin-chat)
+ * - paper (@openresearch/plugin-paper)
+ * All other extensions (task-ledger, web-clip, slidev, custom-widget, third-party .orxplugin)
+ * are standalone user-installable runtime `.orxplugin` packages managed via `/__notes/plugins`.
+ */
 export const CORE_BUILTIN_PLUGIN_IDS: ReadonlySet<string> = new Set(["chat", "paper"]);
 
-export const BUILTIN_NOTE_PLUGINS: readonly NotePlugin[] = [];
+export const BUILTIN_NOTE_PLUGINS: readonly NotePlugin[] = [
+  { ...chatPlugin, version: chatPlugin.version ?? "1.0.0", icon: chatPlugin.icon ?? "💬", origin: "builtin" },
+  { ...paperPlugin, version: paperPlugin.version ?? "1.0.0", icon: paperPlugin.icon ?? "📚", origin: "builtin" },
+];
 
 export const OFFICIAL_EXTENSION_CATALOG: readonly OfficialExtensionSpec[] = [
   {

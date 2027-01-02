@@ -50,6 +50,8 @@ import {
   notifyNotePluginsChanged, registerNotePlugin, unregisterNotePlugin,
 } from "./pluginRegistry";
 import type { NotePlugin } from "./pluginTypes";
+import { loadChatAppearance, resolveChatAppearance, saveChatAppearance } from "./plugins/chat/chatAppearance";
+import { buildSideChatTree } from "./plugins/chat/chatEmbedHelpers";
 import { CORE_BUILTIN_PLUGIN_IDS, OFFICIAL_EXTENSION_CATALOG } from "./plugins/index";
 import { centeredResizableWidthStyle, startSymmetricalResize } from "./resizeHelpers";
 import { deleteNoteComponent, saveNoteComponent, useNoteComponents } from "./widgetStore";
@@ -155,6 +157,15 @@ const SDK_STORE = {
   useNoteComponents,
 } as const;
 
+const SDK_CHAT = {
+  buildSideChatTree,
+  loadChatAppearance,
+  loadChatEmbed: () => import("./plugins/chat/NotesChatEmbed"),
+  loadChatMindMap: () => import("./plugins/chat/NotesChatMindMap"),
+  resolveChatAppearance,
+  saveChatAppearance,
+} as const;
+
 export interface OrxNoteSdk {
   readonly version: "1.0.0";
   readonly React: typeof React;
@@ -169,6 +180,7 @@ export interface OrxNoteSdk {
   readonly ui: typeof SDK_UI;
   readonly utils: typeof SDK_UTILS;
   readonly store: typeof SDK_STORE;
+  readonly chat: typeof SDK_CHAT;
   readonly NoteCardFrame: typeof NoteCardFrame;
   readonly ToggleTriangle: typeof ToggleTriangle;
   readonly useCapsulePinActions: typeof useCapsulePinActions;
@@ -303,6 +315,7 @@ const sdkInstance: OrxNoteSdk = {
   ui: SDK_UI,
   utils: SDK_UTILS,
   store: SDK_STORE,
+  chat: SDK_CHAT,
   NoteCardFrame,
   ToggleTriangle,
   useCapsulePinActions,
@@ -373,6 +386,7 @@ const loadedEntryById = new Map<string, string>();
 const listeners = new Set<() => void>();
 let started = false;
 let syncInFlight: Promise<ExtensionHostSnapshot> | null = null;
+let syncPending = false;
 
 let snapshot: ExtensionHostSnapshot = {
   loaded: false,
@@ -474,7 +488,10 @@ function unloadDynamicExtension(id: string): void {
 }
 
 export async function syncInstalledExtensions(): Promise<ExtensionHostSnapshot> {
-  if (syncInFlight) return syncInFlight;
+  if (syncInFlight) {
+    syncPending = true;
+    return syncInFlight;
+  }
   installOrxNoteSdkGlobal();
   snapshot = { ...snapshot, loading: true };
   emit();
@@ -544,6 +561,10 @@ export async function syncInstalledExtensions(): Promise<ExtensionHostSnapshot> 
       return snapshot;
     } finally {
       syncInFlight = null;
+      if (syncPending) {
+        syncPending = false;
+        void syncInstalledExtensions();
+      }
     }
   })();
 
