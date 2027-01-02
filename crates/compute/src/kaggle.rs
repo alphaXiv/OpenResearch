@@ -580,6 +580,9 @@ async fn open(
 ) -> Result<Value> {
     allowed(p, kind)?;
     if let Some(mut existing) = read_session(p, kind).await? {
+        if run.is_some() && existing["public"]["runId"].as_str() == run {
+            return Ok(existing);
+        }
         if run.is_none() || !existing["public"]["runId"].is_null() {
             return Err(anyhow!(
                 "There is already a {kind} session for {}.",
@@ -658,8 +661,11 @@ pub(crate) async fn launch(
             .ok_or_else(|| anyhow!("Kaggle returned no session ID."))?
             .to_owned();
         let queue_limit = if kind == "tpu" { 30 } else { 10 };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(queue_limit * 60);
-        while tokio::time::Instant::now() < deadline {
+        let started = session["public"]["started"].as_i64().unwrap_or_else(system::now_ms);
+        let elapsed = Duration::from_millis((system::now_ms() - started).max(0) as u64);
+        let remaining = Duration::from_secs(queue_limit * 60).saturating_sub(elapsed);
+        let deadline = tokio::time::Instant::now() + remaining;
+        loop {
             if fence.cancelled() {
                 return Err(anyhow!("Kaggle launch cancelled."));
             }
@@ -678,6 +684,11 @@ pub(crate) async fn launch(
             if session["public"]["status"] == "failed" {
                 return Err(anyhow!("Kaggle could not start the requested {kind} session. Check availability and permissions."));
             }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(anyhow!(
+                    "Kaggle did not allocate {kind} within {queue_limit} minutes. Check availability before retrying."
+                ));
+            }
             for _ in 0..if kind == "tpu" { 10 } else { 4 } {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 if fence.cancelled() {
@@ -692,9 +703,6 @@ pub(crate) async fn launch(
             .await?;
             persist(&p, kind, &session).await?;
         }
-        Err(anyhow!(
-            "Kaggle did not allocate {kind} within {queue_limit} minutes. Check availability before retrying."
-        ))
     }
     .await;
     if let Err(error) = &result {
@@ -711,13 +719,34 @@ pub(crate) async fn launch(
     result
 }
 
-pub(crate) async fn recover(username: &str, run: &str) -> Result<Option<(String, String)>> {
-    for s in sessions(&profile(username)?).await? {
-        if s.run_id.as_deref() == Some(run) {
-            return Ok(Some((s.kind, s.session_id)));
+pub(crate) async fn recover(
+    username: &str,
+    run: &crate::StoredRun,
+) -> Result<Option<(String, String)>> {
+    let _guard = EDIT.lock().await;
+    let p = profile(username)?;
+    for kind in ["cpu", "gpu", "tpu"] {
+        let Some(session) = read_session(&p, kind).await? else {
+            continue;
+        };
+        if session["public"]["runId"] != run.id {
+            continue;
         }
+        let status = &session["public"]["status"];
+        if status == "running" || status == "failed" {
+            let id = session["public"]["sessionId"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Kaggle returned no session ID."))?;
+            return Ok(Some((kind.to_owned(), id.to_owned())));
+        }
+        if run.cancel_requested || run.status != "submitting" || allowed(&p, kind).is_err() {
+            stop(&p, kind, session).await?;
+        }
+        return Ok(None);
     }
-    Ok(None)
+    Err(anyhow!(
+        "Check Kaggle for an interrupted session before retrying."
+    ))
 }
 
 pub(crate) async fn job(

@@ -92,6 +92,8 @@ def _orx_job(req):
     pid_file = root/"pid"
     stopped = root/"cancelled"
     if req["action"] == "launch":
+        if pid_file.exists() or exit_file.exists():
+            return dict(stage="RUNNING")
         root.mkdir(mode=0o700)
         with tarfile.open(fileobj=io.BytesIO(base64.b64decode(req["source"])), mode="r:gz") as tar:
             tar.extractall(root/"repo", filter="data")

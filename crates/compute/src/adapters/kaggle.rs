@@ -59,9 +59,9 @@ impl Account for KaggleAccount {
         Ok(hosted::handle(intent, vec![kind.to_owned(), id]))
     }
     async fn recover(&self, intent: &RunIntent) -> Recovery {
-        match kaggle::recover(&self.0, &intent.run.id).await {
+        match kaggle::recover(&self.0, &intent.run).await {
             Ok(Some((kind, id))) => Recovery::Found(hosted::handle(intent, vec![kind, id])),
-            Ok(None) => hosted::unknown("Check Kaggle for an interrupted session before retrying."),
+            Ok(None) => Recovery::Absent,
             Err(e) => hosted::unknown(e),
         }
     }
@@ -90,17 +90,25 @@ impl Account for KaggleAccount {
         &self,
         run: &WatchedRun,
         cursor: &mut u64,
-        _window: std::time::Duration,
+        window: std::time::Duration,
         sink: &mut (dyn for<'b, 'c> FnMut(&'b [u8], Option<&'c u64>) + Send),
     ) -> Result<bool> {
-        let result = self.request(run, "logs", *cursor).await?;
-        if let Some(data) = result["data"].as_str() {
-            let bytes = STANDARD.decode(data)?;
+        let deadline = tokio::time::Instant::now() + window;
+        loop {
+            let result = tokio::time::timeout_at(deadline, self.request(run, "logs", *cursor))
+                .await
+                .map_err(|_| anyhow!("Timed out reading Kaggle logs."))??;
+            let bytes = STANDARD.decode(result["data"].as_str().unwrap_or_default())?;
             if !bytes.is_empty() {
                 *cursor += bytes.len() as u64;
                 sink(&bytes, Some(cursor));
             }
+            if result["closed"] == true {
+                return Ok(true);
+            }
+            if bytes.is_empty() {
+                return Err(anyhow!("Kaggle returned an empty log page before the end."));
+            }
         }
-        Ok(result["closed"].as_bool().unwrap_or(false))
     }
 }
