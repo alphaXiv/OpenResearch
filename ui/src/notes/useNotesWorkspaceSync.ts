@@ -58,6 +58,31 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === "object" && !Array.isArray(v));
 }
 
+export function mergeStoredWidgetPropsPatch(
+  rawPropsJson: unknown,
+  propsPatch: Record<string, unknown>,
+): { ok: true; propsJson: string } | { ok: false; error: string } {
+  if (rawPropsJson !== undefined && rawPropsJson !== null && typeof rawPropsJson !== "string") {
+    return { ok: false, error: "组件存储属性格式异常，已阻止部分覆盖写入" };
+  }
+  const raw = typeof rawPropsJson === "string" ? rawPropsJson.trim() : "";
+  if (!raw) {
+    return { ok: true, propsJson: JSON.stringify({ ...propsPatch }) };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return { ok: false, error: "组件存储属性格式异常，已阻止部分覆盖写入" };
+    }
+    return { ok: true, propsJson: JSON.stringify({ ...parsed, ...propsPatch }) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `组件存储属性 JSON 解析失败，已阻止覆盖：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
 function isNotesExternalUpdateDetail(v: unknown): v is NotesExternalUpdateDetail {
   return isRecord(v) && Array.isArray(v.notes) && Array.isArray(v.folders);
 }
@@ -439,6 +464,17 @@ export function useNotesWorkspaceSync({
       canvasWriterRef.current.patchWidget(blockId, patch);
       return;
     }
+    if (patch.propsPatch) {
+      const curNote = notesRef.current.find((item) => item.id === noteId && !item.deletedAt && !item.locked);
+      const curBlock = curNote && findBlockInTree(curNote.blocks, blockId);
+      if (curBlock?.type === "widget") {
+        const preflight = mergeStoredWidgetPropsPatch(curBlock.props?.propsJson, patch.propsPatch);
+        if (!preflight.ok) {
+          showAlert(preflight.error, "error");
+          return;
+        }
+      }
+    }
     commitNotes((notes) => {
       const note = notes.find((item) => item.id === noteId && !item.deletedAt && !item.locked);
       const block = note && findBlockInTree(note.blocks, blockId);
@@ -449,13 +485,9 @@ export function useNotesWorkspaceSync({
       if (patch.collapsed !== undefined) props.collapsed = patch.collapsed;
       if (patch.caption !== undefined) props.caption = patch.caption;
       if (patch.propsPatch) {
-        let base: Record<string, unknown> = {};
-        try {
-          const parsed: unknown = JSON.parse(asText(props.propsJson) || "{}");
-          if (isRecord(parsed)) base = parsed;
-        } catch {
-        }
-        props.propsJson = JSON.stringify({ ...base, ...patch.propsPatch });
+        const merged = mergeStoredWidgetPropsPatch(props.propsJson, patch.propsPatch);
+        if (!merged.ok) return notes;
+        props.propsJson = merged.propsJson;
       }
       const replace = (blocks: NoteBlockLike[]): NoteBlockLike[] => blocks.map((entry) => {
         if (entry.id === blockId) return { ...entry, props };

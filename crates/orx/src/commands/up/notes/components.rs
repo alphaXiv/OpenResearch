@@ -188,6 +188,35 @@ fn read_comp(dir: &Path, id: &str) -> Option<(Map<String, Value>, String)> {
         std::fs::read_to_string(d.join("widget.html")).unwrap_or_default(),
     ))
 }
+fn read_comp_checked(dir: &Path, id: &str) -> NotesRes<Option<(Map<String, Value>, String)>> {
+    let Some(d) = valid_id(id).then(|| dir.join(id)) else {
+        return Ok(None);
+    };
+    let raw = match std::fs::read(d.join("manifest.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let Value::Object(mut m) = serde_json::from_slice::<Value>(&raw).map_err(|e| {
+        NotesError::msg(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Stored component manifest is invalid JSON: {e}"),
+        )
+    })?
+    else {
+        return Err(NotesError::msg(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Stored component manifest must be a JSON object.",
+        ));
+    };
+    m.insert("id".into(), json!(id));
+    let code = match std::fs::read_to_string(d.join("widget.html")) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(Some((m, code)))
+}
 pub(super) fn list_disk_components(dir: &Path) -> NotesRes<Vec<Value>> {
     system::paths::create_dir_all(dir)?;
     let mut items: Vec<_> = dir_ids(dir, valid_id)
@@ -231,7 +260,7 @@ pub(super) async fn put_component(
     let b2 = Arc::clone(&b);
     let saved = blocking(move || {
         let dir = b2.components_dir.join(&id);
-        let ex = read_comp(&b2.components_dir, &id);
+        let ex = read_comp_checked(&b2.components_dir, &id)?;
         let (cur, cur_code) = (ex.as_ref().map(|(m, _)| m), ex.as_ref().map_or("", |(_, c)| c.as_str()));
         let (next_code, cur_ver) = (inc_code.unwrap_or_else(|| cur_code.into()), cur.and_then(|m| str_of(m, "version")));
         if !cur_code.is_empty() && cur_code != next_code {

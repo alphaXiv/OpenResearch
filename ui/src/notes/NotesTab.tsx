@@ -30,12 +30,12 @@ import { NoteBlockPane, type OpenNoteBlockTab } from "./NoteBlockPane";
 import {
   asText, cloneBlocks, closestAnchor, fontClassFor, formatSavedTime, INLINE_LEAF_SENTINEL,
   insertEditorBlocks, insertEditorInlineContent, INTERNAL_NOTE_URL_PREFIX, isCardIslandEventTarget,
-  isNoteCoverTheme, isNotesActiveInDom, isRecord, isValidNotesLink, loadInitialNotesSurfaceTheme,
+  isNoteCoverTheme, isNotesActiveInDom, isValidNotesLink, loadInitialNotesSurfaceTheme,
   makeEditorBridge, NOTES_CARD_ISLAND_SELECTOR, removeEditorBlocks, replaceEditorBlocks,
   TIPTAP_EDITOR_KEY, titleMatchScore, toInitialContent, toNoteBlock, toNoteBlocks,
   updateEditorBlock, useDocumentDarkMode,
 } from "./noteEditorHelpers";
-import { useNotesWorkspaceSync, type NoteCanvasWriter } from "./useNotesWorkspaceSync";
+import { mergeStoredWidgetPropsPatch, useNotesWorkspaceSync, type NoteCanvasWriter } from "./useNotesWorkspaceSync";
 export type { OpenNoteBlockTab };
 import { NoteEditorBoundary, useEditorTables } from "./NoteEditorBoundary";
 import { NotesLinkToolbar } from "./NotesLinkToolbar";
@@ -323,13 +323,12 @@ const NoteEditorCanvas = memo(({
         if (patch.collapsed !== undefined) nextProps.collapsed = patch.collapsed;
         if (patch.caption !== undefined) nextProps.caption = patch.caption;
         if (patch.propsPatch) {
-          let base: Record<string, unknown> = {};
-          try {
-            const parsed: unknown = JSON.parse(current.props.propsJson || "{}");
-            if (isRecord(parsed)) base = parsed;
-          } catch {
+          const merged = mergeStoredWidgetPropsPatch(current.props.propsJson, patch.propsPatch);
+          if (!merged.ok) {
+            showAlert(merged.error, "error");
+            return;
           }
-          nextProps.propsJson = JSON.stringify({ ...base, ...patch.propsPatch });
+          nextProps.propsJson = merged.propsJson;
         }
         editor.updateBlock(current, { props: nextProps });
         syncBlocks();

@@ -698,6 +698,30 @@ fn collect_widget_ids(blks: &[Value], cid_flt: Option<&str>, out: &mut Vec<Strin
         }
     }
 }
+fn parse_stored_widget_props(b: &Value) -> NotesRes<Map<String, Value>> {
+    match b["props"].get("propsJson") {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(Map::new()),
+        Some(Value::String(s)) => {
+            let v: Value = serde_json::from_str(s).map_err(|e| {
+                NotesError::msg(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("Stored widget propsJson is invalid JSON: {e}"),
+                )
+            })?;
+            v.as_object().cloned().ok_or_else(|| {
+                NotesError::msg(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Stored widget propsJson must be a JSON object.",
+                )
+            })
+        }
+        Some(_) => Err(NotesError::msg(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Stored widget propsJson must be a JSON string.",
+        )),
+    }
+}
 fn patch_widget_blk(blks: &mut [Value], bid: &str, a: &Value, out: &mut Option<NotesRes<Value>>) {
     for b in blks {
         if s_of(b, "id") == bid {
@@ -717,32 +741,32 @@ fn patch_widget_blk(blks: &mut [Value], bid: &str, a: &Value, out: &mut Option<N
                     return;
                 }
             }
-            let next_raw = if let Some(raw) = a["propsJson"].as_str() {
+            let next_pair: NotesRes<(String, Value)> = if let Some(raw) = a["propsJson"].as_str() {
                 serde_json::from_str::<Value>(raw)
-                    .ok()
-                    .filter(Value::is_object)
-                    .ok_or_else(|| {
-                        NotesError::bad("Field `propsJson` must be a JSON object string.")
+                    .map_err(|e| NotesError::bad(format!("Field `propsJson` is invalid JSON: {e}")))
+                    .and_then(|v| {
+                        v.is_object().then(|| (raw.to_string(), v)).ok_or_else(|| {
+                            NotesError::bad("Field `propsJson` must be a JSON object string.")
+                        })
                     })
-                    .map(|_| raw.to_string())
             } else if let Some(patch_obj) = a["propsPatch"].as_object() {
-                let mut cur_obj = serde_json::from_str::<Value>(cur_raw)
-                    .ok()
-                    .and_then(|v| v.as_object().cloned())
-                    .unwrap_or_default();
-                for (k, v) in patch_obj {
-                    cur_obj.insert(k.clone(), v.clone());
-                }
-                serde_json::to_string(&Value::Object(cur_obj)).map_err(NotesError::from)
+                parse_stored_widget_props(b).and_then(|mut cur_obj| {
+                    for (k, v) in patch_obj {
+                        cur_obj.insert(k.clone(), v.clone());
+                    }
+                    let val = Value::Object(cur_obj);
+                    let encoded = serde_json::to_string(&val)?;
+                    Ok((encoded, val))
+                })
             } else if a["caption"].is_string() || a["heightPx"].is_number() {
-                Ok(cur_raw.to_string())
+                parse_stored_widget_props(b).map(|obj| (cur_raw.to_string(), Value::Object(obj)))
             } else {
                 Err(NotesError::bad(
                     "Provide `propsPatch`, `propsJson`, `caption`, or `heightPx`.",
                 ))
             };
-            let next_str = match next_raw {
-                Ok(s) => s,
+            let (next_str, parsed) = match next_pair {
+                Ok(pair) => pair,
                 Err(e) => {
                     *out = Some(Err(e));
                     return;
@@ -754,7 +778,9 @@ fn patch_widget_blk(blks: &mut [Value], bid: &str, a: &Value, out: &mut Option<N
                     .or_insert_with(|| json!({}))
                     .as_object_mut()
             }) {
-                pm.insert("propsJson".into(), json!(next_str));
+                if a["propsJson"].is_string() || a["propsPatch"].is_object() {
+                    pm.insert("propsJson".into(), json!(next_str));
+                }
                 if let Some(cap) = a["caption"].as_str() {
                     pm.insert("caption".into(), json!(cap));
                 }
@@ -762,7 +788,6 @@ fn patch_widget_blk(blks: &mut [Value], bid: &str, a: &Value, out: &mut Option<N
                     pm.insert("heightPx".into(), json!(h.max(0.0).round() as i64));
                 }
             }
-            let parsed = serde_json::from_str::<Value>(&next_str).unwrap_or_else(|_| json!({}));
             *out = Some(Ok(json!({
                 "componentId": cid,
                 "propsJson": next_str,
@@ -830,13 +855,6 @@ fn ledgers<'a>(blks: &'a [Value], out: &mut Vec<&'a Value>) {
         }
     }
 }
-fn ledger_props(b: &Value) -> Map<String, Value> {
-    b["props"]["propsJson"]
-        .as_str()
-        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
 fn collect_bugs(b: &NotesBridge, nflt: Option<&str>, bflt: Option<&str>) -> NotesRes<Vec<Value>> {
     let (root, mut rows) = (b.read_state_sync()?, Vec::new());
     for n in notes_of(&root) {
@@ -851,7 +869,7 @@ fn collect_bugs(b: &NotesBridge, nflt: Option<&str>, bflt: Option<&str>) -> Note
             if bflt.is_some_and(|f| f != bid) {
                 continue;
             }
-            for iss in ledger_props(blk)
+            for iss in parse_stored_widget_props(blk)?
                 .get("issues")
                 .and_then(Value::as_array)
                 .into_iter()
@@ -966,29 +984,38 @@ fn patch_ledger_blk(
             && b["type"] == "widget"
             && b["props"]["componentId"] == "bug-ledger"
         {
-            let mut props = ledger_props(b);
-            let mut issues = props
-                .get("issues")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let mut props = parse_stored_widget_props(b)?;
+            let mut issues = match props.get("issues") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(arr)) => arr.clone(),
+                Some(_) => {
+                    return Err(NotesError::msg(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Stored bug-ledger `issues` must be a JSON array.",
+                    ));
+                }
+            };
             let pos = issues.iter().position(|it| s_of(it, "id") == iid);
             if pos.is_none() && !create {
                 return Err(nf(format!("Bug ledger issue not found: {iid}")));
             }
-            let mut iss = pos
-                .and_then(|i| issues[i].as_object().cloned())
-                .unwrap_or_else(|| {
-                    Map::from_iter([
-                        ("id".into(), json!(iid)),
-                        (
-                            "parentId".into(),
-                            a["parentId"].as_str().map_or(Value::Null, |s| json!(s)),
-                        ),
-                        ("title".into(), json!(trim_s(&a["title"]).unwrap_or(iid))),
-                        ("status".into(), json!("待处理")),
-                    ])
-                });
+            let mut iss = match pos {
+                Some(i) => issues[i].as_object().cloned().ok_or_else(|| {
+                    NotesError::msg(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "Stored bug-ledger issue must be a JSON object.",
+                    )
+                })?,
+                None => Map::from_iter([
+                    ("id".into(), json!(iid)),
+                    (
+                        "parentId".into(),
+                        a["parentId"].as_str().map_or(Value::Null, |s| json!(s)),
+                    ),
+                    ("title".into(), json!(trim_s(&a["title"]).unwrap_or(iid))),
+                    ("status".into(), json!("待处理")),
+                ]),
+            };
             apply_issue_patch(&mut iss, a, now);
             let val = Value::Object(iss);
             match pos {
@@ -1025,7 +1052,7 @@ fn patch_bug(b: &NotesBridge, args: &Value) -> NotesRes<Value> {
     let (create, acl) = (args["create"].as_bool() == Some(true), args.clone());
     b.mutate_state_sync("mcp", Some("patch_bug_ledger_issue"), move |root| {
         let mut notes = notes_of(root).to_vec();
-        let pick = |need_hit: bool| -> Option<(usize, String)> {
+        let pick = |need_hit: bool| -> NotesRes<Option<(usize, String)>> {
             for (i, n) in notes.iter().enumerate() {
                 if is_del(n) || rnid.as_deref().is_some_and(|id| s_of(n, "id") != id) {
                     continue;
@@ -1037,20 +1064,24 @@ fn patch_bug(b: &NotesBridge, args: &Value) -> NotesRes<Value> {
                     if rbid.as_deref().is_some_and(|f| f != bid) {
                         continue;
                     }
-                    let has = ledger_props(blk)
+                    let props = parse_stored_widget_props(blk)?;
+                    let has = props
                         .get("issues")
                         .and_then(Value::as_array)
                         .is_some_and(|arr| arr.iter().any(|it| s_of(it, "id") == iid));
                     if !need_hit || has {
-                        return Some((i, bid.into()));
+                        return Ok(Some((i, bid.into())));
                     }
                 }
             }
-            None
+            Ok(None)
         };
-        let (idx, tbid) = pick(true)
-            .or_else(|| create.then(|| pick(false)).flatten())
-            .ok_or_else(|| nf(format!("Bug ledger issue not found: {iid}")))?;
+        let picked = match pick(true)? {
+            Some(found) => Some(found),
+            None if create => pick(false)?,
+            None => None,
+        };
+        let (idx, tbid) = picked.ok_or_else(|| nf(format!("Bug ledger issue not found: {iid}")))?;
         if is_locked_or_del(&notes[idx]) {
             return Err(NotesError::bad("Note is locked or in the trash."));
         }

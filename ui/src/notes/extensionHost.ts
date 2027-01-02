@@ -384,6 +384,7 @@ function mergeCatalog(
 }
 
 const loadedEntryById = new Map<string, string>();
+const reloadSeqById = new Map<string, number>();
 const listeners = new Set<() => void>();
 let started = false;
 let syncInFlight: Promise<ExtensionHostSnapshot> | null = null;
@@ -466,7 +467,10 @@ async function resolveModulePlugin(
 async function loadDynamicExtension(rec: InstalledExtensionRecord): Promise<void> {
   const sdk = installOrxNoteSdkGlobal();
   await syncExtensionStyle(rec.manifest.id, rec.styleUrl);
-  const mod: unknown = await import( rec.entryUrl);
+  const reloadSeq = reloadSeqById.get(rec.manifest.id) ?? 0;
+  const sep = rec.entryUrl.includes("?") ? "&" : "?";
+  const importUrl = reloadSeq > 0 ? `${rec.entryUrl}${sep}r=${String(reloadSeq)}` : rec.entryUrl;
+  const mod: unknown = await import(importUrl);
   const resolved = await resolveModulePlugin(mod, sdk);
   if (resolved) {
     registerNotePlugin({
@@ -484,7 +488,9 @@ async function loadDynamicExtension(rec: InstalledExtensionRecord): Promise<void
 
 function unloadDynamicExtension(id: string): void {
   if (CORE_BUILTIN_PLUGIN_IDS.has(id)) return;
-  loadedEntryById.delete(id);
+  if (loadedEntryById.delete(id)) {
+    reloadSeqById.set(id, (reloadSeqById.get(id) ?? 0) + 1);
+  }
   void syncExtensionStyle(id, null);
   unregisterNotePlugin(id);
 }

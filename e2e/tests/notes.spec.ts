@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
+import { ORX } from '../src/orx.ts'
 import { expect, test } from '../src/test.ts'
 
 interface SeedBlock {
@@ -350,6 +352,111 @@ test('runtime .orxplugin hot-installs custom widget without reload and unmounts 
 
     await expect(liveBadge).toBeHidden()
     await expect(dock.getByText('e2e-badge-widget', { exact: true })).toBeVisible()
+
+    await dock.getByRole('button', { name: 'Extensions' }).click()
+    await expect(modal).toBeVisible()
+    await modal.getByRole('switch', { name: '启用 E2E Hot Badge' }).click()
+    await expect(modal.getByRole('switch', { name: '停用 E2E Hot Badge' })).toBeChecked()
+    await modal.getByRole('button', { name: '关闭' }).click()
+    await expect(liveBadge).toHaveText('Live Hot Badge 42')
+
+    const callNotesMcp = async (toolName: string, args: Record<string, unknown>) =>
+      await new Promise<{ isError: boolean; text: string }>((resolve, reject) => {
+        const proc = spawn(ORX, ['--no-telemetry', 'notes', 'mcp'], {
+          env: { ...process.env, ORX_NOTES_STATE_DIR: orx.data },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+        let out = ''
+        let err = ''
+        proc.stdout.setEncoding('utf8')
+        proc.stderr.setEncoding('utf8')
+        proc.stdout.on('data', (chunk: string) => {
+          out += chunk
+        })
+        proc.stderr.on('data', (chunk: string) => {
+          err += chunk
+        })
+        proc.on('error', reject)
+        proc.on('close', (code) => {
+          if (code !== 0) {
+            reject(new Error(`notes mcp exited ${String(code)}: ${err}`))
+            return
+          }
+          const lines = out.trim().split('\n').filter(Boolean)
+          const lastRaw = lines.at(-1) ?? '{}'
+          const parsed: unknown = JSON.parse(lastRaw)
+          if (!isRecord(parsed) || !isRecord(parsed.result)) {
+            reject(new Error(`unexpected mcp response: ${lastRaw}`))
+            return
+          }
+          const content: unknown[] = Array.isArray(parsed.result.content) ? parsed.result.content : []
+          const first: unknown = content[0]
+          const text = isRecord(first) && typeof first.text === 'string' ? first.text : ''
+          resolve({ isError: parsed.result.isError === true, text })
+        })
+        const req = JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: toolName, arguments: args },
+        })
+        proc.stdin.end(`${req}\n`)
+      })
+
+    const okPatch = await callNotesMcp('update_widget_in_note', {
+      noteId: 'note_ext',
+      blockId: 'blk_ext_widget',
+      propsPatch: { label: 'Live MCP Patched 99' },
+    })
+    expect(okPatch.isError).toBe(false)
+    await expect(liveBadge).toHaveText('Live MCP Patched 99')
+
+    const beforeCorrupt = parseStatePayload(await orx.api('/__notes/state'))
+    await orx.api(
+      '/__notes/state',
+      {
+        folders: [],
+        notes: [
+          {
+            id: 'note_ext',
+            title: 'Extension Host Note',
+            folderId: null,
+            parentId: null,
+            blocks: [
+              {
+                id: 'blk_ext_widget',
+                type: 'widget',
+                props: {
+                  componentId: 'e2e-badge-widget',
+                  propsJson: '{corrupt-unclosed-json',
+                  heightPx: 0,
+                },
+                children: [],
+              },
+            ],
+            updatedAt: 9000,
+          },
+        ],
+        baseline: beforeCorrupt.revision,
+        updatedNoteIds: ['note_ext'],
+        deletedNoteIds: [],
+      },
+      'PUT',
+    )
+
+    const badPatch = await callNotesMcp('update_widget_in_note', {
+      noteId: 'note_ext',
+      blockId: 'blk_ext_widget',
+      propsPatch: { label: 'Should Not Overwrite' },
+    })
+    expect(badPatch.isError).toBe(true)
+    expect(badPatch.text).toContain('Stored widget propsJson is invalid JSON')
+
+    const afterFailedPatch = parseStatePayload(await orx.api('/__notes/state'))
+    const extNote = afterFailedPatch.notes.find((n) => n.id === 'note_ext')
+    const extBlocks = Array.isArray(extNote?.blocks) ? extNote.blocks.filter(isRecord) : []
+    const extWidget = extBlocks.find((b) => b.id === 'blk_ext_widget')
+    expect(isRecord(extWidget?.props) ? extWidget.props.propsJson : '').toBe('{corrupt-unclosed-json')
   } finally {
     await orx.api(`/__notes/plugins/${pluginId}`, undefined, 'DELETE').catch(() => null)
   }
