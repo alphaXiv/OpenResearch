@@ -204,6 +204,6 @@ export default defineConfig({
   server: {
     // T3 Code's preview browser reaches this machine's ports as <device>.knife.test.
     allowedHosts: [".knife.test"],
-    proxy: { "/api": toBackend, "/_orx": toBackend, "/opencode": toBackend },
+    proxy: { "/api": toBackend, "/_orx": toBackend, "/opencode": toBackend, "/__notes": toBackend },
   },
 });

@@ -59,6 +59,7 @@ mod install_cli;
 mod instructions;
 pub(crate) mod lit_sources;
 mod network;
+pub(crate) mod notes;
 mod onboarding;
 pub(crate) mod openresearch_settings;
 mod pictures;
@@ -548,6 +549,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
         event_clients,
     )?);
 
+    let notes = Arc::new(notes::NotesBridge::from_env());
+
     let state = Server {
         runs: api.clone(),
         chat: chat.clone(),
@@ -575,6 +578,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         sign_ins: Arc::default(),
         terminals,
         uploads: Arc::default(),
+        notes,
         mode: Mode {
             app_window: args.app_window,
             headless: args.headless,
@@ -609,6 +613,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.lifecycle.data_dir_move_in_progress.clone(),
         state.lifecycle.data_dir_gate.clone(),
     ));
+    state.notes.spawn_watcher(stopping.clone());
     spawn_background_tasks(!persistent_host);
     if !persistent_host && !args.app_window {
         spawn_restart_when_idle(state.clone());

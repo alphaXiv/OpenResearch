@@ -14,10 +14,14 @@
     "lint:i18n": "node scripts/check-i18n.ts",
     "api:gen": "cargo run --quiet --manifest-path ../Cargo.toml --bin orx -- --no-telemetry schema > src/api/api.schema.json && node scripts/api-gen.ts",
     "preview": "vite preview",
-    "postinstall": "node scripts/link-skills.mjs"
+    "postinstall": "node scripts/link-skills.mjs",
+    "test:notes": "pnpm generate && node --import ./tests/register.mjs --test --test-concurrency=16 tests/*.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@blocknote/core": "^0.57.0",
+    "@blocknote/react": "^0.57.0",
+    "@blocknote/shadcn": "^0.57.0",
     "@clo/react-markdown": "jsr:1.1.1",
     "@clo/react-mutation": "jsr:4.0.0",
     "@codemirror/commands": "^6.11.1",
@@ -37,6 +41,7 @@
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/xterm": "^5.5.0",
+    "@xyflow/react": "^12.12.1",
     "gemoji": "^8.1.0",
     "katex": "^0.16.22",
     "lucide-react": "^1.23.0",
@@ -58,6 +63,7 @@
     "unified": "11.0.5"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^20.8.9",
     "@tailwindcss/vite": "4.3.3",
     "@tanstack/react-query-devtools": "^5.102.0",
     "@tanstack/router-cli": "^1.167.33",

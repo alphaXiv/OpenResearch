@@ -16,6 +16,7 @@ pub(in crate::commands::up) struct Server {
     pub(in crate::commands::up) remote_auth: Option<RemoteAuth>,
     pub(in crate::commands::up) trackio: Arc<crate::local::trackio::LocalServer>,
     pub(in crate::commands::up) uploads: uploads::Waiting,
+    pub(in crate::commands::up) notes: Arc<notes::NotesBridge>,
     pub(in crate::commands::up) mode: Mode,
 }
 
