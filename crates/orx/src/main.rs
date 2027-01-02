@@ -133,6 +133,9 @@ enum Command {
     /// JSON/SSE API over the local store, and the opencode agent proxy.
     Up(UpArgs),
 
+    /// Read, edit, and manage local OpenResearch notes, plugins, and the Notes MCP server.
+    Notes(commands::notes::NotesArgs),
+
     /// Turn anonymous usage analytics on or off, or show current status.
     Telemetry(TelemetryArgs),
 
@@ -1383,6 +1386,18 @@ async fn run_cli() {
         }
         return;
     }
+    if matches!(
+        command,
+        Command::Notes(commands::notes::NotesArgs {
+            command: commands::notes::NotesCommand::Mcp,
+        })
+    ) {
+        if let Err(err) = commands::notes::run_mcp() {
+            eprintln!("orx notes mcp: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Command::RemoteHost(args) = &command {
         if let Err(err) = commands::remote_host::run(args.clone()).await {
             eprintln!("orx remote-host: {err}");
@@ -1560,6 +1575,9 @@ fn ends_with_its_stdout(command: &Command) -> bool {
             | Command::Mcp
             | Command::AlphaxivMcp
             | Command::AntigravityGate
+            | Command::Notes(commands::notes::NotesArgs {
+                command: commands::notes::NotesCommand::Mcp,
+            })
             | Command::RemoteHost(_)
             | Command::PlanGate
             | Command::InvocationGate
@@ -1613,6 +1631,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Delete(_) => "delete",
         Command::Serve(_) => "serve",
         Command::Up(_) => "up",
+        Command::Notes(_) => "notes",
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
         Command::Research(_) => "research",
@@ -1696,6 +1715,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
                 None => commands::up::run(args).await,
             }
         }
+        Command::Notes(args) => commands::notes::run(args).await,
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         Command::Research(args) => commands::research::run(args).await,

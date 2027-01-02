@@ -1,11 +1,3 @@
-// Paper list model: the data layer behind the three-pane 「paper 列表」 widget.
-//
-// Covers, in order: priorities / statuses, the serialized item shape, props
-// read-write helpers (with the pending-body merge used by hot sync), multiselect
-// filters, persisted pane widths, `parsePaperInput` (arXiv / alphaXiv links),
-// `buildPaperGroups` (unbounded folder tree + subtree counters) and the third-pane
-// floating assistant helpers (dragged-position persistence, paragraph appends,
-// saved-output list and the quick-ask prompt).
 import { extractAlphaXivPaperId, type NoteBlockLike } from "../../notesStore.ts";
 
 export type MakeId = () => string;
@@ -29,13 +21,10 @@ export function paperStatus(item: PaperItem): PaperStatus {
   return PAPER_STATUSES.find((status) => status === item.status) ?? "待读";
 }
 
-/** A folder groups other nodes; a paper is a leaf that owns the reading view. */
 export type PaperNodeKind = "folder" | "paper";
 
-/** Which view the third pane shows for a paper: alphaXiv overview, PDF, or notes. */
 export type PaperThirdTab = "alphaxiv" | "pdf" | "notes";
 
-/** Which reader backs the PDF tab: local PDF.js or alphaXiv's online annotation reader. */
 export type PaperPdfReaderMode = "local" | "alphaxiv";
 
 export function paperPdfReaderMode(value: unknown): PaperPdfReaderMode {
@@ -56,10 +45,6 @@ export function arxivAbsUrl(cleanId: string): string {
 
 const SAME_ORIGIN_PAPER_PDF_ROUTES = new Set(["/__notes/paper-pdf"]);
 
-/**
- * Validate a URL before framing it inside an inline PDF `<iframe>`.
- * Rejects `javascript:`, `data:`, `blob:`, and untrusted same-origin HTML endpoints.
- */
 export function resolveSafePaperPdfFrameUrl(
   raw: string | null | undefined,
   opts: { origin?: string; requirePdfPath?: boolean } = {},
@@ -90,7 +75,6 @@ export function resolveSafePaperPdfFrameUrl(
   return url.href;
 }
 
-/** One captured answer from the right-pane assistant ("复制给 Agent" ⇒ 保存输出). */
 export interface PaperSavedOutput {
   id: string;
   text: string;
@@ -139,7 +123,6 @@ function readPaperProps(raw: string): Record<string, unknown> {
       return parsed;
     }
   } catch {
-    // Older empty widgets have no serialized props.
   }
   return {};
 }
@@ -148,7 +131,6 @@ export function readPaperItems(data: Record<string, unknown>): PaperItem[] {
   return Array.isArray(data.items) ? data.items.filter(isPaperItem) : [];
 }
 
-/** Rewrite the `items` array while preserving every other top-level prop (e.g. `context`). */
 export function updatePaperListProps(raw: string, update: UpdatePaperItems): string {
   const data = readPaperProps(raw);
   return JSON.stringify({ ...data, items: update(readPaperItems(data)) });
@@ -174,10 +156,6 @@ function serializeBody(body: readonly NoteBlockLike[] | undefined): string {
   return JSON.stringify(body ?? null);
 }
 
-/**
- * Hot-sync guard: an external (MCP/SSE) note update must not clobber reading notes that
- * were typed (or cleared) locally, nor drop newly created local items not yet persisted.
- */
 export function preservePendingPaperBodies(
   baseline: readonly NoteBlockLike[],
   local: readonly NoteBlockLike[],
@@ -243,10 +221,6 @@ export function preservePendingPaperBodies(
   return merge(incoming);
 }
 
-/**
- * Multiselect filters: OR within each category, AND across categories. An empty/absent
- * category constrains nothing. In `tags`, `null` is the 无标签 (no-tags) sentinel.
- */
 export interface PaperFilters {
   statuses?: PaperStatus[];
   priorities?: (PaperPriority | typeof PAPER_UNSET_PRIORITY)[];
@@ -282,10 +256,6 @@ export function hasPaperFilters(filters: PaperFilters): boolean {
   return Boolean(filters.statuses?.length || filters.priorities?.length || filters.tags?.length);
 }
 
-/**
- * Three-pane widths as fractions of the grid. The third pane takes the rest, so only
- * the two draggable dividers need to be stored.
- */
 export interface PaperLayout {
   left: number;
   mid: number;
@@ -316,7 +286,6 @@ export function parsePaperLayout(raw: string | null | undefined): PaperLayout {
   }
 }
 
-/** Resolve stored fractions into pixel widths, keeping every pane usable. */
 export function resolvePaperColumnWidths(layout: PaperLayout, gridWidth: number): {
   leftPx: number;
   midPx: number;
@@ -372,10 +341,6 @@ function paperIdFromToken(token: string): string | null {
   return bare ? bare[1] : null;
 }
 
-/**
- * Extract a version-stripped arXiv ID from a bare token or any arXiv / alphaXiv URL
- * (including `/zh/abs/`, `/zh/overview/`, `/pdf/`, `export.arxiv.org`, and `.pdf` suffixes).
- */
 export function extractCleanPaperId(raw: string | null | undefined): string {
   const id = paperIdFromToken((raw ?? "").trim());
   return id ? stripVersion(id) : "";
@@ -391,19 +356,12 @@ function titleWithout(text: string, token: string): string {
     .trim();
 }
 
-// Last resort: an id embedded in prose, e.g. “见（2410.24221）的第三节”.
 const PAPER_ID_IN_TEXT_RE = /(?:^|[^0-9a-z])((?:[0-9]{4}\.[0-9]{4,5})|(?:[a-z-]+\/\d{7}))(v\d+)?(?![0-9])/i;
 
-/**
- * Recognize a pasted arXiv / alphaXiv link or bare id and split it from any surrounding
- * title text. `2410.24221`, `https://arxiv.org/abs/2410.24221v2` and
- * `https://www.alphaxiv.org/zh/overview/2410.24221` all normalize to `2410.24221`.
- */
 export function parsePaperInput(raw: string): { title: string; paperId?: string; url?: string } {
   const text = raw.trim();
   if (!text) return { title: "" };
 
-  // 1. A full URL anywhere in the text wins, so "标题 https://…/2410.24221v2" keeps its title.
   const urls = text.match(/https?:\/\/[^\s<>"'）)，,。；;]+/gi) ?? [];
   for (const candidate of urls) {
     const url = trimToken(candidate);
@@ -413,7 +371,6 @@ export function parsePaperInput(raw: string): { title: string; paperId?: string;
     return { title: titleWithout(text, candidate) || `arXiv:${id}`, paperId: id, url };
   }
 
-  // 2. A bare id or `arxiv:…` token surrounded by title words.
   for (const token of text.split(/\s+/)) {
     const paperId = paperIdFromToken(token);
     if (!paperId) continue;
@@ -421,14 +378,12 @@ export function parsePaperInput(raw: string): { title: string; paperId?: string;
     return { title: titleWithout(text, token) || `arXiv:${id}`, paperId: id };
   }
 
-  // 3. The whole input is an id wrapped in punctuation, e.g. “2410.24221”.
   const whole = paperIdFromToken(text);
   if (whole) {
     const id = stripVersion(whole);
     return { title: `arXiv:${id}`, paperId: id };
   }
 
-  // 4. An id embedded in prose, e.g. “见（2410.24221）的第三节”.
   const embedded = PAPER_ID_IN_TEXT_RE.exec(text);
   if (embedded) {
     const id = stripVersion(embedded[1]);
@@ -439,7 +394,7 @@ export function parsePaperInput(raw: string): { title: string; paperId?: string;
 }
 
 function rank(item: PaperItem): number {
-  if (paperStatus(item) === "已归档") return 100; // archived sinks below everything
+  if (paperStatus(item) === "已归档") return 100;
   const priority = PAPER_PRIORITIES.findIndex(([key]) => key === item.priority);
   return (priority < 0 ? 2 : priority) + (item.kind === "folder" ? 0 : 6);
 }
@@ -456,22 +411,14 @@ export interface PaperBranch {
 export interface PaperGroup {
   root: PaperItem;
   tree: PaperBranch;
-  /** Items that satisfy the filters (folders match only when nothing is filtered). */
   matches: Set<string>;
-  /** Matches plus every ancestor on the path from the root, so hits stay reachable. */
   visible: Set<string>;
-  /** 已读 papers inside this subtree. */
   readCount: number;
-  /** Non-folder papers inside this subtree. */
   paperCount: number;
   descendants: number;
   order: number;
 }
 
-/**
- * Build the unbounded folder tree. Cycles and orphaned parents are tolerated: every item
- * is visited exactly once, and a node whose parent chain is broken becomes its own root.
- */
 export function buildPaperGroups(items: PaperItem[], filters: PaperFilters) {
   const byId = new Map<string, PaperItem>();
   for (const item of items) {
@@ -491,8 +438,6 @@ export function buildPaperGroups(items: PaperItem[], filters: PaperFilters) {
   const isRoot = (item: PaperItem) => !item.parentId || item.parentId === item.id || !byId.has(item.parentId);
   const roots = [...byId.values()].filter(isRoot).sort(compareItems);
   const filtering = hasPaperFilters(filters);
-  // Folders are structural: they only match when nothing is filtered, otherwise they stay
-  // visible through the ancestor path of a matching paper.
   const matchesNode = (item: PaperItem) => !filtering || (item.kind !== "folder" && matchesPaperFilters(item, filters));
 
   const visited = new Set<string>();
@@ -517,7 +462,6 @@ export function buildPaperGroups(items: PaperItem[], filters: PaperFilters) {
       }
     }
 
-    // Post-order subtree counters: papers/read inside each node (folders excluded from the tally).
     for (let index = nodes.length - 1; index >= 0; index -= 1) {
       const node = nodes[index];
       let total = node.item.kind === "folder" ? 0 : 1;
@@ -558,11 +502,6 @@ export function buildPaperGroups(items: PaperItem[], filters: PaperFilters) {
   return { groups, byId, folderCounts };
 }
 
-/**
- * First readable (non-folder) node in a group, used when the selection is a folder. When
- * `matches` is given (filtered view), a node that satisfies the filters wins over an
- * ancestor paper that is only visible because its descendant matched.
- */
 export function firstPaperIn(
   group: PaperGroup | undefined,
   visible: Set<string>,
@@ -584,36 +523,22 @@ export function firstPaperIn(
   return fallback;
 }
 
-// ---------------------------------------------------------------------------
-// Third-pane floating assistant (variant: "floating" FolioHoverAssistant)
-// ---------------------------------------------------------------------------
 
-/** Fraction of the trigger's available travel, measured inside the third-pane body. */
 export interface PaperAssistantPosition {
   x: number;
   y: number;
 }
 
-/**
- * Bottom-right comfort zone: far enough from the top edge that the panel opens upward
- * without covering the PDF.js toolbar or the 「刷新导读」 button in the top-right corner.
- */
 export const DEFAULT_PAPER_ASSISTANT_POSITION: PaperAssistantPosition = { x: 0.96, y: 0.88 };
 
-/** How many saved outputs one paper keeps (newest first). */
 export const PAPER_SAVED_OUTPUT_LIMIT = 20;
 
 const clampPaperFraction = (value: number): number => Math.max(0, Math.min(1, value));
 
-/**
- * Each paper list widget remembers its own ball position, so two widgets on one page (or
- * the same widget on another note) never fight over a shared coordinate.
- */
 export function paperAssistantPositionKey(layoutScopeKey: string | null | undefined): string {
   return `orx:notes-paper-assistant-pos:${layoutScopeKey ?? "default"}`;
 }
 
-/** Tolerant read: anything unparsable or out of range falls back to the default corner. */
 export function parsePaperAssistantPosition(raw: string | null | undefined): PaperAssistantPosition {
   try {
     const parsed: unknown = JSON.parse(raw ?? "");
@@ -641,7 +566,6 @@ function blockText(block: NoteBlockLike): string {
     .join("");
 }
 
-/** A freshly created BlockNote paragraph carries a single empty text run (or none at all). */
 export function isBlankPaperBlock(block: NoteBlockLike | undefined): boolean {
   if (!block) return false;
   if (block.type && block.type !== "paragraph") return false;
@@ -649,10 +573,6 @@ export function isBlankPaperBlock(block: NoteBlockLike | undefined): boolean {
   return blockText(block).trim() === "";
 }
 
-/**
- * Non-empty lines of a plain-text/markdown snippet become standard BlockNote paragraphs.
- * Returns `null` when there is nothing worth inserting, so callers can skip the write.
- */
 export function paperParagraphBlocks(text: string, makeId: MakeId): NoteBlockLike[] | null {
   const lines = text
     .split(/\r?\n/)
@@ -667,11 +587,6 @@ export function paperParagraphBlocks(text: string, makeId: MakeId): NoteBlockLik
   }));
 }
 
-/**
- * Append paragraphs to a paper's reading notes. A body that still only holds the single
- * empty paragraph of a fresh editor is *replaced* rather than appended to, so the note
- * starts clean instead of sprouting a leading blank line.
- */
 export function appendPaperNoteLines(
   blocks: readonly NoteBlockLike[] | undefined,
   text: string,
@@ -684,10 +599,6 @@ export function appendPaperNoteLines(
   return [...body, ...added];
 }
 
-/**
- * Newest-first, text-deduped insertion for the 「收藏」 list. Returns `null` when the text is
- * empty or already collected, so the caller can show a precise alert.
- */
 export function appendPaperSavedOutput(
   items: readonly PaperSavedOutput[] | undefined,
   text: string,
@@ -702,7 +613,6 @@ export function appendPaperSavedOutput(
     .slice(0, PAPER_SAVED_OUTPUT_LIMIT);
 }
 
-/** First readable paragraph of the official overview, used when the digest summary is thin. */
 export function paperOverviewExcerpt(markdown: string | undefined, maxLen = 220): string {
   const plain = (markdown ?? "")
     .replace(/^#+\s+.*$/gm, "")
@@ -729,10 +639,6 @@ export function formatPdfPageTag(page: number, endPage?: number): string {
   return end ? `[p.${start}-${end}]` : `[p.${start}]`;
 }
 
-/**
- * Normalize PDF.js textLayer selections: collapse visual column-wrap line breaks within
- * a paragraph while preserving explicit blank-line paragraph breaks.
- */
 export function normalizePdfSelectionText(raw: string): string {
   const paragraphs = raw
     .replace(/\r\n?/g, "\n")
@@ -742,7 +648,6 @@ export function normalizePdfSelectionText(raw: string): string {
   return paragraphs.join("\n");
 }
 
-/** Format a PDF selection with its page tag as `[p.X] > quote` for reading notes and prompts. */
 export function formatPdfSelectionQuote(selection: PaperPdfSelection): string {
   const normalized = normalizePdfSelectionText(selection.text);
   if (!normalized) return "";
@@ -788,10 +693,6 @@ export function formatPaperQuickAskPrompt(payload: PaperQuickAskPayload): string
   });
 }
 
-/**
- * The quick-ask prompt sent to the current chat: the paper identity plus a short digest
- * excerpt (and any active PDF page / text selection), so the agent can answer directly.
- */
 export function buildPaperAssistantPrompt(input: {
   title: string;
   paperId?: string;

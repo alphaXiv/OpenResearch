@@ -15,9 +15,7 @@ export interface NoteReviewComment {
   text: string;
   createdAt: number;
   resolved?: boolean;
-  /** Optional block ID when attached as a Notion-style block-level comment. */
   blockId?: string;
-  /** Compact 1-line preview of the commented block for review & navigation. */
   blockPreview?: string;
 }
 
@@ -40,15 +38,10 @@ export interface KnowledgeNote {
   title: string;
   folderId: string | null;
   parentId?: string | null;
-  /** `"note"` (default BlockNote doc) or `"database"` (Row-as-Page structured table/board). */
   kind?: NoteKind;
-  /** Parent database note ID when this note is a row inside a database. */
   databaseId?: string | null;
-  /** Structured property values for database rows / frontmatter. */
   props?: Record<string, unknown>;
-  /** Schema + views when `kind === "database"`. */
   database?: NoteDatabaseConfig | null;
-  /** Soft-delete timestamp (non-null means note is currently in Trash). */
   deletedAt?: number | null;
   icon?: string | null;
   cover?: NoteCoverTheme | null;
@@ -60,9 +53,7 @@ export interface KnowledgeNote {
   locked?: boolean;
   comments?: NoteReviewComment[];
   blocks: NoteBlockLike[];
-  /** Server-supplied metadata hint when `blocks` are lazy-omitted in index-only boot mode. */
   hasContent?: boolean;
-  /** True while this note's `blocks` have not yet been hydrated from the server. */
   blocksOmitted?: boolean;
   updatedAt: number;
 }
@@ -131,7 +122,6 @@ export function loadNotesSurfaceTheme(): NotesSurfaceTheme {
     const v = localStorage.getItem(SURFACE_THEME_KEY);
     if (v === "paper" || v === "warm" || v === "auto") return v;
   } catch {
-    // ignore
   }
   return "auto";
 }
@@ -140,7 +130,6 @@ export function saveNotesSurfaceTheme(theme: NotesSurfaceTheme): void {
   try {
     localStorage.setItem(SURFACE_THEME_KEY, theme);
   } catch {
-    // ignore
   }
 }
 
@@ -363,15 +352,9 @@ export function saveNoteFolders(folders: readonly NoteFolder[]): void {
   try {
     localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
   } catch {
-    // Ignore storage errors.
   }
 }
 
-/**
- * Breaks any `parentId` cycle (`A -> A` or `A -> B -> A`) by detaching only the single back-edge
- * closing each cycle to `null`, leaving valid descendants attached. Returns the exact input array
- * reference when no cycle exists.
- */
 export function sanitizeNoteParentCycles(notes: KnowledgeNote[]): KnowledgeNote[] {
   const byId = new Map<string, KnowledgeNote>();
   for (const n of notes) byId.set(n.id, n);
@@ -422,10 +405,6 @@ function wouldCreateNoteParentCycle(
   return false;
 }
 
-/**
- * Ensures every block and nested child in a single note's block tree has a non-empty, unique `id`.
- * Preserves exact array & object references when all IDs are already present and unique.
- */
 function ensureUniqueBlockIds(blocks: NoteBlockLike[]): NoteBlockLike[] {
   const seen = new Set<string>();
 
@@ -700,11 +679,9 @@ function saveNotesToIndexedDbAsync(payload: string): void {
         tx.oncomplete = () => db.close();
         tx.onerror = () => db.close();
       } catch {
-        // ignore IndexedDB transaction errors
       }
     };
   } catch {
-    // ignore IndexedDB restricted contexts
   }
 }
 
@@ -722,7 +699,6 @@ function persistNotesToLocalStorage(notes: readonly KnowledgeNote[]): void {
     inMemoryNotesFallback = null;
     return;
   } catch {
-    // QuotaExceededError or restricted storage: evict offline history mirrors first.
   }
   evictLocalHistoryMirrors();
   try {
@@ -730,14 +706,12 @@ function persistNotesToLocalStorage(notes: readonly KnowledgeNote[]): void {
     inMemoryNotesFallback = null;
     return;
   } catch {
-    // Still over quota: strip derived paper/webclip caches recursively and retry.
   }
   const stripped = compactNotesForStorage(stripDerivedCachesForQuota(notes));
   try {
     storage.setItem(NOTES_STORAGE_KEY, serializeCompactNotesList(stripped));
     inMemoryNotesFallback = null;
   } catch {
-    // Keep live notes safe in memory so large drafts never crash or vanish during the session.
     inMemoryNotesFallback = compactNotesForStorage(notes);
   }
 }
@@ -768,7 +742,6 @@ export function saveKnowledgeNotes(notes: readonly KnowledgeNote[]): void {
   persistNotesToLocalStorage(notes);
 }
 
-/** Debounced localStorage save for high-frequency typing so main-thread JSON.stringify never blocks keystrokes. */
 export function scheduleSaveKnowledgeNotes(notes: readonly KnowledgeNote[], delayMs = 260): void {
   pendingLocalNotes = notes;
   if (localSaveTimer !== null) clearTimeout(localSaveTimer);
@@ -788,7 +761,6 @@ export function saveActiveNoteId(id: string | null): void {
     if (id) localStorage.setItem(ACTIVE_NOTE_KEY, id);
     else localStorage.removeItem(ACTIVE_NOTE_KEY);
   } catch {
-    // Ignore storage errors.
   }
 }
 
@@ -918,7 +890,7 @@ export function duplicateKnowledgeNote(
   newId?: string,
 ): { notes: KnowledgeNote[]; created: KnowledgeNote | null } {
   const source = notes.find((n) => n.id === id);
-  if (!source) return { notes: [...notes], created: null };
+  if (!source || source.blocksOmitted) return { notes: [...notes], created: null };
   const idMap = new Map<string, string>();
   const clonedBlocks = cloneBlocksWithFreshIds(source.blocks, idMap);
   const clonedComments = (source.comments ?? []).map((c) => ({
@@ -926,8 +898,9 @@ export function duplicateKnowledgeNote(
     id: nextId("cmt"),
     ...(c.blockId ? { blockId: idMap.get(c.blockId) ?? c.blockId } : {}),
   }));
+  const { blocksOmitted: _omitted, hasContent: _hasContent, ...sourceBase } = source;
   const created: KnowledgeNote = {
-    ...source,
+    ...sourceBase,
     id: newId ?? nextId("note"),
     title: source.title.trim() ? `${source.title.trim()}（副本）` : "未命名笔记（副本）",
     pinned: false,
@@ -1321,7 +1294,6 @@ function blockHasAnyNonEmptyText(block: NoteBlockLike): boolean {
   return false;
 }
 
-/** O(1)-short-circuit check equivalent to `countNoteStats(blocks).chars > 0` without full-tree scan on cold notes. */
 export function hasNoteBlockContent(blocks: readonly NoteBlockLike[]): boolean {
   const hit = blockDerivedCache.get(blocks);
   if (hit) return hit.stats.chars > 0;
@@ -1412,7 +1384,6 @@ export function searchKnowledgeNotes(
 const ARXIV_URL_OR_ID_RE =
   /^(?:https?:\/\/(?:www\.)?(?:alphaxiv\.org|arxiv\.org)\/(?:abs|pdf|html|overview)\/|arxiv:)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+\/\d{7}(?:v\d+)?)(?:[?#].*)?$/i;
 
-/** Extracts an arXiv / alphaXiv paper ID from a URL or bare ID, or returns null. */
 export function extractAlphaXivPaperId(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -1439,7 +1410,6 @@ function textEdit(base: string, edited: string) {
 }
 
 function mergeBlockContent(base: unknown, draft: unknown, incoming: unknown): unknown {
-  // Rich inline structure can only be combined safely when the same plain-text run survives.
   const plainText = (content: unknown): string | null => {
     if (content === undefined) return "";
     if (typeof content === "string") return content;
@@ -1457,7 +1427,6 @@ function mergeBlockContent(base: unknown, draft: unknown, incoming: unknown): un
   const remoteEdit = textEdit(originalText, incomingText);
   const [first, second] = localEdit.start <= remoteEdit.start
     ? [localEdit, remoteEdit] : [remoteEdit, localEdit];
-  // Keep the active draft for overlapping edits. The saved remote revision is in note history.
   if (first.end > second.start || first.start === second.start) return draft;
   const text = originalText.slice(0, first.start) + first.text +
     originalText.slice(first.end, second.start) + second.text + originalText.slice(second.end);
@@ -1472,7 +1441,6 @@ function collectBlockIds(blocks: readonly NoteBlockLike[], ids = new Set<string>
   return ids;
 }
 
-// A remote move must not create a second copy when recovering a locally edited subtree.
 function recoverAbsentBlock(block: NoteBlockLike, incomingIds: Set<string>): NoteBlockLike[] {
   if (block.id && incomingIds.has(block.id)) return [];
   if (block.id) incomingIds.add(block.id);
@@ -1480,7 +1448,6 @@ function recoverAbsentBlock(block: NoteBlockLike, incomingIds: Set<string>): Not
   return [{ ...block, children: block.children.flatMap((child) => recoverAbsentBlock(child, incomingIds)) }];
 }
 
-/** Restore a removed subtree without duplicating blocks that were independently restored or moved. */
 export function recoverMissingNoteBlock(block: NoteBlockLike, current: readonly NoteBlockLike[]) {
   return recoverAbsentBlock(block, collectBlockIds(current))[0];
 }
@@ -1502,6 +1469,92 @@ function sameShapes(a: readonly string[], b: readonly string[]): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+function propsValEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === undefined || b === undefined) return false;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function parsePlainJsonObject(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergePropsJsonThreeWay(
+  baseRaw: unknown,
+  draftRaw: unknown,
+  remoteRaw: unknown,
+): string | null {
+  const baseObj = baseRaw === undefined ? {} : parsePlainJsonObject(baseRaw);
+  const draftObj = draftRaw === undefined ? {} : parsePlainJsonObject(draftRaw);
+  const remoteObj = remoteRaw === undefined ? {} : parsePlainJsonObject(remoteRaw);
+  if (!baseObj || !draftObj || !remoteObj) return null;
+  const merged: Record<string, unknown> = { ...remoteObj };
+  const keys = new Set([...Object.keys(baseObj), ...Object.keys(draftObj)]);
+  for (const key of keys) {
+    if (propsValEqual(draftObj[key], baseObj[key])) continue;
+    if (!propsValEqual(remoteObj[key], baseObj[key])) continue;
+    if (Object.prototype.hasOwnProperty.call(draftObj, key)) {
+      merged[key] = draftObj[key];
+    } else {
+      delete merged[key];
+    }
+  }
+  return JSON.stringify(merged);
+}
+
+function mergeBlockPropsThreeWay(
+  baseProps: Record<string, unknown> | undefined,
+  draftProps: Record<string, unknown> | undefined,
+  remoteProps: Record<string, unknown> | undefined,
+  rawDraftProps: Record<string, unknown> | undefined,
+  rawRemoteProps: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const baseMap = baseProps ?? {};
+  const draftMap = draftProps ?? {};
+  const remoteMap = remoteProps ?? {};
+  const merged: Record<string, unknown> = { ...(rawRemoteProps ?? {}) };
+  let changed = false;
+  const keys = new Set([...Object.keys(baseMap), ...Object.keys(draftMap)]);
+  for (const key of keys) {
+    if (propsValEqual(draftMap[key], baseMap[key])) continue;
+    if (key === "propsJson" && !propsValEqual(remoteMap[key], baseMap[key])) {
+      const mergedJson = mergePropsJsonThreeWay(baseMap[key], draftMap[key], remoteMap[key]);
+      if (mergedJson !== null) {
+        if (!propsValEqual(merged[key], mergedJson)) {
+          merged[key] = mergedJson;
+          changed = true;
+        }
+        continue;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(draftMap, key)) {
+      if (!propsValEqual(merged[key], draftMap[key])) {
+        merged[key] = draftMap[key];
+        changed = true;
+      }
+    } else if (rawDraftProps && Object.prototype.hasOwnProperty.call(rawDraftProps, key)) {
+      if (!propsValEqual(merged[key], rawDraftProps[key])) {
+        merged[key] = rawDraftProps[key];
+        changed = true;
+      }
+    } else if (Object.prototype.hasOwnProperty.call(merged, key)) {
+      delete merged[key];
+      changed = true;
+    }
+  }
+  if (!changed) return rawRemoteProps;
+  return Object.keys(merged).length > 0 || rawRemoteProps !== undefined ? merged : undefined;
 }
 
 function rebaseNoteBlocks(
@@ -1545,10 +1598,17 @@ function rebaseNoteBlocks(
       content = originalContent === incomingContent ? draft.block.content
         : mergeBlockContent(original.content, edited.content, incoming.content);
     }
-    return [{ ...block, content, ...withChildren }];
+    const mergedProps = mergeBlockPropsThreeWay(
+      original.props,
+      edited.props,
+      incoming.props,
+      draft.block.props,
+      block.props,
+    );
+    const withProps = mergedProps !== undefined ? { props: mergedProps } : {};
+    return [{ ...block, ...withProps, content, ...withChildren }];
   });
 
-  // Recovered local blocks go right after the last local block still present in `merged`.
   const mergedIndex = new Map<string, number>();
   merged.forEach((entry, i) => {
     if (entry.id && !mergedIndex.has(entry.id)) mergedIndex.set(entry.id, i);
@@ -1583,11 +1643,6 @@ function rebaseNoteBlocks(
 
 const quotaFallbackBaselines = new WeakSet<KnowledgeNote>();
 
-/**
- * Marks a lightweight placeholder baseline created when `pendingNoteEdits` had to omit the full
- * baseline of an existing note due to storage quota pressure, so `rebasePendingNotes` preserves
- * the recovered draft instead of silently discarding it.
- */
 export function createQuotaFallbackBaseline(draft: KnowledgeNote): KnowledgeNote {
   const stub: KnowledgeNote = {
     id: draft.id,
@@ -1705,20 +1760,29 @@ async function fetchRemoteNotesOnce(options?: {
   };
 }
 
-/** Fetches a single note's full block payload on demand when lazy-hydrated from index-only boot. */
-export async function fetchSingleRemoteNote(noteId: string): Promise<KnowledgeNote | null> {
-  if (!noteId) return null;
+export async function fetchSingleRemoteNote(noteId: string): Promise<KnowledgeNote> {
+  if (!noteId) throw new Error("笔记 ID 为空，无法加载完整内容");
+  const res = await fetch(`/__notes/note/${encodeURIComponent(noteId)}`, { cache: "no-store" });
+  let data: unknown;
   try {
-    const res = await fetch(`/__notes/note/${encodeURIComponent(noteId)}`, { cache: "no-store" });
-    if (!res.ok) return null;
-    const data: unknown = await res.json();
-    return isRecord(data) && data.note ? normalizeKnowledgeNote(data.note) : null;
+    data = await res.json();
   } catch {
-    return null;
+    if (!res.ok) throw new Error(`加载笔记完整内容失败 (HTTP ${res.status})`);
+    throw new Error("服务器返回了无效的笔记数据");
   }
+  if (!res.ok) {
+    const rawErr = isRecord(data) && typeof data.error === "string" && data.error.trim()
+      ? data.error.trim()
+      : "";
+    throw new Error(rawErr || `加载笔记完整内容失败 (HTTP ${res.status})`);
+  }
+  const hydrated = isRecord(data) && data.note ? normalizeKnowledgeNote(data.note) : null;
+  if (!hydrated || hydrated.blocksOmitted) {
+    throw new Error("服务器未返回有效的完整笔记内容");
+  }
+  return hydrated;
 }
 
-/** Dev-bridge persistence helpers (gracefully fall back to /api/notes when running under full `orx`). */
 export async function fetchRemoteKnowledgeNotes(
   apiFallback?: () => Promise<{ folders: NoteFolder[]; notes: KnowledgeNote[] }>,
   options?: { indexOnly?: boolean; activeNoteId?: string | null },
@@ -1748,7 +1812,6 @@ export async function fetchRemoteKnowledgeNotes(
       };
     }
   } catch {
-    // Fall through to backend API
   }
   if (apiFallback) {
     try {
@@ -1783,7 +1846,6 @@ export async function syncRemoteKnowledgeNotes(
     : [];
   const updatedSet = new Set(updatedNoteIds);
 
-  // Rebase metadata edits (including trash) on a full snapshot before sending any omitted body.
   if (payload.notes.some((note) => note.blocksOmitted && (!baseline || updatedSet.has(note.id)))) {
     return { status: "conflict" };
   }
@@ -1805,13 +1867,14 @@ export async function syncRemoteKnowledgeNotes(
       body: serializedBody,
     });
     if (devRes.status === 409) return { status: "conflict" };
-    if (devRes.status === 400 || devRes.status === 413) {
+    if (!devRes.ok) {
       const errBody: unknown = await devRes.json().catch(() => null);
       const rawErr = isRecord(errBody) && typeof errBody.error === "string" ? errBody.error.trim() : "";
+      const isClientError = devRes.status >= 400 && devRes.status < 500;
       const message =
         devRes.status === 413 || /too large|10\s*mb|limit/i.test(rawErr)
           ? "笔记保存失败：内容超过 10 MB 请求上限，请将大型图片或视频拆分为独立素材文件。"
-          : `笔记保存请求被拒绝（HTTP ${devRes.status}）${rawErr ? `：${rawErr}` : ""}`;
+          : `笔记保存失败（HTTP ${devRes.status}）${rawErr ? `：${rawErr}` : ""}`;
       if (typeof window !== "undefined") {
         window.dispatchEvent(
           new CustomEvent<NotesSyncErrorDetail>(NOTES_SYNC_ERROR_EVENT, {
@@ -1819,17 +1882,15 @@ export async function syncRemoteKnowledgeNotes(
           }),
         );
       }
-      return { status: "unavailable", fatal: true, statusCode: devRes.status, error: message };
+      return { status: "unavailable", fatal: isClientError, statusCode: devRes.status, error: message };
     }
-    if (devRes.ok && (devRes.headers.get("content-type") ?? "").includes("application/json")) {
+    if ((devRes.headers.get("content-type") ?? "").includes("application/json")) {
       const result: unknown = await devRes.json();
       if (isRecord(result) && result.mergedExternal) return { status: "conflict" };
       const revision = isRecord(result) && isNotesStateRevision(result.revision) ? result.revision : undefined;
-      // A read started before this write was confirmed can still contain its old baseline.
       return { status: "saved", revision, requestOrder: ++notesRequestOrder };
     }
   } catch {
-    // Fall through to backend API.
   }
   if (apiFallback && !baseline) {
     try {
@@ -1839,7 +1900,6 @@ export async function syncRemoteKnowledgeNotes(
       });
       return { status: "saved", requestOrder: ++notesRequestOrder };
     } catch {
-      // Offline / dev fallback keeps localStorage as truth.
     }
   }
   return { status: "unavailable" };
@@ -1860,10 +1920,6 @@ export interface NotesExternalUpdateDetail extends NotesSnapshot {
   targetNoteId: string;
 }
 
-/**
- * Pure helper: append a `mediaAsset` block into either `targetNoteId` (if found) or
- * the dedicated `素材库（图/视频）` note (auto-creating it on first use).
- */
 export function appendMediaAssetToNotes(
   notes: readonly KnowledgeNote[],
   asset: MediaAssetInput,
@@ -1975,17 +2031,11 @@ export async function uploadNoteMediaFile(
       }
     }
   } catch {
-    // Fall back to inline data URL when local asset bridge is unavailable
   }
   const dataUrl = await readFileAsDataUrl(file);
   return { url: dataUrl, name: fallbackName, kind };
 }
 
-/**
- * Collect any image or video from anywhere in OpenResearch into the dedicated
- * 「素材库（图/视频）」 note or currently active note, persisting safely to disk
- * and notifying any mounted `NotesTab` live.
- */
 export async function collectMediaAssetToNotes(
   asset: MediaAssetInput,
   mode: "inbox" | "active" = "inbox",
@@ -2028,9 +2078,6 @@ export async function collectMediaAssetToNotes(
   throw new Error("笔记保存时发生冲突，请重新收藏。");
 }
 
-/* ============================================================================
- * Collaboration, Peer-Review Bundle (.orxnote.json) & Academic LaTeX (.tex) Export
- * ============================================================================ */
 export interface NoteShareBundle {
   format: "openresearch-note-v1";
   exportedAt: number;
@@ -2236,7 +2283,6 @@ function cleanMdSnippet(raw: string, maxLen = 280): string {
   return `${stripped.slice(0, maxLen).trim()}…`;
 }
 
-// Only the bridge-generated introduction has these labels. The full article follows a rule.
 export function splitPaperOverview(markdown: string) {
   const lead = /^> \*\*(AI 核心导读)\*\* — (.+)(?:\r?\n\r?\n|$)/.exec(markdown);
   const body = markdown.slice(lead?.[0].length ?? 0);
@@ -2252,10 +2298,6 @@ export function splitPaperOverview(markdown: string) {
   };
 }
 
-/**
- * Extracts a concise AI Summary AND structured 4-Element Academic Digest
- * (`任务 Task` · `问题 Problem` · `方法 Method` · `结果 Results`) from alphaXiv overview/abstract markdown.
- */
 export function extractPaperAcademicDigest(
   markdown: string,
   paperTitle: string,
@@ -2470,10 +2512,6 @@ export function detectSocialPlatform(url: string): {
   return { platform: "web", platformLabel: "网页收藏", badgeIcon: "🌐", embedVideoUrl: null };
 }
 
-/**
- * Parses raw Xiaohongshu share text (`62 【标题...】 http://xhslink.com/... 复制后打开【小红书】...`),
- * Bilibili share text (`【标题】 https://www.bilibili.com/video/BV...`), or any URL into structured metadata!
- */
 export function parseSocialShareInput(raw: string): ParsedSocialShare | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -2483,7 +2521,6 @@ export function parseSocialShareInput(raw: string): ParsedSocialShare | null {
   const cleanUrl = urlMatch[0].replace(/[.,;!?，。！？]+$/, "");
   const meta = detectSocialPlatform(cleanUrl);
 
-  // Extract bracketed title `【...】` (standard in Xiaohongshu & Bilibili share copy!)
   const bracketMatches = Array.from(trimmed.matchAll(/【([^】]+)】/g))
     .map((m) => m[1].trim())
     .filter((t) => t && t !== "小红书" && !/^小红书\s*App$/i.test(t));
@@ -2521,10 +2558,6 @@ export function parseSocialShareInput(raw: string): ParsedSocialShare | null {
   };
 }
 
-/**
- * Upgrades standalone `@Paper` link paragraphs or standalone `paperCitation` paragraphs
- * into the unified collapsible `paperCard` block (`跟对话一样的折叠式文献组件`).
- */
 export function upgradeStandalonePaperParagraphs(
   blocks: readonly NoteBlockLike[],
 ): { blocks: NoteBlockLike[]; changed: boolean } {

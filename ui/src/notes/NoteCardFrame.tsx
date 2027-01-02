@@ -36,7 +36,6 @@ export interface WidgetFrameResizeContextValue {
 
 export const WidgetFrameResizeContext = createContext<WidgetFrameResizeContextValue | null>(null);
 
-/** Exact Notion-matched solid toggle triangle sharing identical 17px geometry with `.bn-toggle-button > svg`. */
 export function ToggleTriangle({
   expanded,
   open,
@@ -63,7 +62,6 @@ export function ToggleTriangle({
   );
 }
 
-/** Shared preference hook so all frameless capsules stay in sync on hover-only vs pinned action bars. */
 export function useCapsulePinActions(): readonly [boolean, () => void] {
   const [pinned, setPinned] = useState(() => {
     try {
@@ -77,7 +75,6 @@ export function useCapsulePinActions(): readonly [boolean, () => void] {
       try {
         setPinned(window.localStorage.getItem(PIN_KEY) === "1");
       } catch {
-        // Ignore storage errors
       }
     };
     window.addEventListener(PIN_EVENT, sync);
@@ -89,7 +86,6 @@ export function useCapsulePinActions(): readonly [boolean, () => void] {
       try {
         window.localStorage.setItem(PIN_KEY, next ? "1" : "0");
       } catch {
-        // Ignore storage errors
       }
       window.dispatchEvent(new Event(PIN_EVENT));
       return next;

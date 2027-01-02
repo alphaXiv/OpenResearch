@@ -88,8 +88,13 @@ function MediaAssetBlockView(props: MediaAssetBlockRenderProps) {
     setUnfurling(true);
     try {
       const r = await fetch(`/__notes/unfurl?url=${encodeURIComponent(parsedSocial.url)}`, { cache: "no-store" });
-      const raw: unknown = await r.json();
+      const raw: unknown = await r.json().catch(() => null);
       const rec = isRecord(raw) ? raw : {};
+      if (!r.ok || (typeof rec.error === "string" && rec.error)) {
+        const msg = typeof rec.error === "string" && rec.error ? rec.error : `解析分享链接失败 (HTTP ${r.status})`;
+        showAlert(msg, "error");
+        return;
+      }
       const finalUrl = (typeof rec.resolvedUrl === "string" && rec.resolvedUrl) || parsedSocial.url;
       const meta = detectSocialPlatform(finalUrl);
       const finalTitle = parsedSocial.extractedTitle || (typeof rec.title === "string" ? rec.title.trim() : "") || `${meta.platformLabel} 灵感收藏`;
@@ -98,11 +103,8 @@ function MediaAssetBlockView(props: MediaAssetBlockRenderProps) {
       props.editor.updateBlock(props.block, {
         props: { kind: "social", src: cover || finalUrl, linkUrl: finalUrl, platform: meta.platformLabel, summary: finalSummary.slice(0, 220), name: finalTitle, caption: finalTitle },
       });
-    } catch {
-      const fallbackTitle = parsedSocial.extractedTitle || `${parsedSocial.platformLabel} 灵感收藏`;
-      props.editor.updateBlock(props.block, {
-        props: { kind: "social", src: parsedSocial.url, linkUrl: parsedSocial.url, platform: parsedSocial.platformLabel, summary: parsedSocial.summary, name: fallbackTitle, caption: fallbackTitle },
-      });
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : `解析分享链接失败：${String(err)}`, "error");
     } finally { setUnfurling(false); }
   };
 

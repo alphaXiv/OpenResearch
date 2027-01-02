@@ -418,7 +418,6 @@ export function FastPaperPdfViewer({
     [fitMode, paperKey, totalPages, zoomPct],
   );
 
-  // Restore saved progress when switching papers.
   useEffect(() => {
     const saved = paperKey ? loadPaperReadingProgress(paperKey) : null;
     const restoredPage = saved?.page ?? 1;
@@ -462,7 +461,6 @@ export function FastPaperPdfViewer({
     return () => window.cancelAnimationFrame(raf);
   }, [searchOpen]);
 
-  // Listen for cross-component page-jump requests (e.g. from PaperReaderSidebar annotations).
   useEffect(() => {
     if (!paperKey) return undefined;
     return subscribePaperPageJump(paperKey, (detail) => {
@@ -503,7 +501,6 @@ export function FastPaperPdfViewer({
     };
   }, [alphaXivKeepAlive, alphaXivNonce, alphaXivPdfUrl, cleanId]);
 
-  // Track current PDF page on scroll and page mount + auto-restore saved reading progress once.
   useEffect(() => {
     if (hidden || activeMode !== "local" || useFallbackIframe || !cleanId || !pdfStageRef.current) {
       return undefined;
@@ -568,7 +565,6 @@ export function FastPaperPdfViewer({
     };
   }, [clearSelection, noteComposerOpen, selectionSnap, updateSelection]);
 
-  // Run lightweight DOM keyword search + mirror into PDF.js find controller.
   useEffect(() => {
     syncHiddenSearchInput(hiddenToolbarEl, searchQuery);
     const stage = pdfStageRef.current;
@@ -747,10 +743,8 @@ export function FastPaperPdfViewer({
       }}
       className={`${hidden ? "hidden" : "flex"} @container/pdf min-h-0 flex-col overflow-hidden bg-surface/25 ${className}`}
     >
-      {/* Hidden host for PdfPreview's native portaled controls so our visible toolbar stays crisp and uncluttered */}
       <div ref={setHiddenToolbarEl} className="hidden" aria-hidden="true" />
 
-      {/* Clean, responsive PDF toolbar */}
       <div
         data-pdf-toolbar
         className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border-variant/70 bg-background/95 px-2.5 py-1 text-xs"
@@ -767,7 +761,6 @@ export function FastPaperPdfViewer({
 
           {activeMode === "local" ? (
             <>
-              {/* Zoom group: - / 100% / + / 适宽 */}
               <div
                 role="group"
                 aria-label="缩放控制"
@@ -820,7 +813,6 @@ export function FastPaperPdfViewer({
                 </button>
               </div>
 
-              {/* Page jump: 页码 / 总页数 */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -849,7 +841,6 @@ export function FastPaperPdfViewer({
                 <span data-pdf-total-pages>{totalPages > 0 ? totalPages : "-"}</span>
               </form>
 
-              {/* Collapsible in-document search toggle */}
               <button
                 type="button"
                 data-pdf-search-toggle
@@ -867,7 +858,6 @@ export function FastPaperPdfViewer({
                 <span className="hidden @min-[520px]/pdf:inline">搜索</span>
               </button>
 
-              {/* Non-duplicating companion annotations drawer toggle */}
               <button
                 type="button"
                 data-pdf-annotations-toggle
@@ -953,7 +943,6 @@ export function FastPaperPdfViewer({
         </div>
       </div>
 
-      {/* Collapsible in-document keyword search bar */}
       {activeMode === "local" && searchOpen && (
         <div
           data-pdf-search-bar
@@ -1017,7 +1006,6 @@ export function FastPaperPdfViewer({
         </div>
       )}
 
-      {/* Primary local PDF stage + optional non-duplicating annotations drawer */}
       {!hidden && activeMode === "local" && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div
@@ -1060,7 +1048,6 @@ export function FastPaperPdfViewer({
               </MediaToolbarSlot.Provider>
             )}
 
-            {/* Non-occluding Selection Toolbar: 1-click color highlight, inline note, 摘录进笔记, 选中提问 */}
             {selectionSnap && selectionPayload && activePopoverPos && (
               <div
                 role="toolbar"
@@ -1093,7 +1080,6 @@ export function FastPaperPdfViewer({
                     {formatPdfPageTag(selectionPayload.page, selectionPayload.endPage)}
                   </span>
 
-                  {/* 1-click highlight colors */}
                   <div role="group" aria-label="一键颜色高亮" className="inline-flex items-center gap-0.5 px-0.5">
                     {PAPER_HIGHLIGHT_TONES.map((tone) => (
                       <button
@@ -1242,7 +1228,6 @@ export function FastPaperPdfViewer({
             )}
           </div>
 
-          {/* Non-duplicating companion drawer: annotations summary & reading progress only */}
           {companionOpen && (
             <aside
               data-pdf-companion-drawer
@@ -1273,7 +1258,6 @@ export function FastPaperPdfViewer({
         </div>
       )}
 
-      {/* Keep-alive alphaXiv online annotation PDF reader (in-place mode switch, never side-by-side duplicate) */}
       {alphaXivKeepAlive && (
         <div
           data-paper-pdf-stage="alphaxiv"

@@ -122,7 +122,7 @@ const NoteEditorCanvas = memo(({
   onClearPendingJump: () => void;
   onCreateNoteFromLink: (title: string) => void;
   onNewSubpage: (parentNoteId: string) => void;
-  onDuplicateNote: (noteId: string) => void;
+  onDuplicateNote: (noteId: string) => void | Promise<void>;
   onDeleteNote: (noteId: string) => void;
   onImportNote: (imported: KnowledgeNote) => void;
   onMoveBlockToNote: (clonedBlock: NoteBlockLike, targetNoteId: string) => void;
@@ -166,7 +166,7 @@ const NoteEditorCanvas = memo(({
   const copiedAiTimerRef = useRef<number | null>(null);
   const jumpFlashTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
-  const { components: customComponents, stateFile: notesStateFile, mcpServerPath } = useNoteComponents();
+  const { components: customComponents, stateFile: notesStateFile, cliCommand, mcpCommand } = useNoteComponents();
   const editorContainerRef = useRef<HTMLDivElement>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
@@ -263,8 +263,6 @@ const NoteEditorCanvas = memo(({
   const lastAppliedExternalRevRef = useRef(externalRevision);
   const applyingExternalRef = useRef(false);
 
-  // If a gallery-mode note exits gallery view (e.g. title renamed away from "收藏" or switched to document view),
-  // hydrate ProseMirror from `note.blocks` before any user edit can overwrite blocks with an empty document.
   useLayoutEffect(() => {
     if (showingPluginView || editorHydratedRef.current) return;
     editorHydratedRef.current = true;
@@ -330,7 +328,6 @@ const NoteEditorCanvas = memo(({
             const parsed: unknown = JSON.parse(current.props.propsJson || "{}");
             if (isRecord(parsed)) base = parsed;
           } catch {
-            // Fall back to empty base when stored JSON is malformed.
           }
           nextProps.propsJson = JSON.stringify({ ...base, ...patch.propsPatch });
         }
@@ -391,7 +388,6 @@ const NoteEditorCanvas = memo(({
     };
   }, [flushPendingBlockSync, onFlushDraft]);
 
-  // Zero-remount hot sync when external MCP/SSE updates the active note's blocks
   useEffect(() => {
     if (showingPluginView) {
       lastAppliedExternalRevRef.current = externalRevision;
@@ -493,11 +489,10 @@ const NoteEditorCanvas = memo(({
         if (selection.empty) {
           const { $from, from } = selection;
           const before = $from.parent.textBetween(0, $from.parentOffset, INLINE_LEAF_SENTINEL, INLINE_LEAF_SENTINEL);
-          // Obsidian Live Preview: auto-convert completed `$expr$` immediately after closing `$` is typed
           const inlineMatch = /(?:^|[^\\$])\$([^\s$\uE000](?:[^$\n\uE000]*?[^\s$\uE000])?)\$$/.exec(before);
           if (inlineMatch) {
             const latex = inlineMatch[1];
-            const spanLen = latex.length + 2; // opening `$` + latex + closing `$`
+            const spanLen = latex.length + 2;
             tt.chain()
               .focus()
               .insertContentAt(
@@ -522,7 +517,6 @@ const NoteEditorCanvas = memo(({
           editor.setTextCursorPosition(inserted[0].id, "end");
           editor.focus();
         } catch {
-          // Non-text blocks (e.g. math) focus their own input
         }
       }
       syncBlocks();
@@ -734,7 +728,8 @@ const NoteEditorCanvas = memo(({
         title: noteTitle,
         noteId: note.id,
         notesStateFile,
-        mcpServerPath,
+        cliCommand,
+        mcpCommand,
         mountedRefs,
       });
       const payload = capTelemetryPayload([basePayload, provenance].filter(Boolean).join("\n"));
@@ -818,7 +813,7 @@ const NoteEditorCanvas = memo(({
       const toggleWrapper = hostEl.querySelector<HTMLElement>(":scope > .bn-block > .bn-block-content .bn-toggle-wrapper[data-show-children=\"false\"], :scope > .bn-block-content .bn-toggle-wrapper[data-show-children=\"false\"]");
       const btn =
         toggleWrapper?.querySelector<HTMLButtonElement>(".bn-toggle-button") ??
-        hostEl.querySelector<HTMLButtonElement>(":scope > .bn-block > .bn-block-content .bn-toggle-button[aria-expanded=\"false\"], :scope > .bn-block > .bn-block-content .orx-folio-toggle-btn[aria-expanded=\"false\"]");
+        hostEl.querySelector<HTMLButtonElement>(":scope > .bn-block > .bn-toggle-frame > .bn-toggle-button[aria-expanded=\"false\"], :scope > .bn-toggle-frame > .bn-toggle-button[aria-expanded=\"false\"], :scope > .bn-block > .bn-block-content .bn-toggle-button[aria-expanded=\"false\"], :scope > .bn-block > .bn-block-content .orx-folio-toggle-btn[aria-expanded=\"false\"], :scope > .bn-block-content .orx-folio-toggle-btn[aria-expanded=\"false\"]");
       if (btn) {
         btn.click();
         return true;
@@ -840,12 +835,15 @@ const NoteEditorCanvas = memo(({
     if (initialEl) {
       let cur = initialEl.parentElement;
       while (cur && cur !== root) {
-        if (cur.getAttribute("data-show-children") === "false") {
-          const btn = cur.querySelector<HTMLButtonElement>(".bn-toggle-button");
-          if (btn) {
-            btn.click();
-            expandedAny = true;
-          }
+        const closedBtn =
+          cur.getAttribute("data-show-children") === "false"
+            ? cur.querySelector<HTMLButtonElement>(".bn-toggle-button")
+            : cur.classList.contains("bn-toggle-frame")
+              ? cur.querySelector<HTMLButtonElement>(":scope > .bn-toggle-button[aria-expanded=\"false\"]")
+              : null;
+        if (closedBtn) {
+          closedBtn.click();
+          expandedAny = true;
         }
         cur = cur.parentElement;
       }
@@ -941,7 +939,7 @@ const NoteEditorCanvas = memo(({
             noteId: note.id,
             block: selected as NoteBlockLike,
             notesStateFile,
-            mcpServerPath,
+            cliCommand,
           })),
           provenance,
         ].filter(Boolean).join("\n\n"),
@@ -950,7 +948,7 @@ const NoteEditorCanvas = memo(({
         ? `已复制 ${blocks.length} 个区块链接`
         : "已复制区块链接");
     },
-    [editor, mcpServerPath, note.id, note.title, notesStateFile],
+    [cliCommand, editor, note.id, note.title, notesStateFile],
   );
 
   const handleMoveBlockHierarchy = useCallback(
@@ -1643,7 +1641,7 @@ const NoteEditorCanvas = memo(({
               <button type="button" onClick={() => { void handleDownloadMarkdown(); setPageMenuOpen(false); }} className="flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 hover:bg-surface">
                 <Download size={12} /><span>导出 .md 文件</span>
               </button>
-              <button type="button" onClick={() => { onDuplicateNote(note.id); setPageMenuOpen(false); }} className="flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 hover:bg-surface">
+              <button type="button" onClick={() => { void onDuplicateNote(note.id); setPageMenuOpen(false); }} className="flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 hover:bg-surface">
                 <CopyPlus size={12} /><span>复制副本</span>
               </button>
               <button type="button" onClick={() => { onDeleteNote(note.id); setPageMenuOpen(false); }} className="flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-accent-red hover:bg-surface">
@@ -1706,7 +1704,6 @@ const NoteEditorCanvas = memo(({
               </div>
             )}
 
-            {/* Restrained LaTeX Academic Paper Header (Centered by default in LaTeX mode, Zero Clutter!) */}
             <header
               className={`group/header relative mb-6 border-b border-border-variant/80 pb-4 ${
                 effectiveFont === "latex" ? "text-center" : ""
@@ -1756,7 +1753,6 @@ const NoteEditorCanvas = memo(({
                         try {
                           editor.setTextCursorPosition(first, "start");
                         } catch {
-                          // Ignore non-text block
                         }
                       }
                       editor.focus();
@@ -1806,7 +1802,6 @@ const NoteEditorCanvas = memo(({
                 )}
               </div>
 
-              {/* Subtle Single-Line Academic Metadata & Icon-Only Tag Trigger */}
               <div
                 className={`mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-muted ${
                   effectiveFont === "latex" ? "justify-center" : ""
@@ -2077,7 +2072,6 @@ export function NotesTab({
     surfaceTheme === "paper" ? "paper" : surfaceTheme === "warm" ? "warm" : dark ? "dark" : "paper";
   const notesEffectiveDark = resolvedSurface === "dark";
 
-  // Sync portal variables from computed CSS tokens on `.orx-notes-root` (zero raw hex values in TS)
   useLayoutEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
@@ -2339,7 +2333,6 @@ export function NotesTab({
             </Suspense>
           )}
 
-          {/* Global Ctrl/Cmd+K Command Palette & CJK Search (Lazy-loaded) */}
           {commandPaletteOpen && (
             <Suspense fallback={null}>
               <LazyNotesCommandPalette
@@ -2375,7 +2368,6 @@ export function NotesTab({
           )}
           </div>
         </WorkspaceDomContext.Provider>
-        {/* Portal host scoped INSIDE `.orx-notes-root[data-notes-surface]` so every popover/menu inherits Notes light/warm/dark surface colors */}
         <div ref={setNotesPortalEl} className="orx-notes-portal" />
       </div>
     </NotesHostContext.Provider>

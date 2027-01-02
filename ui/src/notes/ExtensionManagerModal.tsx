@@ -11,6 +11,7 @@ import {
   useNoteExtensions,
 } from "./extensionHost";
 import { BUILTIN_NOTE_PLUGINS } from "./plugins/index";
+import { useNoteComponents } from "./widgetStore";
 
 const BUILTIN_SLASH_HINTS: Readonly<Record<string, readonly string[]>> = {
   chat: ["/chat"],
@@ -19,6 +20,7 @@ const BUILTIN_SLASH_HINTS: Readonly<Record<string, readonly string[]>> = {
 
 export function ExtensionManagerModal({ onClose }: { onClose: () => void }) {
   const state = useNoteExtensions();
+  const { cliCommand } = useNoteComponents();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState(false);
@@ -100,7 +102,7 @@ export function ExtensionManagerModal({ onClose }: { onClose: () => void }) {
           <span className="truncate font-mono" title={state.pluginsDir}>
             扩展目录：{state.pluginsDir}
           </span>
-          <span className="font-mono">CLI: orx-note plugin ls | install | enable | disable | remove</span>
+          <span className="font-mono">CLI: {cliCommand} plugin ls | install | enable | disable | remove</span>
         </div>
       }
     >
@@ -119,7 +121,11 @@ export function ExtensionManagerModal({ onClose }: { onClose: () => void }) {
         }}
         className="flex flex-col gap-5"
       >
-        {/* Section 1: Installed Plugins (Core Built-ins + User-Installed .orxplugin) */}
+        {state.loadError && (
+          <div role="alert" className="rounded-lg border border-accent-red/40 bg-accent-red/10 px-3 py-2 text-xs text-accent-red">
+            扩展宿主同步失败：{state.loadError}
+          </div>
+        )}
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h3 className="m-0 text-xs font-semibold tracking-wide text-subtext">
@@ -271,7 +277,6 @@ export function ExtensionManagerModal({ onClose }: { onClose: () => void }) {
           </div>
         </section>
 
-        {/* Section 2: Curated 1-Click Extensions & Local .orxplugin Dropzone */}
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h3 className="m-0 text-xs font-semibold tracking-wide text-subtext">

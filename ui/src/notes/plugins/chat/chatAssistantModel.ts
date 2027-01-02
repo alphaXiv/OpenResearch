@@ -59,7 +59,6 @@ export function parseChatDispatchQueue(raw: unknown): ChatDispatchQueueItem[] {
     if (typeof id !== "string" || !id.trim() || ids.has(id)) continue;
     const clean = typeof text === "string" ? text.trim() : "";
     if (!clean) continue;
-    // Never reinterpret a malformed target as an instruction to send to main.
     if (target !== "main" && target !== "branch") continue;
     ids.add(id);
     items.push({
@@ -86,7 +85,6 @@ export function enqueueChatDispatchPrompt(
   const items = parseChatDispatchQueue(raw);
   const clean = text.trim();
   const last = items.at(-1);
-  // Once full, keep the staged prompts rather than evicting the next dispatch.
   if (!clean || items.length >= CHAT_DISPATCH_QUEUE_LIMIT || (last?.text === clean && last.target === target)) {
     return serializeChatDispatchQueue(items);
   }
@@ -152,7 +150,6 @@ export function filterOutAssistantSessions<
   return sessions.filter(({ id }) => !excluded.has(id));
 }
 
-/** Clip to a UTF-16 budget (including the ellipsis), without splitting a surrogate pair. */
 function excerpt(text: string, limit: number): string {
   if (limit <= 0) return "";
   if (text.length <= limit) return text;
@@ -257,7 +254,6 @@ function omittedTurns(count: number): string {
 function fitTranscript(turns: readonly string[], fullLength: number, budget: number): string {
   if (fullLength <= budget) return turns.length > 0 ? `\n${turns.join("\n")}` : "";
 
-  // Keep a contiguous chronological suffix; only clip a turn if the newest cannot fit by itself.
   let length = 0;
   let start = turns.length;
   while (start > 0) {
@@ -280,7 +276,6 @@ interface ContextSection {
 
 function fitContextSections(sections: readonly ContextSection[], bodyBudget: number): string {
   const bodies = new Map<string, string>();
-  // Fit smaller sections first so any unused share goes back to the larger sections.
   const bySize = [...sections].sort((a, b) => a.body.length - b.body.length);
   for (const [index, { heading, body }] of bySize.entries()) {
     const share = Math.floor(bodyBudget / (bySize.length - index));
@@ -292,7 +287,6 @@ function fitContextSections(sections: readonly ContextSection[], bodyBudget: num
 }
 
 function hashContext(fields: readonly unknown[]): string {
-  // JSON arrays delimit fields even when user text contains newlines or separators.
   const payload = JSON.stringify(fields);
   let hash = 0x811c9dc5;
   for (let i = 0; i < payload.length; i += 1) {
@@ -358,8 +352,6 @@ export function buildChatWidgetContextSnapshot(input: ChatWidgetContextInput): C
     fullTranscriptLength,
     1 + newest.length + omittedTurns(mainTurnCount - 1).length,
   );
-  // Split the budget, letting optional context use any room the full transcript doesn't need.
-  // If the transcript is too long, give back enough space to preserve the newest turn when possible.
   const preferredSectionBudget = Math.max(available - fullTranscriptLength, Math.floor(available / 2));
   const sectionBudget = minimumTranscript <= available
     ? Math.min(preferredSectionBudget, available - minimumTranscript)

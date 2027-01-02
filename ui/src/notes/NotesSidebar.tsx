@@ -56,7 +56,6 @@ const SIDEBAR_MIN_WIDTH = 156;
 const SIDEBAR_MAX_WIDTH = 440;
 const SIDEBAR_DEFAULT_WIDTH = 232;
 
-/** Dispatch on `window` with `{ detail: { folderId } }` to reveal a folder in the sidebar. */
 export const NOTES_REVEAL_FOLDER_EVENT = "orx-notes:reveal-folder";
 
 const NARROW_VIEWPORT_QUERY = "(max-width: 767px)";
@@ -92,7 +91,6 @@ function loadSidebarWidth(): number {
       return Math.round(n);
     }
   } catch {
-    // ignore
   }
   return SIDEBAR_DEFAULT_WIDTH;
 }
@@ -101,7 +99,6 @@ function persistSidebarWidth(width: number) {
   try {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
   } catch {
-    // ignore
   }
 }
 
@@ -127,7 +124,6 @@ const IS_APPLE_PLATFORM =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || "");
 
-/** Right-click menu portaled to WorkspaceDomContext that measures itself, flips on overflow, and supports arrow keys. */
 function SidebarContextMenu({
   x,
   y,
@@ -225,7 +221,7 @@ export interface NotesSidebarProps {
   onNewNote: (folderId?: string | null, parentId?: string | null, title?: string) => void;
   onOpenCommandPalette?: () => void;
   onOpenExtensions?: () => void;
-  onDuplicateNote: (id: string) => void;
+  onDuplicateNote: (id: string) => void | Promise<void>;
   onDeleteNote: (id: string) => void;
   onRestoreNote?: (id: string) => void;
   onPurgeNote?: (id: string) => void;
@@ -299,7 +295,6 @@ export const NotesSidebar = memo(({
   const navHistoryRef = useRef<NoteNavHistory>({ stack: [], index: -1 });
   const navTargetRef = useRef<string | null>(null);
 
-  // Narrow viewport (<768px): the sidebar acts as an overlay drawer, collapsed by default.
   const narrow = useNarrowViewport();
   const drawerOpen = narrow && !railCollapsed;
   const onSetRailCollapsedRef = useRef(onSetRailCollapsed);
@@ -319,7 +314,6 @@ export const NotesSidebar = memo(({
     [narrow, onSelectNote, onSetRailCollapsed],
   );
 
-  // Alt+← / Alt+→ note navigation history.
   useEffect(() => {
     if (!activeNoteId) return;
     if (navTargetRef.current === activeNoteId) {
@@ -352,7 +346,6 @@ export const NotesSidebar = memo(({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onSelectNote]);
 
-  // Auto-reveal active note: expand ancestors / folder and scroll into view.
   const onToggleFolderCollapsedRef = useRef(onToggleFolderCollapsed);
   onToggleFolderCollapsedRef.current = onToggleFolderCollapsed;
   useEffect(() => {
@@ -396,7 +389,6 @@ export const NotesSidebar = memo(({
     return () => window.clearTimeout(timer);
   }, [activeNoteId, railCollapsed]);
 
-  // Breadcrumb folder click -> reveal folder in the sidebar.
   useEffect(() => {
     const onReveal = (event: Event) => {
       const detail: unknown = event instanceof CustomEvent ? event.detail : null;
@@ -435,7 +427,6 @@ export const NotesSidebar = memo(({
     };
   }, [onSetRailCollapsed, onToggleFolderCollapsed]);
 
-  // Roving tabindex fallback: guarantee at least one treeitem is Tab-reachable.
   useEffect(() => {
     const tree = treeRef.current;
     if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
@@ -534,7 +525,6 @@ export const NotesSidebar = memo(({
     }
   }, [onNewFolder]);
 
-  // O(N) pre-indexed lookup maps/sets
   const { notesById, noteIdSet, hasChildrenSet, nonEmptyFolderSet, allTags } = useMemo(() => {
     const byId = new Map<string, KnowledgeNote>();
     const nSet = new Set<string>();
@@ -977,7 +967,6 @@ export const NotesSidebar = memo(({
               : "relative flex shrink-0 flex-col border-e border-border-variant/70 bg-surface/25 select-none"
           }
         >
-          {/* Draggable Sidebar Width Resizer (desktop / wide viewport) */}
           {!narrow && (
             <div
               role="separator"
@@ -1182,7 +1171,6 @@ export const NotesSidebar = memo(({
             onKeyDown={handleTreeKeyDown}
             className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 pt-2 pb-3 [scrollbar-width:thin]"
           >
-            {/* Pinned / Favorites section */}
             {pinnedNotes.length > 0 && (
               <div role="none" className="mb-1 border-b border-border-variant/50 pb-2">
                 <div className="flex items-center gap-1.5 px-2 py-1 text-2xs font-medium tracking-wider text-muted uppercase">
@@ -1195,7 +1183,6 @@ export const NotesSidebar = memo(({
               </div>
             )}
 
-            {/* Folders */}
             {folders.map((folder) => {
               const members = membersByFolder.get(folder.id) ?? [];
               const isEditing = editingFolderId === folder.id;
@@ -1391,7 +1378,6 @@ export const NotesSidebar = memo(({
               );
             })}
 
-            {/* Ungrouped & nested pages */}
             <div
               role="none"
               className={`flex flex-1 flex-col gap-0.5 rounded-md pt-0.5 motion-safe:transition-colors ${
@@ -1463,7 +1449,6 @@ export const NotesSidebar = memo(({
             </div>
           </div>
 
-          {/* Soft-Delete Trash Footer Drawer */}
           {onSetTrashOpen && (
             <div className="shrink-0 border-t border-border-variant/60 bg-background/80 px-2 py-1.5">
               <div className="flex items-center justify-between gap-1">
@@ -1546,7 +1531,6 @@ export const NotesSidebar = memo(({
         </aside>
       )}
 
-      {/* Compact Sidebar Right-Click Context Menu */}
       {contextMenu &&
         (() => {
           const targetNote =
@@ -1595,7 +1579,7 @@ export const NotesSidebar = memo(({
                     role="menuitem"
                     onClick={() => {
                       setContextMenu(null);
-                      onDuplicateNote(targetNote.id);
+                      void onDuplicateNote(targetNote.id);
                     }}
                     className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 hover:bg-surface"
                   >

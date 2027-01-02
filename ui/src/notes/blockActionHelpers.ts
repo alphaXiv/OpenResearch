@@ -29,9 +29,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/**
- * Parses `orx-note://<noteId>` or `orx-note://<noteId>#<blockId>` deep links.
- */
 export function parseInternalNoteLink(rawHref: string): ParsedInternalNoteLink | null {
   const trimmed = rawHref.trim();
   if (!trimmed.startsWith(INTERNAL_NOTE_LINK_PREFIX)) return null;
@@ -49,7 +46,6 @@ export function parseInternalNoteLink(rawHref: string): ParsedInternalNoteLink |
   return { noteId, blockId: blockId || null };
 }
 
-/** Builds a Notion-style deep block link (`orx-note://<noteId>#<blockId>`). */
 export function buildBlockDeepLink(noteId: string, blockId: string): string {
   return `${INTERNAL_NOTE_LINK_PREFIX}${noteId}#${blockId}`;
 }
@@ -63,7 +59,6 @@ export interface ParsedComponentLink {
   id: string;
 }
 
-/** Parses `orx-notes://components/native/<id>` and `.../widget/<id>` warehouse links. */
 export function parseComponentLink(rawHref: string): ParsedComponentLink | null {
   const trimmed = rawHref.trim();
   if (!trimmed.startsWith(COMPONENT_LINK_PREFIX)) return null;
@@ -76,7 +71,6 @@ export function parseComponentLink(rawHref: string): ParsedComponentLink | null 
   return { kind: rawKind, id: match[2] };
 }
 
-/** Builds the deep link a component warehouse card copies, mirroring page (`orx-note://`) links. */
 export function buildComponentLink(kind: ComponentLinkKind, id: string): string {
   return `${COMPONENT_LINK_PREFIX}${kind}/${id}`;
 }
@@ -99,10 +93,6 @@ function deepCloneValue(value: unknown): unknown {
   return out;
 }
 
-/**
- * Deep-clones a block and all nested children while stripping `id` fields
- * so BlockNote assigns fresh unique IDs cleanly upon insertion.
- */
 export function cloneBlockForDuplicate(block: NoteBlockLike): NoteBlockLike {
   const cloned: NoteBlockLike = {
     type: block.type,
@@ -128,7 +118,6 @@ export function emptyTableContent() {
   };
 }
 
-// Older compact saves omitted tableContent. Only supply missing rows in the editor's copy.
 export function prepareEditorTables(blocks: NoteBlockLike[]): NoteBlockLike[] {
   let result = blocks;
   for (const [index, block] of blocks.entries()) {
@@ -162,7 +151,6 @@ export function isTextConvertibleBlockType(type: string | undefined): boolean {
   return typeof type === "string" && CONVERTIBLE_BLOCK_TYPES.has(type);
 }
 
-/** Returns a concise Chinese label for the block type (shown in the Notion block menu header). */
 export function getBlockTypeLabel(block: NoteBlockLike | null | undefined): string {
   if (!block?.type) return "区块";
   switch (block.type) {
@@ -239,7 +227,6 @@ function extractInlineText(content: unknown): string {
   return parts.join("");
 }
 
-/** Extracts a clean single-line preview for block comments, block links, and Copy-Block-to-AI. */
 export function extractBlockShortPreview(block: NoteBlockLike | null | undefined, maxLen = 64): string {
   if (!block) return "";
   let raw = extractInlineText(block.content).replace(/\s+/g, " ").trim();
@@ -257,7 +244,6 @@ export function extractBlockShortPreview(block: NoteBlockLike | null | undefined
   return raw.length > maxLen ? `${raw.slice(0, Math.max(1, maxLen - 1))}…` : raw;
 }
 
-/** Counts characters and approximate words recursively inside a block and its children. */
 export function countBlockWordsAndChars(block: NoteBlockLike | null | undefined): {
   words: number;
   chars: number;
@@ -286,7 +272,6 @@ export function countBlockWordsAndChars(block: NoteBlockLike | null | undefined)
   return { words: cjkCount + latinWords, chars };
 }
 
-/** Finds a block by ID inside a NoteBlockLike tree. */
 export function findBlockInTree(
   blocks: readonly NoteBlockLike[],
   blockId: string,
@@ -468,15 +453,10 @@ function getOrComputePrunedEntry(block: NoteBlockLike): CachedPrunedBlock {
   return entry;
 }
 
-/**
- * Losslessly prunes BlockNote default boilerplate (`backgroundColor: "default"`, empty `styles: {}`,
- * empty `children: []`, empty optional media/card props) — shrinks block JSON by ~65–75% without data loss.
- */
 export function pruneBlockDefaults(block: NoteBlockLike): NoteBlockLike {
   return getOrComputePrunedEntry(block).pruned;
 }
 
-/** Cached JSON serialization of `pruneBlockDefaults(block)` so untouched 200KB+ widget blocks serialize in O(1). */
 export function serializePrunedBlock(block: NoteBlockLike): string {
   const entry = getOrComputePrunedEntry(block);
   if (entry.json === undefined) {
@@ -487,7 +467,6 @@ export function serializePrunedBlock(block: NoteBlockLike): string {
   return entry.json;
 }
 
-/** Resolves `/__notes/assets/<file>` to an absolute disk path when `notesStateFile` is known. */
 export function resolveNoteAssetAbsPath(src: string, notesStateFile?: string): string {
   const raw = src.trim();
   if (!raw.startsWith("/__notes/assets/")) return raw;
@@ -540,10 +519,6 @@ function shortBlockTag(block: NoteBlockLike): string {
   }
 }
 
-/**
- * Renders a block and all nested children as a token-minimal indented outline,
- * resolving attached `/__notes/assets/*` images/videos directly to absolute disk paths.
- */
 export function formatBlockSubtreeCompact(
   block: NoteBlockLike,
   opts?: { notesStateFile?: string; maxChars?: number; includeIds?: boolean },
@@ -593,21 +568,18 @@ export function formatBlockSubtreeCompact(
   return lines.join("\n");
 }
 
-/**
- * Builds a token-minimal, zero-roundtrip reference for AI editing of a single block:
- * includes deep-link ref, recursive compact subtree outline, absolute image paths, and 1-line CLI command.
- */
 export function buildBlockCopy2AiText(input: {
   noteTitle: string;
   noteId: string;
   block: NoteBlockLike;
   notesStateFile?: string;
-  mcpServerPath?: string;
+  cliCommand?: string;
 }): string {
   const title = input.noteTitle.trim() || "未命名笔记";
   const blockId = input.block.id ?? "";
   const blockType = input.block.type ?? "block";
   const deepRef = blockId ? buildBlockDeepLink(input.noteId, blockId) : `${INTERNAL_NOTE_LINK_PREFIX}${input.noteId}`;
+  const cli = input.cliCommand?.trim() || "orx notes";
   const subtree = formatBlockSubtreeCompact(input.block, {
     notesStateFile: input.notesStateFile,
     maxChars: 520,
@@ -617,7 +589,7 @@ export function buildBlockCopy2AiText(input: {
     `Block: ${title} (noteId=${input.noteId}, blockId=${blockId}, type=${blockType})`,
     `Ref: ${deepRef}`,
     subtree,
-    `CLI: orx-note read ${deepRef} | orx-note edit ${deepRef} --text "..."`,
+    `CLI: ${cli} read ${deepRef} | ${cli} edit ${deepRef} --text "..."`,
   ];
   return lines.join("\n");
 }
@@ -642,7 +614,6 @@ export function releaseNoteCardSelection(editor: CardSelectionEditor, target: Ev
   if (!(selectedNode instanceof Element) || !selectedNode.matches(NOTE_CARD_NODE_VIEWS) ||
       !selectedNode.contains(target)) return;
 
-  // Move the outer selection without pulling DOM focus out of the card control.
   const { nextBlock, prevBlock } = editor.getTextCursorPosition();
   const { nodes } = view.state.schema;
   if (nextBlock && nodes[nextBlock.type]?.isTextblock) {

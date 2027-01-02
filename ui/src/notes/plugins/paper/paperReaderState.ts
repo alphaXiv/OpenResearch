@@ -1,5 +1,3 @@
-// Persistent per-paper reader state: highlights/annotations, reading progress,
-// non-occluding selection popover geometry, and cross-pane page-jump events.
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { formatPdfPageTag } from "./paperListModel.ts";
 
@@ -461,12 +459,6 @@ export interface NonOccludingPopoverPosition {
   collidesTopBar: boolean;
 }
 
-/**
- * Deterministic, non-occluding selection popover geometry inside a PDF reading stage.
- * Always prefers placing cleanly above the selected lines (`popoverBottom <= selectionTop - gap`)
- * and flips cleanly below (`popoverTop >= selectionBottom + gap`) near the top edge so the popover
- * never covers the selected lines or collides with the top PDF toolbar.
- */
 export function computeNonOccludingSelectionPosition(
   input: NonOccludingPopoverInput,
 ): NonOccludingPopoverPosition {

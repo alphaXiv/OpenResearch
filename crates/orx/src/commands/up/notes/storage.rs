@@ -87,19 +87,11 @@ async fn mutate_state<T: Send + 'static>(
     b: &Arc<NotesBridge>,
     op: impl FnOnce(&NotesBridge) -> NotesRes<(T, Vec<Value>)> + Send + 'static,
 ) -> NotesRes<T> {
-    let _gate = b.write_gate.lock().await;
     let b2 = Arc::clone(b);
     let res = blocking(move || {
-        system::paths::create_dir_all(&b2.state_dir)?;
-        let mut oo = std::fs::OpenOptions::new();
-        oo.create(true).read(true).write(true);
-        let mut lock = fd_lock::RwLock::new(oo.open(b2.path(".notes-state.lock"))?);
-        let g = lock.write()?;
-        let (res, changed) = op(&b2)?;
-        drop(g);
-        let dir = b2.path("notes-history");
+        let (res, changed) = b2.with_state_lock(true, || op(&b2))?;
         for n in &changed {
-            let _ = history::maybe_append_note_snapshot(&dir, n, "auto", None);
+            let _ = history::maybe_append_note_snapshot(&b2, n, "auto", None);
         }
         Ok(res)
     })
@@ -123,7 +115,7 @@ fn inline_text(v: &Value, out: &mut String) {
         }
     }
 }
-fn block_text(b: &Value, full: bool) -> String {
+pub(crate) fn block_text(b: &Value, full: bool) -> String {
     let k = b["type"].as_str().unwrap_or("");
     let spec = match (k, full) {
         ("math", _) => "latex",
@@ -170,8 +162,11 @@ pub(super) fn count_note_stats(blocks: &[Value]) -> (usize, usize) {
     (cnt, chars)
 }
 pub(super) async fn get_state(State(b): Bridge, Query(q): Q) -> NotesRes {
-    let sf = b.path("notion-notes-dev.json");
-    let (exists, mut root) = blocking(move || read_state(&sf)).await?;
+    let (exists, mut root) = blocking(move || {
+        let sf = b.path("notion-notes-dev.json");
+        b.with_state_lock(false, || read_state(&sf))
+    })
+    .await?;
     let rev = serde_json::to_value(state_rev(&root))?;
     if qstr(&q, "view") == "index" {
         let (dns, req) = (notes_arr(&root), qstr(&q, "activeId"));
@@ -305,8 +300,11 @@ fn apply_put(b: &NotesBridge, inc: Map<String, Value>) -> NotesRes<((bool, State
 pub(super) async fn get_note(State(b): Bridge, P(raw): P<String>) -> NotesRes {
     let id = raw.trim().to_string();
     ensure!(is_safe_note_id(&id) => NotesError::bad("Invalid note id."));
-    let sf = b.path("notion-notes-dev.json");
-    let (_, root) = blocking(move || read_state(&sf)).await?;
+    let (_, root) = blocking(move || {
+        let sf = b.path("notion-notes-dev.json");
+        b.with_state_lock(false, || read_state(&sf))
+    })
+    .await?;
     let nf = || NotesError::msg(StatusCode::NOT_FOUND, format!("Note not found: {id}"));
     let hit = notes_arr(&root)
         .iter()
@@ -391,6 +389,28 @@ fn swap_if_new(slot: &Mutex<Option<String>>, next: String) -> bool {
     ch
 }
 impl NotesBridge {
+    pub(crate) fn read_state_sync(&self) -> NotesRes<Map<String, Value>> {
+        let sf = self.path("notion-notes-dev.json");
+        self.with_state_lock(false, || read_state(&sf).map(|(_, root)| root))
+    }
+    pub(crate) fn mutate_state_sync<T>(
+        &self,
+        history_source: &str,
+        history_label: Option<&str>,
+        op: impl FnOnce(&mut Map<String, Value>) -> NotesRes<(T, Vec<Value>)>,
+    ) -> NotesRes<T> {
+        let sf = self.path("notion-notes-dev.json");
+        let (res, snaps) = self.with_state_lock(true, || {
+            let (_, mut root) = read_state(&sf)?;
+            let (res, snaps) = op(&mut root)?;
+            commit_state(self, &root)?;
+            Ok((res, snaps))
+        })?;
+        for n in &snaps {
+            history::maybe_append_note_snapshot(self, n, history_source, history_label)?;
+        }
+        Ok(res)
+    }
     pub(crate) fn spawn_watcher(self: &Arc<Self>, stopping: Arc<AtomicBool>) {
         let b = Arc::clone(self);
         tokio::spawn(async move {
@@ -409,22 +429,31 @@ impl NotesBridge {
                 tick = tick.wrapping_add(1);
                 let (nd, cd) = (next != last, tick.is_multiple_of(2));
                 last = next;
-                if nd || cd {
-                    let b2 = Arc::clone(&b);
-                    let run = move || {
-                        let nc = nd && b2.poll_external_notes_change();
-                        let dig = || components::compute_components_digest(&b2.components_dir);
-                        (nc, cd && swap_if_new(&b2.last_self_comp_digest, dig()))
-                    };
-                    let (nc, cc) = tokio::task::spawn_blocking(run)
-                        .await
-                        .unwrap_or((false, false));
-                    if nc {
-                        b.broadcast("notes");
-                    }
-                    if cc {
-                        b.broadcast("components");
-                    }
+                let b2 = Arc::clone(&b);
+                let run = move || {
+                    let nc = nd && b2.poll_external_notes_change();
+                    let cc = cd
+                        && swap_if_new(
+                            &b2.last_self_comp_digest,
+                            components::compute_components_digest(&b2.components_dir),
+                        );
+                    let pc = swap_if_new(
+                        &b2.last_self_plugins_digest,
+                        components::compute_plugins_fingerprint(&b2.path("notes-plugins")),
+                    );
+                    (nc, cc, pc)
+                };
+                let (nc, cc, pc) = tokio::task::spawn_blocking(run)
+                    .await
+                    .unwrap_or((false, false, false));
+                if nc {
+                    b.broadcast("notes");
+                }
+                if pc {
+                    b.broadcast("plugins");
+                }
+                if cc || pc {
+                    b.broadcast("components");
                 }
             }
         });
@@ -437,9 +466,8 @@ impl NotesBridge {
             return false;
         }
         if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
-            let dir = self.path("notes-history");
             for n in notes_arr(&map) {
-                let _ = history::maybe_append_note_snapshot(&dir, n, "auto", None);
+                let _ = history::maybe_append_note_snapshot(self, n, "auto", None);
             }
         }
         true

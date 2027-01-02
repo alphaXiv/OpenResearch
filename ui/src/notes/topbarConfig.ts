@@ -77,7 +77,6 @@ export function saveTopbarActions(actions: readonly NotesTopbarActionId[]): void
   try {
     localStorage.setItem(TOPBAR_STORAGE_KEY, JSON.stringify(clean));
   } catch {
-    // Ignore storage errors
   }
 }
 
@@ -86,10 +85,6 @@ export function isCustomTopbarActions(actions: readonly NotesTopbarActionId[]): 
   return actions.some((id, idx) => id !== DEFAULT_TOPBAR_ACTIONS[idx]);
 }
 
-/**
- * Reorder an existing top-bar action or insert a newly dragged action from the `⋯` menu
- * before/after `targetId` (or at the end when `targetId` is null).
- */
 export function reorderTopbarActions(
   current: readonly NotesTopbarActionId[],
   draggedId: NotesTopbarActionId,
@@ -117,19 +112,21 @@ export function removeTopbarAction(
   return current.filter((x) => x !== id);
 }
 
-/** Concise copy-link payload: minimal tokens, 100% actionable for any MCP-capable AI agent. */
 export function buildCompactCopy2AiText(opts: {
   title: string;
   noteId: string;
   notesStateFile: string;
-  mcpServerPath: string;
+  cliCommand?: string;
+  mcpCommand?: string;
   mountedRefs?: readonly string[];
 }): string {
   const cleanTitle = opts.title.replace(/\s+/g, " ").trim() || "Untitled";
+  const cli = opts.cliCommand?.trim() || "orx notes";
+  const mcp = opts.mcpCommand?.trim() || "orx notes mcp";
   const lines = [
     `[ORX Note] ${cleanTitle} (id: ${opts.noteId})`,
     `file: ${opts.notesStateFile}`,
-    `cli: orx-note read ${opts.noteId} | mcp: node "${opts.mcpServerPath}" --cli`,
+    `cli: ${cli} read ${opts.noteId} | mcp: ${mcp}`,
   ];
   if (opts.mountedRefs && opts.mountedRefs.length > 0) {
     lines.push(`blocks: ${opts.mountedRefs.join(", ")}`);

@@ -3,18 +3,11 @@ import { useLayoutEffect, useState, type CSSProperties, type PointerEvent as Rea
 export interface ResizableContainerBounds {
   viewportWidth: number;
   parentWidth: number;
-  /** Signed distance (px) from the scroll viewport's inline-start inner edge to the parent's inline-start edge. */
   parentStartInset: number;
 }
 
 const VIEWPORT_INLINE_PADDING_PX = 24;
 
-/**
- * Measure `[data-notes-scroll-viewport]` and the immediate parent column so wide breakout
- * capsules (`widthPx > columnWidth`) never overflow past the right or left edge of the
- * notes pane—even with an open sidebar, open Global Planner, asymmetric padding, or nested
- * toggle indentation.
- */
 export function computeResizableContainerBounds(boxEl: HTMLElement | null): ResizableContainerBounds | null {
   if (!boxEl || typeof window === "undefined") return null;
   const parentEl = boxEl.parentElement;
@@ -90,12 +83,6 @@ export function useResizableContainerBounds(
   return enabled ? bounds : null;
 }
 
-/**
- * Pure-CSS / viewport-clamped centered width style supporting BOTH narrowing (`< column width`)
- * AND LaTeX `figure*` wide breakout (`> column width` up to the notes scroll viewport)
- * without `transform` (preserving `position: fixed` descendants) and using logical
- * `marginInlineStart` so right-side capsule actions never clip off-viewport.
- */
 export function centeredResizableWidthStyle(
   widthPx: number,
   bounds?: ResizableContainerBounds | null,
@@ -167,7 +154,6 @@ export function startSymmetricalResize(opts: {
   try {
     handleEl.setPointerCapture(pointerId);
   } catch {
-    // Older WebKit/synthetic events may reject pointer capture.
   }
   const prevUserSelect = document.body.style.userSelect;
   const prevCursor = document.body.style.cursor;
@@ -203,7 +189,6 @@ export function startSymmetricalResize(opts: {
       : Math.max(colW, minWidth);
   const maxW = Math.max(minWidth, viewportMaxW);
 
-  // Hold scrollHeight cushion during vertical resize so shrinking a bottom block NEVER shifts its top downward!
   const touchesHeight = axis === "height" || axis === "corner-right" || axis === "corner-left";
   const touchesWidth = axis === "left" || axis === "right" || axis === "corner-right" || axis === "corner-left";
   const prevMinHeight = scrollCanvas?.style.minHeight ?? "";
@@ -220,7 +205,6 @@ export function startSymmetricalResize(opts: {
     if (touchesWidth) {
       const sign = axis === "left" || axis === "corner-left" ? -1 : 1;
       const dx = (e.clientX - startX) * sign;
-      // Symmetrical centered resize (`* 2`) keeps the grabbed edge 1:1 under the cursor!
       latestW = Math.round(Math.min(maxW, Math.max(minWidth, startW + dx * 2)));
       onWidthPreview?.(latestW);
     }
@@ -240,7 +224,6 @@ export function startSymmetricalResize(opts: {
         handleEl.releasePointerCapture(pointerId);
       }
     } catch {
-      // Ignore synthetic pointer release errors.
     }
     shieldedFrames.forEach((frame, idx) => {
       frame.style.pointerEvents = prevFramePointerEvents[idx] ?? "";

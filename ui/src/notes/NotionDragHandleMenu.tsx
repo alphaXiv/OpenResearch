@@ -404,11 +404,6 @@ interface FlatSearchAction {
   onSelect: () => void;
 }
 
-/**
- * Notion-grade `⋮⋮` Drag Handle Action Menu:
- * - Search box (`搜索操作...`) with live filtering & ArrowUp/ArrowDown/Enter keyboard navigation
- * - `转换成 >`, `颜色 >` (zero overlapping checkmark!), `拷贝区块链接`, `创建副本`, `移动到 >`, `删除`, `评论`, `复制此块给 AI`
- */
 export function NotionDragHandleMenu() {
   const Components = useComponentsContext();
   const portalElement = usePortalElement();
@@ -680,8 +675,6 @@ export function NotionDragHandleMenu() {
   const activeItemIndex =
     flatFilteredActions.length > 0 ? Math.min(activeIndex, flatFilteredActions.length - 1) : -1;
 
-  // BlockNote's Menu.Item only forwards className/onClick, so ARIA wiring for the keyboard-active
-  // search result is applied to the rendered DOM rows here.
   useEffect(() => {
     const input = searchInputRef.current;
     const rows = filteredListRef.current
@@ -710,7 +703,6 @@ export function NotionDragHandleMenu() {
 
   return (
     <Components.Generic.Menu.Dropdown className="bn-menu-dropdown bn-drag-handle-menu orx-notion-block-menu">
-      {/* Top Search Box (`搜索操作...`) */}
       <div
         className="px-1.5 pt-1 pb-1.5"
         onClick={(e) => e.stopPropagation()}
@@ -771,7 +763,6 @@ export function NotionDragHandleMenu() {
         </div>
       </div>
 
-      {/* Block Type Caption */}
       <div className="px-2.5 pb-1 text-2xs font-medium text-muted">
         {getBlockTypeLabel(blockLike)}
       </div>
@@ -807,7 +798,6 @@ export function NotionDragHandleMenu() {
         </div>
       ) : (
         <>
-          {/* 转换成 > */}
           {canTurnInto && (
             <Components.Generic.Menu.Root position="right" sub={true} portalElement={portalElement}>
               <Components.Generic.Menu.Trigger sub={true}>
@@ -846,7 +836,6 @@ export function NotionDragHandleMenu() {
             </Components.Generic.Menu.Root>
           )}
 
-          {/* 颜色 > (Clean Notion Swatches — Zero Checkmark Overlap!) */}
           {canColor && (
             <Components.Generic.Menu.Root position="right" sub={true} portalElement={portalElement}>
               <Components.Generic.Menu.Trigger sub={true}>
@@ -924,7 +913,6 @@ export function NotionDragHandleMenu() {
             </Components.Generic.Menu.Item>
           )}
 
-          {/* 拷贝区块链接 */}
           <Components.Generic.Menu.Item
             className="bn-menu-item orx-notion-menu-row"
             onClick={() => ctx.onCopyBlockLink(blockLike)}
@@ -936,7 +924,6 @@ export function NotionDragHandleMenu() {
             <span className="ms-3 shrink-0 font-mono text-2xs text-muted">Alt+⇧+L</span>
           </Components.Generic.Menu.Item>
 
-          {/* 创建副本 */}
           {!locked && (
             <Components.Generic.Menu.Item
               className="bn-menu-item orx-notion-menu-row"
@@ -950,7 +937,6 @@ export function NotionDragHandleMenu() {
             </Components.Generic.Menu.Item>
           )}
 
-          {/* 移动到 > (Hierarchy + Cross-Note Move) */}
           {!locked && (
             <Components.Generic.Menu.Root position="right" sub={true} portalElement={portalElement}>
               <Components.Generic.Menu.Trigger sub={true}>
@@ -1045,7 +1031,6 @@ export function NotionDragHandleMenu() {
             </Components.Generic.Menu.Root>
           )}
 
-          {/* 删除 */}
           {!locked && (
             <Components.Generic.Menu.Item
               className="bn-menu-item orx-notion-menu-row orx-notion-menu-danger"
@@ -1061,7 +1046,6 @@ export function NotionDragHandleMenu() {
 
           <div className="my-1 h-px bg-border-variant/70" />
 
-          {/* 评论 */}
           <Components.Generic.Menu.Item
             className="bn-menu-item orx-notion-menu-row"
             onClick={() => ctx.onOpenBlockComment?.(blockLike)}
@@ -1078,7 +1062,6 @@ export function NotionDragHandleMenu() {
             <span className="ms-3 shrink-0 font-mono text-2xs text-muted">Ctrl+⇧+Alt+X</span>
           </Components.Generic.Menu.Item>
 
-          {/* Surgical Block AI Context */}
           <Components.Generic.Menu.Item
             className="bn-menu-item orx-notion-menu-row"
             onClick={() => ctx.onCopyBlockToAi(blockLike)}
@@ -1089,7 +1072,6 @@ export function NotionDragHandleMenu() {
             </span>
           </Components.Generic.Menu.Item>
 
-          {/* Subtle Notion-style Footer Metadata */}
           <div className="mt-1 border-t border-border-variant/70 px-2.5 pt-1.5 pb-1 text-2xs leading-snug text-muted">
             <div>上次编辑 · {formatCompactTimestamp(ctx.noteUpdatedAt)}</div>
             <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-2xs opacity-85">
@@ -1103,7 +1085,6 @@ export function NotionDragHandleMenu() {
   );
 }
 
-/** SideMenu wrapper that preserves native `+` add-block & `⋮⋮` drag-and-drop while mounting NotionDragHandleMenu. */
 export function NotionSideMenu(props: SideMenuProps) {
   return <SideMenu {...props} dragHandleMenu={NotionDragHandleMenu} />;
 }

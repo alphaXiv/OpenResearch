@@ -5,12 +5,12 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 
 use super::{
     blocking, decode_path, json_ok, read_json_object, sha256_hex, write_atomic, NotesBridge,
-    NotesError,
+    NotesError, NotesRes,
 };
 
 const MAX_BODY: usize = 4 << 20;
@@ -32,14 +32,14 @@ fn valid_pid(id: &str) -> bool {
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
         && b.iter().all(ok)
 }
-fn check_id(raw: &str) -> Result<String, NotesError> {
+fn check_id(raw: &str) -> NotesRes<String> {
     let id = decode_path(raw)?.trim().to_string();
     ensure!(!RESERVED.contains(&id.to_ascii_lowercase().as_str()) => NotesError::bad(format!("Reserved component id: {id}")));
     valid_id(&id)
         .then_some(id)
         .ok_or_else(|| NotesError::bad("Invalid component id."))
 }
-fn check_pid(raw: &str) -> Result<String, NotesError> {
+fn check_pid(raw: &str) -> NotesRes<String> {
     let id = decode_path(raw)?.trim().to_string();
     ensure!(!CORE_PLUGINS.contains(&id.as_str()) => NotesError::bad(format!("Core built-in plugin: {id}")));
     valid_pid(&id)
@@ -55,18 +55,60 @@ fn is_sym(p: &Path) -> bool {
 fn str_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k)?.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
-fn read_obj(p: &Path) -> Option<Map<String, Value>> {
-    match serde_json::from_str::<Value>(&std::fs::read_to_string(p).ok()?).ok()? {
+fn parse_obj(bytes: &[u8]) -> Option<Map<String, Value>> {
+    match serde_json::from_slice::<Value>(bytes).ok()? {
         Value::Object(m) => Some(m),
         _ => None,
     }
+}
+fn read_obj(p: &Path) -> Option<Map<String, Value>> {
+    parse_obj(&std::fs::read(p).ok()?)
+}
+fn read_verified_plugin_file(plugin_dir: &Path, name: &str) -> NotesRes<Option<Vec<u8>>> {
+    ensure!(
+        !name.is_empty() && !name.contains('/') && !name.contains('\\') && name != "." && name != ".." =>
+            NotesError::bad("Invalid plugin filename.")
+    );
+    let dir_meta = match std::fs::symlink_metadata(plugin_dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err(NotesError::msg(
+            StatusCode::FORBIDDEN,
+            "Plugin directory is not a regular directory.",
+        ));
+    }
+    let canon_dir = system::paths::canonicalize(plugin_dir)?;
+    let target = plugin_dir.join(name);
+    let meta = match std::fs::symlink_metadata(&target) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(NotesError::msg(
+            StatusCode::FORBIDDEN,
+            "Symlinked plugin files are not allowed.",
+        ));
+    }
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let canon_target = system::paths::canonicalize(&target)?;
+    ensure!(
+        canon_target.starts_with(&canon_dir) =>
+            NotesError::msg(StatusCode::FORBIDDEN, "Path outside plugin directory.")
+    );
+    Ok(Some(std::fs::read(&canon_target)?))
 }
 fn dir_ids(dir: &Path, ok: fn(&str) -> bool) -> Vec<String> {
     let mut ids: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()))
         .filter_map(|e| e.file_name().into_string().ok().filter(|n| ok(n)))
         .collect();
     ids.sort();
@@ -102,6 +144,41 @@ pub(super) fn compute_components_digest(dir: &Path) -> String {
     }
     sha256_hex(&buf)
 }
+fn push_file_sig(buf: &mut Vec<u8>, label: &str, p: &Path, include_bytes: bool) {
+    buf.extend_from_slice(label.as_bytes());
+    buf.push(0);
+    if let Ok(m) = std::fs::symlink_metadata(p) {
+        if !m.file_type().is_symlink() && m.is_file() {
+            buf.push(1);
+            buf.extend_from_slice(&m.len().to_le_bytes());
+            let nanos = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0u128, |d| d.as_nanos());
+            buf.extend_from_slice(&nanos.to_le_bytes());
+            if include_bytes {
+                if let Ok(bytes) = std::fs::read(p) {
+                    buf.extend_from_slice(&bytes);
+                }
+            }
+        }
+    }
+    buf.push(b'\n');
+}
+pub(super) fn compute_plugins_fingerprint(pdir: &Path) -> String {
+    let mut buf = Vec::new();
+    push_file_sig(&mut buf, "registry.json", &pdir.join("registry.json"), true);
+    for id in dir_ids(pdir, valid_pid) {
+        buf.extend_from_slice(id.as_bytes());
+        buf.push(b':');
+        let d = pdir.join(&id);
+        for name in ["manifest.json", "index.js", "style.css"] {
+            push_file_sig(&mut buf, name, &d.join(name), false);
+        }
+    }
+    sha256_hex(&buf)
+}
 fn read_comp(dir: &Path, id: &str) -> Option<(Map<String, Value>, String)> {
     let d = valid_id(id).then(|| dir.join(id))?;
     let mut m = read_obj(&d.join("manifest.json"))?;
@@ -111,7 +188,7 @@ fn read_comp(dir: &Path, id: &str) -> Option<(Map<String, Value>, String)> {
         std::fs::read_to_string(d.join("widget.html")).unwrap_or_default(),
     ))
 }
-pub(super) fn list_disk_components(dir: &Path) -> Result<Vec<Value>, NotesError> {
+pub(super) fn list_disk_components(dir: &Path) -> NotesRes<Vec<Value>> {
     system::paths::create_dir_all(dir)?;
     let mut items: Vec<_> = dir_ids(dir, valid_id)
         .into_iter()
@@ -126,22 +203,25 @@ pub(super) fn list_disk_components(dir: &Path) -> Result<Vec<Value>, NotesError>
     items.sort_by_key(|a| std::cmp::Reverse(a.0));
     Ok(items.into_iter().map(|(_, v)| v).collect())
 }
-pub(super) async fn list_components(
-    State(b): State<Arc<NotesBridge>>,
-) -> Result<Response, NotesError> {
+pub(super) async fn list_components(State(b): State<Arc<NotesBridge>>) -> NotesRes {
     let dir = b.components_dir.clone();
     let comps = blocking(move || list_disk_components(&dir)).await?;
     let rt = b.runtime_snapshot(Some(comps.len()));
+    let (cli_cmd, mcp_cmd) = NotesBridge::cli_commands();
     Ok(json_ok(&json!({
-        "stateFile": b.path("notion-notes-dev.json").to_string_lossy(), "componentsDir": b.components_dir.to_string_lossy(),
-        "mcpServerPath": "ui/src/notes/mcp-server.mjs", "components": comps, "runtime": rt,
+        "stateFile": b.path("notion-notes-dev.json").to_string_lossy(),
+        "componentsDir": b.components_dir.to_string_lossy(),
+        "cliCommand": cli_cmd,
+        "mcpCommand": mcp_cmd,
+        "components": comps,
+        "runtime": rt,
     })))
 }
 pub(super) async fn put_component(
     State(b): State<Arc<NotesBridge>>,
     AxumPath(raw): AxumPath<String>,
     body: Body,
-) -> Result<Response, NotesError> {
+) -> NotesRes {
     let id = check_id(&raw)?;
     let pv = Value::Object(read_json_object(body, MAX_BODY, "Component payload").await?);
     let (inc, inc_code) = (
@@ -189,7 +269,7 @@ pub(super) async fn put_component(
 pub(super) async fn delete_component(
     State(b): State<Arc<NotesBridge>>,
     AxumPath(raw): AxumPath<String>,
-) -> Result<Response, NotesError> {
+) -> NotesRes {
     let (id, b2) = (check_id(&raw)?, Arc::clone(&b));
     blocking(move || {
         if let Err(e) = std::fs::remove_dir_all(b2.components_dir.join(&id)) {
@@ -213,25 +293,33 @@ fn mtime_ms(p: &Path) -> i64 {
         .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or(0)
 }
-fn read_disabled(pdir: &Path) -> BTreeSet<String> {
-    let Some(m) = read_obj(&pdir.join("registry.json")) else {
-        return BTreeSet::new();
+fn read_disabled_unlocked(pdir: &Path) -> NotesRes<BTreeSet<String>> {
+    let Some(bytes) = read_verified_plugin_file(pdir, "registry.json")? else {
+        return Ok(BTreeSet::new());
+    };
+    let Value::Object(m) = serde_json::from_slice::<Value>(&bytes)? else {
+        return Err(NotesError::msg(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Invalid plugin registry JSON.",
+        ));
     };
     let arr = m
         .get("disabled")
         .and_then(Value::as_array)
         .into_iter()
         .flatten();
-    arr.filter_map(|v| v.as_str().filter(|id| valid_pid(id)).map(String::from))
-        .collect()
+    Ok(arr
+        .filter_map(|v| v.as_str().filter(|id| valid_pid(id)).map(String::from))
+        .collect())
 }
-fn set_disabled(pdir: &Path, id: &str, disable: bool) -> Result<BTreeSet<String>, NotesError> {
-    let mut dis = read_disabled(pdir);
-    if if disable {
+fn set_disabled_unlocked(pdir: &Path, id: &str, disable: bool) -> NotesRes<BTreeSet<String>> {
+    let mut dis = read_disabled_unlocked(pdir)?;
+    let changed = if disable {
         dis.insert(id.into())
     } else {
         dis.remove(id)
-    } {
+    };
+    if changed {
         let list: Vec<&str> = dis.iter().map(String::as_str).collect();
         write_atomic(
             &pdir.join("registry.json"),
@@ -255,19 +343,21 @@ fn catalog_dir() -> Option<PathBuf> {
 }
 fn read_plugin(pdir: &Path, id: &str, dis: &BTreeSet<String>) -> Option<Value> {
     let d = valid_pid(id).then(|| pdir.join(id))?;
+    let m_bytes = read_verified_plugin_file(&d, "manifest.json").ok()??;
+    let mut m = parse_obj(&m_bytes)?;
+    let _ep_bytes = read_verified_plugin_file(&d, "index.js").ok()??;
+    m.insert("id".into(), json!(id));
     let (mp, ep, sp) = (
         d.join("manifest.json"),
         d.join("index.js"),
         d.join("style.css"),
     );
-    if is_sym(&d) || !d.is_dir() || is_sym(&mp) || is_sym(&ep) || !ep.is_file() {
-        return None;
-    }
-    let mut m = read_obj(&mp)?;
-    m.insert("id".into(), json!(id));
     let ev = mtime_ms(&ep).max(mtime_ms(&mp));
-    let style = (!is_sym(&sp) && sp.is_file())
-        .then(|| format!("/__notes/plugins/{id}/style.css?v={}", mtime_ms(&sp)));
+    let has_style = read_verified_plugin_file(&d, "style.css")
+        .ok()
+        .flatten()
+        .is_some();
+    let style = has_style.then(|| format!("/__notes/plugins/{id}/style.css?v={}", mtime_ms(&sp)));
     let entry = format!("/__notes/plugins/{id}/index.js?v={ev}");
     Some(
         json!({ "manifest": Value::Object(m), "enabled": !dis.contains(id), "updatedAt": ev, "entryUrl": entry, "styleUrl": style }),
@@ -281,12 +371,18 @@ fn list_catalog(
     let Some(dir) = cdir else { return Vec::new() };
     let mut rows = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        if is_sym(&p) || !p.is_file() || p.extension().and_then(|s| s.to_str()) != Some("orxplugin")
-        {
+        let Ok(fname) = e.file_name().into_string() else {
+            continue;
+        };
+        if !fname.ends_with(".orxplugin") {
             continue;
         }
-        let Some(pkg) = read_obj(&p) else { continue };
+        let Ok(Some(bytes)) = read_verified_plugin_file(dir, &fname) else {
+            continue;
+        };
+        let Some(pkg) = parse_obj(&bytes) else {
+            continue;
+        };
         let Some(mut m) = pkg.get("manifest").and_then(Value::as_object).cloned() else {
             continue;
         };
@@ -298,30 +394,153 @@ fn list_catalog(
         }
         m.insert("id".into(), json!(id));
         let ok = inst.contains(&id);
-        rows.push((id.clone(), json!({ "manifest": Value::Object(m), "fileName": e.file_name().to_string_lossy(), "installed": ok, "enabled": ok && !dis.contains(&id) })));
+        rows.push((id.clone(), json!({ "manifest": Value::Object(m), "fileName": fname, "installed": ok, "enabled": ok && !dis.contains(&id) })));
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     rows.into_iter().map(|(_, v)| v).collect()
 }
-pub(super) async fn list_plugins(
-    State(b): State<Arc<NotesBridge>>,
-) -> Result<Response, NotesError> {
-    let pdir = b.path("notes-plugins");
-    let out = blocking(move || {
-        system::paths::create_dir_all(&pdir)?;
-        let (dis, ids) = (read_disabled(&pdir), dir_ids(&pdir, valid_pid));
-        let installed: Vec<Value> = ids.iter().filter_map(|id| read_plugin(&pdir, id, &dis)).collect();
-        let (inst, cdir) = (ids.into_iter().collect::<BTreeSet<_>>(), catalog_dir());
-        let catalog = list_catalog(cdir.as_deref(), &inst, &dis);
-        let cdir_s = cdir.map(|p| p.to_string_lossy().into_owned());
-        Ok(json!({ "pluginsDir": pdir.to_string_lossy(), "catalogDir": cdir_s, "installed": installed, "catalog": catalog }))
-    }).await?;
+impl NotesBridge {
+    pub(crate) fn list_plugins_sync(&self) -> NotesRes<Value> {
+        let pdir = self.path("notes-plugins");
+        self.with_plugins_lock(false, || {
+            system::paths::create_dir_all(&pdir)?;
+            let (dis, ids) = (read_disabled_unlocked(&pdir)?, dir_ids(&pdir, valid_pid));
+            let installed: Vec<Value> = ids
+                .iter()
+                .filter_map(|id| read_plugin(&pdir, id, &dis))
+                .collect();
+            let (inst, cdir) = (ids.into_iter().collect::<BTreeSet<_>>(), catalog_dir());
+            let catalog = list_catalog(cdir.as_deref(), &inst, &dis);
+            let cdir_s = cdir.map(|p| p.to_string_lossy().into_owned());
+            Ok(json!({
+                "pluginsDir": pdir.to_string_lossy(),
+                "catalogDir": cdir_s,
+                "installed": installed,
+                "catalog": catalog,
+            }))
+        })
+    }
+    pub(crate) fn install_plugin_sync(&self, raw: Map<String, Value>) -> NotesRes<Value> {
+        let pdir = self.path("notes-plugins");
+        self.with_plugins_lock(true, || {
+            system::paths::create_dir_all(&pdir)?;
+            let pkg = if let Some(cid_raw) = str_of(&raw, "installFromCatalogId") {
+                let cid = check_pid(cid_raw)?;
+                let cdir = catalog_dir().ok_or_else(|| nf("Plugin catalog not found."))?;
+                let bytes = read_verified_plugin_file(&cdir, &format!("{cid}.orxplugin"))?
+                    .ok_or_else(|| nf("Catalog package not found."))?;
+                parse_obj(&bytes)
+                    .ok_or_else(|| NotesError::bad("Invalid catalog package JSON."))?
+            } else {
+                raw
+            };
+            ensure!(str_of(&pkg, "format").is_none_or(|f| f == "orxplugin/v1") => NotesError::bad("Unsupported plugin format."));
+            let mut m = pkg
+                .get("manifest")
+                .and_then(Value::as_object)
+                .cloned()
+                .ok_or_else(|| NotesError::bad("Missing manifest."))?;
+            let id = check_pid(str_of(&m, "id").unwrap_or(""))?;
+            let js = pkg
+                .get("entryJs")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| NotesError::bad("Missing entryJs."))?;
+            m.insert("id".into(), json!(id));
+            if str_of(&m, "name").is_none() {
+                m.insert("name".into(), json!(id));
+            }
+            if str_of(&m, "version").is_none() {
+                m.insert("version".into(), json!("1.0.0"));
+            }
+            let d = pdir.join(&id);
+            ensure!(!is_sym(&d) => NotesError::msg(StatusCode::FORBIDDEN, "Plugin path cannot be a symlink."));
+            let sp = d.join("style.css");
+            write_atomic(&d.join("index.js"), js.as_bytes())?;
+            if let Some(css) = pkg
+                .get("styleCss")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                write_atomic(&sp, css.as_bytes())?;
+            } else if sp.exists() {
+                let _ = std::fs::remove_file(&sp);
+            }
+            write_atomic(
+                &d.join("manifest.json"),
+                serde_json::to_string_pretty(&Value::Object(m))?.as_bytes(),
+            )?;
+            let dis = set_disabled_unlocked(&pdir, &id, false)?;
+            if let Ok(mut g) = self.last_self_plugins_digest.lock() {
+                *g = Some(compute_plugins_fingerprint(&pdir));
+            }
+            read_plugin(&pdir, &id, &dis).ok_or_else(|| {
+                NotesError::msg(StatusCode::INTERNAL_SERVER_ERROR, "Plugin read failed.")
+            })
+        })
+    }
+    pub(crate) fn install_plugin_target_sync(&self, target: &str) -> NotesRes<Value> {
+        let trimmed = target.trim();
+        ensure!(!trimmed.is_empty() => NotesError::bad("Plugin file path or catalog id is required."));
+        let path = Path::new(trimmed);
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            ensure!(!meta.file_type().is_symlink() => NotesError::msg(StatusCode::FORBIDDEN, "Symlinked plugin package is not allowed."));
+            if meta.is_file() {
+                let bytes = std::fs::read(path)?;
+                let pkg = parse_obj(&bytes)
+                    .ok_or_else(|| NotesError::bad("Invalid .orxplugin package JSON."))?;
+                return self.install_plugin_sync(pkg);
+            }
+        }
+        ensure!(
+            !trimmed.contains('/') && !trimmed.contains('\\') && !trimmed.ends_with(".orxplugin") =>
+                nf(&format!("Plugin package not found: {trimmed}"))
+        );
+        let cid = check_pid(trimmed)?;
+        let mut raw = Map::new();
+        raw.insert("installFromCatalogId".into(), json!(cid));
+        self.install_plugin_sync(raw)
+    }
+    pub(crate) fn set_plugin_enabled_sync(&self, raw_id: &str, enabled: bool) -> NotesRes<Value> {
+        let id = check_pid(raw_id)?;
+        let pdir = self.path("notes-plugins");
+        self.with_plugins_lock(true, || {
+            let d = pdir.join(&id);
+            ensure!(
+                read_verified_plugin_file(&d, "manifest.json")?.is_some() =>
+                    nf("Plugin not installed.")
+            );
+            set_disabled_unlocked(&pdir, &id, !enabled)?;
+            if let Ok(mut g) = self.last_self_plugins_digest.lock() {
+                *g = Some(compute_plugins_fingerprint(&pdir));
+            }
+            Ok(json!({ "ok": true, "id": id, "enabled": enabled }))
+        })
+    }
+    pub(crate) fn delete_plugin_sync(&self, raw_id: &str) -> NotesRes<Value> {
+        let id = check_pid(raw_id)?;
+        let pdir = self.path("notes-plugins");
+        self.with_plugins_lock(true, || {
+            let d = pdir.join(&id);
+            if let Err(e) = std::fs::remove_dir_all(&d) {
+                ensure!(e.kind() == std::io::ErrorKind::NotFound => e.into());
+            }
+            set_disabled_unlocked(&pdir, &id, false)?;
+            if let Ok(mut g) = self.last_self_plugins_digest.lock() {
+                *g = Some(compute_plugins_fingerprint(&pdir));
+            }
+            Ok(json!({ "ok": true, "id": id }))
+        })
+    }
+}
+pub(super) async fn list_plugins(State(b): State<Arc<NotesBridge>>) -> NotesRes {
+    let out = blocking(move || b.list_plugins_sync()).await?;
     Ok(json_ok(&out))
 }
 pub(super) async fn get_plugin_file(
     State(b): State<Arc<NotesBridge>>,
     AxumPath((raw_id, raw_file)): AxumPath<(String, String)>,
-) -> Result<Response, NotesError> {
+) -> NotesRes {
     let (id, file) = (decode_path(&raw_id)?, decode_path(&raw_file)?);
     ensure!(valid_pid(&id) => NotesError::bad("Invalid plugin id."));
     let pkg_name = format!("{id}.orxplugin");
@@ -332,22 +551,41 @@ pub(super) async fn get_plugin_file(
         f if f == pkg_name => "application/json; charset=utf-8",
         _ => return Err(nf("Plugin file not found.")),
     };
-    let pdir = b.path("notes-plugins");
     let bytes = blocking(move || {
-        let base = std::fs::canonicalize(&pdir).map_err(|_| nf("Plugin not found."))?;
-        let d = pdir.join(&id);
-        ensure!(!is_sym(&d) && d.is_dir() => nf("Plugin not found."));
-        let target = d.join(&file);
-        if file == pkg_name && !target.exists() {
-            let m = read_obj(&d.join("manifest.json")).ok_or_else(|| nf("Plugin not found."))?;
-            let (js, css) = (std::fs::read_to_string(d.join("index.js")).unwrap_or_default(), std::fs::read_to_string(d.join("style.css")).ok());
-            return Ok(serde_json::to_vec_pretty(&json!({ "format": "orxplugin/v1", "manifest": Value::Object(m), "entryJs": js, "styleCss": css }))?);
-        }
-        ensure!(!is_sym(&target) && target.is_file() => nf("Plugin file not found."));
-        let canon = std::fs::canonicalize(&target)?;
-        ensure!(canon.starts_with(&base) => NotesError::msg(StatusCode::FORBIDDEN, "Path outside plugins dir."));
-        Ok(std::fs::read(&canon)?)
-    }).await?;
+        let pdir = b.path("notes-plugins");
+        b.with_plugins_lock(false, || {
+            let base = system::paths::canonicalize(&pdir).map_err(|_| nf("Plugin not found."))?;
+            let d = pdir.join(&id);
+            let d_meta = std::fs::symlink_metadata(&d).map_err(|_| nf("Plugin not found."))?;
+            ensure!(!d_meta.file_type().is_symlink() && d_meta.is_dir() => nf("Plugin not found."));
+            let canon_d = system::paths::canonicalize(&d)?;
+            ensure!(canon_d.starts_with(&base) => NotesError::msg(StatusCode::FORBIDDEN, "Path outside plugins dir."));
+            if let Some(raw) = read_verified_plugin_file(&d, &file)? {
+                return Ok(raw);
+            }
+            if file == pkg_name {
+                let m_bytes = read_verified_plugin_file(&d, "manifest.json")?
+                    .ok_or_else(|| nf("Plugin not found."))?;
+                let m = parse_obj(&m_bytes).ok_or_else(|| nf("Plugin not found."))?;
+                let js_bytes = read_verified_plugin_file(&d, "index.js")?
+                    .ok_or_else(|| nf("Plugin file not found."))?;
+                let js = String::from_utf8(js_bytes)
+                    .map_err(|_| NotesError::bad("Invalid UTF-8 in index.js."))?;
+                let css = match read_verified_plugin_file(&d, "style.css")? {
+                    Some(bs) => Some(
+                        String::from_utf8(bs)
+                            .map_err(|_| NotesError::bad("Invalid UTF-8 in style.css."))?,
+                    ),
+                    None => None,
+                };
+                return Ok(serde_json::to_vec_pretty(
+                    &json!({ "format": "orxplugin/v1", "manifest": Value::Object(m), "entryJs": js, "styleCss": css }),
+                )?);
+            }
+            Err(nf("Plugin file not found."))
+        })
+    })
+    .await?;
     Ok((
         StatusCode::OK,
         [
@@ -358,35 +596,10 @@ pub(super) async fn get_plugin_file(
     )
         .into_response())
 }
-pub(super) async fn install_plugin(
-    State(b): State<Arc<NotesBridge>>,
-    body: Body,
-) -> Result<Response, NotesError> {
-    let (raw, pdir) = (
-        read_json_object(body, MAX_BODY, "Plugin package").await?,
-        b.path("notes-plugins"),
-    );
-    let installed = blocking(move || {
-        let pkg = if let Some(cid_raw) = str_of(&raw, "installFromCatalogId") {
-            let (cid, cdir) = (check_pid(cid_raw)?, catalog_dir().ok_or_else(|| nf("Plugin catalog not found."))?);
-            let cf = cdir.join(format!("{cid}.orxplugin"));
-            ensure!(!is_sym(&cf) && cf.is_file() => nf("Catalog package not found."));
-            read_obj(&cf).ok_or_else(|| NotesError::bad("Invalid catalog package JSON."))?
-        } else { raw };
-        ensure!(str_of(&pkg, "format").is_none_or(|f| f == "orxplugin/v1") => NotesError::bad("Unsupported plugin format."));
-        let mut m = pkg.get("manifest").and_then(Value::as_object).cloned().ok_or_else(|| NotesError::bad("Missing manifest."))?;
-        let id = check_pid(str_of(&m, "id").unwrap_or(""))?;
-        let js = pkg.get("entryJs").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| NotesError::bad("Missing entryJs."))?;
-        m.insert("id".into(), json!(id));
-        if str_of(&m, "name").is_none() { m.insert("name".into(), json!(id)); }
-        if str_of(&m, "version").is_none() { m.insert("version".into(), json!("1.0.0")); }
-        let (d, sp) = (pdir.join(&id), pdir.join(&id).join("style.css"));
-        write_atomic(&d.join("index.js"), js.as_bytes())?;
-        if let Some(css) = pkg.get("styleCss").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) { write_atomic(&sp, css.as_bytes())?; } else if sp.exists() { let _ = std::fs::remove_file(&sp); }
-        write_atomic(&d.join("manifest.json"), serde_json::to_string_pretty(&Value::Object(m))?.as_bytes())?;
-        let dis = set_disabled(&pdir, &id, false)?;
-        read_plugin(&pdir, &id, &dis).ok_or_else(|| NotesError::msg(StatusCode::INTERNAL_SERVER_ERROR, "Plugin read failed."))
-    }).await?;
+pub(super) async fn install_plugin(State(b): State<Arc<NotesBridge>>, body: Body) -> NotesRes {
+    let raw = read_json_object(body, MAX_BODY, "Plugin package").await?;
+    let b2 = Arc::clone(&b);
+    let installed = blocking(move || b2.install_plugin_sync(raw)).await?;
     b.broadcast("plugins");
     b.broadcast("components");
     Ok(json_ok(&json!({ "ok": true, "plugin": installed })))
@@ -395,43 +608,25 @@ pub(super) async fn patch_plugin(
     State(b): State<Arc<NotesBridge>>,
     AxumPath(raw_id): AxumPath<String>,
     body: Body,
-) -> Result<Response, NotesError> {
-    let (id, obj) = (
-        check_pid(&raw_id)?,
-        read_json_object(body, 64 << 10, "Plugin toggle").await?,
-    );
+) -> NotesRes {
+    let obj = read_json_object(body, 64 << 10, "Plugin toggle").await?;
     let enabled = obj
         .get("enabled")
         .and_then(Value::as_bool)
         .ok_or_else(|| NotesError::bad("Field `enabled` required."))?;
-    let (pdir, id2) = (b.path("notes-plugins"), id.clone());
-    blocking(move || {
-        ensure!(pdir.join(&id2).join("manifest.json").is_file() => nf("Plugin not installed."));
-        set_disabled(&pdir, &id2, !enabled)?;
-        Ok(())
-    })
-    .await?;
+    let b2 = Arc::clone(&b);
+    let out = blocking(move || b2.set_plugin_enabled_sync(&raw_id, enabled)).await?;
     b.broadcast("plugins");
     b.broadcast("components");
-    Ok(json_ok(
-        &json!({ "ok": true, "id": id, "enabled": enabled }),
-    ))
+    Ok(json_ok(&out))
 }
 pub(super) async fn delete_plugin(
     State(b): State<Arc<NotesBridge>>,
     AxumPath(raw_id): AxumPath<String>,
-) -> Result<Response, NotesError> {
-    let (id, pdir) = (check_pid(&raw_id)?, b.path("notes-plugins"));
-    let id2 = id.clone();
-    blocking(move || {
-        if let Err(e) = std::fs::remove_dir_all(pdir.join(&id2)) {
-            ensure!(e.kind() == std::io::ErrorKind::NotFound => e.into());
-        }
-        set_disabled(&pdir, &id2, false)?;
-        Ok(())
-    })
-    .await?;
+) -> NotesRes {
+    let b2 = Arc::clone(&b);
+    let out = blocking(move || b2.delete_plugin_sync(&raw_id)).await?;
     b.broadcast("plugins");
     b.broadcast("components");
-    Ok(json_ok(&json!({ "ok": true, "id": id })))
+    Ok(json_ok(&out))
 }

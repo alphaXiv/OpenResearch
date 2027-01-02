@@ -256,7 +256,6 @@ function fingerprintBlockJson(block: NoteBlockLike): string {
   return json;
 }
 
-/** Lightweight deterministic FNV-1a fingerprint for note title + blocks (ignoring transient resize/collapse UI state). */
 export function computeNoteContentFingerprint(title: string, blocks: readonly NoteBlockLike[]): string {
   const blockJsons = blocks.map(fingerprintBlockJson);
   const arrHit = fingerprintArrayCache.get(blocks);
@@ -296,10 +295,6 @@ export function computeNoteContentFingerprint(title: string, blocks: readonly No
   return hash;
 }
 
-/**
- * Prune version list to `maxVersions` while always protecting `manual` and `restore-backup` milestones
- * so automatic or external snapshots never roll off user-saved checkpoints.
- */
 export function pruneNoteHistoryVersions(
   versions: readonly NoteVersionSnapshot[],
   maxVersions = MAX_NOTE_HISTORY_VERSIONS,
@@ -336,14 +331,8 @@ export function shouldCaptureAutoSnapshot(
   return false;
 }
 
-/** Max cells of the LCS table for the changed middle part (after trimming the common prefix/suffix). */
 const LINE_DIFF_MAX_CELLS = 160_000;
 
-/**
- * Clean LCS line-level diff between an older snapshot's plain text and the current note's plain text.
- * The common prefix/suffix is trimmed first, so only the changed middle part goes through LCS; when
- * that middle part is still huge it falls back to a compact sequential diff to stay instantaneous.
- */
 export function computeLineDiff(oldText: string, newText: string): LineDiffRow[] {
   const a = oldText ? oldText.split("\n") : [];
   const b = newText ? newText.split("\n") : [];
@@ -375,7 +364,6 @@ export function computeLineDiff(oldText: string, newText: string): LineDiffRow[]
       }
     }
   } else if (m > 0 || n > 0) {
-    // Intern lines into 32-bit integer IDs so the O(m*n) LCS inner loop compares integers instead of JS strings.
     const linePool = new Map<string, number>();
     let nextId = 1;
     const idsA = new Int32Array(m);
@@ -455,7 +443,6 @@ function readLocalHistory(noteId: string): NoteVersionSnapshot[] {
   }
 }
 
-/** Max per-note UTF-16 chars mirrored in localStorage so history caches never starve primary note storage. */
 const LOCAL_HISTORY_MAX_CHARS = 180_000;
 
 export function evictLocalHistoryMirrors(exceptNoteId?: string): number {
@@ -477,7 +464,6 @@ export function evictLocalHistoryMirrors(exceptNoteId?: string): number {
       evicted += 1;
     }
   } catch {
-    // Ignore restricted storage errors.
   }
   return evicted;
 }
@@ -517,10 +503,8 @@ function writeLocalHistory(noteId: string, versions: readonly NoteVersionSnapsho
     try {
       localStorage.removeItem(key);
     } catch {
-      // Ignore quota / restricted storage errors.
     }
   } catch {
-    // Ignore quota errors
   }
 }
 
@@ -536,7 +520,6 @@ export async function fetchNoteHistory(noteId: string): Promise<NoteVersionSnaps
       }
     }
   } catch {
-    // Fall back to localStorage
   }
   return readLocalHistory(noteId);
 }
@@ -585,7 +568,6 @@ export async function createNoteVersionSnapshot(
       }
     }
   } catch {
-    // Offline fallback below
   }
 
   const prev = readLocalHistory(note.id);
@@ -608,7 +590,6 @@ export async function deleteNoteVersionSnapshot(noteId: string, versionId: strin
       }
     }
   } catch {
-    // Offline fallback below
   }
   const next = readLocalHistory(noteId).filter((v) => v.id !== versionId);
   writeLocalHistory(noteId, next);

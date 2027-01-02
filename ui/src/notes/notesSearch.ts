@@ -33,10 +33,6 @@ function getZhSegmenter(): Intl.Segmenter | null {
   return cachedZhSegmenter;
 }
 
-/**
- * CJK-aware search query tokenizer: uses `Intl.Segmenter("zh-CN")` when available
- * plus CJK bigrams & ASCII tokens so Chinese compound phrases match accurately.
- */
 export function tokenizeSearchQuery(rawQuery: string): string[] {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return [];
@@ -310,17 +306,12 @@ function blocksSearchDoc(blocks: readonly NoteBlockLike[]): BlocksSearchDoc {
   return doc;
 }
 
-/** Snippet around the match, so hits past the first 120 chars still show their context. */
 function matchSnippet(text: string, matchIndex: number, len = 120): string {
   if (matchIndex <= 40 || text.length <= len) return text.slice(0, len);
   const start = Math.min(matchIndex - 30, text.length - len + 1);
   return `…${text.slice(start, start + len - 1)}`;
 }
 
-/**
- * Ranked multi-field search with CJK tokenization, exact/prefix title boosting,
- * database property matching, recency decay, and exact `matchedBlockId` jump target.
- */
 export function searchNotesRanked(
   notes: readonly KnowledgeNote[],
   rawQuery: string,
@@ -371,7 +362,6 @@ export function searchNotesRanked(
     let matchedBlockId: string | null = null;
     let snippet: string | null = null;
 
-    // 1. Direct phrase match (highest weight)
     if (titleLow === q) {
       score += 120;
       matchField = "title";
@@ -394,7 +384,6 @@ export function searchNotesRanked(
       if (matchField === "block") matchField = "prop";
     }
 
-    // 2. Block-level search (returns exact blockId for jump-to-block!)
     const doc = blocksSearchDoc(Array.isArray(note.blocks) ? note.blocks : EMPTY_BLOCKS);
     const blockSnippets = doc.blocks;
 
@@ -408,7 +397,6 @@ export function searchNotesRanked(
       }
     }
 
-    // 3. Multi-token CJK/ASCII partial coverage scoring
     if (tokens.length > 1) {
       let matchedTokens = 0;
       const joinedDoc = `${titleLow} ${tagsLow.join(" ")} ${propText} ${doc.joinedLow}`;
@@ -438,7 +426,6 @@ export function searchNotesRanked(
 
     if (score <= 0) continue;
 
-    // Recency boost (up to +10 for notes edited within 7 days) + pinned bonus
     const ageDays = Math.max(0, (now - (note.updatedAt || 0)) / 86_400_000);
     const recencyBoost = Math.max(0, 10 - ageDays * 1.2);
     score += recencyBoost + (note.pinned ? 4 : 0);
@@ -458,10 +445,6 @@ export function searchNotesRanked(
 
 const OMNI_RRF_K = 60;
 
-/**
- * Reciprocal Rank Fusion (RRF) blending synchronous lexical `searchNotesRanked` hits
- * with local `WeMM-Embedding-Omni-0.9B` 1024-d multimodal semantic recall.
- */
 export function mergeNotesWithOmniHits(
   notes: readonly KnowledgeNote[],
   rawQuery: string,

@@ -68,10 +68,6 @@ function escapeCssAttr(value: string): string {
   return value.replace(/["\\]/g, "\\$&");
 }
 
-/**
- * Inspects a block's exact nesting depth and available hierarchy moves (`Indent`, `Outdent`, `Up`, `Down`)
- * inside a BlockNote document tree — works deterministically even for `content: "none"` custom blocks!
- */
 export function getBlockHierarchyInfo(
   blocks: readonly NoteBlockLike[],
   blockId: string,
@@ -106,7 +102,6 @@ export function getBlockHierarchyInfo(
   return visit(blocks, 0, null);
 }
 
-/** Moves `blockId` into the end of its immediately preceding sibling's `children` (auto-expanding collapsed toggles/cards). */
 export function indentBlockInTree(
   blocks: readonly NoteBlockLike[],
   blockId: string,
@@ -169,7 +164,6 @@ export function indentBlockInTree(
   return rewrite(blocks);
 }
 
-/** Lifts `blockId` out of its parent's `children` and inserts it immediately after its parent at `depth - 1`. */
 export function outdentBlockInTree(
   blocks: readonly NoteBlockLike[],
   blockId: string,
@@ -190,7 +184,6 @@ export function outdentBlockInTree(
         didChange = true;
         const remainingChildren = children.slice(0, childIdx);
         const lifted = cloneBlockShallow(children[childIdx]);
-        // Any trailing siblings after `lifted` become children of `lifted` (standard Notion/outliner behavior)
         const trailing = children.slice(childIdx + 1);
         const liftedWithTrailing: NoteBlockLike =
           trailing.length > 0
@@ -215,7 +208,6 @@ export function outdentBlockInTree(
   return rewrite(blocks);
 }
 
-/** Swaps `blockId` up or down among its siblings at the current nesting level. */
 export function moveBlockInTree(
   blocks: readonly NoteBlockLike[],
   blockId: string,
@@ -276,7 +268,6 @@ export function applyBlockHierarchyAction(
         : moveBlockInTree(current, blockId, action);
   if (!res.changed) return false;
   editor.replaceBlocks(editor.document, res.blocks);
-  // If indenting under a closed BlockNote toggle (`data-show-children="false"`), auto-expand it so the block stays visible!
   if (
     action === "indent" &&
     "newParentId" in res &&

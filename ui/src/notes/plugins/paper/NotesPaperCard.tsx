@@ -348,7 +348,6 @@ function PaperCardBlockView(props: PaperCardBlockViewProps) {
           : "orx-paper-card group/capsule relative my-1 flex min-w-0 flex-col bg-transparent text-text outline-none"
       }
     >
-      {/* Frameless native toggle header row (no outer box border / no 框套框!) */}
       <div className="group/caphead flex min-h-7 items-center justify-between gap-2 py-0.5 select-none">
         {renamingTitle ? (
           <InlineRenameInput
@@ -636,7 +635,7 @@ function PaperCardBlockView(props: PaperCardBlockViewProps) {
                     <span>正在拉取中文 AI 导读…</span>
                   </div>
                 ) : overviewError ? (
-                  <div className="py-6 text-center text-xs text-subtext">{overviewError}</div>
+                  <div role="alert" className="py-6 text-center text-xs text-accent-red">{overviewError}</div>
                 ) : overviewMd ? (
                   <PaperOverview markdown={overviewMd} />
                 ) : (
@@ -769,7 +768,6 @@ function PaperCardBlockView(props: PaperCardBlockViewProps) {
               </div>
             )}
 
-            {/* Floating "问 OpenResearch" quick-ask widget — accessible in normal AND fullscreen reading modes */}
             {activeTab !== "ask" && (
               <PaperQuickAskWidget
                 paperTitle={displayTitle}

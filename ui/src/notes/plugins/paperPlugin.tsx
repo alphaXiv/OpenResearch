@@ -109,7 +109,6 @@ function PaperListWidgetHost({ ctx }: { ctx: NoteWidgetPluginRenderProps }) {
           : "group/capsule relative min-w-0 bg-transparent text-text outline-none"
       }
     >
-      {/* Frameless native toggle header row matching BlockNote prose & bookmark directory chrome (zero double box) */}
       <div className="group/caphead flex min-h-7 min-w-0 shrink-0 items-center justify-between gap-2 py-0.5 select-none">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           {!fullscreen && (

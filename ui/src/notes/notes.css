@@ -1,4 +1,3 @@
-/* Lazy-loaded styles for OpenResearch Notes — High-End Academic / LaTeX Restraint Theme */
 
 .orx-notes-root,
 .orx-workspace-split-shell {
@@ -45,10 +44,6 @@
   background: var(--chat-annotation-highlight);
 }
 
-/* ============================================================================
- * 1. Independent Notes Paper Surface Themes (decoupled from outer dark chrome)
- * Uses dark-invariant theme.css tokens & standard CSS color keywords (zero raw hex/rgb).
- * ============================================================================ */
 .orx-notes-root[data-notes-surface="paper"],
 [data-chat-theme="paper"] {
   --base: white;
@@ -129,9 +124,6 @@
   color-scheme: dark;
 }
 
-/* ============================================================================
- * 2. Academic & LaTeX Typography Modes + Automatic Figure Numbering
- * ============================================================================ */
 .orx-notes-editor {
   counter-reset: orx-figure;
 }
@@ -165,7 +157,6 @@
   --level: 1.04em;
 }
 
-/* LaTeX figure auto-numbering (`Fig. 1. ...`) + reset browser default `figure { margin: 1em 40px }`! */
 .orx-notes-editor figure,
 .orx-widget-block,
 .orx-media-asset {
@@ -183,7 +174,6 @@
   color: var(--text);
 }
 
-/* Ghost inputs that NEVER inherit `base.css` bordered box styling */
 input.orx-ghost-input,
 textarea.orx-ghost-input,
 input.orx-ghost-input:focus,
@@ -201,9 +191,6 @@ textarea.orx-ghost-input:focus,
   outline: none !important;
 }
 
-/* ============================================================================
- * 3. Fix @blocknote/shadcn Transparent Toolbars, Select Popups & Side Grip
- * ============================================================================ */
 .bn-shadcn .bn-toolbar {
   background: var(--notes-portal-bg, var(--base)) !important;
   color: var(--notes-portal-text, var(--text)) !important;
@@ -269,7 +256,6 @@ textarea.orx-ghost-input:focus,
   box-shadow: none !important;
 }
 
-/* Fix BlockNote ShadCN CheckboxItem checkmark overlapping the leading `A` swatch */
 [data-slot="dropdown-menu-checkbox-item"] {
   justify-content: flex-start !important;
   padding-inline-end: 28px !important;
@@ -304,7 +290,6 @@ textarea.orx-ghost-input:focus,
   color: var(--notes-portal-text, var(--text)) !important;
 }
 
-/* Notion-grade `⋮⋮` Block Action Menu & Submenus */
 .orx-notion-block-menu {
   width: 248px !important;
   min-width: 248px !important;
@@ -355,7 +340,6 @@ textarea.orx-ghost-input:focus,
   margin: 4px 2px !important;
 }
 
-/* Clean, uncramped Start Gutter Side Menu (`+` and `⋮⋮` drag handle) */
 .bn-shadcn .bn-side-menu {
   gap: 1px;
   padding: 1px 2px;
@@ -396,9 +380,6 @@ textarea.orx-ghost-input:focus,
   color: var(--text);
 }
 
-/* ============================================================================
- * 4. Editor Prose, Headings, Toggles & KaTeX Equations
- * ============================================================================ */
 .orx-notes-editor .bn-container,
 .orx-notes-editor .bn-editor {
   background: transparent;
@@ -463,23 +444,16 @@ textarea.orx-ghost-input:focus,
   padding-top: 9px;
 }
 
-/* ============================================================================
- * 5. Exact Line-1 Toggle Triangle Alignment
- * ============================================================================ */
 .orx-notes-editor .bn-toggle-frame {
   align-items: start;
 }
 
-/* CRITICAL: Never apply padding-top to .bn-block-content inside .bn-toggle-slot!
-   Otherwise text shifts down while .bn-toggle-button (`▶`) stays stranded above! */
 .orx-notes-editor .bn-toggle-slot > .bn-block-content[data-content-type="heading"],
 .orx-notes-editor .bn-toggle-slot > :not(.bn-block-group) .bn-block-content[data-content-type="heading"] {
   padding-top: 0 !important;
   padding-bottom: 0 !important;
 }
 
-/* Use margin-top on .bn-block-outer instead of padding-top on .bn-toggle-frame
-   so BlockNote's start `+ ⋮⋮` side menu aligns dead-center with toggle headings! */
 .orx-notes-editor .bn-block-outer:has(> .bn-block-content > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"]),
 .orx-notes-editor .bn-block-outer:has(> .bn-block-content > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="1"]) {
   margin-top: 14px;
@@ -518,7 +492,6 @@ textarea.orx-ghost-input:focus,
   transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
 }
 
-/* Override `.bn-shadcn svg:not([class*=size-]) { width: revert; height: revert }` which blew native toggle SVGs up to 24px! */
 .orx-notes-editor .bn-toggle-button > svg,
 .orx-notes-editor .orx-folio-toggle-btn > svg {
   width: 17px !important;
@@ -542,7 +515,6 @@ textarea.orx-ghost-input:focus,
   }
 }
 
-/* Match exact Line-1 height of H1 / H2 / H3 so `▶` is geometrically dead-centered! */
 .orx-notes-editor .bn-toggle-frame:has(> .bn-toggle-slot > .bn-block-content[data-content-type="heading"][data-level="1"]) > .bn-toggle-button {
   height: 32px;
   margin-top: 0;
@@ -583,9 +555,6 @@ textarea.orx-ghost-input:focus,
   padding-block: 2px;
 }
 
-/* BlockNote paints a blue fill + 4px ring on any node-selected block. Card blocks keep a
-   hairline instead: a stray selection is no longer loud, but you can still see which block
-   Backspace would remove. (The blue drop-target highlight is a separate rule and stays.) */
 .orx-notes-editor .bn-block-content[data-content-type="widget"].ProseMirror-selectednode > :after,
 .orx-notes-editor :is(.node-widget, .node-chatEmbed, .node-mediaAsset, .node-paperCard, .node-webClip).ProseMirror-selectednode > .bn-block-content > ::after,
 .orx-notes-editor .bn-block-content[data-content-type="chatEmbed"].ProseMirror-selectednode > :after,
@@ -597,7 +566,6 @@ textarea.orx-ghost-input:focus,
   border-radius: 8px;
 }
 
-/* Ensure capsule header buttons inherit exact prose font family, 15px size, and regular 400 weight */
 .orx-capsule-title-btn {
   font-family: inherit;
   font-size: 15px;
@@ -606,7 +574,6 @@ textarea.orx-ghost-input:focus,
   letter-spacing: inherit;
 }
 
-/* Notion-style Small Text (`小字号`) mode — keeps toggles & capsules subpixel-aligned at 13.5px */
 .orx-notes-small-text .orx-notes-editor .bn-editor {
   font-size: 13.5px;
   line-height: 1.62;
@@ -720,7 +687,6 @@ textarea.orx-ghost-input:focus,
   }
 }
 
-/* Academic citation chips (`@paper` / `@note`) */
 .orx-notes-editor .bn-editor a[href*="alphaxiv.org"],
 .orx-notes-editor .bn-editor a[href*="arxiv.org"],
 .orx-notes-editor .bn-editor a[href^="orx-note://"] {
@@ -769,7 +735,6 @@ textarea.orx-ghost-input:focus,
   animation: orx-note-flash 1400ms ease-out;
 }
 
-/* Crisp readable empty-note & block placeholder contrast across paper / warm / dark surfaces */
 .orx-notes-editor .bn-inline-content.is-empty::before,
 .orx-notes-editor .bn-inline-content[data-is-empty-and-focused]::before,
 .orx-notes-editor [data-placeholder]::before {
@@ -777,7 +742,6 @@ textarea.orx-ghost-input:focus,
   opacity: 0.82 !important;
 }
 
-/* Allow custom blocks (`figure*` wide breakout!) while keeping text blocks bounded */
 .orx-notes-editor,
 .orx-notes-editor .bn-container,
 .orx-notes-editor .bn-editor,
@@ -898,7 +862,6 @@ textarea.orx-ghost-input:focus,
   font-size: 12px;
 }
 
-/* Mind-map ReactFlow subtle academic overrides */
 .orx-mindmap-flow .react-flow__attribution {
   display: none;
 }
@@ -914,7 +877,6 @@ textarea.orx-ghost-input:focus,
   accent-color: var(--text);
 }
 
-/* Silky GPU-friendly accordion glide for FolioCapsule, ChatEmbed & Sidebar folders */
 .orx-folio-collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -956,7 +918,6 @@ textarea.orx-ghost-input:focus,
   animation: orx-dock-rise 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Bug ledger three-pane grid: two 5px drag dividers on wide cards. */
 .bug-ledger-grid {
   --bug-ledger-divider: 5px;
   display: grid;
@@ -1050,7 +1011,6 @@ textarea.orx-ghost-input:focus,
   outline: none;
 }
 
-/* Touch devices without hover: expose quiet row action controls on focus/touch */
 @media (hover: none) {
   .orx-sidebar-row-actions {
     opacity: 1;

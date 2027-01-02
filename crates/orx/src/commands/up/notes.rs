@@ -16,19 +16,17 @@ pub(super) mod assets;
 pub(super) mod components;
 pub(super) mod history;
 pub(super) mod proxy;
-pub(super) mod storage;
-#[cfg(test)]
-mod tests;
+pub(crate) mod storage;
 pub(super) type Bridge = State<Arc<NotesBridge>>;
 pub(super) type Q = Query<std::collections::HashMap<String, String>>;
-pub(super) type NotesRes<T = Response> = Result<T, NotesError>;
+pub(crate) type NotesRes<T = Response> = Result<T, NotesError>;
 #[derive(Debug)]
-pub(super) struct NotesError(pub(super) StatusCode, pub(super) Value);
+pub(crate) struct NotesError(pub(super) StatusCode, pub(super) Value);
 impl NotesError {
-    pub(super) fn msg(st: StatusCode, m: impl std::fmt::Display) -> Self {
+    pub(crate) fn msg(st: StatusCode, m: impl std::fmt::Display) -> Self {
         Self(st, json!({ "error": m.to_string() }))
     }
-    pub(super) fn bad(m: impl std::fmt::Display) -> Self {
+    pub(crate) fn bad(m: impl std::fmt::Display) -> Self {
         Self::msg(StatusCode::BAD_REQUEST, m)
     }
     pub(super) fn merge(mut self, ex: Value) -> Self {
@@ -40,6 +38,12 @@ impl NotesError {
         self
     }
 }
+impl std::fmt::Display for NotesError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1["error"].as_str().unwrap_or("Notes error."))
+    }
+}
+impl std::error::Error for NotesError {}
 macro_rules! impl_err {
     ($($t:ty);*) => {$(impl From<$t> for NotesError {
         fn from(e: $t) -> Self { Self::msg(StatusCode::INTERNAL_SERVER_ERROR, e) }
@@ -104,10 +108,13 @@ pub(crate) struct NotesBridge {
     state_dir: PathBuf,
     components_dir: PathBuf,
     started_at_ms: i64,
-    write_gate: tokio::sync::Mutex<()>,
+    state_gate: Mutex<()>,
+    history_gate: Mutex<()>,
+    plugins_gate: Mutex<()>,
     events: tokio::sync::broadcast::Sender<(&'static str, i64)>,
     last_self_notes_hash: Mutex<Option<String>>,
     last_self_comp_digest: Mutex<Option<String>>,
+    last_self_plugins_digest: Mutex<Option<String>>,
     proxy_caches: proxy::ProxyCaches,
 }
 impl NotesBridge {
@@ -126,19 +133,77 @@ impl NotesBridge {
         let sf = state_dir.join("notion-notes-dev.json");
         let hash = std::fs::read(sf).ok().map(|b| sha256_hex(&b));
         let digest = components::compute_components_digest(&components_dir);
+        let plugins_digest =
+            components::compute_plugins_fingerprint(&state_dir.join("notes-plugins"));
         Self {
             state_dir,
             components_dir,
             started_at_ms: system::now_ms(),
-            write_gate: tokio::sync::Mutex::new(()),
+            state_gate: Mutex::new(()),
+            history_gate: Mutex::new(()),
+            plugins_gate: Mutex::new(()),
             events: tokio::sync::broadcast::channel(128).0,
             last_self_notes_hash: Mutex::new(hash),
             last_self_comp_digest: Mutex::new(Some(digest)),
+            last_self_plugins_digest: Mutex::new(Some(plugins_digest)),
             proxy_caches: proxy::ProxyCaches::default(),
         }
     }
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn state_file(&self) -> PathBuf {
+        self.path("notion-notes-dev.json")
+    }
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.state_dir.join(name)
+    }
+    pub(super) fn cli_commands() -> (String, String) {
+        let exe = system::paths::spawnable_exe()
+            .or_else(|_| std::env::current_exe())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "orx".into());
+        (format!("{exe} notes"), format!("{exe} notes mcp"))
+    }
+    fn with_file_lock<T>(
+        &self,
+        gate: &Mutex<()>,
+        lock_name: &str,
+        exclusive: bool,
+        f: impl FnOnce() -> NotesRes<T>,
+    ) -> NotesRes<T> {
+        let _mem = gate
+            .lock()
+            .map_err(|_| NotesError::msg(StatusCode::INTERNAL_SERVER_ERROR, "Lock poisoned."))?;
+        system::paths::create_dir_all(&self.state_dir)?;
+        let mut oo = std::fs::OpenOptions::new();
+        oo.create(true).read(true).write(true);
+        let mut lock = fd_lock::RwLock::new(oo.open(self.path(lock_name))?);
+        if exclusive {
+            let _os = lock.write()?;
+            f()
+        } else {
+            let _os = lock.read()?;
+            f()
+        }
+    }
+    pub(super) fn with_state_lock<T>(
+        &self,
+        exclusive: bool,
+        f: impl FnOnce() -> NotesRes<T>,
+    ) -> NotesRes<T> {
+        self.with_file_lock(&self.state_gate, ".notes-state.lock", exclusive, f)
+    }
+    pub(super) fn with_history_lock<T>(
+        &self,
+        exclusive: bool,
+        f: impl FnOnce() -> NotesRes<T>,
+    ) -> NotesRes<T> {
+        self.with_file_lock(&self.history_gate, ".notes-history.lock", exclusive, f)
+    }
+    pub(super) fn with_plugins_lock<T>(
+        &self,
+        exclusive: bool,
+        f: impl FnOnce() -> NotesRes<T>,
+    ) -> NotesRes<T> {
+        self.with_file_lock(&self.plugins_gate, ".notes-plugins.lock", exclusive, f)
     }
     fn broadcast(&self, kind: &'static str) {
         let _ = self.events.send((kind, system::now_ms()));
@@ -153,11 +218,12 @@ impl NotesBridge {
         let cnt = comp_count.unwrap_or_else(|| {
             components::list_disk_components(&self.components_dir).map_or(0, |v| v.len())
         });
+        let (cli_cmd, mcp_cmd) = Self::cli_commands();
         json!({
             "ok": true, "mode": "embedded", "uiMode": "embedded", "version": env!("CARGO_PKG_VERSION"), "gitSha": Value::Null, "gitBranch": Value::Null, "stateDir": self.state_dir.to_string_lossy(),
             "stateFile": sf.to_string_lossy(), "stateExists": meta.as_ref().is_some_and(std::fs::Metadata::is_file), "stateBytes": meta.as_ref().map_or(0, std::fs::Metadata::len), "stateMtimeMs": mtime,
             "assetsDir": self.path("notes-assets").to_string_lossy(), "componentsDir": self.components_dir.to_string_lossy(), "historyDir": self.path("notes-history").to_string_lossy(),
-            "papersCacheDir": self.path("notes-papers").to_string_lossy(), "componentCount": cnt, "omniEnabled": false, "pid": std::process::id(), "startedAt": self.started_at_ms, "uptimeMs": (system::now_ms() - self.started_at_ms).max(0),
+            "papersCacheDir": self.path("notes-papers").to_string_lossy(), "componentCount": cnt, "cliCommand": cli_cmd, "mcpCommand": mcp_cmd, "omniEnabled": false, "pid": std::process::id(), "startedAt": self.started_at_ms, "uptimeMs": (system::now_ms() - self.started_at_ms).max(0),
         })
     }
 }

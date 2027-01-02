@@ -122,7 +122,6 @@ export function NotesCommandPalette({
         });
       }
     } else if (mode === "all") {
-      // Keep empty query to 5 recent notes so quick commands stay visible above the fold.
       const hits = searchNotesRanked(notes, text, { limit: q ? 12 : 5 });
       for (const h of hits) {
         const loc = noteLocationPath(h.note, notesById, folderNameById, untitledLabel);

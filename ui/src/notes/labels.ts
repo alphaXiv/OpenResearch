@@ -120,19 +120,16 @@ const EN = {
   notesTreeAria: "Notes tree",
 } as const;
 
-/** "⌘K" on Apple platforms, "Ctrl K" elsewhere. */
 export function formatShortcut(key: string, platform: string): string {
   return /mac|iphone|ipad|ipod/i.test(platform) ? `⌘${key}` : `Ctrl ${key}`;
 }
 
-/** Platform-aware shortcut hint: "⌘K" on macOS / iOS, "Ctrl K" elsewhere. */
 export function modShortcut(key: string): string {
   let platform = "";
   try {
     const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
     platform = nav.userAgentData?.platform || nav.platform || nav.userAgent || "";
   } catch {
-    // ignore when navigator is unavailable
   }
   return formatShortcut(key, platform);
 }

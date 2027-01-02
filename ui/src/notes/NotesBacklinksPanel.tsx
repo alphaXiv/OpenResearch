@@ -31,7 +31,6 @@ export function NotesBacklinksPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [scrollbar-width:thin]">
-      {/* Linked Backlinks */}
       <div>
         <div className="mb-1.5 flex items-center justify-between text-2xs font-medium text-muted">
           <span className="flex items-center gap-1">
@@ -94,7 +93,6 @@ export function NotesBacklinksPanel({
         )}
       </div>
 
-      {/* Unlinked Mentions */}
       <div>
         <div className="mb-1.5 flex items-center gap-1 text-2xs font-medium text-muted">
           <span>未链接提及 ({unlinkedMentions.length})</span>
@@ -127,7 +125,6 @@ export function NotesBacklinksPanel({
         )}
       </div>
 
-      {/* Unresolved Links inside Current Note */}
       {unresolvedEntries.length > 0 && (
         <div>
           <div className="mb-1.5 flex items-center gap-1 text-2xs font-medium text-muted">

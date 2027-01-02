@@ -1,7 +1,6 @@
 export interface LatexCompletionItem {
   command: string;
   label: string;
-  /** Snippet text where `$0` marks the desired cursor offset after insertion. */
   snippet: string;
   preview: string;
 }
@@ -127,10 +126,6 @@ function countPrecedingBackslashes(text: string, index: number): number {
   return count;
 }
 
-/**
- * Inspect text up to `cursorPos` for an active unescaped `\<letters>` command token and
- * return ranked completion candidates (Safari 14 safe: no RegExp lookbehind).
- */
 export function findLatexCompletions(
   text: string,
   cursorPos: number,
@@ -143,7 +138,6 @@ export function findLatexCompletions(
   if (!match) return null;
   const token = match[1];
   const start = pos - token.length;
-  // Ignore escaped backslashes such as LaTeX row breaks `\\` (`\\`, `\\\\`, etc.).
   if (countPrecedingBackslashes(before, start) % 2 === 1) return null;
 
   const lower = token.toLowerCase();
@@ -170,9 +164,6 @@ export function findLatexCompletions(
   const items = [...allPrefixes, ...containsMatches].slice(0, limit);
   if (items.length === 0) return null;
 
-  // Once the user has finished typing a complete literal symbol with no brace/template expansion
-  // (e.g. `\beta`, `\epsilon`, `\Delta`) and no longer command shares that prefix, auto-hide the
-  // popup so Enter/Escape behave naturally instead of trapping the cursor on substring matches.
   const exactLiteral = caseExactPrefixes.find(
     (item) => item.command === token && item.snippet.replace("$0", "").trim() === item.command,
   );
@@ -190,10 +181,6 @@ export function findLatexCompletions(
   return { start, end: pos, query: token, items };
 }
 
-/**
- * Replace `[trigger.start, trigger.end)` with `item.snippet` and return the
- * updated string + exact new caret index (placed at `$0`).
- */
 export function applyLatexCompletion(
   text: string,
   trigger: Pick<ActiveLatexTrigger, "start" | "end">,
@@ -211,10 +198,6 @@ export function applyLatexCompletion(
   return { text: nextText, cursor };
 }
 
-/**
- * When the user inserts a single unescaped `{`, append the matching `}` right
- * after the caret without interfering with native keydown/IME insertion.
- */
 export function autoCloseMathBrace(
   prev: string,
   next: string,

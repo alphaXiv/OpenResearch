@@ -251,14 +251,12 @@ export function useNotesWorkspaceSync({
       const baseline = syncedNotesRef.current;
       const byId = new Map(baseline.map((note) => [note.id, note]));
       const remote = snapshot.revision ? snapshot.notes : snapshot.notes.map((note) => {
-        // A restored draft in the cache has not been acknowledged by the legacy server.
         if (!hydratedRef.current && pendingEdits.has(note.id)) return note;
         const known = byId.get(note.id);
         return known && known.updatedAt > note.updatedAt ? known : note;
       });
       const canvas = canvasWriterRef.current;
       const {current} = notesRef;
-      // A second snapshot can arrive before the canvas paints the first one.
       const pendingBlocks = canvas?.takePendingBlocks();
       const local = canvas && pendingBlocks ? current.map((note) => note.id === canvas.noteId
         ? { ...note, blocks: pendingBlocks }
@@ -324,7 +322,6 @@ export function useNotesWorkspaceSync({
     let bgHydrateTimer: number | null = null;
     const hydrate = async (retryDelay = 350) => {
       const remote = await fetchRemoteKnowledgeNotes(undefined, {
-        // A draft recovered after a crash may belong to a different note than the one now open.
         indexOnly: pendingEdits.size === 0,
         activeNoteId: activeNoteIdRef.current,
       });
@@ -457,7 +454,6 @@ export function useNotesWorkspaceSync({
           const parsed: unknown = JSON.parse(asText(props.propsJson) || "{}");
           if (isRecord(parsed)) base = parsed;
         } catch {
-          // ignore malformed stored JSON
         }
         props.propsJson = JSON.stringify({ ...base, ...patch.propsPatch });
       }
@@ -482,6 +478,38 @@ export function useNotesWorkspaceSync({
     [scheduleServerSync],
   );
 
+
+  const hydratingNotesRef = useRef<Map<string, Promise<KnowledgeNote>>>(new Map());
+
+  const hydrateSingleNote = useCallback(async (id: string): Promise<KnowledgeNote | null> => {
+    const existing = notesRef.current.find((n) => n.id === id);
+    if (!existing) return null;
+    if (!existing.blocksOmitted) return existing;
+    let inFlight = hydratingNotesRef.current.get(id);
+    if (!inFlight) {
+      inFlight = fetchSingleRemoteNote(id).finally(() => {
+        if (hydratingNotesRef.current.get(id) === inFlight) {
+          hydratingNotesRef.current.delete(id);
+        }
+      });
+      hydratingNotesRef.current.set(id, inFlight);
+    }
+    const hydrated = await inFlight;
+    const base = syncedNotesRef.current.find((n) => n.id === id);
+    const draft = notesRef.current.find((n) => n.id === id);
+    if (!draft) return hydrated;
+    if (!draft.blocksOmitted) return draft;
+    const loaded = base?.blocksOmitted
+      ? (rebasePendingNotes([base], [draft], [hydrated])[0] ?? hydrated)
+      : hydrated;
+    if (base?.blocksOmitted) {
+      syncedNotesRef.current = syncedNotesRef.current.map((n) => (n === base ? hydrated : n));
+    }
+    notesRef.current = notesRef.current.map((n) => (n === draft ? loaded : n));
+    setNotes(notesRef.current);
+    setRemoteRevision((r) => r + 1);
+    return loaded;
+  }, []);
 
   const navHistoryRef = useRef<{ stack: string[]; index: number }>({
     stack: activeNoteId ? [activeNoteId] : [],
@@ -539,16 +567,8 @@ export function useNotesWorkspaceSync({
       if (id) {
         const targetNote = notesRef.current.find((n) => n.id === id);
         if (targetNote?.blocksOmitted) {
-          void fetchSingleRemoteNote(id).then((hydrated) => {
-            const base = syncedNotesRef.current.find((n) => n.id === id);
-            const draft = notesRef.current.find((n) => n.id === id);
-            if (!hydrated || !base?.blocksOmitted || !draft?.blocksOmitted) return;
-            // Restoring from trash selects the note before its metadata has reached the server.
-            const [loaded] = rebasePendingNotes([base], [draft], [hydrated]);
-            syncedNotesRef.current = syncedNotesRef.current.map((n) => n === base ? hydrated : n);
-            notesRef.current = notesRef.current.map((n) => n === draft ? loaded : n);
-            setNotes(notesRef.current);
-            setRemoteRevision((r) => r + 1);
+          void hydrateSingleNote(id).catch((err: unknown) => {
+            showAlert(err instanceof Error ? err.message : String(err), "error");
           });
         }
       }
@@ -560,7 +580,7 @@ export function useNotesWorkspaceSync({
       }
       syncNavBounds();
     },
-    [syncNavBounds],
+    [hydrateSingleNote, syncNavBounds],
   );
 
   const goBackNote = useCallback(() => {
@@ -624,18 +644,33 @@ export function useNotesWorkspaceSync({
   );
 
   const handleDuplicateNote = useCallback(
-    (id: string) => {
+    async (id: string) => {
+      const currentSource = notesRef.current.find((n) => n.id === id);
+      if (!currentSource) return;
+      if (currentSource.blocksOmitted) {
+        try {
+          await hydrateSingleNote(id);
+        } catch (err) {
+          showAlert(err instanceof Error ? err.message : String(err), "error");
+          return;
+        }
+      }
+      const hydratedSource = notesRef.current.find((n) => n.id === id);
+      if (!hydratedSource || hydratedSource.blocksOmitted) {
+        showAlert("未能加载笔记完整内容，无法复制副本", "error");
+        return;
+      }
       const { notes: next, created } = duplicateKnowledgeNote(notesRef.current, id);
       if (!created) return;
       pendingEdits.set(created.id, { baseline: null, draft: created });
       notesRef.current = next;
-      saveKnowledgeNotes(next);
+      if (!next.some((n) => n.blocksOmitted)) saveKnowledgeNotes(next);
       setNotes(next);
       selectNote(created.id);
       scheduleServerSync();
       showAlert("已复制页面副本", "success");
     },
-    [pendingEdits, scheduleServerSync, selectNote],
+    [hydrateSingleNote, pendingEdits, scheduleServerSync, selectNote],
   );
 
   const handleImportSharedNote = useCallback(

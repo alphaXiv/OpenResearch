@@ -309,14 +309,6 @@ const SIDEBAR_QUICK_PROMPTS = [
 
 const makeSidebarBlockId = () => `psb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-/**
- * Non-duplicating companion sidebar for cited/open papers:
- * NEVER renders a duplicate second PDF canvas side-by-side!
- * Focuses exclusively on:
- *   1. `导读/全文` (Chinese AI Overview + Fulltext Markdown, plus direct external `/pdf` link)
- *   2. `批注汇总` (Persisted highlights/notes + reading progress, click to jump back to page & excerpt)
- *   3. `问 OpenResearch` (Embedded co-reading Agent chat)
- */
 export function PaperReaderSidebar({
   paper, editable, onClose, onInsertBlocks, onJumpToAnnotation,
 }: {
@@ -404,10 +396,15 @@ export function PaperReaderSidebar({
     void (async () => {
       try {
         const res = await fetch(`/__notes/paper-overview?id=${encodeURIComponent(cleanId)}&fulltext=1`, { cache: "no-store" });
-        const raw: unknown = await res.json();
+        let raw: unknown;
+        try {
+          raw = await res.json();
+        } catch {
+          throw new Error(`解析 alphaXiv 全文响应失败 (HTTP ${res.status})`);
+        }
         const rec = isRecord(raw) ? raw : {};
         if (!res.ok || !rec.ok) {
-          throw new Error(typeof rec.error === "string" && rec.error ? rec.error : `HTTP ${res.status}`);
+          throw new Error(typeof rec.error === "string" && rec.error ? rec.error : `alphaXiv 全文拉取失败 (HTTP ${res.status})`);
         }
         if (!state.cancelled) {
           setFullTextMd(typeof rec.fullTextMarkdown === "string" ? rec.fullTextMarkdown : "");

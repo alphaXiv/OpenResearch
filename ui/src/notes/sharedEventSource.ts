@@ -2,9 +2,7 @@ import { recordSseDisconnect } from "./debugTelemetry";
 export interface SharedEventSourceOptions {
   url: string;
   eventNames: readonly string[];
-  /** Event types whose latest payload is cached by the leader and replayed to late-joining follower tabs. */
   replayEvents?: readonly string[];
-  /** Reopen interval (ms) when EventSource enters CLOSED state (e.g. dev proxy 500 during backend restart). */
   reopenAfterMs?: number;
   onOpen?: () => void;
   onError?: () => void;
@@ -22,15 +20,6 @@ type ChannelMessage =
   | { kind: "status-req" }
   | { kind: "status"; connected: boolean; replay: Array<{ type: string; data: string }> };
 
-/**
- * Shares a single HTTP `EventSource` connection across all browser tabs on the same origin + URL
- * using the Web Locks API (`navigator.locks`) for instant leader election and `BroadcastChannel`
- * for fan-out.
- *
- * Why: Plain `http://` (HTTP/1.1) limits browsers to 6 concurrent connections per origin. Without
- * cross-tab sharing, opening 3 tabs that each hold 2 SSE streams (the host event stream + `/__notes/events`)
- * completely exhausts the 6-connection pool, freezing page loads and causing `fetch` calls to fail.
- */
 export function createSharedEventSource(
   options: SharedEventSourceOptions,
 ): SharedEventSourceHandle {
@@ -68,7 +57,6 @@ export function createSharedEventSource(
     try {
       channel.postMessage(msg);
     } catch {
-      // Channel already closed
     }
   };
 
@@ -131,7 +119,6 @@ export function createSharedEventSource(
     try {
       lockAbort?.abort();
     } catch {
-      // Ignore abort errors
     }
     if (releaseLock) {
       const fn = releaseLock;
@@ -141,7 +128,6 @@ export function createSharedEventSource(
     try {
       channel?.close();
     } catch {
-      // Ignore close errors
     }
   };
 
@@ -184,7 +170,6 @@ export function createSharedEventSource(
       }
     };
 
-    // Ask any existing leader for current connection state & cached replay events.
     post({ kind: "status-req" });
 
     void locks
@@ -203,7 +188,6 @@ export function createSharedEventSource(
           }),
       )
       .catch(() => {
-        // Expected AbortError when a follower tab closes before becoming leader.
       });
   } else {
     isLeader = true;

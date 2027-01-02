@@ -58,7 +58,6 @@ export interface CoreNativeComponentMeta {
   defaultBlockProps: Record<string, string | number | boolean>;
 }
 
-/** Layer-0 native block titles; domain plugins extend dynamically via `getPluginNativeComponents()`. */
 export const NATIVE_COMPONENT_TITLES: Readonly<Record<string, string>> = {
   "math-block": "LaTeX 块级公式",
   "media-asset": "图片 / 视频科研素材",
@@ -75,7 +74,6 @@ export function getStarterComponents(): readonly NoteComponentEntry[] {
   return getPluginStarterComponents();
 }
 
-/** Kept as an empty Layer-0 baseline; plugins contribute starter components dynamically. */
 export const STARTER_COMPONENTS: readonly NoteComponentEntry[] = [];
 
 export function buildCoreNativeBlock(
@@ -102,7 +100,6 @@ export function buildCoreNativeBlock(
   return { type: spec.blockType, props: merged };
 }
 
-/** Build a themed, auto-resizing, sandboxed HTML document for rendering a custom widget inside BlockNote. */
 export function buildWidgetSrcDoc(opts: {
   code: string;
   dark: boolean;

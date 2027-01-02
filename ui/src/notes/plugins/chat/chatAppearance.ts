@@ -35,6 +35,5 @@ export function saveChatAppearance(props: ChatAppearance): void {
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(resolveChatAppearance({ ...props })));
   } catch {
-    // Ignore storage quota / privacy-mode failures.
   }
 }

@@ -247,7 +247,6 @@ export default function PaperListPane({
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
     } catch {
-      // Ignore already released capture.
     }
     document.body.style.cursor = dragRef.current.cursor;
     document.body.style.userSelect = dragRef.current.userSelect;
@@ -630,7 +629,6 @@ export default function PaperListPane({
         }`}
         style={gridStyle}
       >
-        {/* Left column: bookmark-directory-style topic categories */}
         <section aria-label="文献专题" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           <h3 className="bug-ledger-heading shrink-0">
             <span className="truncate">文献专题</span>
@@ -722,7 +720,6 @@ export default function PaperListPane({
           className="bug-ledger-divider hidden cursor-col-resize touch-none @min-[590px]:block"
         />
 
-        {/* Middle column: bookmark-directory-style folder tree & paper list */}
         <section
           aria-label="文件夹与文献"
           className="@container/mid flex min-h-0 min-w-0 flex-col overflow-hidden border-s border-border-variant/60 @min-[590px]:border-s-0"
@@ -828,7 +825,6 @@ export default function PaperListPane({
           className="bug-ledger-divider hidden cursor-col-resize touch-none @min-[590px]:block"
         />
 
-        {/* Right column: reading pane */}
         <section
           aria-label="文献详情"
           className="col-span-2 flex min-h-0 min-w-0 flex-col overflow-hidden border-t border-border-variant/60 @min-[590px]:col-span-1 @min-[590px]:border-t-0"

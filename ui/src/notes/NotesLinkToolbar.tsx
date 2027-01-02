@@ -156,7 +156,6 @@ export function NotesLinkToolbar({ webOnly = false }: { webOnly?: boolean }) {
     }
     function hover(event: MouseEvent) {
       const anchor = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[data-inline-content-type="link"]');
-      // A widget editor can be nested in the note editor; only its owner can resolve the range.
       if (!anchor || anchor.closest(".bn-editor") !== root) return;
       if (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget)) return;
       if (event.type === "mouseout") {  leave();; return; }

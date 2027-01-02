@@ -94,7 +94,6 @@ export interface NotesGraphEdge {
 
 const WIKI_LINK_RE = /\[\[([^[\]\n]+)\]\]/g;
 
-/** Parse `Target#Anchor|Display` (Obsidian wikilink syntax). */
 export function parseWikiLinkSpec(rawInner: string): ParsedWikiLink {
   const clean = rawInner.trim();
   const pipeIdx = clean.indexOf("|");
@@ -129,12 +128,6 @@ function preferExactTitleMatch<T extends NoteDestination>(matches: readonly T[],
   return best;
 }
 
-/**
- * Obsidian-inspired link destination resolver adapted to `KnowledgeNote`:
- * 1. Exact `noteId` match (with `orx-note://` stripped)
- * 2. Exact case-insensitive `title` match (preferring same `folderId`)
- * 3. Prefix/contains fallback when unambiguous (preferring same `folderId`)
- */
 export function resolveNoteLink(
   rawTarget: string,
   notes: readonly Pick<KnowledgeNote, "id" | "title" | "folderId">[],
@@ -347,11 +340,6 @@ function buildNoteEntry(note: KnowledgeNote): NoteIndexEntry {
   return entry;
 }
 
-/**
- * Incrementally build the whole-vault Notes knowledge index:
- * reuses unchanged note entries when `updatedAt`, `title`, `folderId`, `tags`, and `blocks` reference match,
- * and reuses the entire resolved/backlinks/orphans graph when no note's title, folder, or links changed.
- */
 export function buildNotesIndex(
   allNotes: readonly KnowledgeNote[],
   prevIndex?: NotesIndex | null,
@@ -397,7 +385,6 @@ export function buildNotesIndex(
   }));
   const noteById = new Map(noteStubs.map((n) => [n.id, n]));
 
-  // Reuse exact lookups across the graph, and rebuild them from current titles and folders.
   const firstNoteById = new Map<string, (typeof noteStubs)[number]>();
   const notesByTitle = new Map<string, typeof noteStubs>();
   const resolveRawLink = (raw: string, sourceFolderId: string | null) => {
@@ -435,7 +422,6 @@ export function buildNotesIndex(
     const unresMap: Record<string, number> = {};
     const outRefs: NoteLinkRef[] = [];
 
-    // Map blockId -> live title rewrites for renamed noteLink targets in this note
     const liveBlockContexts = new Map<string, string>();
     const targets = entry.rawLinks.map((rl) => {
       const target = (rl.noteId ? noteById.get(rl.noteId) : null) ?? resolveRawLink(rl.raw, entry.folderId);
@@ -540,7 +526,6 @@ function getEntryLowerBlocks(entry: NoteIndexEntry): Array<[string, string, stri
   return cached;
 }
 
-/** Find plain-text mentions of `targetNote.title` in other notes that are NOT yet linked. */
 export function findUnlinkedMentions(
   targetNote: Pick<KnowledgeNote, "id" | "title">,
   index: NotesIndex,
@@ -573,10 +558,6 @@ export function findUnlinkedMentions(
   return results;
 }
 
-/**
- * Build global or local-BFS knowledge graph nodes & edges directly from `NotesIndex`.
- * When `centerNoteId` is provided, traverses `depth` undirected hops from the active note.
- */
 export function buildKnowledgeGraph(
   index: NotesIndex,
   opts: { centerNoteId?: string | null; depth?: number; includeUnresolved?: boolean } = {},

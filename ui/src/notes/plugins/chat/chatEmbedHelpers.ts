@@ -301,7 +301,6 @@ export async function stopAndForkSideChat<TSession extends { id: string }>(
                   return;
                 }
               } catch {
-                // Keep polling until idle or deadline.
               }
               if (isStopped()) return;
               await new Promise<void>((resolve) => {

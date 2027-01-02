@@ -49,7 +49,7 @@ fn strip_layout(val: &Value) -> Value {
     }
 }
 
-pub(super) fn compute_note_content_fingerprint(title: &str, blocks: &[Value]) -> String {
+fn compute_note_content_fingerprint(title: &str, blocks: &[Value]) -> String {
     let (mut h, mut len) = (0x811c_9dc5u32, 0usize);
     let mut feed = |s: &str| {
         for u in s.encode_utf16() {
@@ -69,7 +69,7 @@ pub(super) fn compute_note_content_fingerprint(title: &str, blocks: &[Value]) ->
     format!("{h:08x}_{len}")
 }
 
-fn read_history(dir: &Path, id: &str) -> NotesRes<Vec<NoteVersionSnapshot>> {
+fn read_history_unlocked(dir: &Path, id: &str) -> NotesRes<Vec<NoteVersionSnapshot>> {
     match std::fs::read_to_string(dir.join(format!("{id}.json"))) {
         Ok(raw) => Ok(serde_json::from_str(&raw)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -77,7 +77,7 @@ fn read_history(dir: &Path, id: &str) -> NotesRes<Vec<NoteVersionSnapshot>> {
     }
 }
 
-pub(super) fn prune_note_history_versions(
+fn prune_note_history_versions(
     versions: Vec<NoteVersionSnapshot>,
     max: usize,
 ) -> Vec<NoteVersionSnapshot> {
@@ -102,7 +102,7 @@ pub(super) fn prune_note_history_versions(
     out
 }
 
-fn write_history(
+fn write_history_unlocked(
     dir: &Path,
     id: &str,
     vs: Vec<NoteVersionSnapshot>,
@@ -113,7 +113,7 @@ fn write_history(
     Ok(pruned)
 }
 
-pub(super) fn maybe_append_note_snapshot(
+fn maybe_append_unlocked(
     dir: &Path,
     note: &Value,
     source: &str,
@@ -129,7 +129,7 @@ pub(super) fn maybe_append_note_snapshot(
         system::now_ms(),
         compute_note_content_fingerprint(&title, &blocks),
     );
-    let mut ex = read_history(dir, id)?;
+    let mut ex = read_history_unlocked(dir, id)?;
     if let Some(last) = ex.first() {
         let same = last.content_hash == content_hash;
         let sig = ts.saturating_sub(last.ts) >= 120_000
@@ -153,8 +153,18 @@ pub(super) fn maybe_append_note_snapshot(
         content_hash,
     };
     ex.insert(0, snap.clone());
-    let _ = write_history(dir, id, ex)?;
+    let _ = write_history_unlocked(dir, id, ex)?;
     Ok(Some(snap))
+}
+
+pub(super) fn maybe_append_note_snapshot(
+    b: &NotesBridge,
+    note: &Value,
+    source: &str,
+    label: Option<&str>,
+) -> NotesRes<Option<NoteVersionSnapshot>> {
+    let dir = b.path("notes-history");
+    b.with_history_lock(true, || maybe_append_unlocked(&dir, note, source, label))
 }
 
 pub(super) async fn get_history_root(State(b): Bridge, Query(q): Q) -> NotesRes {
@@ -162,18 +172,20 @@ pub(super) async fn get_history_root(State(b): Bridge, Query(q): Q) -> NotesRes 
     if !qid.is_empty() {
         return get_history(State(b), P(qid.into())).await;
     }
-    let dir = b.path("notes-history");
     let ids = blocking(move || {
-        let mut ids: Vec<String> = Vec::new();
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if let Some(s) = e.file_name().to_str().and_then(|n| n.strip_suffix(".json")) {
-                if is_safe_note_id(s) {
-                    ids.push(s.into());
+        let dir = b.path("notes-history");
+        b.with_history_lock(false, || {
+            let mut ids: Vec<String> = Vec::new();
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if let Some(s) = e.file_name().to_str().and_then(|n| n.strip_suffix(".json")) {
+                    if is_safe_note_id(s) {
+                        ids.push(s.into());
+                    }
                 }
             }
-        }
-        ids.sort();
-        Ok(ids)
+            ids.sort();
+            Ok(ids)
+        })
     })
     .await?;
     Ok(json_ok(&json!({ "ok": true, "notes": ids })))
@@ -181,8 +193,12 @@ pub(super) async fn get_history_root(State(b): Bridge, Query(q): Q) -> NotesRes 
 
 pub(super) async fn get_history(State(b): Bridge, P(raw): P<String>) -> NotesRes {
     let id = valid_id(&raw)?;
-    let (dir, id2) = (b.path("notes-history"), id.clone());
-    let versions = blocking(move || read_history(&dir, &id2)).await?;
+    let id2 = id.clone();
+    let versions = blocking(move || {
+        let dir = b.path("notes-history");
+        b.with_history_lock(false, || read_history_unlocked(&dir, &id2))
+    })
+    .await?;
     Ok(json_ok(&json!({ "noteId": id, "versions": versions })))
 }
 
@@ -201,11 +217,17 @@ async fn save_body(b: Arc<NotesBridge>, raw: Option<String>, body: Body) -> Note
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
-    let dir = b.path("notes-history");
     let (snap, versions) = blocking(move || {
-        let note = json!({ "id": id, "title": v["title"].as_str().unwrap_or(""), "blocks": v["blocks"].as_array().cloned().unwrap_or_default() });
-        let snap = maybe_append_note_snapshot(&dir, &note, &src, lbl.as_deref())?;
-        Ok((snap, read_history(&dir, &id)?))
+        let dir = b.path("notes-history");
+        b.with_history_lock(true, || {
+            let note = json!({
+                "id": id,
+                "title": v["title"].as_str().unwrap_or(""),
+                "blocks": v["blocks"].as_array().cloned().unwrap_or_default(),
+            });
+            let snap = maybe_append_unlocked(&dir, &note, &src, lbl.as_deref())?;
+            Ok((snap, read_history_unlocked(&dir, &id)?))
+        })
     })
     .await?;
     Ok(json_ok(
@@ -224,13 +246,15 @@ pub(super) async fn delete_history_version(
     P((a, v)): P<(String, String)>,
 ) -> NotesRes {
     let (id, ver) = (valid_id(&a)?, decode_path(&v)?);
-    let dir = b.path("notes-history");
     let versions = blocking(move || {
-        let next = read_history(&dir, &id)?
-            .into_iter()
-            .filter(|x| x.id != ver)
-            .collect();
-        write_history(&dir, &id, next)
+        let dir = b.path("notes-history");
+        b.with_history_lock(true, || {
+            let next = read_history_unlocked(&dir, &id)?
+                .into_iter()
+                .filter(|x| x.id != ver)
+                .collect();
+            write_history_unlocked(&dir, &id, next)
+        })
     })
     .await?;
     Ok(json_ok(&json!({ "ok": true, "versions": versions })))

@@ -349,7 +349,7 @@ export const NotesChatMindMap = memo(({
     try {
       const saved = localStorage.getItem(BRANCH_STYLE_KEY);
       if (saved === "outline" || saved === "mindmap" || saved === "radial") return saved;
-    } catch { /* ignore */ }
+    } catch { }
     return "outline";
   });
   const manualPositionsRef = useRef<Record<string, { x: number; y: number }>>({});
@@ -414,7 +414,7 @@ export const NotesChatMindMap = memo(({
   const handleSelectStyle = useCallback((next: BranchGraphStyle) => {
     manualPositionsRef.current = {};
     setGraphStyle(next);
-    try { localStorage.setItem(BRANCH_STYLE_KEY, next); } catch { /* ignore */ }
+    try { localStorage.setItem(BRANCH_STYLE_KEY, next); } catch { }
   }, []);
   const handleOpenTranscript = useCallback((id: string) => onSelectSide(selectedSideId === id ? null : id), [onSelectSide, selectedSideId]);
   const handleFork = useCallback((parentId: string, question?: string) => {

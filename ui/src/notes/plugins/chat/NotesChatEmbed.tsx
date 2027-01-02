@@ -78,7 +78,7 @@ function useLocalPinActions(): [boolean, () => void] {
   const toggle = useCallback(() => {
     setPinned((p) => {
       const next = !p;
-      try { if (typeof localStorage !== "undefined") localStorage.setItem(PIN_KEY, next ? "1" : "0"); } catch { /* ignore */ }
+      try { if (typeof localStorage !== "undefined") localStorage.setItem(PIN_KEY, next ? "1" : "0"); } catch { }
       return next;
     });
   }, []);
@@ -614,7 +614,6 @@ export const EmbeddedChatPane = memo(({
     stickBottomRef.current = true; snapElementToBottom(el); setAtBottom(true);
   }, [snapElementToBottom]);
 
-  // Restore saved fullscreen enter/exit reading anchor BEFORE auto-stick-to-bottom runs.
   useLayoutEffect(() => {
     const pending = scrollAnchorRef?.current;
     const scrollEl = scrollRef.current;
@@ -905,7 +904,6 @@ export const EmbeddedChatPane = memo(({
   );
 });
 
-/** Exact Notion-matched solid toggle triangle sharing 17px geometry with `.bn-toggle-button > svg`. */
 function ChatToggleTriangle({ expanded }: { expanded: boolean }) {
   return (
     <svg
@@ -921,7 +919,6 @@ function ChatToggleTriangle({ expanded }: { expanded: boolean }) {
   );
 }
 
-/** Frameless native toggle header + single clean card border (zero double-box chrome). */
 function ChatCapsuleShell({
   cardRef, sessionId, fullscreen, escapeEnabled, onCloseFullscreen, widthPx, dragWidthPx, dragHeightPx,
   sizeLabel, resizable, onResizeStart, onResetSize, chatTheme, header, subHeader, body, footer,
@@ -1134,7 +1131,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
   const paneDragRef = useRef<{ divider: "main" | "map"; pointerId: number; startX: number; base: { main: number; map: number } } | null>(null);
   const panePendingRef = useRef<{ main: number; map: number } | null>(null);
 
-  // Persistent scratchpad (`assistantNotes`) with immediate flush on visibilitychange, pagehide & unmount.
   const [assistantNotes, setAssistantNotes] = useState(props.block.props.assistantNotes || "");
   const assistantNotesRef = useRef(assistantNotes);
   assistantNotesRef.current = assistantNotes;
@@ -1177,7 +1173,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
     };
   }, []);
 
-  // Saved outputs (`assistantOutputs`): reverse-chronological, up to 20 items, persisted on the chat block.
   const [assistantOutputsRaw, setAssistantOutputsRaw] = useState(props.block.props.assistantOutputs || "");
   useEffect(() => {
     setAssistantOutputsRaw(props.block.props.assistantOutputs || "");
@@ -1304,7 +1299,7 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
     if (!sessionId || !sourceId || !targetParentId || sourceId === targetParentId) return;
     setBranchParentOverrides((prev) => {
       const next = { ...prev, [sourceId]: targetParentId };
-      try { window.localStorage.setItem(`orx:chat-branch-parents:${sessionId}`, JSON.stringify(next)); } catch { /* ignore */ }
+      try { window.localStorage.setItem(`orx:chat-branch-parents:${sessionId}`, JSON.stringify(next)); } catch { }
       return next;
     });
   }, [sessionId]);
@@ -1392,7 +1387,7 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
   const beginPaneResize = (divider: "main" | "map") => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!paneDragEnabled || !e.isPrimary || e.button !== 0) return;
     e.preventDefault();
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { }
     paneDragRef.current = { divider, pointerId: e.pointerId, startX: e.clientX, base: activePaneLayout };
     panePendingRef.current = activePaneLayout;
   };
@@ -1406,7 +1401,7 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
     const drag = paneDragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     paneDragRef.current = null;
-    try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); } catch { }
     const finalLayout = panePendingRef.current; panePendingRef.current = null;
     if (e.type === "pointercancel" || !finalLayout) setPaneDragLayout(null); else persistPaneLayout(finalLayout);
   };
@@ -1415,7 +1410,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
     e.preventDefault(); persistPaneLayout(computePaneNext(divider, e.key === "ArrowRight" ? 24 : -24, activePaneLayout));
   };
 
-  // Capture reading anchors right before entering or exiting fullscreen so scroll never jumps.
   const captureReadingAnchors = useCallback(() => {
     if (mainScrollControllerRef.current) {
       mainScrollAnchorRef.current = mainScrollControllerRef.current.captureAnchor();
@@ -1922,7 +1916,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
               />
             </div>
 
-            {/* Wide container (>=760px): user-resizable split panes with min-width protection */}
             {!isNarrowDrawer && paneDragEnabled && (
               <div role="separator" aria-orientation="vertical" aria-label="调整主对话宽度" title="拖动调整宽度，双击恢复默认" tabIndex={0} data-chat-pane-divider="main" onPointerDown={beginPaneResize("main")} onPointerMove={movePaneResize} onPointerUp={endPaneResize} onPointerCancel={endPaneResize} onDoubleClick={() => persistPaneLayout({ main: 0.45, map: 0.3 })} onKeyDown={nudgePaneResize("main")} className="orx-chatembed-divider w-[5px] shrink-0 cursor-col-resize touch-none" />
             )}
@@ -1960,7 +1953,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
               </div>
             )}
 
-            {/* Narrow container (<760px): overlay drawer so main chat & code blocks stay full-width */}
             {isNarrowDrawer && localSideMapOpen && (
               <>
                 <div
@@ -2022,7 +2014,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
               </div>
             )}
 
-            {/* Component-bottom-right Sparkles Quick-Capture Assistant (never viewport-fixed) */}
             {isExpanded && sessionId && (
               <div ref={assistantRef} data-chat-bottom-assistant className="relative flex items-center justify-end pt-0.5">
                 {assistantOpen && (
@@ -2048,7 +2039,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
                         </button>
                       </div>
 
-                      {/* Quick Commands */}
                       <div role="group" aria-label="快捷指令" className="mb-2 flex shrink-0 flex-wrap gap-1">
                         <button type="button" disabled={runningQuickCmd} data-assistant-action="summarize" onClick={() => void handleQuickPromptCommand("summarize", "总结对话")} className="inline-flex h-6 cursor-pointer items-center rounded-full border border-border-variant bg-surface/65 px-2.5 text-2xs text-subtext hover:border-border hover:bg-surface hover:text-text disabled:opacity-45">
                           总结对话
@@ -2066,7 +2056,6 @@ export function ChatEmbedBlockView(props: ChatEmbedBlockViewProps) {
                         </button>
                       </div>
 
-                      {/* Tabs: 速记 / 收藏输出 */}
                       <div role="tablist" aria-label="助手功能" className="mb-2 flex w-fit shrink-0 items-center gap-0.5 rounded-lg border border-border-variant bg-surface p-0.5">
                         <button
                           type="button"

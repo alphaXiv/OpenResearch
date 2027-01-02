@@ -14,12 +14,6 @@ const DEFAULT_FILE_SIDEBAR_WIDTH = 480;
 const MIN_FILE_SIDEBAR_WIDTH = 300;
 const MAX_FILE_SIDEBAR_WIDTH = 820;
 
-/**
- * Right-Side Resizable File Reader Sidebar (`右侧文件预览栏`):
- * Opens `file://` note links and embedded-chat file chips side-by-side inside Notes
- * using OpenResearch's native `FileViewer` (code, Markdown, LaTeX, images, PDFs, CSV),
- * with an optional button to pop out into the main workspace tab.
- */
 export function NotesFileSidebar({
   file,
   projectId,
@@ -53,7 +47,6 @@ export function NotesFileSidebar({
   const fileKey = `${projectId ?? ""}:${resolved.source}:${resolved.path}:${resolved.sessionId ?? ""}:${file.ref ?? ""}`;
   let bufferSession = buffersRef.current.get(fileKey);
   if (!bufferSession) {
-    // Keep at most 12 file buffers in RAM (evicting oldest non-dirty entry first)
     if (buffersRef.current.size >= 12) {
       for (const [oldKey, oldBuf] of buffersRef.current) {
         if (!oldBuf.needsProtection) {
@@ -107,7 +100,6 @@ export function NotesFileSidebar({
       aria-label="笔记右侧文件预览栏"
       className="relative flex h-full max-w-full shrink-0 flex-col border-s border-border-variant/70 bg-background"
     >
-      {/* Start drag-resize edge */}
       <div
         role="separator"
         aria-orientation="vertical"
@@ -118,7 +110,6 @@ export function NotesFileSidebar({
         className="absolute inset-y-0 start-0 z-10 w-1.5 cursor-col-resize motion-safe:transition-colors hover:bg-resizer-hover active:bg-border-strong"
       />
 
-      {/* Minimalist Academic Header */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-variant/70 px-3">
         <div className="flex min-w-0 items-center gap-1.5" title={file.path}>
           <FileText size={13} className="shrink-0 text-subtext" />
@@ -158,7 +149,6 @@ export function NotesFileSidebar({
         </div>
       </div>
 
-      {/* Native OpenResearch FileViewer Body */}
       <div className="min-h-0 flex-1 overflow-hidden">
         <FileViewer
           key={fileKey}

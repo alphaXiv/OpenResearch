@@ -21,6 +21,16 @@ const UA: &[(&str, &str)] = &[("user-agent", "OpenResearch-Notes/1.0"), ("accept
 const AX_API: &str = "https://api.alphaxiv.org/papers/v3";
 const AX_PDF: &str = "https://pdfs.assets.alphaxiv.org";
 const LOCALS: &[&str] = &[".localhost", ".local", ".internal", ".home.arpa"];
+const SAFE_FAVICON_MIMES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/x-icon",
+    "image/vnd.microsoft.icon",
+    "image/bmp",
+    "image/avif",
+];
 
 #[derive(Default)]
 pub(super) struct ProxyCaches(Mutex<HashMap<String, (i64, Value)>>);
@@ -283,21 +293,18 @@ pub(super) async fn paper_overview(State(b): Bridge, Query(q): Q) -> NotesRes {
         if let Some(c) = cached(&key, 30 * 60_000) {
             return Ok(json_ok(&c));
         }
-        let fb = format!("{AX_PDF}/{enc}v1.pdf");
         let md_u = format!("https://www.alphaxiv.org/abs/{enc}.md");
-        let pdf_url = match fetch_safe(&meta_url, UA, (8, 512 << 10, true)).await {
-            Ok((st, _, _, bs)) if st.is_success() => {
-                serde_json::from_slice(&bs).ok().map_or(fb, |m| ax_pdf(&m))
-            }
-            Ok(_) => fb,
-            Err(_) => format!("https://arxiv.org/pdf/{enc}.pdf"),
-        };
-        let md = match fetch_safe(&md_u, UA, (12, 4 << 20, true)).await {
-            Ok((st, _, _, bs)) if st.is_success() => String::from_utf8_lossy(&bs).trim().into(),
-            _ => String::new(),
-        };
+        let (mst, _, _, mbs) = fetch_safe(&meta_url, UA, (8, 512 << 10, true)).await?;
+        ensure!(mst.is_success() => bad_gw(format!("alphaXiv metadata HTTP {}.", mst.as_u16())));
+        let meta: Value = serde_json::from_slice(&mbs).map_err(bad_gw)?;
+        let pdf_url = ax_pdf(&meta);
+        let (st, _, _, bs) = fetch_safe(&md_u, UA, (12, 4 << 20, true)).await?;
+        ensure!(st.is_success() => bad_gw(format!("alphaXiv fulltext HTTP {}.", st.as_u16())));
+        let md = String::from_utf8_lossy(&bs).trim().to_string();
         let out = json!({ "ok": true, "paperId": id, "pdfUrl": pdf_url, "fullTextMarkdown": md });
-        b.proxy_caches.put(key, out.clone());
+        if !md.is_empty() {
+            b.proxy_caches.put(key, out.clone());
+        }
         return Ok(json_ok(&out));
     }
     let zh = "https://www.alphaxiv.org/zh";
@@ -407,13 +414,41 @@ pub(super) async fn favicon(Query(q): Q) -> NotesRes {
     ensure!(is_safe_public_http_url(u.as_str()) => bad());
     let (st, _, raw_ct, bytes) = fetch_safe(u.as_str(), UA, (5, 512 << 10, false)).await?;
     ensure!(st.is_success() && !bytes.is_empty() => NotesError::msg(StatusCode::NOT_FOUND, "Favicon not found."));
-    let c = raw_ct.split(';').next().unwrap_or("").trim();
-    let ct = if c.starts_with("image/") {
-        c
-    } else {
+    let c = raw_ct
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let trimmed = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let trimmed = trimmed
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map_or(&[][..], |i| &trimmed[i..]);
+    let has_svg = bytes.windows(4).any(|w| w.eq_ignore_ascii_case(b"<svg"));
+    if c.contains("svg")
+        || c.contains("xml")
+        || c.contains("html")
+        || trimmed.starts_with(b"<")
+        || has_svg
+    {
+        return Err(NotesError::msg(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "SVG favicons are not allowed.",
+        ));
+    }
+    let ct = if let Some(&allowed) = SAFE_FAVICON_MIMES.iter().find(|&&m| m == c) {
+        allowed
+    } else if c.is_empty() || c == "application/octet-stream" {
         "image/x-icon"
+    } else {
+        return Err(NotesError::msg(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Unsupported favicon media type.",
+        ));
     };
     let cc = ("cache-control", "public, max-age=86400");
     let ns = ("x-content-type-options", "nosniff");
-    Ok((StatusCode::OK, [("content-type", ct), cc, ns], bytes).into_response())
+    let csp = ("content-security-policy", "default-src 'none'; sandbox");
+    Ok((StatusCode::OK, [("content-type", ct), cc, ns, csp], bytes).into_response())
 }

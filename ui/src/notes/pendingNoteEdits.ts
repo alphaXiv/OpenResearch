@@ -10,7 +10,6 @@ import {
 type PendingNoteEdit = {
   baseline: KnowledgeNote | null;
   draft: KnowledgeNote;
-  /** True when `baseline` was dropped to `null` only due to storage quota on an existing note. */
   existingNote?: boolean;
 };
 export type PendingNoteEdits = Map<string, PendingNoteEdit>;
@@ -22,7 +21,6 @@ interface StoredPendingEntry extends PendingNoteEdit {
 
 const STORAGE_KEY = "openresearch-pending-note-edits-v1";
 const TAB_ID_KEY = "openresearch-pending-tab-id-v1";
-/** How long another tab's `localStorage` entry is treated as owned by a live peer tab before crash adoption. */
 export const LIVE_TAB_GRACE_MS = 15_000;
 
 let inMemoryPendingFallback: { tabId: string; edits: PendingNoteEdit[] } | null = null;
@@ -61,7 +59,6 @@ function getCurrentTabId(session: Storage | undefined): string {
       session.setItem(TAB_ID_KEY, created);
       return created;
     } catch {
-      // Fall through to in-memory tab id.
     }
   }
   fallbackTabId ??= generateTabId();
@@ -212,7 +209,6 @@ function writeWithQuotaFallback(
           storage.setItem(STORAGE_KEY, serialized);
           return serialized;
         } catch {
-          // Continue to smaller representations.
         }
       }
     }
@@ -248,10 +244,6 @@ function readOtherTabLocalEntries(
   }
 }
 
-/**
- * Releases this tab's `localStorage` entries as orphaned (`tabId: null`) on tab close (`pagehide`),
- * so the next tab that opens immediately adopts any unsynced drafts without waiting for `LIVE_TAB_GRACE_MS`.
- */
 export function releasePendingNoteEditsForTab(): void {
   const session = safeGetStorage("session");
   const local = safeGetStorage("local");
@@ -307,7 +299,6 @@ export function storePendingNoteEdits(edits: PendingNoteEdits, now = Date.now())
       adoptedEntries.clear();
     }
   }
-  // Editors may flush their last keystroke after the journal's pagehide listener runs.
   if (closing && localWritten !== null) releasePendingNoteEditsForTab();
   inMemoryPendingFallback =
     sessionWritten !== null || localWritten !== null

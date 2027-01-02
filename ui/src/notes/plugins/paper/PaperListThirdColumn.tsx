@@ -335,7 +335,6 @@ export default function PaperListThirdColumn({
     [editable, item.id, onPatchItem],
   );
 
-  // Race-safe overview fetch: checks `reqId === overviewReqSeq.current && cleanIdRef.current === targetId`.
   const loadOverview = useCallback(
     async (targetId: string, refresh: boolean) => {
       if (!targetId) return;
@@ -475,7 +474,6 @@ export default function PaperListThirdColumn({
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden fullscreen:bg-background"
         data-paper-third-column
       >
-        {/* Clean frameless-consistent item heading */}
         <div className="bug-ledger-heading bug-ledger-detail-heading shrink-0">
           {editable ? (
             <PaperTitle item={item} autofocus={autofocusTitle} onRename={(t) => onRenameTitle(item, t)} />
@@ -581,7 +579,6 @@ export default function PaperListThirdColumn({
           </CapsuleIconButton>
         </div>
 
-        {/* Mode switcher + direct alphaXiv /pdf & /abs links */}
         <div className="flex min-h-8.5 shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border-variant/70 bg-surface/25 px-2.5 py-1">
           <NotesSegmentedTabs<PaperThirdTab> size="xs" value={tab} onChange={switchTab} items={THIRD_TABS} />
           <div className="ms-auto flex min-w-0 shrink-0 items-center gap-1">
@@ -662,7 +659,6 @@ export default function PaperListThirdColumn({
           </div>
         </div>
 
-        {/* Reading pane body + bottom-right floating 问 OpenResearch quick-ask widget (stays accessible in fullscreen!) */}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-paper-third-body>
           {nearViewport && tab === "alphaxiv" && (
             <div data-paper-view="alphaxiv" className="flex min-h-0 flex-1 flex-col overflow-hidden">

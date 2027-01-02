@@ -26,17 +26,11 @@ export function appendCopyAiPrompt(payload: string): string {
   try {
     prompt = loadCopyAiPrompt().trim();
   } catch {
-    // Copy still works when the browser blocks access to local storage.
     return payload;
   }
   return prompt ? `${payload}\n\n---\n\n${prompt}` : payload;
 }
 
-/**
- * Copy text using the Async Clipboard API first, falling back to `execCommand("copy")` inside
- * `container` (important inside focus-trapped modal portals) when `writeText` is unavailable or rejected.
- * Throws a user-actionable `Error` only when both paths fail.
- */
 export async function copyPromptTextWithFallback(
   text: string,
   options?: { container?: HTMLElement | null; unavailableMessage?: string },

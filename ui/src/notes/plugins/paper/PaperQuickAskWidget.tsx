@@ -64,11 +64,6 @@ function makeClientToken(): string {
   return `ct_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/**
- * Reliably dispatch a structured Paper quick-ask payload via `chats.create` + `sendChatMessage`
- * with a strict timeout guard, falling back immediately to formatted clipboard copy when no
- * session/project is bound (never hanging silently).
- */
 export async function dispatchPaperQuickAsk(
   options: DispatchPaperQuickAskOptions,
 ): Promise<PaperQuickAskDeliveryResult> {

@@ -147,11 +147,6 @@ function NoteLinkView(
   );
 }
 
-/**
- * Obsidian-style Bidirectional Note Link inline chip (`[[Note]]` / `[[Note#Heading|Alias]]`):
- * - Resolves live title from `NoteLinkContext` so renamed notes stay in sync
- * - Unresolved targets render with subtle dashed amber border; clicking creates & opens the note
- */
 export const noteLinkSpec = createReactInlineContentSpec(noteLinkConfig, {
   render: (props) => <NoteLinkView {...props} />,
   toExternalHTML: (props) => {
@@ -221,7 +216,6 @@ const MATH_SNIPPETS = [
   { label: "矩阵", insert: "\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}" },
 ];
 
-/** Render KaTeX safely while tracking whether the LaTeX had a strict syntax error. */
 function renderLatexLive(
   latex: string,
   displayMode: boolean,
@@ -447,7 +441,6 @@ function InlineMathView(
           editor[TIPTAP_EDITOR_KEY].commands.focus(target);
         }
       } catch {
-        // Best-effort focus restoration
       }
     },
     [editor, getPos, node],
@@ -464,7 +457,6 @@ function InlineMathView(
           .run();
       }
     } catch {
-      // Ignore delete errors
     }
   }, [editor, getPos, node]);
 
@@ -600,7 +592,6 @@ function InlineMathView(
       />
       <span className="select-none text-muted">$</span>
 
-      {/* Floating live KaTeX preview + LaTeX command autocomplete */}
       <span
         onMouseDown={(e) => e.preventDefault()}
         className="orx-inline-math-preview absolute start-0 top-full z-40 mt-1.5 flex w-64 max-w-80 flex-col gap-1 rounded-lg border border-border bg-background p-1.5 shadow-dropdown"
@@ -646,12 +637,6 @@ function InlineMathView(
   );
 }
 
-/**
- * Obsidian-style Live Preview Inline Math ($...$):
- * - Renders inline KaTeX seamlessly in prose
- * - Clicking opens an in-place `$ input $` editor with live floating KaTeX preview
- * - Auto-commits on blur / Enter / Tab / Escape and restores caret beside the formula
- */
 export const inlineMathSpec = createReactInlineContentSpec(inlineMathConfig, {
   render: (props) => <InlineMathView {...props} />,
   toExternalHTML: (props) => <span>{`$${props.inlineContent.props.latex}$`}</span>,
@@ -793,7 +778,6 @@ function MathBlockView(
             }
           }
         } catch {
-          // Ignore cursor exit edge cases on nested blocks
         }
       });
     },
@@ -863,7 +847,6 @@ function MathBlockView(
           className="orx-math-live-editor overflow-hidden rounded-lg border border-border bg-surface/50 shadow-xs"
           onMouseDown={(e) => e.stopPropagation()}
         >
-          {/* Obsidian-style top $$ fence + compact snippet bar */}
           <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border-variant/60 bg-surface/70 px-3 py-1">
             <span className="select-none font-mono text-xs font-medium text-muted">$$</span>
             <div className="flex flex-wrap items-center gap-1">
@@ -903,7 +886,6 @@ function MathBlockView(
             </div>
           </div>
 
-          {/* Live auto-growing LaTeX source */}
           <div className="relative">
             <textarea
               ref={textareaRef}
@@ -918,7 +900,6 @@ function MathBlockView(
                 setDraft(val);
                 setCursorPos(nextCaret);
                 setAcDismissed(false);
-                // Debounce ProseMirror block sync so typing math never fires synchronous full-note serialization per keystroke!
                 if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
                 syncTimerRef.current = window.setTimeout(() => {
                   syncTimerRef.current = null;
@@ -1001,7 +982,6 @@ function MathBlockView(
             )}
           </div>
 
-          {/* Bottom $$ fence */}
           <div className="flex items-center justify-between border-b border-border-variant/60 px-3 pb-1 font-mono text-xs text-muted select-none">
             <span>$$</span>
             {rendered.error && (
@@ -1011,7 +991,6 @@ function MathBlockView(
             )}
           </div>
 
-          {/* Live KaTeX preview right underneath (Obsidian Live Preview!) */}
           <div className="flex min-h-11 items-center justify-center bg-background/85 px-4 py-2.5">
             {previewHtml ? (
               <div
@@ -1028,12 +1007,6 @@ function MathBlockView(
   );
 }
 
-/**
- * Obsidian-style Live Preview Block Math ($$...$$):
- * - Default: pure centered KaTeX display equation (zero visual clutter)
- * - Editing: Obsidian-style `$$` fenced monospace source + live KaTeX preview underneath
- * - Auto-commits on blur, Cmd/Ctrl+Enter, Escape, or ArrowUp/ArrowDown at top/bottom edge
- */
 export const createMathBlock = createReactBlockSpec(mathBlockConfig, {
   render: (props) => <MathBlockView {...props} />,
   toExternalHTML: (props) => (
@@ -1335,10 +1308,6 @@ export const notesSchema = BlockNoteSchema.create({
 
 export type NotesEditor = typeof notesSchema.BlockNoteEditor;
 
-/**
- * OpenCode-style ultra-compact single-line `/` slash command menu:
- * `[icon] /cmd   短中文名   shortcut`
- */
 export function CompactSlashMenu(
   props: SuggestionMenuProps<DefaultReactSuggestionItem>,
 ) {
@@ -1416,7 +1385,6 @@ export function CompactSlashMenu(
   );
 }
 
-/** OpenCode-style compact single-line `@` mention popup for notes & alphaXiv papers. */
 export function CompactMentionMenu(
   props: SuggestionMenuProps<DefaultReactSuggestionItem>,
 ) {

@@ -231,6 +231,7 @@ export interface ExtensionHostSnapshot {
   installed: readonly InstalledExtensionRecord[];
   catalog: readonly CatalogExtensionRecord[];
   runtimeErrors: Readonly<Record<string, string>>;
+  loadError: string | null;
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -396,6 +397,7 @@ let snapshot: ExtensionHostSnapshot = {
   installed: [],
   catalog: mergeCatalog([], []),
   runtimeErrors: {},
+  loadError: null,
 };
 
 function emit(): void {
@@ -464,7 +466,7 @@ async function resolveModulePlugin(
 async function loadDynamicExtension(rec: InstalledExtensionRecord): Promise<void> {
   const sdk = installOrxNoteSdkGlobal();
   await syncExtensionStyle(rec.manifest.id, rec.styleUrl);
-  const mod: unknown = await import(/* @vite-ignore */ rec.entryUrl);
+  const mod: unknown = await import( rec.entryUrl);
   const resolved = await resolveModulePlugin(mod, sdk);
   if (resolved) {
     registerNotePlugin({
@@ -500,7 +502,9 @@ export async function syncInstalledExtensions(): Promise<ExtensionHostSnapshot> 
     try {
       const res = await fetch("/__notes/plugins", { cache: "no-store" });
       if (!res.ok || !(res.headers.get("content-type") ?? "").includes("application/json")) {
-        snapshot = { ...snapshot, loaded: true, loading: false };
+        const errBody: unknown = await res.json().catch(() => null);
+        const loadError = readErrorMsg(errBody, `加载插件列表失败 (HTTP ${res.status})`);
+        snapshot = { ...snapshot, loaded: true, loading: false, loadError };
         emit();
         return snapshot;
       }
@@ -552,11 +556,13 @@ export async function syncInstalledExtensions(): Promise<ExtensionHostSnapshot> 
         installed,
         catalog: mergeCatalog(diskCatalog, installed),
         runtimeErrors: nextErrors,
+        loadError: null,
       };
       emit();
       return snapshot;
-    } catch {
-      snapshot = { ...snapshot, loaded: true, loading: false };
+    } catch (err) {
+      const loadError = err instanceof Error ? err.message : String(err);
+      snapshot = { ...snapshot, loaded: true, loading: false, loadError };
       emit();
       return snapshot;
     } finally {

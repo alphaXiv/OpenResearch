@@ -14,7 +14,8 @@ interface RegistrySnapshot {
   components: NoteComponentEntry[];
   stateFile: string;
   componentsDir: string;
-  mcpServerPath: string;
+  cliCommand: string;
+  mcpCommand: string;
   sseConnected: boolean;
   loaded: boolean;
 }
@@ -23,7 +24,8 @@ let snapshot: RegistrySnapshot = {
   components: [...getStarterComponents()],
   stateFile: "~/.local/share/openresearch/notion-notes-dev.json",
   componentsDir: "~/.local/share/openresearch/notes-components",
-  mcpServerPath: "ui/src/notes/mcp-server.mjs",
+  cliCommand: "orx notes",
+  mcpCommand: "orx notes mcp",
   sseConnected: false,
   loaded: false,
 };
@@ -109,20 +111,32 @@ export async function refreshNoteComponents(): Promise<NoteComponentEntry[]> {
         typeof data === "object" && data !== null && "componentsDir" in data && typeof data.componentsDir === "string" && data.componentsDir
           ? data.componentsDir
           : snapshot.componentsDir;
-      const mcpServerPath =
-        typeof data === "object" && data !== null && "mcpServerPath" in data && typeof data.mcpServerPath === "string" && data.mcpServerPath
-          ? data.mcpServerPath
-          : snapshot.mcpServerPath;
+      const runtime =
+        typeof data === "object" && data !== null && "runtime" in data && typeof data.runtime === "object" && data.runtime !== null
+          ? data.runtime
+          : null;
+      const cliCommand =
+        runtime && "cliCommand" in runtime && typeof runtime.cliCommand === "string" && runtime.cliCommand.trim()
+          ? runtime.cliCommand.trim()
+          : typeof data === "object" && data !== null && "cliCommand" in data && typeof data.cliCommand === "string" && data.cliCommand.trim()
+            ? data.cliCommand.trim()
+            : snapshot.cliCommand;
+      const mcpCommand =
+        runtime && "mcpCommand" in runtime && typeof runtime.mcpCommand === "string" && runtime.mcpCommand.trim()
+          ? runtime.mcpCommand.trim()
+          : typeof data === "object" && data !== null && "mcpCommand" in data && typeof data.mcpCommand === "string" && data.mcpCommand.trim()
+            ? data.mcpCommand.trim()
+            : snapshot.mcpCommand;
       snapshot = {
         ...snapshot,
         components: merged,
         stateFile,
         componentsDir,
-        mcpServerPath,
+        cliCommand,
+        mcpCommand,
         loaded: true,
       };
       emit();
-      // Seed any newly introduced built-in starter components onto disk once in background
       for (const item of missingStarters) {
         void fetch(`/__notes/components/${encodeURIComponent(item.manifest.id)}`, {
           method: "PUT",
@@ -133,7 +147,6 @@ export async function refreshNoteComponents(): Promise<NoteComponentEntry[]> {
       return snapshot.components;
     }
   } catch {
-    // Offline fallback keeps starters
   }
   snapshot = { ...snapshot, loaded: true };
   emit();
@@ -214,7 +227,6 @@ function ensureRegistryConnected() {
       },
     });
   } catch {
-    // Ignore EventSource errors in restricted contexts
   }
 }
 
@@ -231,8 +243,6 @@ function scheduleIdleDisconnect() {
 }
 
 if (typeof window !== "undefined") {
-  // `sharedEventSource` tears down on `pagehide` (including bfcache entry). Clear `activeEs` and
-  // mark offline so a subsequent subscriber or bfcache `pageshow` opens a fresh stream.
   window.addEventListener("pagehide", () => {
     if (!activeEs) return;
     activeEs.close();
@@ -242,7 +252,6 @@ if (typeof window !== "undefined") {
       emit();
     }
   });
-  // Returning from bfcache: events while frozen were missed, so reopen the stream and refetch both.
   window.addEventListener("pageshow", (event) => {
     if (!event.persisted) return;
     if (listeners.size > 0) {
