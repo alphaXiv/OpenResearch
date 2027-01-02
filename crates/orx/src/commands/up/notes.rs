@@ -156,10 +156,19 @@ impl NotesBridge {
         self.state_dir.join(name)
     }
     pub(super) fn cli_commands() -> (String, String) {
-        let exe = system::paths::spawnable_exe()
+        let raw = system::paths::spawnable_exe()
             .or_else(|_| std::env::current_exe())
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "orx".into());
+        let plain = !raw.is_empty()
+            && raw.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b':')
+            });
+        let exe = if plain {
+            raw
+        } else {
+            system::process::sh_quote(&raw)
+        };
         (format!("{exe} notes"), format!("{exe} notes mcp"))
     }
     fn with_file_lock<T>(

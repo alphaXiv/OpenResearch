@@ -400,16 +400,15 @@ impl NotesBridge {
         op: impl FnOnce(&mut Map<String, Value>) -> NotesRes<(T, Vec<Value>)>,
     ) -> NotesRes<T> {
         let sf = self.path("notion-notes-dev.json");
-        let (res, snaps) = self.with_state_lock(true, || {
+        self.with_state_lock(true, || {
             let (_, mut root) = read_state(&sf)?;
             let (res, snaps) = op(&mut root)?;
+            for n in &snaps {
+                history::maybe_append_note_snapshot(self, n, history_source, history_label)?;
+            }
             commit_state(self, &root)?;
-            Ok((res, snaps))
-        })?;
-        for n in &snaps {
-            history::maybe_append_note_snapshot(self, n, history_source, history_label)?;
-        }
-        Ok(res)
+            Ok(res)
+        })
     }
     pub(crate) fn spawn_watcher(self: &Arc<Self>, stopping: Arc<AtomicBool>) {
         let b = Arc::clone(self);

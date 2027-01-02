@@ -63,6 +63,29 @@ pub enum NotesCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Edit a block (`<noteId>#<blockId>` / `orx-note://<noteId>#<blockId>`) or note title.
+    Edit {
+        /// Target block reference or note id.
+        target: String,
+        /// Replacement text (or new note title when no `#<blockId>` is given).
+        #[arg(long)]
+        text: Option<String>,
+        /// Substring to replace inside the target block.
+        #[arg(long = "old-text")]
+        old_text: Option<String>,
+        /// Replacement substring when `--old-text` is provided.
+        #[arg(long = "new-text")]
+        new_text: Option<String>,
+        /// Replace all occurrences of `--old-text`.
+        #[arg(long = "replace-all")]
+        replace_all: bool,
+        /// Checked state for checklist blocks.
+        #[arg(long)]
+        checked: Option<bool>,
+        /// Output JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect or patch bug-ledger issues stored in notes.
     Bug(BugArgs),
     /// Manage installed `.orxplugin` extensions.
@@ -636,6 +659,167 @@ fn update_block(b: &NotesBridge, args: &Value) -> NotesRes<Value> {
         Ok(json!({ "ok": true, "noteId": note_id, "blockId": bid, "replacements": reps }))
     })
 }
+fn edit_target(b: &NotesBridge, target: &str, args: &Value) -> NotesRes<Value> {
+    let (nid, rbid) = parse_ref(target);
+    let bid = trim_s(&args["blockId"]).map(String::from).or(rbid);
+    if let Some(block_id) = bid {
+        let mut patched = args.as_object().cloned().unwrap_or_default();
+        patched.insert("noteId".into(), json!(nid));
+        patched.insert("blockId".into(), json!(block_id));
+        return update_block(b, &Value::Object(patched));
+    }
+    let Some(title) = args["text"].as_str() else {
+        return Err(NotesError::bad(
+            "Provide a `#<blockId>` reference or `--text` to update the note title.",
+        ));
+    };
+    let next_title = title.to_string();
+    mutate_note(b, &nid, "edit_note_title", move |note, _| {
+        let note_id = s_of(note, "id").to_string();
+        if let Some(o) = note.as_object_mut() {
+            o.insert("title".into(), json!(next_title));
+        }
+        Ok(json!({ "ok": true, "noteId": note_id, "title": next_title }))
+    })
+}
+fn collect_widget_ids(blks: &[Value], cid_flt: Option<&str>, out: &mut Vec<String>) {
+    for b in blks {
+        if b["type"] == "widget" {
+            let cid = s_of(&b["props"], "componentId");
+            if cid_flt.is_none_or(|want| want == cid) {
+                let id = s_of(b, "id");
+                if !id.is_empty() {
+                    out.push(id.into());
+                }
+            }
+        }
+        if let Some(ch) = b["children"].as_array() {
+            collect_widget_ids(ch, cid_flt, out);
+        }
+    }
+}
+fn patch_widget_blk(blks: &mut [Value], bid: &str, a: &Value, out: &mut Option<NotesRes<Value>>) {
+    for b in blks {
+        if s_of(b, "id") == bid {
+            if b["type"] != "widget" {
+                *out = Some(Err(NotesError::bad(format!(
+                    "Block {bid} is not a widget block."
+                ))));
+                return;
+            }
+            let cur_raw = b["props"]["propsJson"].as_str().unwrap_or("{}");
+            if let Some(exp) = a["expectedPropsJson"].as_str() {
+                if cur_raw != exp {
+                    *out = Some(Err(NotesError::msg(
+                        StatusCode::CONFLICT,
+                        "WIDGET_PROPS_CHANGED: widget props changed since read.",
+                    )));
+                    return;
+                }
+            }
+            let next_raw = if let Some(raw) = a["propsJson"].as_str() {
+                serde_json::from_str::<Value>(raw)
+                    .ok()
+                    .filter(Value::is_object)
+                    .ok_or_else(|| {
+                        NotesError::bad("Field `propsJson` must be a JSON object string.")
+                    })
+                    .map(|_| raw.to_string())
+            } else if let Some(patch_obj) = a["propsPatch"].as_object() {
+                let mut cur_obj = serde_json::from_str::<Value>(cur_raw)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                for (k, v) in patch_obj {
+                    cur_obj.insert(k.clone(), v.clone());
+                }
+                serde_json::to_string(&Value::Object(cur_obj)).map_err(NotesError::from)
+            } else if a["caption"].is_string() || a["heightPx"].is_number() {
+                Ok(cur_raw.to_string())
+            } else {
+                Err(NotesError::bad(
+                    "Provide `propsPatch`, `propsJson`, `caption`, or `heightPx`.",
+                ))
+            };
+            let next_str = match next_raw {
+                Ok(s) => s,
+                Err(e) => {
+                    *out = Some(Err(e));
+                    return;
+                }
+            };
+            let cid = s_of(&b["props"], "componentId").to_string();
+            if let Some(pm) = b.as_object_mut().and_then(|o| {
+                o.entry("props")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+            }) {
+                pm.insert("propsJson".into(), json!(next_str));
+                if let Some(cap) = a["caption"].as_str() {
+                    pm.insert("caption".into(), json!(cap));
+                }
+                if let Some(h) = a["heightPx"].as_f64() {
+                    pm.insert("heightPx".into(), json!(h.max(0.0).round() as i64));
+                }
+            }
+            let parsed = serde_json::from_str::<Value>(&next_str).unwrap_or_else(|_| json!({}));
+            *out = Some(Ok(json!({
+                "componentId": cid,
+                "propsJson": next_str,
+                "props": parsed,
+            })));
+            return;
+        }
+        if let Some(ch) = b.get_mut("children").and_then(Value::as_array_mut) {
+            patch_widget_blk(ch, bid, a, out);
+            if out.is_some() {
+                return;
+            }
+        }
+    }
+}
+fn update_widget_in_note(b: &NotesBridge, args: &Value) -> NotesRes<Value> {
+    let (nid, rbid) = parse_ref(s_of(args, "noteId"));
+    let explicit_bid = trim_s(&args["blockId"]).map(String::from).or(rbid);
+    let cid_flt = trim_s(&args["componentId"]).map(String::from);
+    let acl = args.clone();
+    mutate_note(b, &nid, "update_widget_in_note", move |note, _| {
+        let note_id = s_of(note, "id").to_string();
+        let target_bid = if let Some(b) = explicit_bid {
+            b
+        } else {
+            let mut hits = Vec::new();
+            collect_widget_ids(
+                note["blocks"].as_array().map_or(&[], Vec::as_slice),
+                cid_flt.as_deref(),
+                &mut hits,
+            );
+            match hits.as_slice() {
+                [only] => only.clone(),
+                [] => return Err(nf(format!("No matching widget block found in {note_id}."))),
+                _ => {
+                    return Err(NotesError::bad(
+                        "Multiple widget blocks found; specify `blockId`.",
+                    ))
+                }
+            }
+        };
+        let mut res = None;
+        if let Some(blks) = note.get_mut("blocks").and_then(Value::as_array_mut) {
+            patch_widget_blk(blks, &target_bid, &acl, &mut res);
+        }
+        let info =
+            res.ok_or_else(|| nf(format!("Widget block not found in {note_id}: {target_bid}")))??;
+        Ok(json!({
+            "ok": true,
+            "noteId": note_id,
+            "blockId": target_bid,
+            "componentId": info["componentId"],
+            "propsJson": info["propsJson"],
+            "props": info["props"],
+        }))
+    })
+}
 fn ledgers<'a>(blks: &'a [Value], out: &mut Vec<&'a Value>) {
     for b in blks {
         if b["type"] == "widget" && b["props"]["componentId"] == "bug-ledger" {
@@ -943,6 +1127,12 @@ fn mcp_tools() -> Value {
             &[]
         ),
         t(
+            "update_widget_in_note",
+            "Update propsJson (via propsPatch or propsJson), caption, or heightPx of a widget block in a note.",
+            json!({"noteId": s, "blockId": s, "componentId": s, "propsPatch": {"type": "object"}, "propsJson": s, "expectedPropsJson": s, "caption": s, "heightPx": num}),
+            &[]
+        ),
+        t(
             "patch_bug_ledger_issue",
             "Atomically patch or create a bug-ledger issue.",
             json!({"issueId": s, "noteId": s, "blockId": s, "create": bl, "title": s, "status": s, "category": s, "priority": s, "parentId": {"type": ["string", "null"]}, "report": s, "tags": arr_s, "addTags": arr_s, "removeTags": arr_s, "debugPatch": {"type": "object"}, "appendNotes": arr_s, "attachEvidence": arr_o, "appendBodyText": s}),
@@ -993,6 +1183,7 @@ fn call_tool(b: &NotesBridge, name: &str, a: &Value) -> NotesRes<Value> {
         "create_note" => create_note(b, a),
         "append_blocks" => append_blocks(b, a),
         "update_block" => update_block(b, a),
+        "update_widget_in_note" => update_widget_in_note(b, a),
         "patch_bug_ledger_issue" => patch_bug(b, a),
         "list_plugins" => b.list_plugins_sync(),
         "install_plugin" => b.install_plugin_target_sync(s_of(a, "target")),
@@ -1173,6 +1364,36 @@ pub async fn run(args: NotesArgs) -> Result<()> {
                 println!("Appended {} to {}", s_of(r, "blockId"), s_of(r, "noteId"));
             },
         )?,
+        NotesCommand::Edit {
+            target,
+            text,
+            old_text,
+            new_text,
+            replace_all,
+            checked,
+            json,
+        } => {
+            let mut payload = Map::from_iter([("replaceAll".into(), json!(replace_all))]);
+            for (k, v) in [("text", text), ("oldText", old_text), ("newText", new_text)] {
+                if let Some(val) = v {
+                    payload.insert(k.into(), json!(val));
+                }
+            }
+            if let Some(c) = checked {
+                payload.insert("checked".into(), json!(c));
+            }
+            emit(
+                json,
+                &edit_target(&b, &target, &Value::Object(payload))?,
+                |r| {
+                    if let Some(bid) = r["blockId"].as_str() {
+                        println!("Updated block {bid} in {}", s_of(r, "noteId"));
+                    } else {
+                        println!("Updated note {}", s_of(r, "noteId"));
+                    }
+                },
+            )?;
+        }
         NotesCommand::Bug(bug) => match bug.command {
             BugCommand::Ls {
                 scope,
